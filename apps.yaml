@@ -9,7 +9,9 @@
 # The engine resolves it in this order: DFE_APP_CATALOGUE_FILE, then a copy
 # mounted into the engine pod from this file, then the snapshot bundled in the
 # engine image. A deployment that mounts this file picks up a new app without
-# waiting for an engine release.
+# waiting for an engine release. Helm reads only files inside a chart, so the
+# engine chart carries the copy it mounts -- re-render it after editing here:
+#     python3 scripts/composition.py --write-catalogue
 #
 # Multiplicity and replication are INDEPENDENT axes. A transform is both: there
 # may be hundreds of them, one per source, and each one is separately KEDA-scaled.
