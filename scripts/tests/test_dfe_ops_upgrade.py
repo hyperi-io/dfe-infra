@@ -166,6 +166,15 @@ def _every_path_verified(monkeypatch: pytest.MonkeyPatch) -> None:
 REAL_RUN_ROUTE = u.run_route
 
 
+REAL_ROLLBACK_BOUNDARY = u.rollback_boundary
+
+
+@pytest.fixture(autouse=True)
+def _no_rollback_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fixture stacks lift Strimzi 0.x to 1.x, so every rollback stops there unless a test restores it."""
+    monkeypatch.setattr(u, "rollback_boundary", lambda _move: None)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_cluster(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test whose kubectl or helm call reaches the real subprocess
@@ -2348,6 +2357,9 @@ def _rollback_args(**overrides: object) -> _Args:
         argocd_namespace="argocd",
         skip_cluster_check=True,
         target_revision=None,
+        allow_unverified_path=False,
+        namespace="dfe",
+        timeout=1.0,
     )
     base.update(overrides)
     return _Args(**base)
@@ -2615,6 +2627,31 @@ KAFKA_STEP = u.Step(
 KAFKA_MOVE = u.Move(step=KAFKA_STEP, old="4.2.0", new="4.3.1")
 
 
+@pytest.fixture
+def brokers_rolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every Kafka CR already reports the move's new kafkaVersion."""
+    monkeypatch.setattr(u, "check_kafka_version", lambda *_a: (True, "rolled"))
+
+
+def test_run_finalise_hook_waits_for_the_brokers_to_roll(
+    monkeypatch: pytest.MonkeyPatch, deploy: Path
+) -> None:
+    _mock_run(monkeypatch, _kafka_list({"kafkaVersion": "4.2.0"}))
+    ran, detail = u.run_finalise_hook(
+        deploy,
+        KAFKA_MOVE,
+        from_name="1.0.0",
+        to_name="2.0.0",
+        assume_yes=True,
+        kubeconfig="kc",
+    )
+    assert ran is False
+    assert "the brokers are not on 4.3.1 yet" in detail
+    assert "kafkaVersion 4.2.0" in detail
+    assert u.read_finalised_keys(deploy, "1.0.0", "2.0.0") == {}
+
+
+@pytest.mark.usefixtures("brokers_rolled")
 def test_run_finalise_hook_confirmed_writes_marker(deploy: Path) -> None:
     ran, detail = u.run_finalise_hook(
         deploy, KAFKA_MOVE, from_name="1.0.0", to_name="2.0.0", assume_yes=True
@@ -2627,6 +2664,7 @@ def test_run_finalise_hook_confirmed_writes_marker(deploy: Path) -> None:
     assert datetime.fromisoformat(finalised["services.kafka-version"])
 
 
+@pytest.mark.usefixtures("brokers_rolled")
 def test_run_finalise_hook_declined_writes_no_marker(
     monkeypatch: pytest.MonkeyPatch, deploy: Path
 ) -> None:
@@ -2808,7 +2846,126 @@ def test_cmd_upgrade_rollback_skip_cluster_check_reads_nothing(
     )
     assert rc == u.EXIT_OK
     assert calls == []
-    assert "only the pin moves" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "only the pin moves" in err
+
+
+@pytest.mark.parametrize(
+    ("key", "rollback", "running", "target", "refused"),
+    [
+        (
+            "services.clickhouse-version",
+            "within the same LTS line only",
+            "26.3.4",
+            "26.3.2",
+            False,
+        ),
+        (
+            "services.clickhouse-version",
+            "within the same LTS line only",
+            "26.8.1",
+            "26.3.5",
+            True,
+        ),
+        ("operators.strimzi-kafka-operator", "", "1.2.0", "1.1.0", False),
+        ("operators.strimzi-kafka-operator", "", "1.2.0", "0.51.0", True),
+        ("operators.keda", "", "3.0.0", "2.18.0", False),
+    ],
+)
+def test_rollback_boundary_names_a_line_the_component_cannot_cross(
+    key: str, rollback: str, running: str, target: str, refused: bool
+) -> None:
+    step = u.Step(stage="30-services", order="30", key=key, rollback=rollback)
+    reason = REAL_ROLLBACK_BOUNDARY(u.Move(step=step, old=target, new=running))
+    assert (reason is not None) is refused, reason
+    if refused:
+        assert f"{running} -> {target}" in reason
+
+
+def test_cmd_upgrade_rollback_refuses_across_the_strimzi_lift(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    order_path: Path,
+    versions_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    monkeypatch.setattr(u, "rollback_boundary", REAL_ROLLBACK_BOUNDARY)
+    u.bump_pin_file(deploy, "2.0.0")
+    rc = u.cmd_upgrade_rollback(_rollback_args(deploy=str(deploy), to="1.0.0"))
+    assert rc == u.EXIT_BLOCKED
+    assert "store v1 only" in capsys.readouterr().err
+    assert u.read_deploy_pin(deploy) == "2.0.0"
+
+
+def test_cmd_upgrade_rollback_refuses_an_edge_the_running_stack_does_not_declare(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    order_path: Path,
+    versions_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    seen: list[tuple[str, str, bool]] = []
+
+    def path(frm: str, to: str, *, allow_unverified: bool = False):
+        seen.append((frm, to, allow_unverified))
+        return False, f"{frm} -> {to}: NOT A VERIFIED PATH (stubbed)"
+
+    monkeypatch.setattr(u, "check_upgrade_path", path)
+    u.bump_pin_file(deploy, "2.0.0")
+    rc = u.cmd_upgrade_rollback(_rollback_args(deploy=str(deploy), to="1.0.0"))
+    assert rc == u.EXIT_BLOCKED
+    assert seen == [("1.0.0", "2.0.0", False)]  # the forward edge it reverses
+    assert "reverses one declared edge" in capsys.readouterr().err
+    assert u.read_deploy_pin(deploy) == "2.0.0"
+
+
+@pytest.mark.parametrize(("settled", "want"), [(True, "OK"), (False, "did not settle")])
+def test_cmd_upgrade_rollback_waits_on_argo_before_it_reports(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    order_path: Path,
+    versions_path: Path,
+    capsys: pytest.CaptureFixture,
+    settled: bool,
+    want: str,
+) -> None:
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    u.bump_pin_file(deploy, "2.0.0")
+    _mock_run(
+        monkeypatch,
+        _kafka_list({"kafkaMetadataVersion": "4.2-IV1"}),
+        _proc(0, stdout="2.0.0"),
+    )
+    monkeypatch.setattr(u, "_stage", lambda _d: (True, ""))
+    monkeypatch.setattr(u, "_git", lambda *_a: _proc(0))
+    monkeypatch.setattr(u, "_push_moment", lambda _d: u.change_moment())
+    monkeypatch.setattr(u, "write_target_revision", lambda *_a: (True, "retargeted"))
+    waits: list[str] = []
+
+    def argo(*_a: object, stale_revision: str = "", **_k: object):
+        waits.append(stale_revision)
+        return settled, "settled" if settled else "still not converged"
+
+    monkeypatch.setattr(u, "wait_for_argo", argo)
+    rc = u.cmd_upgrade_rollback(
+        _rollback_args(
+            deploy=str(deploy),
+            to="1.0.0",
+            kubeconfig="kc",
+            skip_cluster_check=False,
+            dry_run=False,
+            push=True,
+        )
+    )
+    err = capsys.readouterr().err
+    assert rc == (u.EXIT_OK if settled else u.EXIT_BLOCKED), err
+    assert waits == ["2.0.0"]  # until nothing renders from the ref it left
+    assert want in err
 
 
 # ---------------------------------------------------------------------------
@@ -5282,6 +5439,7 @@ def test_release_metadata_hold_drops_only_the_hold(deploy: Path) -> None:
     assert overlay.read_text(encoding="utf-8") == DEPLOYER_OVERLAY
 
 
+@pytest.mark.usefixtures("brokers_rolled")
 def test_release_metadata_hold_refuses_a_deployer_pin_and_finalise_writes_no_marker(
     deploy: Path,
 ) -> None:

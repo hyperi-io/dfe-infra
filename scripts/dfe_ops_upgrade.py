@@ -3697,12 +3697,29 @@ def _confirm(prompt: str, *, assume_yes: bool) -> bool:
 
 
 def run_finalise_hook(
-    deploy: Path, move: Move, *, from_name: str, to_name: str, assume_yes: bool
+    deploy: Path,
+    move: Move,
+    *,
+    from_name: str,
+    to_name: str,
+    assume_yes: bool,
+    kubeconfig: str | None = None,
 ) -> tuple[bool, str]:
     """Confirm the soak is over, run the step's FINALISE_HOOKS program if it has
     one, and mark the step finalised. The marker is written only when both
     succeed, so a decline or a failed hook leaves the step exactly as
-    reversible as it was before this call."""
+    reversible as it was before this call.
+
+    The Kafka step finalises only once every broker reports the new version, so
+    an apply that has just dropped the version hold leaves it pending.
+    """
+    if move.step.key == KAFKA_VERSION_KEY:
+        rolled, roll_detail = check_kafka_version(kubeconfig, move.new)
+        if not rolled:
+            return False, (
+                f"the brokers are not on {move.new} yet ({roll_detail}). "
+                "Run apply --finalise again after the roll and the soak"
+            )
     if not _confirm(
         f"soak complete -- run finalise now: {move.step.finalise}",
         assume_yes=assume_yes,
@@ -4193,7 +4210,12 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 overlay_entry(_read_overlay(deploy), "metadataVersion") or ("", False)
             )[1]
             ok, detail = run_finalise_hook(
-                deploy, move, from_name=from_name, to_name=to_name, assume_yes=args.yes
+                deploy,
+                move,
+                from_name=from_name,
+                to_name=to_name,
+                assume_yes=args.yes,
+                kubeconfig=args.kubeconfig,
             )
             print(
                 f"  [{'DONE' if ok else 'PENDING'}] finalise {move.step.key}: {detail}",
@@ -4502,6 +4524,32 @@ def _print_rollback(stage_moves: list[Move]) -> None:
 # --- rollback ----------------------------------------------------------------
 
 
+def _version_parts(value: str) -> list[str]:
+    """A pinned version's dot-separated parts, without a leading v."""
+    return value.strip().removeprefix("v").split(".")
+
+
+def rollback_boundary(move: Move) -> str | None:
+    """Why reversing `move` crosses a line its component can't go back over, or None.
+
+    In a rollback `move.old` is the target's value and `move.new` the running one.
+    """
+    step = move.step
+    old, new = _version_parts(move.old), _version_parts(move.new)
+    if step.rollback.strip().lower().startswith("within the same lts line"):
+        if old[:2] != new[:2]:
+            return (
+                f"{step.rollback}, and {move.new} -> {move.old} crosses from the "
+                f"{'.'.join(new[:2])} line to {'.'.join(old[:2])}"
+            )
+    if step.key == STRIMZI_OPERATOR_KEY and old[:1] != new[:1]:
+        return (
+            f"the {new[0]}.x operator's CRDs store v1 only, which a {old[0]}.x operator "
+            f"can't read, so {move.new} -> {move.old} has no rollback"
+        )
+    return None
+
+
 def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
     deploy = Path(args.deploy)
     try:
@@ -4512,6 +4560,18 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
     except UpgradeError as err:
         print(f"dfe-ops upgrade rollback: {err}", file=sys.stderr)
         return EXIT_PREFLIGHT_FAILED
+
+    # A rollback reverses one declared edge, so TO must be a stack FROM declares.
+    ok, why = check_upgrade_path(
+        to_name, from_name, allow_unverified=args.allow_unverified_path
+    )
+    print(f"  rollback path: {why}", file=sys.stderr)
+    if not ok:
+        print(
+            f"dfe-ops upgrade rollback: REFUSED -- a rollback reverses one declared edge: {why}",
+            file=sys.stderr,
+        )
+        return EXIT_BLOCKED
 
     steps = load_steps()
     # A rollback is the reverse move: from the deploy's CURRENT stack back to
@@ -4540,6 +4600,10 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
                 )
             else:
                 pending_finalise.append(move)
+            continue
+        boundary = rollback_boundary(move)
+        if boundary:
+            blocked.append((move, boundary))
             continue
         if step.rollback.strip().lower() == "none":
             blocked.append((move, f"no rollback path: {step.rollback}"))
@@ -4571,6 +4635,8 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
     # The reverse move's `old` is the rollback target's value.
     kafka_move = next((m for m in moves if m.step.key == KAFKA_VERSION_KEY), None)
     retarget: str | None = None
+    current_ref = ""
+    rollout_namespace = ""
     if args.skip_cluster_check:
         print(
             "[SKIP] cluster reads: --skip-cluster-check -- neither the live metadata version nor "
@@ -4593,6 +4659,9 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
                 )
                 return EXIT_BLOCKED
         try:
+            rollout_namespace = args.namespace or read_dfe_namespace(
+                args.kubeconfig, args.argocd_namespace
+            )
             current_ref = read_target_revision(args.kubeconfig, args.argocd_namespace)
             retarget, why = decide_retarget(
                 current_ref, from_name, to_name, args.target_revision
@@ -4628,6 +4697,10 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
             print(
                 f"[dry-run] {retarget_command(args.argocd_namespace, retarget, to_name)}"
             )
+        if not args.skip_cluster_check and (retarget or args.push):
+            print(
+                f"[dry-run] {_wait_line(args, leaving=from_name if retarget else '')}"
+            )
         return EXIT_OK
 
     bump_pin_file(deploy, to_name)
@@ -4644,7 +4717,9 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return EXIT_BLOCKED
+    changed_at: datetime | None = None
     if args.push:
+        changed_at = _push_moment(deploy)
         push = _git(deploy, "push")
         if push.returncode != 0:
             print(
@@ -4653,6 +4728,7 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
             )
             return EXIT_BLOCKED
     if retarget:
+        changed_at = change_moment()
         ok, detail = write_target_revision(
             args.kubeconfig, args.argocd_namespace, retarget, to_name
         )
@@ -4663,6 +4739,32 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_BLOCKED
+    if args.skip_cluster_check or changed_at is None:
+        why = (
+            "--skip-cluster-check, so no wait on Argo"
+            if args.skip_cluster_check
+            else "nothing pushed or retargeted, so Argo has no change to reconcile yet"
+        )
+        print(
+            f"dfe-ops upgrade rollback OK: {from_name} -> {to_name} pin moved ({why})",
+            file=sys.stderr,
+        )
+        return EXIT_OK
+    ok, detail = wait_for_argo(
+        args.kubeconfig,
+        argocd_namespace=args.argocd_namespace,
+        timeout=args.timeout,
+        stale_revision=current_ref if retarget else "",
+        rollout_namespace=rollout_namespace,
+        reconciled_after=changed_at,
+    )
+    print(f"  argo: {detail}", file=sys.stderr)
+    if not ok:
+        print(
+            f"dfe-ops upgrade rollback: Argo and the rollouts did not settle on {to_name}",
+            file=sys.stderr,
+        )
+        return EXIT_BLOCKED
     print(f"dfe-ops upgrade rollback OK: {from_name} -> {to_name}", file=sys.stderr)
     return EXIT_OK
 
@@ -4947,6 +5049,24 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         action="store_true",
         help="move only the pin: read neither the live Kafka metadata version nor the cluster secret, "
         "and leave target_revision where it is",
+    )
+    rollback.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help="bounded wait (seconds) for Argo to converge and the rollouts to finish",
+    )
+    rollback.add_argument(
+        "--namespace",
+        default=None,
+        metavar="<ns>",
+        help=f"the DFE namespace whose rollouts the wait waits on (default: the cluster secret's "
+        f"{DFE_NAMESPACE_ANNOTATION})",
+    )
+    rollback.add_argument(
+        "--allow-unverified-path",
+        action="store_true",
+        help="roll back even when FROM does not list TO in its stack.previous",
     )
     _add_target_revision_arg(rollback)
     _add_bundled_args(rollback)
