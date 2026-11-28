@@ -798,6 +798,25 @@ def run_compat_check(stack: str) -> tuple[bool, str]:
     return result.returncode == 0, output
 
 
+def run_route(from_stack: str, to_stack: str) -> tuple[bool, str]:
+    """Return whether `dfe-stack route` allows the walk, and every edge it prints."""
+    if from_stack == to_stack:
+        return True, f"already on {to_stack}: no edge to move"
+    result = _run(
+        [
+            sys.executable,
+            str(DFE_STACK),
+            "route",
+            "--from",
+            from_stack,
+            "--to",
+            to_stack,
+        ]
+    )
+    output = ((result.stdout or "") + (result.stderr or "")).strip()
+    return result.returncode == 0, output or "route printed nothing"
+
+
 def check_upgrade_path(
     from_stack: str, to_stack: str, *, allow_unverified: bool = False
 ) -> tuple[bool, str]:
@@ -3495,6 +3514,10 @@ def cmd_upgrade_plan(args: argparse.Namespace) -> int:
     sections = [
         render_plan(moves, from_stack=from_name, to_stack=to_name, note=from_note)
     ]
+    route_ok, route_out = run_route(from_name, to_name)
+    sections.append(f"## route ({from_name} to {to_name})\n\n```\n{route_out}\n```\n")
+    if not route_ok:
+        blocked = True
     unlisted = render_unlisted(
         unlisted_moves(steps, flatten_stack(from_pins), flatten_stack(to_pins))
     )
@@ -3554,7 +3577,7 @@ def cmd_upgrade_plan(args: argparse.Namespace) -> int:
     print(f"plan written to {out_path}", file=sys.stderr)
     if blocked:
         print(
-            "dfe-ops upgrade plan: BLOCKED -- see compat-check / exposure / values migration / sizing sections above",
+            "dfe-ops upgrade plan: BLOCKED -- see route / compat-check / exposure / values migration / sizing sections above",
             file=sys.stderr,
         )
         return EXIT_BLOCKED

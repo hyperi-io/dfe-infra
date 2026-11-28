@@ -41,7 +41,12 @@ Subcommands:
                  A `support: withdrawn` stack is a source, never a target.
   check-upgrade  Verdict on FROM -> TO: refuse a withdrawn TO, then honour its
                  declared stack.previous, else sequential minors + free z-hops.
-  resolve        Merge a customer pins.yaml overrides block over a stack;
+                 A supported edge is TESTED (a passing upgrade gate names it)
+                 or DECLARED (no gate has run it).
+  route          Every edge from FROM to TO through the declared graph,
+                 fewest rc stops first, each TESTED or DECLARED. apply moves
+                 one edge per call.
+  resolve       Merge a customer pins.yaml overrides block over a stack;
                  print the effective set + SUPPORT-DRIFT notices.
   verify         Re-fetch GHCR image and thin-chart digests and compare them to
                  versions.yaml; check the unpinned toolbox family images exist at
@@ -64,6 +69,7 @@ Examples:
     python3 scripts/dfe-stack platforms --stack 2.2.0-rc.14
     python3 scripts/dfe-stack graph
     python3 scripts/dfe-stack check-upgrade --from 2.2.0-rc.1 --to 2.2.0
+    python3 scripts/dfe-stack route --from 2.2.3 --to 2.2.4
     python3 scripts/dfe-stack resolve --pins ../dfe-deploy/pins.yaml
     python3 scripts/dfe-stack verify
     python3 scripts/dfe-stack suite --cycles
@@ -71,7 +77,7 @@ Examples:
     python3 scripts/dfe-stack suite --consumer dfe-engine
     python3 scripts/dfe-stack suite --render-docs
 
-render/images/graph/check-upgrade/resolve/suite need only python3 + git.
+render/images/graph/check-upgrade/route/resolve/suite need only python3 + git.
 verify, refresh-digests, platforms, a release-maturity release-gate, and the
 chart-digests reads cut and bump-app make, read the registry through `docker
 buildx imagetools`. cut lists each app's published tags through the registry's
@@ -82,6 +88,8 @@ none needs a token.
 
 import argparse
 import datetime
+import heapq
+import itertools
 import json
 import re
 import subprocess
@@ -253,6 +261,21 @@ def cut_previous(source: str, source_previous: list[str]) -> list[str]:
     return [*above, source]
 
 
+def last_release_below(root: dict, version: str) -> str | None:
+    """The newest supported `maturity: release` stack that sorts below `version`."""
+    stacks = root.get("stacks", {})
+    ceiling = semver_key(version)
+    below = [
+        n
+        for n in upgrade_targets(root)
+        if stacks[n].get("maturity") == "release"
+        and (key := semver_key(n)) is not None
+        and ceiling is not None
+        and key < ceiling
+    ]
+    return below[-1] if below else None
+
+
 def stack_pins(root: dict, stack: str | None = None) -> tuple[str, dict]:
     """Resolve (name, pin-set) for a stack version (default: `current`)."""
     stacks = root.get("stacks", {})
@@ -359,15 +382,20 @@ def dfe_owned_pins(v: dict) -> dict[str, str]:
 
 
 # A stack's `gates:` entry kinds: the minimum gate a hotfix stack needs before its
-# tag, and the full gate a release runs on its promoted digests.
-GATE_KINDS = ("hotfix-minimum", "ga-full")
+# tag, the full gate a release runs on its promoted digests, and an upgrade onto
+# the stack from one it declares in stack.previous.
+GATE_KINDS = ("hotfix-minimum", "ga-full", "upgrade")
+
+# True once a major customer runs 2.2.x: an upgrade edge no passing upgrade gate
+# names is then refused by check-upgrade, route and release-gate, not warned about.
+REFUSE_UNTESTED_EDGES = False
 
 
 def gate_digests(v: dict, kind: str) -> dict[str, str]:
     """The image -> digest set a gate of `kind` must have checked for this stack.
 
-    hotfix-minimum covers the hotfix apps. ga-full covers every DFE image the stack
-    pins a digest for, the apps and the content images both.
+    hotfix-minimum covers the hotfix apps. ga-full and upgrade cover every DFE image
+    the stack pins a digest for, the apps and the content images both.
     """
     digests = v.get("digests", {})
     names = (
@@ -396,6 +424,75 @@ def gate_finding(v: dict, kind: str) -> str | None:
             return None
     names = ", ".join(f"{app}@{digest}" for app, digest in want.items())
     return f"no passing {kind} gate names exactly {names} (dfe-stack record-gate)"
+
+
+def edge_test_run(v: dict, from_name: str) -> str | None:
+    """The run of a passing upgrade gate from `from_name` onto this stack, or None.
+
+    The gate counts only while the stack's pinned digests are the ones it ran.
+    """
+    want = gate_digests(v, "upgrade")
+    if not want or not all(want.values()):
+        return None
+    for entry in v.get("gates", {}).values():
+        if (
+            isinstance(entry, dict)
+            and entry.get("kind") == "upgrade"
+            and _norm_version(entry.get("from", "")) == _norm_version(from_name)
+            and entry.get("result") == "pass"
+            and entry.get("digests") == want
+        ):
+            return entry.get("run") or "unnamed run"
+    return None
+
+
+def edge_label(v: dict, from_name: str) -> str:
+    """TESTED with its run, or DECLARED when no passing upgrade gate names the edge."""
+    run = edge_test_run(v, from_name)
+    return f"TESTED (run {run})" if run else "DECLARED"
+
+
+def upgrade_route(root: dict, frm: str, to: str) -> list[tuple[str, str]] | None:
+    """The declared edges from `frm` to `to`, fewest pre-release stops, then fewest hops.
+
+    None when either is not a stack, they are the same stack, or no chain of
+    stack.previous edges joins them. A withdrawn stack can start a route but
+    never sits on one, because it is no edge's target.
+    """
+    stacks = root.get("stacks", {})
+    by_norm = {_norm_version(n): n for n in stack_names(root)}
+    start, goal = by_norm.get(_norm_version(frm)), by_norm.get(_norm_version(to))
+    if start is None or goal is None or start == goal:
+        return None
+    forward: dict[str, list[str]] = {}
+    for name in upgrade_targets(root):
+        for p in stack_previous(stacks[name]):
+            src = by_norm.get(_norm_version(p))
+            if src is not None:
+                forward.setdefault(src, []).append(name)
+    best = {start: (0, 0)}
+    came_from: dict[str, str] = {}
+    heap = [(0, 0, start)]
+    while heap:
+        pre, hops, node = heapq.heappop(heap)
+        if node == goal:
+            break
+        if (pre, hops) > best[node]:
+            continue
+        for nxt in forward.get(node, []):
+            stop = nxt != goal and stacks[nxt].get("maturity") != "release"
+            cost = (pre + stop, hops + 1)
+            if nxt not in best or cost < best[nxt]:
+                best[nxt] = cost
+                came_from[nxt] = node
+                heapq.heappush(heap, (*cost, nxt))
+    if goal not in came_from:
+        return None
+    path = [goal]
+    while path[-1] != start:
+        path.append(came_from[path[-1]])
+    path.reverse()
+    return list(itertools.pairwise(path))
 
 
 def hotfix_findings(v: dict) -> list[str]:
@@ -850,7 +947,12 @@ def cmd_graph(args: argparse.Namespace) -> int:
     edges: list[dict[str, str]] = []
     for name in upgrade_targets(root):
         for p in stack_previous(root["stacks"][name]):
-            edges.append({"from": by_norm.get(_norm_version(p), p), "to": name})
+            edge = {"from": by_norm.get(_norm_version(p), p), "to": name}
+            run = edge_test_run(root["stacks"][name], p)
+            edge["tested"] = run is not None
+            if run:
+                edge["run"] = run
+            edges.append(edge)
     graph = {"nodes": nodes, "edges": edges}
     withdrawn = [n for n in names if is_withdrawn(root["stacks"][n])]
     if withdrawn:
@@ -975,9 +1077,49 @@ def cmd_check_upgrade(args: argparse.Namespace) -> int:
         )
     else:
         ok, reason = _sequential_ok(kf, kt)
-    verdict = "SUPPORTED" if ok else "NOT A VERIFIED PATH"
-    print(f"{args.frm} -> {args.to}: {verdict} ({reason})")
-    return 0 if ok else 1
+    if not ok:
+        route = upgrade_route(root, args.frm, args.to)
+        if route:
+            hops = " -> ".join([route[0][0], *(to for _, to in route)])
+            reason += f"; route {hops}, upgrade to {route[0][1]} first"
+        print(f"{args.frm} -> {args.to}: NOT A VERIFIED PATH ({reason})")
+        return 1
+    label = edge_label(stacks[to_name], args.frm)
+    if label == "DECLARED":
+        if REFUSE_UNTESTED_EDGES:
+            print(
+                f"{args.frm} -> {args.to}: NOT A VERIFIED PATH (DECLARED, no passing "
+                f"upgrade gate; {reason})"
+            )
+            return 1
+        label = "DECLARED, no upgrade gate has run this edge"
+    print(f"{args.frm} -> {args.to}: SUPPORTED, {label} ({reason})")
+    return 0
+
+
+def cmd_route(args: argparse.Namespace) -> int:
+    """Print each edge from FROM to TO, TESTED or DECLARED, then a one-line summary."""
+    root = load_root()
+    route = upgrade_route(root, args.frm, args.to)
+    if route is None:
+        print(
+            f"route {args.frm} -> {args.to}: NO ROUTE (not two stacks, or no chain of "
+            "stack.previous edges joins them)"
+        )
+        return 1
+    stacks = root["stacks"]
+    untested = 0
+    for frm, to in route:
+        label = edge_label(stacks[to], frm)
+        untested += label == "DECLARED"
+        print(f"{frm} -> {to}: {label}")
+    refused = bool(untested) and REFUSE_UNTESTED_EDGES
+    print(
+        f"route {args.frm} -> {args.to}: {len(route)} edge(s), {untested} untested"
+        f"{', REFUSED' if refused else ''}; apply moves one edge per call, "
+        f"so upgrade to {route[0][1]} first"
+    )
+    return 1 if refused else 0
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
@@ -1793,6 +1935,19 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
         pins_failed = True
         print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
     maturity = v.get("maturity", "")
+    if maturity == "release":
+        for frm in stack_previous(v):
+            if edge_test_run(v, frm) is not None:
+                continue
+            detail = (
+                f"upgrade edge {frm} -> {name} has no passing upgrade gate "
+                f"(dfe-stack record-gate --kind upgrade --from {frm})"
+            )
+            if REFUSE_UNTESTED_EDGES:
+                pins_failed = True
+                print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+            else:
+                print(f"release-gate WARN: {name} {detail}")
     if args.require_ga_gate and maturity == "release":
         detail = gate_finding(v, "ga-full")
         if detail:
@@ -1925,6 +2080,15 @@ def cmd_record_gate(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"error: stack {name} has no `hotfix:` block, so there is no hotfix to gate"
         )
+    if (args.kind == "upgrade") != bool(args.frm):
+        raise SystemExit("error: --from goes with --kind upgrade, and only with it")
+    if args.frm:
+        declared = stack_previous(v)
+        if not any(_norm_version(p) == _norm_version(args.frm) for p in declared):
+            raise SystemExit(
+                f"error: {args.frm} is not in {name}'s stack.previous "
+                f"({', '.join(declared) or 'none'}), so there is no edge to gate"
+            )
     digests = gate_digests(v, args.kind)
     missing = [app for app, digest in digests.items() if not digest]
     if missing:
@@ -1940,6 +2104,7 @@ def cmd_record_gate(args: argparse.Namespace) -> int:
     entry = [
         f"      {entry_id}:\n",
         f'        kind: "{args.kind}"\n',
+        *([f'        from: "{args.frm}"\n'] if args.frm else []),
         f'        result: "{args.result}"\n',
         f'        run: "{args.run}"\n',
         f'        date: "{date}"\n',
@@ -2269,7 +2434,9 @@ def cmd_cut(args: argparse.Namespace) -> int:
 
     `stack.previous` is DERIVED, not cloned: the source block is by definition
     the new version's predecessor, so cut re-points it at `--from`, and also at
-    the release a re-cut `--from` sorts below (cut_previous).
+    the release a re-cut `--from` sorts below (cut_previous). A release cut from
+    a pre-release also names the last release (last_release_below), so a
+    deployment on it moves in one edge.
 
     A clone of a `support: withdrawn` block is cut as `support: standard`, without
     the notes on its maturity and support lines: those explain the withdrawal.
@@ -2340,14 +2507,20 @@ def cmd_cut(args: argparse.Namespace) -> int:
     source_previous = stack_previous(
         parse_simple_yaml("".join(lines))["stacks"][from_name]
     )
-    previous = ",".join(cut_previous(from_name, source_previous))
+    maturity = args.maturity or stacks[from_name].get("maturity", "")
+    chain = cut_previous(from_name, source_previous)
+    # A release cut from a pre-release is also the next stop for the last release.
+    if maturity == "release" and stacks[from_name].get("maturity") != "release":
+        last = last_release_below(root, new)
+        if last and last not in chain:
+            chain.append(last)
+    previous = ",".join(chain)
     if not _rewrite_scalar(block, "stack", "previous", previous):
         raise SystemExit(
             f"error: no stack.previous in {from_name} to re-point at the source"
         )
 
     _, from_pins = stack_pins(root, from_name)
-    maturity = args.maturity or stacks[from_name].get("maturity", "")
     want_rc = maturity != "release"
     hotfixes = _parse_hotfixes(args, from_pins, maturity)
     wanted = set(args.apps.split(",")) if args.apps else None
@@ -2551,6 +2724,13 @@ def main() -> int:
     p.add_argument("--to", required=True, help="target stack version")
     p.set_defaults(func=cmd_check_upgrade)
 
+    p = sub.add_parser(
+        "route", help="every edge from one stack to another, TESTED or DECLARED"
+    )
+    p.add_argument("--from", dest="frm", required=True, help="source stack version")
+    p.add_argument("--to", required=True, help="target stack version")
+    p.set_defaults(func=cmd_route)
+
     p = sub.add_parser("resolve", help="effective set for a customer pins.yaml")
     p.add_argument("--pins", required=True, help="path to the deploy repo's pins.yaml")
     p.add_argument(
@@ -2704,6 +2884,12 @@ def main() -> int:
     )
     p.add_argument("--stack", help="stack version (default: `current`)")
     p.add_argument("--kind", required=True, choices=GATE_KINDS)
+    p.add_argument(
+        "--from",
+        dest="frm",
+        default=None,
+        help="--kind upgrade: the stack the upgrade started on, one of stack.previous",
+    )
     p.add_argument(
         "--run",
         required=True,
