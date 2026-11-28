@@ -59,6 +59,8 @@ Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operat
 
 The first commit has the whole pin move, and `target_revision` moves once, at the first stage that moves an Argo-managed component. `bootstrap.sh` installs external-secrets, cert-manager and Argo CD before Argo exists, so their pins move nothing on the cluster. `apply` prints `[DONE]` where the chart version on the Deployment's `helm.sh/chart` label matches the pin, otherwise `[PENDING]` with the helm command to run. It never runs that command, and a run with anything pending ends `NOT complete` with exit 1.
 
+After the last wait, a plan that moves the engine or its dfe-schemas pin reads the engine's schema gauges inside each Ready `dfe-engine` pod, within `--timeout`. A failed or observed pass, or a change it declined as drift or from an overlay, exits 1 with the counts. The engine stays Ready through a refusal, so the rollout waits can't see one. `GET /api/v1/system/schema` on the engine lists the objects, and `--skip-schema-check` skips the read.
+
 `plan` and `apply` list every pin that moves with no `upgrade-order.yaml` step under its own heading. Argo CD applies those with the stack, outside any stage, and no hook or wait runs for them.
 
 `apply` confirms before each stage unless `--yes`, and `--stop-before <stage-key>` halts before a named stage. `--finalise` asks whether the soak is over and writes `upgrades/<from>-to-<to>.finalised`, the marker `rollback` reads. `--dry-run` touches nothing.
