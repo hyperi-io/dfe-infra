@@ -4676,7 +4676,7 @@ def cmd_upgrade_rollback(args: argparse.Namespace) -> int:
             )
         if not args.skip_cluster_check and (retarget or args.push):
             print(
-                f"[dry-run] {_wait_line(args, leaving=current_ref if retarget else '')}"
+                f"[dry-run] {_wait_line(args, leaving=from_name if retarget else '')}"
             )
         return EXIT_OK
 
