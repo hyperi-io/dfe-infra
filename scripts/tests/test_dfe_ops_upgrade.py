@@ -2110,6 +2110,7 @@ def _apply_args(**overrides: object) -> _Args:
         namespace=None,
         cloud=None,
         allow_unverified_path=False,
+        skip_schema_check=False,
     )
     base.update(overrides)
     return _Args(**base)
@@ -7765,3 +7766,289 @@ def test_the_upgrade_path_check_reads_the_stacks_declared_previous(
     got_ok, why = REAL_CHECK_UPGRADE_PATH(frm, to, allow_unverified=allow)
     assert got_ok is ok, why
     assert says in why
+
+
+# ---------------------------------------------------------------------------
+# After the last wait, apply reads the engine's schema gauges inside its pod:
+# readiness holds through a refused change, so the rollout waits pass over one.
+# ---------------------------------------------------------------------------
+
+ENGINE_POD = "dfe-engine-7d9"
+# The serving pod, and one being deleted, which is never read.
+ENGINE_PODS = _proc(
+    0,
+    stdout=json.dumps(
+        {
+            "items": [
+                {
+                    "metadata": {"name": ENGINE_POD},
+                    "status": {
+                        "phase": "Running",
+                        "containerStatuses": [{"ready": True}],
+                    },
+                },
+                {
+                    "metadata": {
+                        "name": "dfe-engine-old",
+                        "deletionTimestamp": "2026-11-29T00:00:00Z",
+                    },
+                    "status": {
+                        "phase": "Running",
+                        "containerStatuses": [{"ready": True}],
+                    },
+                },
+            ]
+        }
+    ),
+)
+
+
+def _exposition(
+    state: int | None = 1,
+    *,
+    refused: int = 0,
+    overlay: int | None = 0,
+    version: str | None = "0.2.33",
+) -> subprocess.CompletedProcess:
+    """An engine's /metrics as its OTel Prometheus exporter writes it. `state` None is before any pass ends."""
+    scope = 'otel_scope_name="dfe-engine",otel_scope_version=""'
+    lines = ["# TYPE target_info gauge", 'target_info{service_name="dfe-engine"} 1']
+    if state is not None:
+        lines += [
+            "# HELP dfe_schema_bootstrap_state 0 unknown, 1 converged, 2 failed, 3 running, 4 observed",
+            "# TYPE dfe_schema_bootstrap_state gauge",
+            f"dfe_schema_bootstrap_state{{{scope}}} {state}.0",
+            f"dfe_schema_objects_refused{{{scope}}} {refused}.0",
+        ]
+        if overlay is not None:
+            lines.append(f"dfe_schema_overlay_refused{{{scope}}} {overlay}.0")
+        if version is not None:
+            lines.append(
+                f'dfe_schema_version_info{{{scope},schemas_version="{version}"}} 1.0'
+            )
+    return _proc(0, stdout="\n".join(lines) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("reads", "timeout", "ok", "says"),
+    [
+        ([_exposition()], 900, True, "[PASS] schema: no Ready dfe-engine pod reports"),
+        (
+            [_exposition(refused=1)],
+            900,
+            False,
+            f"[FAIL] schema: {ENGINE_POD}: dfe_schema_objects_refused 1: the pass declined a change as drift",
+        ),
+        (
+            [_exposition(overlay=2)],
+            900,
+            False,
+            f"[FAIL] schema: {ENGINE_POD}: dfe_schema_overlay_refused 2: the pass declined an overlay change",
+        ),
+        (
+            [_exposition(2, version=None)],
+            900,
+            False,
+            f"[FAIL] schema: {ENGINE_POD}: dfe_schema_bootstrap_state 2: the pass failed",
+        ),
+        (
+            [_exposition(4)],
+            900,
+            False,
+            "dfe_schema_bootstrap_state 4: another applier held the schema lease",
+        ),
+        (
+            [_exposition(7)],
+            900,
+            False,
+            "dfe_schema_bootstrap_state 7: not a state the engine reports",
+        ),
+        (
+            [_exposition(0, version=None)],
+            900,
+            True,
+            f"[NOTE] schema: {ENGINE_POD}: dfe_schema_bootstrap_state 0: the schema phase is off",
+        ),
+        (
+            [_exposition(overlay=None)],
+            900,
+            True,
+            f"[NOTE] schema: {ENGINE_POD}: this engine reports no dfe_schema_overlay_refused",
+        ),
+        ([_exposition(None), _exposition()], 900, True, "[PASS] schema"),
+        ([_exposition(3), _exposition()], 900, True, "[PASS] schema"),
+        ([_exposition(version="0.2.32"), _exposition()], 900, True, "[PASS] schema"),
+        (
+            [_exposition(version="0.2.32")],
+            0,
+            False,
+            f"[FAIL] schema: the schema pass had not settled after 0s -- {ENGINE_POD}: "
+            "the last pass ran dfe-schemas 0.2.32, not the 0.2.33 TO pins",
+        ),
+        (
+            [_proc(1, stderr="command terminated with exit code 7\n")],
+            900,
+            False,
+            f"[FAIL] schema: {ENGINE_POD}: {u.ENGINE_METRICS_URL} unreadable: command terminated with exit code 7",
+        ),
+    ],
+    ids=[
+        "converged-clean",
+        "refused-table",
+        "overlay-refused",
+        "failed",
+        "observed",
+        "unrecognised-state",
+        "phase-off",
+        "no-overlay-series",
+        "no-pass-yet-polls",
+        "running-polls",
+        "old-version-polls",
+        "old-version-times-out",
+        "unreadable",
+    ],
+)
+def test_the_schema_check_reads_each_ready_engine_pod_until_its_pass_settles(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    reads: list[subprocess.CompletedProcess],
+    timeout: float,
+    ok: bool,
+    says: str,
+) -> None:
+    monkeypatch.setattr(u, "_SYNC_POLL_INTERVAL", 0.0)
+    calls = _mock_run(
+        monkeypatch, *itertools.chain.from_iterable((ENGINE_PODS, r) for r in reads)
+    )
+
+    got = u._check_schema(
+        _apply_args(kubeconfig="kc", timeout=timeout),
+        "ns-from-secret",
+        "v0.2.33",
+        ("1.0.0", "2.0.0"),
+    )
+
+    err = capsys.readouterr().err
+    assert got is ok, err
+    assert says in err
+    assert ("dfe-ops upgrade apply FAILED: 1.0.0 -> 2.0.0" in err) is not ok
+    assert "ns-from-secret" not in err
+    execs = [call for call in calls if "exec" in call]
+    assert len(execs) == len(reads)
+    assert all(
+        call[call.index("exec") :]
+        == [
+            "exec",
+            ENGINE_POD,
+            "-c",
+            "dfe-engine",
+            "--",
+            "curl",
+            "-sSf",
+            "--max-time",
+            "10",
+            u.ENGINE_METRICS_URL,
+        ]
+        for call in execs
+    )
+
+
+ENGINE_ORDER_YAML = """
+stages:
+  "40-apps":
+    "10-dfe-engine":
+      key: apps.dfe-engine
+"""
+
+ENGINE_VERSIONS_YAML = """
+current: "2.0.0"
+stacks:
+  1.0.0:
+    apps:
+      dfe-engine: "v1.0.0"
+    content:
+      dfe-schemas: "v0.2.32"
+  2.0.0:
+    apps:
+      dfe-engine: "v1.1.0"
+    content:
+      dfe-schemas: "v0.2.33"
+"""
+
+
+@pytest.mark.parametrize(
+    ("skip", "dry_run", "rc", "says"),
+    [
+        (
+            False,
+            False,
+            u.EXIT_BLOCKED,
+            "  [FAIL] schema: dfe-engine-7d9: dfe_schema_objects_refused 1: the pass declined a change as "
+            "drift\n\ndfe-ops upgrade apply FAILED: 1.0.0 -> 2.0.0 rolled out, but the engine's schema "
+            "check failed on each [FAIL] line above. GET /api/v1/system/schema on the engine lists each "
+            "object a pass declined. Clear what they name, then re-run this apply with --from 1.0.0 to "
+            "confirm.\n",
+        ),
+        (
+            True,
+            False,
+            u.EXIT_OK,
+            "[SKIP] schema: --skip-schema-check, so the engine's last schema pass is not read",
+        ),
+        (
+            False,
+            True,
+            u.EXIT_OK,
+            f"[dry-run] read {u.ENGINE_METRICS_URL} inside each Ready dfe-engine pod in the namespace "
+            "secret/dfe-cluster's dfe.hyperi.io/dfe_namespace names",
+        ),
+    ],
+    ids=["seeded-drifted-table", "skipped", "dry-run"],
+)
+def test_apply_exits_1_when_the_new_engine_declines_a_schema_change(
+    monkeypatch: pytest.MonkeyPatch,
+    real_git_deploy: Path,
+    capsys: pytest.CaptureFixture,
+    skip: bool,
+    dry_run: bool,
+    rc: int,
+    says: str,
+) -> None:
+    """A drifted table the new engine refuses leaves it Ready, so only its gauges say so."""
+    order_path = real_git_deploy.parent / "upgrade-order.yaml"
+    order_path.write_text(ENGINE_ORDER_YAML, encoding="utf-8")
+    versions_path = real_git_deploy.parent / "versions.yaml"
+    versions_path.write_text(ENGINE_VERSIONS_YAML, encoding="utf-8")
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    _stub_cluster_facing_calls(monkeypatch)
+    real_run = u._run
+    execs: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        if cmd[:1] == ["kubectl"] and "pods" in cmd:
+            return ENGINE_PODS
+        if cmd[:1] == ["kubectl"] and "exec" in cmd:
+            execs.append(cmd)
+            return _exposition(refused=1)
+        if cmd[:1] in (["kubectl"], ["helm"]):
+            raise AssertionError(f"test reached a real cluster: {cmd}")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(u, "_run", fake_run)
+
+    got = u.cmd_upgrade_apply(
+        _apply_args(
+            deploy=str(real_git_deploy),
+            to="2.0.0",
+            yes=True,
+            dry_run=dry_run,
+            skip_schema_check=skip,
+        )
+    )
+
+    err = capsys.readouterr().err
+    assert got == rc, err
+    assert says in err
+    assert ("apply OK" in err) is (not dry_run and rc == u.EXIT_OK)
+    assert len(execs) == (0 if skip or dry_run else 1)

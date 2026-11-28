@@ -16,7 +16,7 @@
     dfe-ops upgrade preflight --deploy <dir> [--to <stack>]
     dfe-ops upgrade apply --deploy <dir> [--to <stack>] [--from <stack>] [--yes] [--push]
                            [--dry-run] [--finalise] [--stop-before <stage-key>]
-                           [--target-revision <ref>] [--namespace <ns>]
+                           [--target-revision <ref>] [--namespace <ns>] [--skip-schema-check]
     dfe-ops upgrade rollback --deploy <dir> --to <stack> [--dry-run] [--push]
                            [--skip-cluster-check] [--target-revision <ref>]
     dfe-ops upgrade migrate-values --deploy <dir> [--check]
@@ -126,6 +126,14 @@ does, so a component whose tag stays put while its digest moves still moves.
                still pending ends NOT complete with exit 1, and a re-run with
                --from confirms it.
 
+               After the walk, a plan that moves the engine or dfe-schemas pin
+               reads /metrics inside each Ready dfe-engine pod until its schema
+               pass has ended on TO's dfe-schemas pin, within --timeout. A
+               failed or observed pass, or a change the pass declined as drift
+               or from an overlay, exits 1 with the counts, and the engine's
+               GET /api/v1/system/schema lists the objects. --skip-schema-check
+               skips the read and says so.
+
                When the plan moves services.kafka-version on a Strimzi
                cluster, that same stage first writes two holds into the
                deploy's infra/kafka.yaml: kafka.metadataVersion at the live
@@ -216,6 +224,7 @@ import schema_lock_remedy  # noqa: E402
 import values_migration  # noqa: E402
 import yaml_subset  # noqa: E402
 from deploy_repo_session import BundledRepo, SessionError  # noqa: E402
+from dfe_ops_readiness_report import pod_ready  # noqa: E402
 
 UPGRADE_ORDER = REPO_ROOT / "upgrade-order.yaml"
 VERSIONS_FILE = REPO_ROOT / "versions.yaml"
@@ -3432,6 +3441,192 @@ def wait_for_kafka_operator_version(
     )
 
 
+# --- the engine's schema pass --------------------------------------------------
+
+ENGINE_KEY = "apps.dfe-engine"
+SCHEMAS_KEY = "content.dfe-schemas"
+ENGINE_SELECTOR = "app.kubernetes.io/name=dfe-engine"
+ENGINE_CONTAINER = "dfe-engine"
+# The engine contract's metrics_port and metrics_path, read with curl inside the pod.
+ENGINE_METRICS_URL = "http://localhost:9090/metrics"
+SCHEMA_STATE = "dfe_schema_bootstrap_state"
+SCHEMA_VERSION = "dfe_schema_version_info"
+# Each refusal gauge, and what the pass declined when it is above 0.
+SCHEMA_REFUSALS = (
+    ("dfe_schema_objects_refused", "a change as drift"),
+    ("dfe_schema_overlay_refused", "an overlay change"),
+)
+SCHEMA_ROUTE = "GET /api/v1/system/schema"
+_SERIES = re.compile(
+    r"^(?P<name>[A-Za-z_:][\w:]*)(?:\{(?P<labels>[^}]*)\})?\s+(?P<value>\S+)"
+)
+_LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
+
+
+def metric_samples(exposition: str) -> list[tuple[str, dict[str, str], float]]:
+    """(name, labels, value) for each sample in a Prometheus text exposition."""
+    samples = []
+    for line in exposition.splitlines():
+        found = _SERIES.match(line.strip())
+        if found is None:
+            continue
+        try:
+            value = float(found["value"])
+        except ValueError:
+            continue
+        labels = dict(_LABEL.findall(found["labels"] or ""))
+        samples.append((found["name"], labels, value))
+    return samples
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaPass:
+    """What an engine's /metrics says of its last schema pass.
+
+    `waiting` says why the pass has not settled, and is empty once it has.
+    """
+
+    waiting: str = ""
+    failures: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def judge_schema_pass(exposition: str, schemas_pin: str) -> SchemaPass:
+    """Whether one engine's last schema pass ran `schemas_pin` and declined nothing.
+
+    The engine sets every schema gauge as a pass ends, so no state series means
+    none has ended. A refusal gauge an older engine lacks is a note, not a failure.
+    """
+    samples = metric_samples(exposition)
+    states = [value for name, _labels, value in samples if name == SCHEMA_STATE]
+    if not states:
+        return SchemaPass(waiting="no schema pass has ended yet")
+    state = states[0]
+    if state == 3:
+        return SchemaPass(waiting=f"{SCHEMA_STATE} 3: the pass is still running")
+    if state == 0:
+        return SchemaPass(
+            notes=(
+                f"{SCHEMA_STATE} 0: the schema phase is off, so it declined nothing",
+            )
+        )
+    ran = sorted(
+        {
+            labels.get("schemas_version", "").removeprefix("v")
+            for name, labels, value in samples
+            if name == SCHEMA_VERSION and value == 1
+        }
+        - {""}
+    )
+    want = schemas_pin.strip().removeprefix("v")
+    if want and ran and want not in ran:
+        return SchemaPass(
+            waiting=f"the last pass ran dfe-schemas {', '.join(ran)}, not the {want} TO pins"
+        )
+    failures = []
+    if state == 2:
+        failures.append(f"{SCHEMA_STATE} 2: the pass failed")
+    elif state == 4:
+        failures.append(
+            f"{SCHEMA_STATE} 4: another applier held the schema lease for the whole wait, "
+            "so the pass applied nothing"
+        )
+    elif state != 1:
+        failures.append(f"{SCHEMA_STATE} {state:g}: not a state the engine reports")
+    notes = []
+    if not want:
+        notes.append(f"TO pins no {SCHEMAS_KEY}, so the release run is not compared")
+    for gauge, declined in SCHEMA_REFUSALS:
+        counts = [value for name, _labels, value in samples if name == gauge]
+        if not counts:
+            notes.append(
+                f"this engine reports no {gauge}, so that refusal goes unchecked"
+            )
+        elif counts[0] > 0:
+            failures.append(f"{gauge} {counts[0]:.0f}: the pass declined {declined}")
+    return SchemaPass(failures=tuple(failures), notes=tuple(notes))
+
+
+def read_schema_pass(
+    kubeconfig: str | None, namespace: str, schemas_pin: str
+) -> SchemaPass:
+    """judge_schema_pass for each Ready dfe-engine pod in `namespace`, read inside the pod.
+
+    A detail never names `namespace`, which apply can have read off the cluster secret.
+    """
+    rc, doc, err = _kubectl_json(
+        kubeconfig, "-n", namespace, "get", "pods", "-l", ENGINE_SELECTOR
+    )
+    if rc != 0:
+        return SchemaPass(
+            failures=(f"cannot list the dfe-engine pods in the DFE namespace: {err}",)
+        )
+    pods = []
+    for item in doc.get("items") or []:
+        meta = item.get("metadata") or {}
+        if pod_ready(item) and not meta.get("deletionTimestamp"):
+            pods.append(str(meta.get("name") or ""))
+    if not pods:
+        return SchemaPass(waiting="no dfe-engine pod in the DFE namespace is Ready")
+    waiting: list[str] = []
+    failures: list[str] = []
+    notes: list[str] = []
+    for pod in pods:
+        read = _kubectl(
+            kubeconfig,
+            "-n",
+            namespace,
+            f"--request-timeout={DEFAULT_KUBECTL_REQUEST_TIMEOUT}",
+            "exec",
+            pod,
+            "-c",
+            ENGINE_CONTAINER,
+            "--",
+            "curl",
+            "-sSf",
+            "--max-time",
+            "10",
+            ENGINE_METRICS_URL,
+        )
+        if read.returncode != 0:
+            why = _last_line(read.stderr) or f"kubectl exec exited {read.returncode}"
+            failures.append(f"{pod}: {ENGINE_METRICS_URL} unreadable: {why}")
+            continue
+        judged = judge_schema_pass(read.stdout, schemas_pin)
+        if judged.waiting:
+            waiting.append(f"{pod}: {judged.waiting}")
+        failures += [f"{pod}: {line}" for line in judged.failures]
+        notes += [f"{pod}: {line}" for line in judged.notes]
+    if failures:
+        return SchemaPass(failures=tuple(failures), notes=tuple(notes))
+    return SchemaPass(waiting="; ".join(waiting), notes=tuple(notes))
+
+
+def check_schema_pass(
+    kubeconfig: str | None,
+    namespace: str,
+    schemas_pin: str,
+    *,
+    timeout: float,
+    sleep=time.sleep,
+    now=time.monotonic,
+) -> SchemaPass:
+    """read_schema_pass until the pass settles, or `timeout` seconds pass, which fails."""
+    last = SchemaPass()
+
+    def settled() -> tuple[bool, str]:
+        nonlocal last
+        last = read_schema_pass(kubeconfig, namespace, schemas_pin)
+        return not last.waiting, last.waiting
+
+    done, detail = _wait_until(
+        settled, timeout=timeout, stuck="had not settled", sleep=sleep, now=now
+    )
+    if done:
+        return last
+    return SchemaPass(failures=(f"the schema pass {detail}",), notes=last.notes)
+
+
 # --- plan ----------------------------------------------------------------------
 
 
@@ -3799,6 +3994,50 @@ def _wait_line(
         f"wait for {argo}, then every Deployment and StatefulSet in {_rollout_scope(args)} to finish rolling out "
         f"(timeout {args.timeout}s)"
     )
+
+
+def _moves_schema(
+    moves: list[Move], from_flat: dict[str, str], to_flat: dict[str, str]
+) -> bool:
+    """Whether the plan moves the engine or the dfe-schemas release its schema pass applies."""
+    moved_schemas = from_flat.get(SCHEMAS_KEY) != to_flat.get(SCHEMAS_KEY)
+    return moved_schemas or any(move.step.key == ENGINE_KEY for move in moves)
+
+
+def _schema_line(args: argparse.Namespace) -> str:
+    """What the schema check reads, as a --dry-run prints it."""
+    return (
+        f"read {ENGINE_METRICS_URL} inside each Ready dfe-engine pod in {_rollout_scope(args)} until its "
+        f"schema pass has ended on TO's {SCHEMAS_KEY}, and fail on a failed or observed pass or a declined "
+        f"change (timeout {args.timeout}s)"
+    )
+
+
+def _check_schema(
+    args: argparse.Namespace, namespace: str, schemas_pin: str, names: tuple[str, str]
+) -> bool:
+    """Print what the engine's last schema pass shows, and whether apply may report OK."""
+    outcome = check_schema_pass(
+        args.kubeconfig, namespace, schemas_pin, timeout=args.timeout
+    )
+    for note in outcome.notes:
+        print(f"  [NOTE] schema: {note}", file=sys.stderr)
+    for failure in outcome.failures:
+        print(f"  [FAIL] schema: {failure}", file=sys.stderr)
+    if not outcome.failures:
+        print(
+            "  [PASS] schema: no Ready dfe-engine pod reports a failed pass or a declined change",
+            file=sys.stderr,
+        )
+        return True
+    from_name, to_name = names
+    print(
+        f"\ndfe-ops upgrade apply FAILED: {from_name} -> {to_name} rolled out, but the engine's schema check "
+        f"failed on each [FAIL] line above. {SCHEMA_ROUTE} on the engine lists each object a pass declined. "
+        f"Clear what they name, then re-run this apply with --from {from_name} to confirm.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _rename_stack(
@@ -4456,6 +4695,23 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         if _bootstrap_pending(args, move, emit):
             bootstrap_pending.append(move.step.key)
 
+    # Readiness holds through a refusal, so the waits above pass over one.
+    if _moves_schema(moves, from_flat, to_flat):
+        if args.skip_schema_check:
+            print(
+                "  [SKIP] schema: --skip-schema-check, so the engine's last schema pass is not read",
+                file=sys.stderr,
+            )
+        else:
+            emit(_schema_line(args))
+            if not args.dry_run and not _check_schema(
+                args,
+                rollout_namespace,
+                to_flat.get(SCHEMAS_KEY, ""),
+                (from_name, to_name),
+            ):
+                return EXIT_BLOCKED
+
     if args.dry_run:
         print(
             f"\n[dry-run] {len(commands)} command(s) would run; nothing was executed",
@@ -5018,6 +5274,12 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         "--allow-unverified-path",
         action="store_true",
         help="upgrade even when TO does not list FROM in its stack.previous",
+    )
+    apply_.add_argument(
+        "--skip-schema-check",
+        action="store_true",
+        help="after a move of the engine or dfe-schemas pin, report OK without reading the engine's "
+        "/metrics for a failed schema pass or a declined change",
     )
     _add_bundled_args(apply_)
     apply_.set_defaults(func=_with_bundled_repo(cmd_upgrade_apply))
