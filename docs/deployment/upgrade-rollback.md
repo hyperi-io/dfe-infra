@@ -10,35 +10,40 @@ Most of an upgrade rolls back by moving the pin, and a few steps are one way ([u
 
 Once the operator itself has moved, the Kafka CR's `Ready` condition stays True and stale. A `kubectl wait --for=condition=Ready` returns at once and shows nothing. The signal that the new operator has reconciled the cluster is `status.operatorLastSuccessfulVersion` reaching the new version, and that's what apply waits on.
 
-`upgrade-order.yaml` doesn't mark the operator step `rollback: none`, so `dfe-ops upgrade rollback` won't refuse a plan that moves this pin backward. The conversion is one way once it has run, all the same. All ten Strimzi CRDs (`kafkas`, `kafkanodepools`, `kafkatopics`, `kafkausers`, `kafkaconnects`, `kafkaconnectors`, `kafkabridges`, `kafkamirrormaker2s` and `kafkarebalances` in `kafka.strimzi.io`, and `strimzipodsets.core.strimzi.io`) then store `v1` alone, and there's no conversion back.
+`dfe-ops upgrade rollback` refuses a move of this pin to an older major (1.x to 0.x), because the conversion is one way once it has run. All ten Strimzi CRDs (`kafkas`, `kafkanodepools`, `kafkatopics`, `kafkausers`, `kafkaconnects`, `kafkaconnectors`, `kafkabridges`, `kafkamirrormaker2s` and `kafkarebalances` in `kafka.strimzi.io`, and `strimzipodsets.core.strimzi.io`) then store `v1` alone, and there's no conversion back.
 
-So treat it as one way by policy even though the tool doesn't stop you. Check `kubectl get crd <name> -o json` for `.status.storedVersions`, the field `check_strimzi_conversion` in `scripts/dfe_ops_upgrade.py` reads. Never roll the operator pin back once it lists `v1` alone. redpanda-operator has `pair: services.redpanda-version`, so roll both back together, since the operator and the broker pin move as one change.
+To check by hand, read `.status.storedVersions` from `kubectl get crd <name> -o json`, the field `check_strimzi_conversion` in `scripts/dfe_ops_upgrade.py` reads. redpanda-operator has `pair: services.redpanda-version`, so roll both back together, since the operator and the broker pin move as one change.
 
 `30-services`: clickhouse-keeper (scope `keeper`) and otel-collector have no notes and roll back like any other pin.
 
-clickhouse-server (scope `server`) has `rollback: "within the same LTS line only"`. That's advisory text the tool doesn't check, so `dfe-ops upgrade rollback` will move the pin across an LTS boundary without complaint. ClickHouse ties its on-disk MergeTree part format and defaults to its version and `compatibility` setting. A newer server can write parts in a format an older LTS line can't open, so a server rolled back across LTS lines can find data it can't read. Stay within the same LTS line, and don't roll the server pin back without the restore point below.
+clickhouse-server (scope `server`) has `rollback: "within the same LTS line only"`. `dfe-ops upgrade rollback` refuses a move to another `<year>.<month>` line, such as 26.8 to 26.3. ClickHouse ties its on-disk MergeTree part format and defaults to its version and `compatibility` setting. A newer server can write parts in a format an older LTS line can't open, so a server rolled back across LTS lines can find data it can't read. Don't roll the server pin back without the restore point below, even within a line.
 
-kafka-brokers has a `finalise` note (the metadata version bump) and `rollback: "none"`. It's the one step `dfe-ops upgrade rollback` refuses, on a marker and on the live cluster. Both refusals are below. redpanda-brokers pairs with `operators.redpanda-operator`, so roll both together, same as above.
+kafka-brokers has a `finalise` note (the metadata version bump) and `rollback: "none"`. `dfe-ops upgrade rollback` refuses it on a marker and on the live cluster. Both refusals are below. redpanda-brokers pairs with `operators.redpanda-operator`, so roll both together, same as above.
 
 ## The rollback command
 
     dfe-ops upgrade rollback --deploy <dfe-deploy checkout> --to <stack> \
         [--kubeconfig <path>] [--argocd-namespace <ns>] [--push] [--dry-run] \
-        [--skip-cluster-check] [--target-revision <ref>]
+        [--skip-cluster-check] [--target-revision <ref>] [--timeout <s>] \
+        [--namespace <ns>] [--allow-unverified-path]
 
 `--to` is required. `plan`, `preflight` and `apply` default to `versions.yaml`'s `current` pointer, but a rollback always names its target.
 
 The command diffs the deploy's pinned stack against `--to` using the same `upgrade-order.yaml` steps as a forward plan, then checks every step the diff touches. Nothing is edited before that check runs.
 
+- The running stack must declare `--to` in its `stack.previous`, so a rollback reverses one edge. `--allow-unverified-path` runs it anyway.
+- A clickhouse-server move to another LTS line, or a strimzi-kafka-operator move to an older major, is refused.
 - A step with `rollback: none` and no `finalise` note is refused unconditionally. It has no soak to wait out.
 - A step with a `finalise` note is refused when `upgrades/<from>-to-<to>.finalised` records that key, and not otherwise. That's the marker `dfe-ops upgrade apply --finalise` writes once the operator confirms the soak is over.
 - With no marker, the step reverses like any other. The pin moves back, and rollback prints a note that the soak can be abandoned safely.
 
 A refusal stops the whole command, not the offending step alone. It names every blocked step and returns exit code 1.
 
-With the shipped `upgrade-order.yaml`, the one step this can ever block on is kafka-brokers (`services.kafka-version`). A rollback that moves it also reads every live Kafka CR, in every namespace, and refuses when `status.kafkaMetadataVersion` is above the rollback target's Kafka line. `4.3-IV0` refuses a rollback to Kafka 4.2.0, and `4.2-IV1` doesn't. That refusal needs no marker, because the metadata version moves without one whenever it isn't held: Strimzi raises an unset `metadataVersion` the moment a version roll finishes. A cluster kubectl can't read, or a Kafka CR with no metadata version, refuses as well. No Strimzi broker (single mode, Redpanda, a managed Kafka) passes.
+A rollback that moves kafka-brokers (`services.kafka-version`) also reads every live Kafka CR, in every namespace, and refuses when `status.kafkaMetadataVersion` is above the rollback target's Kafka line. `4.3-IV0` refuses a rollback to Kafka 4.2.0, and `4.2-IV1` doesn't. That refusal needs no marker, because the metadata version moves without one whenever it isn't held: Strimzi raises an unset `metadataVersion` the moment a version roll finishes. A cluster kubectl can't read, or a Kafka CR with no metadata version, refuses as well. No Strimzi broker (single mode, Redpanda, a managed Kafka) passes.
 
 The rollback then reads the cluster secret's `dfe.hyperi.io/target_revision`. When it names the deploy's current stack, the rollback moves it to the rollback target's tag after the rollback commit is pushed, so the charts follow the pin. That needs `--push`. `--skip-cluster-check` reads neither the Kafka CRs nor the secret and moves the pin alone. It doesn't make a downgrade below the live metadata version possible.
+
+Once the commit is pushed or the secret retargeted, rollback waits up to `--timeout` seconds for every Argo CD Application to reconcile and every rollout in the DFE namespace to finish, and prints `rollback OK` only then. A wait that times out exits 1.
 
 `--dry-run` prints the plan and the commands it would run, the retarget included, without writing or committing anything. Without it, a clean rollback bumps `pins.yaml`, commits `chore(upgrade): rollback to <stack> -- <keys>` in the deploy repo, and pushes with `--push` alone. Any `# dfe-ops upgrade hold` lines in `infra/kafka.yaml` stay. A metadata hold at the old line is what makes the rollback safe, and the next `apply` reuses it.
 
@@ -89,7 +94,7 @@ By the time the soak is over `pins.yaml` names the target, so the finalise run n
 
     dfe-ops upgrade apply --deploy <deploy> --from <stack before the upgrade> --finalise --push
 
-The walk re-runs every stage's checks, finds the pin, the retarget and the broker roll done, and reaches the finalise-bearing move. There apply asks `soak complete -- run finalise now: <note>` (`[y/N]`, or auto-yes under `--yes`).
+The walk re-runs every stage's checks, finds the pin, the retarget and the broker roll done, and reaches the finalise-bearing move. For `services.kafka-version` it first checks every Kafka CR reports the new `status.kafkaVersion`, and leaves the finalise `[PENDING]` until it does, so a `--finalise` in the same run that rolls the brokers finalises nothing. Then apply asks `soak complete -- run finalise now: <note>` (`[y/N]`, or auto-yes under `--yes`).
 
 On yes it runs the step's finalise program. For `services.kafka-version`, that drops the `kafka.metadataVersion` hold from `infra/kafka.yaml`, so Strimzi raises the metadata version to the new Kafka version's default once Argo syncs. It then records the key and an ISO-8601 timestamp in `upgrades/<from>-to-<to>.finalised`, commits and pushes both, and waits for every Kafka CR's `status.kafkaMetadataVersion` to reach the new line.
 
