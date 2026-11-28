@@ -14,10 +14,20 @@ A move is `SUPPORTED` when the target release's `stack.previous` ([stack version
 $ dfe-stack check-upgrade --from 2.2.1 --to 2.2.2
 2.2.1 -> 2.2.2: NOT A VERIFIED PATH (2.2.1 is not in 2.2.2's declared stack.previous (2.2.2-rc.4))
 $ dfe-stack check-upgrade --from 2.2.2-rc.4 --to 2.2.2
-2.2.2-rc.4 -> 2.2.2: SUPPORTED (declared stack.previous of 2.2.2: 2.2.2-rc.4)
+2.2.2-rc.4 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (declared stack.previous of 2.2.2: 2.2.2-rc.4)
 ```
 
-Each candidate names the one before it, and a release names its last candidate. A release can also name the release before it: 2.2.4 names 2.2.4-rc.7 and 2.2.3. A move that skips stacks walks the named edges one at a time, for example rc.3 to rc.4 to rc.5. A declared edge is a release's claim, not a recorded upgrade test.
+A supported edge is `TESTED` when a passing `upgrade` gate on the target names it, and `DECLARED` when none does. An untested edge warns. It's refused once `REFUSE_UNTESTED_EDGES` in `scripts/dfe-stack` is on.
+
+Each candidate names the one before it, and a release names its last candidate. A release can also name the release before it: 2.2.4 names 2.2.4-rc.7 and 2.2.3. A move that skips stacks walks the named edges one at a time, and `dfe-stack route --from <stack> --to <stack>` prints that walk, through releases before candidates:
+
+```console
+$ dfe-stack route --from 2.2.4-rc.5 --to 2.2.4
+2.2.4-rc.5 -> 2.2.4-rc.6: DECLARED
+2.2.4-rc.6 -> 2.2.4-rc.7: DECLARED
+2.2.4-rc.7 -> 2.2.4: DECLARED
+route 2.2.4-rc.5 -> 2.2.4: 3 edge(s), 3 untested; apply moves one edge per call, so upgrade to 2.2.4-rc.6 first
+```
 
 `dfe-ops upgrade preflight` and `apply` run the same check and reject an unverified path. `--allow-unverified-path` overrides that, and nothing has tested the move it then runs.
 
@@ -33,7 +43,7 @@ Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operat
 
 `dfe-ops upgrade <verb> --deploy <dfe-deploy checkout> [--to <stack>]` walks `upgrade-order.yaml` stage by stage. Run it along a path `check-upgrade` reports as `SUPPORTED`, and no other. `--to` defaults to the `current` pointer in `versions.yaml`, and FROM is `base.dfe-infra` in `pins.yaml`. When `pins.yaml` already names TO but the cluster secret's `dfe.hyperi.io/stack_version` names another stack, an earlier `apply` stopped before its retarget, and FROM is that stack. `--help` lists five verbs:
 
-- `plan` diffs the pinned stack against the target, runs `dfe-stack compat-check --strict`, and writes the numbered plan to `--out`, by default `.tmp/upgrades/<from>-to-<to>.md` in the dfe-infra checkout. <!-- doc-paths: ignore --> It never writes to the deploy repo and runs no path check. Exit 0 is clean, 1 is blocked, 2 means the deploy repo or stack name don't resolve.
+- `plan` diffs the pinned stack against the target, runs `dfe-stack compat-check --strict`, prints the route, and writes the numbered plan to `--out`, by default `.tmp/upgrades/<from>-to-<to>.md` in the dfe-infra checkout. <!-- doc-paths: ignore --> It never writes to the deploy repo. A move with no route blocks the plan. Exit 0 is clean, 1 is blocked, 2 means the deploy repo or stack name don't resolve.
 - `preflight` is the gate `apply` won't run without.
 - `apply` executes the plan stage by stage.
 - `rollback` is the reverse plan.

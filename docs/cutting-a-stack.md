@@ -22,7 +22,7 @@ It clones the `--from` block (default: `current`) as the TEMPLATE, so a key can'
 
 Below `release`, that's the newest of the app's `vX.Y.Z-rc.N` and plain `vX.Y.Z` tags. A changed app gets its rc, and an untouched app keeps its last release. At `release`, only plain `vX.Y.Z` count, because a release ships promoted builds.
 
-`stack.previous` is derived, not cloned. The `--from` block is the new version's predecessor, so `cut` re-points it there and `check-upgrade` reports the consecutive path as verified without a hand edit.
+`stack.previous` is derived, not cloned. The `--from` block is the new version's predecessor, so `cut` re-points it there and `check-upgrade` reports the consecutive path as verified without a hand edit. A `release` cut from a candidate also names the last release, so a deployment on it moves in one edge.
 
 A content repo recorded by commit rather than tag (dfe-docker cuts no per-stack tag) is re-resolved at its `main` head, and the comment above the pin is rewritten to cite that commit's date and subject. Every other pin keeps the comment it was cloned with, so a moved app or tag needs its evidence rewritten by hand before `check_pin_evidence.py` passes.
 
@@ -120,6 +120,7 @@ Before the stack can be tagged, the minimum gate runs against a deployment of it
 |---|---|---|
 | `hotfix-minimum` | the hotfix apps | `release-gate`, on any stack with a `hotfix:` block |
 | `ga-full` | every pinned DFE image digest | `release-gate --require-ga-gate`, at `release` maturity |
+| `upgrade` | every pinned DFE image digest, for one `--from` edge in `stack.previous` | `release-gate` warns on each untested edge at `release` maturity, and fails once `REFUSE_UNTESTED_EDGES` is on |
 
 The release workflow passes `--require-ga-gate` once the repository variable `DFE_REQUIRE_GA_GATE` is `true`. A cut never carries `gates:` or `hotfix:` forward, because both describe the stack they were written for.
 

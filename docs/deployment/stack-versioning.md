@@ -129,7 +129,8 @@ On the tag, the same workflow renders the manifest and a flat image list for air
 | `render` | The rendered manifest: image pins as `tag@sha256`, content repos, everything |
 | `images` | The flat DFE-owned image list for air-gap mirroring |
 | `graph` | The upgrade graph from the in-file `stack.previous` entries |
-| `check-upgrade --from A --to B` | The verdict on an upgrade path |
+| `check-upgrade --from A --to B` | The verdict on an upgrade path, `TESTED` or `DECLARED` |
+| `route --from A --to B` | Every edge from A to B, each `TESTED` or `DECLARED` |
 | `resolve --pins pins.yaml` | The effective component set for a deployment, with support-drift per override |
 | `verify` | Compares `versions.yaml` digests with the registry |
 | `cut`, `bump-app`, `release-gate` | Cut a stack, move one app, and gate a release |

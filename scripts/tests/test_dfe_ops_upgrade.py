@@ -160,6 +160,10 @@ def _every_path_verified(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         u, "check_upgrade_path", lambda *_a, **_k: (True, "verified (stubbed)")
     )
+    monkeypatch.setattr(u, "run_route", lambda *_a, **_k: (True, "route (stubbed)"))
+
+
+REAL_RUN_ROUTE = u.run_route
 
 
 @pytest.fixture(autouse=True)
@@ -1754,6 +1758,42 @@ def test_cmd_upgrade_plan_blocked_by_compat_check(
     args = _plan_args(deploy=str(deploy), to="1.1.0")
     rc = u.cmd_upgrade_plan(args)
     assert rc == u.EXIT_BLOCKED
+
+
+def test_cmd_upgrade_plan_prints_the_route_and_blocks_without_one(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    order_path: Path,
+    versions_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    monkeypatch.setattr(u, "run_compat_check", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(u, "run_route", lambda *_a: (True, "1.0.0 -> 1.1.0: DECLARED"))
+    assert u.cmd_upgrade_plan(_plan_args(deploy=str(deploy), to="1.1.0")) == u.EXIT_OK
+    out = capsys.readouterr().out
+    assert "## route (1.0.0 to 1.1.0)" in out
+    assert "1.0.0 -> 1.1.0: DECLARED" in out
+
+    monkeypatch.setattr(u, "run_route", lambda *_a: (False, "route: NO ROUTE"))
+    assert (
+        u.cmd_upgrade_plan(_plan_args(deploy=str(deploy), to="1.1.0")) == u.EXIT_BLOCKED
+    )
+
+
+def test_run_route_reads_the_repo_graph() -> None:
+    ok, out = REAL_RUN_ROUTE("2.2.3", "2.2.4")
+    assert ok
+    assert "2.2.3 -> 2.2.4: " in out
+    assert "1 edge(s)" in out
+    assert REAL_RUN_ROUTE("2.2.4", "2.2.4") == (
+        True,
+        "already on 2.2.4: no edge to move",
+    )
+    ok, out = REAL_RUN_ROUTE("2.2.4", "2.2.3")
+    assert not ok
+    assert "NO ROUTE" in out
 
 
 def test_cmd_upgrade_plan_bad_stack_is_preflight_failure(
@@ -6998,7 +7038,7 @@ def test_plan_reports_a_closed_web_plane_as_blocked_on_a_cloud_only(
             in captured.out
         )
         assert (
-            "dfe-ops upgrade plan: BLOCKED -- see compat-check / exposure / values migration / sizing sections above"
+            "dfe-ops upgrade plan: BLOCKED -- see route / compat-check / exposure / values migration / sizing sections above"
         ) in captured.err
     else:
         assert rc == u.EXIT_OK, captured.out
@@ -7046,7 +7086,7 @@ def test_plan_reports_an_unstated_ingest_door_as_blocked(
         in captured.out
     )
     assert (
-        "BLOCKED -- see compat-check / exposure / values migration / sizing sections above"
+        "BLOCKED -- see route / compat-check / exposure / values migration / sizing sections above"
         in captured.err
     )
 

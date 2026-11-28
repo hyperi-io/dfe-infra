@@ -1795,6 +1795,7 @@ def _cut_into(
     fixture: str = _CUT_FIXTURE,
     version: str = "9.9.0-rc.3",
     from_stack: str | None = None,
+    maturity: str | None = None,
 ) -> int:
     """Run a cut over the fixture with the registry and git reads stubbed out."""
     import argparse
@@ -1816,7 +1817,7 @@ def _cut_into(
             argparse.Namespace(
                 version=version,
                 from_stack=from_stack,
-                maturity=None,
+                maturity=maturity,
                 apps=None,
                 org="test-org",
                 dry_run=False,
@@ -2158,13 +2159,17 @@ def test_a_cut_names_the_release_a_recut_source_sits_beside() -> None:
     import tempfile
 
     cases = [
-        # (cut from, the version it is cut as, the previous it declares)
-        ("9.9.0", "9.9.1-rc.1", "9.9.0"),
-        ("9.9.0-rc.2", "9.9.0-rc.3", "9.9.0-rc.2"),
-        ("9.9.0-fix.1", "9.9.1-rc.1", "9.9.0,9.9.0-fix.1"),
-        ("9.9.0-rc.6", "9.9.0-rc.7", "9.9.0,9.9.0-rc.6"),
+        # (cut from, the version it is cut as, its maturity, the previous it declares)
+        ("9.9.0", "9.9.1-rc.1", None, "9.9.0"),
+        ("9.9.0-rc.2", "9.9.0-rc.3", None, "9.9.0-rc.2"),
+        ("9.9.0-fix.1", "9.9.1-rc.1", None, "9.9.0,9.9.0-fix.1"),
+        ("9.9.0-rc.6", "9.9.0-rc.7", None, "9.9.0,9.9.0-rc.6"),
+        # A release cut from an rc is the next stop for the last release too.
+        ("9.9.0-rc.2", "9.9.1", "release", "9.9.0-rc.2,9.9.0"),
+        # A release cut from a release is a re-cut, and names only its source.
+        ("9.9.0", "9.9.0-fix.2", "release", "9.9.0"),
     ]
-    for source, version, want in cases:
+    for source, version, maturity, want in cases:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             rc = _cut_into(
@@ -2173,6 +2178,7 @@ def test_a_cut_names_the_release_a_recut_source_sits_beside() -> None:
                 fixture=_CUT_CHAIN_FIXTURE,
                 version=version,
                 from_stack=source,
+                maturity=maturity,
             )
             label = f"a cut from {source} as {version}"
             expect(f"{label} writes the file", rc == 0, f"exit {rc}")
@@ -2184,6 +2190,162 @@ def test_a_cut_names_the_release_a_recut_source_sits_beside() -> None:
                 cut.get("previous") == want,
                 f"previous={cut.get('previous')!r}",
             )
+
+
+def _upgrade_gate(entry: str, frm: str, digest: str, result: str = "pass") -> str:
+    """One upgrade `gates:` entry from `frm`, under an already-open `gates:` map."""
+    return (
+        f'      {entry}:\n        kind: "upgrade"\n        from: "{frm}"\n'
+        f'        result: "{result}"\n        run: "https://ci.example/run/{entry}"\n'
+        f'        date: "2026-11-29"\n        digests:\n          an-app: "{digest}"\n'
+    )
+
+
+def _edge_root(gates: str = "") -> dict:
+    """Two releases with an rc between them, and `gates` on the newer release."""
+    text = (
+        'current: "9.9.1"\nstacks:\n'
+        + _stack_block("9.9.0-rc.1", "rc", "")
+        + _stack_block("9.9.0", "release", "9.9.0-rc.1")
+        + _stack_block("9.9.1-rc.1", "rc", "9.9.0")
+        + _stack_block("9.9.1", "release", "9.9.1-rc.1,9.9.0")
+        + ("    gates:\n" + gates if gates else "")
+    )
+    return stack.parse_simple_yaml(text)
+
+
+def _with_root(root: dict, call, refuse: bool = False) -> tuple[int, str]:
+    """Run `call` with load_root answering `root`, and return its exit and stdout."""
+    import contextlib
+    import io
+
+    original = stack.load_root, stack.REFUSE_UNTESTED_EDGES
+    stack.load_root = lambda tag=None: root
+    stack.REFUSE_UNTESTED_EDGES = refuse
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            rc = call()
+    finally:
+        stack.load_root, stack.REFUSE_UNTESTED_EDGES = original
+    return rc, out.getvalue()
+
+
+def test_a_route_prefers_release_stops_and_labels_each_edge() -> None:
+    import argparse
+
+    root = _edge_root()
+    expect(
+        "the route skips the rc between the releases",
+        stack.upgrade_route(root, "9.9.0-rc.1", "9.9.1")
+        == [("9.9.0-rc.1", "9.9.0"), ("9.9.0", "9.9.1")],
+        f"{stack.upgrade_route(root, '9.9.0-rc.1', '9.9.1')}",
+    )
+    for frm, to in (("9.9.1", "9.9.0"), ("9.9.1", "9.9.1"), ("9.9.0", "9.9.9")):
+        expect(
+            f"no route {frm} -> {to}",
+            stack.upgrade_route(root, frm, to) is None,
+            f"{stack.upgrade_route(root, frm, to)}",
+        )
+    route = lambda: stack.cmd_route(argparse.Namespace(frm="9.9.0-rc.1", to="9.9.1"))  # noqa: E731
+    rc, out = _with_root(root, route)
+    expect("an untested route warns and exits 0", rc == 0, out)
+    expect(
+        "naming each edge DECLARED and the first hop",
+        "9.9.0 -> 9.9.1: DECLARED" in out
+        and "2 untested" in out
+        and "upgrade to 9.9.0 first" in out,
+        out,
+    )
+    rc, out = _with_root(root, route, refuse=True)
+    expect("refusal mode refuses it", rc == 1 and "REFUSED" in out, out)
+
+
+def test_an_upgrade_gate_marks_only_its_own_edge_tested() -> None:
+    import argparse
+    import json
+
+    passed = _upgrade_gate("upgrade-1", "9.9.0", "sha256:aaa")
+    for label, gates, want in (
+        ("no gate", "", None),
+        (
+            "a passing gate on the pinned digest",
+            passed,
+            "https://ci.example/run/upgrade-1",
+        ),
+        (
+            "a gate on an older digest",
+            _upgrade_gate("upgrade-1", "9.9.0", "sha256:old"),
+            None,
+        ),
+        (
+            "a failed gate",
+            _upgrade_gate("upgrade-1", "9.9.0", "sha256:aaa", "fail"),
+            None,
+        ),
+        (
+            "a gate from the other edge",
+            _upgrade_gate("upgrade-1", "9.9.1-rc.1", "sha256:aaa"),
+            None,
+        ),
+    ):
+        root = _edge_root(gates)
+        run = stack.edge_test_run(root["stacks"]["9.9.1"], "9.9.0")
+        expect(f"{label}: run {want}", run == want, f"{run}")
+
+    root = _edge_root(passed)
+
+    def check(frm: str):
+        return lambda: stack.cmd_check_upgrade(argparse.Namespace(frm=frm, to="9.9.1"))
+
+    rc, out = _with_root(root, check("9.9.0"), refuse=True)
+    expect("a tested edge passes in refusal mode", rc == 0 and "TESTED" in out, out)
+    rc, out = _with_root(root, check("9.9.1-rc.1"))
+    expect("an untested edge warns", rc == 0 and "DECLARED" in out, out)
+    rc, out = _with_root(root, check("9.9.1-rc.1"), refuse=True)
+    expect("and is refused in refusal mode", rc == 1, out)
+    rc, out = _with_root(root, check("9.9.0-rc.1"))
+    expect(
+        "an undeclared edge names the route and its first hop",
+        rc == 1 and "route 9.9.0-rc.1 -> 9.9.0 -> 9.9.1, upgrade to 9.9.0 first" in out,
+        out,
+    )
+    rc, out = _with_root(root, lambda: stack.cmd_graph(argparse.Namespace()))
+    edges = {(e["from"], e["to"]): e["tested"] for e in json.loads(out)["edges"]}
+    expect(
+        "the graph says which edge is tested",
+        edges[("9.9.0", "9.9.1")] and not edges[("9.9.1-rc.1", "9.9.1")],
+        f"{edges}",
+    )
+
+
+def test_a_release_with_an_untested_edge_warns_then_fails_in_refusal_mode() -> None:
+    block = (
+        "    maturity: release\n"
+        '    apps:\n      an-app: "v1.0.0"\n'
+        '    digests:\n      an-app: "sha256:aaa"\n'
+        '    stack:\n      previous: "9.9.8"\n'
+    )
+    rc, out = _run_release_gate(block, _BOTH_ARCHES)
+    expect(
+        "an untested edge is a warning",
+        rc == 0 and "release-gate WARN" in out and "9.9.8 -> 9.9.9" in out,
+        f"exit {rc}\n{out}",
+    )
+    original = stack.REFUSE_UNTESTED_EDGES
+    stack.REFUSE_UNTESTED_EDGES = True
+    try:
+        rc, out = _run_release_gate(block, _BOTH_ARCHES)
+        expect("and a failure in refusal mode", rc == 1, f"exit {rc}\n{out}")
+        gated = (
+            block + "    gates:\n" + _upgrade_gate("upgrade-1", "9.9.8", "sha256:aaa")
+        )
+        rc, out = _run_release_gate(gated, _BOTH_ARCHES)
+        expect(
+            "a tested edge passes", rc == 0 and "WARN" not in out, f"exit {rc}\n{out}"
+        )
+    finally:
+        stack.REFUSE_UNTESTED_EDGES = original
 
 
 def test_a_release_title_carries_the_stack_name_only_when_it_has_one() -> None:
@@ -3678,7 +3840,9 @@ def test_the_ga_full_gate_is_required_only_behind_its_flag() -> None:
         expect(f"{label}: exits {want}", rc == want, f"exit {rc}\n{out}")
 
 
-def _record_gate(text: str, kind: str, result: str = "pass") -> tuple[str | None, str]:
+def _record_gate(
+    text: str, kind: str, result: str = "pass", frm: str | None = None
+) -> tuple[str | None, str]:
     """Run record-gate over a throwaway versions.yaml, and return the refusal and the file after."""
     import argparse
     import contextlib
@@ -3697,6 +3861,7 @@ def _record_gate(text: str, kind: str, result: str = "pass") -> tuple[str | None
                     argparse.Namespace(
                         stack=None,
                         kind=kind,
+                        frm=frm,
                         run="https://ci.example/run/7",
                         result=result,
                         date="2026-11-09",
@@ -3763,6 +3928,35 @@ def test_record_gate_writes_an_entry_release_gate_then_accepts() -> None:
         "a stack with no hotfix has no hotfix gate",
         refusal is not None and "no `hotfix:` block" in refusal,
         f"{refusal}",
+    )
+
+
+def test_record_gate_writes_an_upgrade_gate_for_a_declared_edge_only() -> None:
+    text = (
+        'schema: 2\ncurrent: "9.9.9"\nstacks:\n  9.9.9:\n    maturity: release\n'
+        '    apps:\n      an-app: "v1.0.0"\n    digests:\n      an-app: "sha256:aaa"\n'
+        '    stack:\n      previous: "9.9.8"\n'
+    )
+    for label, kind, frm, says in (
+        ("an upgrade gate with no --from", "upgrade", None, "--from goes with"),
+        ("--from on another kind", "ga-full", "9.9.8", "--from goes with"),
+        ("an edge the stack does not declare", "upgrade", "9.9.7", "not in 9.9.9's"),
+    ):
+        refusal, _ = _record_gate(text, kind, frm=frm)
+        expect(
+            f"{label}: refused", refusal is not None and says in refusal, f"{refusal}"
+        )
+    refusal, after = _record_gate(text, "upgrade", frm="9.9.8")
+    v = stack.parse_simple_yaml(after)["stacks"]["9.9.9"]
+    expect(
+        "a declared edge is recorded with its FROM",
+        refusal is None and v["gates"]["upgrade-1"]["from"] == "9.9.8",
+        f"{refusal}\n{after}",
+    )
+    expect(
+        "and marks the edge tested",
+        stack.edge_test_run(v, "9.9.8") == "https://ci.example/run/7",
+        f"{v.get('gates')}",
     )
 
 
