@@ -76,6 +76,7 @@ toolbox:
     kubeApiAccess: false  # a read-only Kubernetes credential, see below
     idleSeconds: ""       # scale to zero after this many seconds without activity
     idleWarnSeconds: 300  # notice into every open terminal this long before
+    idleDryRun: false     # log what the idle check would do, and do neither
     ttlSeconds: ""        # hard ceiling from the pod's start, whatever the activity
 ```
 
@@ -85,13 +86,16 @@ The dial (`deployment.yaml`'s `toolbox.pod.*`) turns it on. It reaches the chart
 
 The chart's `NetworkPolicy` limits egress to cluster DNS and those same namespaces, but that's a request to the CNI, not a control that enforces itself. On EKS, the `vpc-cni` add-on sets `enableNetworkPolicy` so the policy is enforced. On-prem it depends on the cluster's CNI supporting `NetworkPolicy` at all. Confirm which applies before relying on the fence, especially alongside `kubeApiAccess: true`.
 
+## Idle scale-down
+
 With `idleSeconds` or `ttlSeconds` set, the `dfe-toolbox-ttl` CronJob checks the pod every minute and scales the Deployment to zero. Both empty, the pod runs until an operator disables it.
 
-- `idleSeconds`: no activity for that long. A command at a prompt, a shell opened with `kubectl exec` and a command still running (a long query, a log tail) all count. An untouched pod counts from its start.
+- `idleSeconds`: no activity for that long. A command at a prompt and any command still running (a long query, a log tail) count, whether a shell started it or `kubectl exec -- <cmd>` did, with or without a terminal. A shell sitting at a prompt does not. An untouched pod counts from its start.
 - `ttlSeconds`: a hard ceiling from the pod's start, so a busy pod is still scaled at the limit.
 - `idleWarnSeconds`: one notice into every open terminal this long before either scale-down. `0` skips it.
+- `idleDryRun`: the check logs `would scale ... to zero` or `would warn ...` and does neither, repeating `would warn` on every check in the window. Read it with `kubectl logs -n default -l app.kubernetes.io/name=dfe-toolbox-ttl`.
 
-The image is unchanged. A ConfigMap mounts five scripts at `/opt/dfe-idle`, and the pod's `ENV` and `PROMPT_COMMAND` make an interactive `sh` or `bash` write the epoch to `/tmp/.dfe-toolbox-activity` at start and at each prompt. The CronJob reads it with `kubectl exec`. A shell that replaces `PROMPT_COMMAND`, or `kubectl exec -- <cmd>` with no shell, goes unseen.
+The image is unchanged. A ConfigMap mounts five scripts at `/opt/dfe-idle`, and the pod's `ENV` and `PROMPT_COMMAND` make an interactive `sh` or `bash` write the epoch to `/tmp/.dfe-toolbox-activity` at start and at each prompt. The CronJob reads it with `kubectl exec`, and the same probe scans `/proc`: a live process that is not PID 1, a shell (`sh`, `bash`, `dash`) or the probe's own exec chain is a running command. A shell loop that runs no command looks idle. The idle clock restarts only at a prompt, so after a `kubectl exec -- <cmd>` finishes the pod is measured from its last prompt or its start.
 
 The CronJob's ServiceAccount holds `pods/exec` on the namespace's pods, since the pod name carries a ReplicaSet hash. The toolbox pod's own credential never gets exec. A pod that cannot be probed counts as busy, so only `ttlSeconds` scales it.
 

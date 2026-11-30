@@ -19,14 +19,17 @@ as a control, not just a config declaration.
 
 The {{ include "dfe-common.fullname" . }}-ttl CronJob scales it to zero, checking every minute:
 {{- if .Values.toolbox.pod.idleSeconds }}
-- after {{ .Values.toolbox.pod.idleSeconds }}s with no activity. A command at a shell prompt, a shell opened with kubectl exec
-  and a command still running on a terminal each count. A pod nobody touched is measured from its start.
+- after {{ .Values.toolbox.pod.idleSeconds }}s with no activity. A command at a shell prompt and any command still running,
+  from a shell or straight from kubectl exec, each count. A pod nobody touched is measured from its start.
 {{- end }}
 {{- if .Values.toolbox.pod.ttlSeconds }}
 - {{ .Values.toolbox.pod.ttlSeconds }}s after the pod starts, whatever the activity.
 {{- end }}
 {{- if int64 .Values.toolbox.pod.idleWarnSeconds }}
 Every open terminal gets a notice {{ .Values.toolbox.pod.idleWarnSeconds }}s before the scale-down.
+{{- end }}
+{{- if .Values.toolbox.pod.idleDryRun }}
+toolbox.pod.idleDryRun is true: the CronJob logs what it would scale or warn and does neither.
 {{- end }}
 A pod the CronJob cannot probe counts as busy, so only the ttl ceiling can scale it.
 To run it again after a scale-down, as the default field manager and not dfe-toolbox-idle:

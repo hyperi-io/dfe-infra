@@ -98,6 +98,8 @@ spec:
                   value: {{ toString .Values.toolbox.pod.idleWarnSeconds | quote }}
                 - name: TTL_SECONDS
                   value: {{ toString .Values.toolbox.pod.ttlSeconds | quote }}
+                - name: IDLE_DRY_RUN
+                  value: {{ .Values.toolbox.pod.idleDryRun | quote }}
                 # kubectl's discovery cache lands under $HOME otherwise, which is read-only.
                 - name: KUBECACHEDIR
                   value: /tmp/kube-cache

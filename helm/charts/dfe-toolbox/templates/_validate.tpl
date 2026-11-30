@@ -1,8 +1,8 @@
 {{/*
 dfe-toolbox.validate -- the render guards; templates/validate.yaml runs them.
 
-Both toolbox.pod.enabled and toolbox.pod.kubeApiAccess gate real behaviour
-(replica count, a ServiceAccount with API read access), so a value that is
+toolbox.pod.enabled, toolbox.pod.kubeApiAccess and toolbox.pod.idleDryRun gate real behaviour
+(replica count, a ServiceAccount with API read access, whether the idle check acts), so a value that is
 not a real YAML boolean -- a quoted "false" string is truthy in a Go template
 -- would silently do the opposite of what it looks like it says.
 
@@ -12,7 +12,7 @@ reaching the CronJob's arithmetic.
 */}}
 {{- define "dfe-toolbox.validate" -}}
 {{- $pod := .Values.toolbox.pod -}}
-{{- range $field := list "enabled" "kubeApiAccess" -}}
+{{- range $field := list "enabled" "kubeApiAccess" "idleDryRun" -}}
 {{- $val := index $pod $field -}}
 {{- if not (kindIs "bool" $val) -}}
 {{- fail (printf "toolbox.pod.%s is %v (a %s) -- it must be a real YAML boolean, true or false, not a quoted string or any other type" $field $val (kindOf $val)) -}}

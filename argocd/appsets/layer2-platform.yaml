@@ -122,7 +122,7 @@ spec:
               # envoy-gateway-config renders its git route only where layer2-deploy-repo.yaml deploys Forgejo, on this label.
               - name: deployRepo.bundled
                 value: '{{ eq (index .metadata.labels "dfe.hyperi.io/bundled-deploy-repo") "true" }}'
-              # The toolbox pod's dial facts, which bootstrap.sh carries onto the cluster secret. enabled and kubeApiAccess take Helm's
+              # The toolbox pod's dial facts, which bootstrap.sh carries onto the cluster secret. enabled, kubeApiAccess and idleDryRun take Helm's
               # type inference (a real boolean, which the chart's validate.yaml requires). The three limits are forced to strings so a number is never coerced.
               - name: toolbox.pod.enabled
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/toolbox_pod_enabled" | default "false" }}'
@@ -134,6 +134,8 @@ spec:
               - name: toolbox.pod.idleWarnSeconds
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/toolbox_pod_idle_warn_seconds" | default "300" }}'
                 forceString: true
+              - name: toolbox.pod.idleDryRun
+                value: '{{ index .metadata.annotations "dfe.hyperi.io/toolbox_pod_idle_dry_run" | default "false" }}'
               - name: toolbox.pod.ttlSeconds
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/toolbox_pod_ttl_seconds" | default "" }}'
                 forceString: true
