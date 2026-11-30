@@ -13,7 +13,8 @@ Each layer runs the file the chart ships (helm/charts/dfe-toolbox/files):
 
 - decide.sh, the one rule, as a table of epoch inputs and the answer.
 - probe.sh and warn.sh against a scratch /proc, so no real terminal is written to.
-- idle-check.sh against a kubectl that only answers the two API calls it makes.
+- idle-check.sh against a kubectl that only answers the two API calls it makes,
+  live and in dry-run.
 - the chart renders for each key combination, and the activity hook in a real
   dash and bash on a terminal.
 
@@ -27,7 +28,9 @@ import pty
 import re
 import subprocess
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
@@ -212,6 +215,21 @@ def test_decide_rejects_a_value_that_is_not_a_number(bad: dict[str, str]) -> Non
 # --- probe.sh and warn.sh against a scratch /proc -----------------------------------
 
 
+# Stand for the probe's own PID and its parent's, which exist only once it runs.
+SELF = -1
+PARENT = -2
+
+
+class Proc(NamedTuple):
+    """One process in the scratch /proc."""
+
+    pid: int
+    comm: str
+    ppid: int = 1
+    state: str = "S"
+    stdin: str = "/dev/null"
+
+
 class Pod:
     """A scratch /proc and state directory shaped like the toolbox container's."""
 
@@ -221,10 +239,21 @@ class Pod:
         self.proc.mkdir()
         self.state.mkdir()
 
-    def process(self, pid: int, stdin: str, comm: str) -> None:
-        (self.proc / str(pid) / "fd").mkdir(parents=True)
-        (self.proc / str(pid) / "fd" / "0").symlink_to(stdin)
-        (self.proc / str(pid) / "comm").write_text(comm + "\n", encoding="utf-8")
+    def process(
+        self,
+        pid: int,
+        comm: str,
+        *,
+        stdin: str = "/dev/null",
+        ppid: int = 1,
+        state: str = "S",
+    ) -> None:
+        home = self.proc / str(pid)
+        (home / "fd").mkdir(parents=True)
+        (home / "fd" / "0").symlink_to(stdin)
+        # After the state come the parent PID, then the kernel's other counters.
+        stat = f"{pid} ({comm}) {state} {ppid} {pid} {pid} 0 -1 4194304 0 0 0 0 0 0\n"
+        (home / "stat").write_text(stat, encoding="utf-8")
 
     @property
     def env(self) -> dict[str, str]:
@@ -239,41 +268,115 @@ def pod(tmp_path: Path) -> Pod:
     return Pod(tmp_path)
 
 
-def probed(pod: Pod) -> dict[str, str]:
-    result = run_script("probe.sh", pod.env)
-    assert result.returncode == 0, result.stderr
-    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+def probed(pod: Pod, procs: Sequence[Proc] = ()) -> dict[str, str]:
+    """Run probe.sh with `procs` in the scratch /proc and return what it printed.
+
+    The probe starts under a wrapper that execs it, so the wrapper's PID is the
+    probe's own and SELF can be put in the tree before the probe reads it.
+    """
+    wrapper = subprocess.Popen(
+        ["bash", "-c", 'read -r _ && exec bash "$0"', str(FILES / "probe.sh")],
+        env={"PATH": os.environ["PATH"], **pod.env},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    ids = {SELF: wrapper.pid, PARENT: os.getpid()}
+    for proc in procs:
+        pod.process(
+            ids.get(proc.pid, proc.pid),
+            proc.comm,
+            stdin=proc.stdin,
+            ppid=ids.get(proc.ppid, proc.ppid),
+            state=proc.state,
+        )
+    out, err = wrapper.communicate("\n")
+    assert wrapper.returncode == 0, err
+    return dict(line.split("=", 1) for line in out.splitlines())
+
+
+PROBE_CASES = [
+    pytest.param([Proc(1, "sleep")], "0", id="pid-1-only"),
+    pytest.param(
+        [Proc(1, "sleep"), Proc(7, "bash", stdin="/dev/pts/0")], "0", id="idle-bash"
+    ),
+    pytest.param([Proc(7, "dash", stdin="/dev/pts/0")], "0", id="idle-dash"),
+    pytest.param([Proc(7, "sh", stdin="/dev/pts/0")], "0", id="idle-sh"),
+    pytest.param(
+        [
+            Proc(7, "bash", stdin="/dev/pts/0"),
+            Proc(9, "clickhouse-clie", ppid=7, stdin="/dev/pts/0"),
+        ],
+        "1",
+        id="a-query-on-the-terminal",
+    ),
+    pytest.param(
+        [Proc(7, "bash", stdin="/dev/pts/0"), Proc(9, "kubectl", stdin="/dev/pts/1")],
+        "1",
+        id="a-log-tail-on-a-second-terminal",
+    ),
+    pytest.param(
+        [Proc(9, "kubectl", stdin="pipe:[1234]")], "1", id="a-command-with-no-terminal"
+    ),
+    pytest.param(
+        [Proc(1, "sleep"), Proc(9, "clickhouse-clie")],
+        "1",
+        id="a-one-shot-exec-with-no-shell",
+    ),
+    pytest.param(
+        [Proc(1, "sleep"), Proc(20, "bash"), Proc(21, "clickhouse-clie", ppid=20)],
+        "1",
+        id="a-user-bash-script-running-a-command",
+    ),
+    pytest.param([Proc(9, "cat")], "1", id="a-command-named-like-a-probe-helper"),
+    pytest.param([Proc(9, "odd) 1 (name")], "1", id="a-name-with-parentheses"),
+    pytest.param(
+        [Proc(9, "clickhouse-clie", state="Z")],
+        "0",
+        id="a-finished-command-awaiting-reaping",
+    ),
+    pytest.param([Proc(SELF, "probe")], "0", id="the-probe-itself"),
+    pytest.param(
+        [
+            Proc(SELF, "probe"),
+            Proc(30, "bash", ppid=SELF),
+            Proc(31, "cat", ppid=30),
+            Proc(32, "cat", ppid=SELF),
+        ],
+        "0",
+        id="the-probes-subshell-and-its-commands",
+    ),
+    pytest.param([Proc(PARENT, "python3")], "0", id="the-probes-parent"),
+    pytest.param(
+        [Proc(9, "clickhouse-clie", ppid=PARENT)],
+        "1",
+        id="work-started-by-the-probes-parent",
+    ),
+]
 
 
 @pytest.mark.requires_tool("bash")
-@pytest.mark.parametrize(
-    ("processes", "busy"),
-    [
-        pytest.param([(1, "/dev/null", "sleep")], "0", id="no-terminal"),
-        pytest.param(
-            [(1, "/dev/null", "sleep"), (7, "/dev/pts/0", "bash")], "0", id="idle-bash"
-        ),
-        pytest.param([(7, "/dev/pts/0", "dash")], "0", id="idle-dash"),
-        pytest.param([(7, "/dev/pts/0", "sh")], "0", id="idle-sh"),
-        pytest.param(
-            [(7, "/dev/pts/0", "bash"), (9, "/dev/pts/0", "clickhouse-clie")],
-            "1",
-            id="a-query-on-the-terminal",
-        ),
-        pytest.param(
-            [(7, "/dev/pts/0", "bash"), (9, "/dev/pts/1", "kubectl")],
-            "1",
-            id="a-log-tail-on-a-second-terminal",
-        ),
-        pytest.param([(9, "pipe:[1234]", "kubectl")], "0", id="a-pipe-is-no-terminal"),
-    ],
-)
-def test_probe_reports_busy_for_a_command_holding_a_terminal(
-    pod: Pod, processes: list[tuple[int, str, str]], busy: str
+@pytest.mark.parametrize(("procs", "busy"), PROBE_CASES)
+def test_probe_counts_any_live_command_but_not_its_own_chain(
+    pod: Pod, procs: list[Proc], busy: str
 ) -> None:
-    for pid, stdin, comm in processes:
-        pod.process(pid, stdin, comm)
-    assert probed(pod)["busy"] == busy
+    """Busy refreshes the activity file, so a finished command leaves the full idle limit."""
+    old = "1000000000"
+    activity = pod.state / ".dfe-toolbox-activity"
+    activity.write_text(old + "\n", encoding="utf-8")
+    seen = probed(pod, procs)
+    assert seen["busy"] == busy
+    if busy == "1":
+        refreshed = int(activity.read_text(encoding="utf-8"))
+        assert abs(refreshed - time.time()) < 60
+        assert seen["activity"] == str(refreshed)
+    else:
+        assert activity.read_text(encoding="utf-8") == old + "\n"
+        assert seen["activity"] == old
+    assert [path.name for path in pod.state.iterdir()] == [activity.name]
 
 
 @pytest.mark.requires_tool("bash")
@@ -323,8 +426,8 @@ def test_warn_writes_the_notice_to_every_open_terminal_and_records_the_token(
     master, slave = pty.openpty()
     other_master, other_slave = pty.openpty()
     try:
-        pod.process(7, os.ttyname(slave), "bash")
-        pod.process(8, "/dev/null", "sleep")
+        pod.process(7, "bash", stdin=os.ttyname(slave))
+        pod.process(8, "sleep")
         result = run_script("warn.sh", pod.env, left, reason, "i1799999000")
         assert result.returncode == 0, result.stderr
         text = read_notice(master)
@@ -341,7 +444,7 @@ def test_warn_writes_the_notice_to_every_open_terminal_and_records_the_token(
 
 @pytest.mark.requires_tool("bash")
 def test_warn_with_no_terminal_still_records_the_token(pod: Pod) -> None:
-    pod.process(1, "/dev/null", "sleep")
+    pod.process(1, "sleep")
     assert run_script("warn.sh", pod.env, "100", "idle", "i5").returncode == 0
     assert (pod.state / ".dfe-toolbox-warned").read_text() == "i5"
 
@@ -370,6 +473,12 @@ def started_at(seconds_ago: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds_ago))
 
 
+class Calls(list[str]):
+    """The kubectl calls idle-check.sh made, with what it printed in `out`."""
+
+    out: str = ""
+
+
 def run_check(
     tmp_path: Path,
     *,
@@ -379,7 +488,8 @@ def run_check(
     idle: str = "",
     warn: str = "300",
     ttl: str = "",
-) -> list[str]:
+    dry_run: bool = False,
+) -> Calls:
     """Run idle-check.sh, returning the kubectl calls it made."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -400,6 +510,7 @@ def run_check(
             "IDLE_SECONDS": idle,
             "IDLE_WARN_SECONDS": warn,
             "TTL_SECONDS": ttl,
+            "IDLE_DRY_RUN": "true" if dry_run else "false",
             "FAKE_LOG": str(log),
             "FAKE_ROWS": rows,
             "FAKE_PROBE": probe,
@@ -412,7 +523,9 @@ def run_check(
         errors="replace",
     )
     assert result.returncode == 0, result.stderr
-    return log.read_text(encoding="utf-8").splitlines()
+    calls = Calls(log.read_text(encoding="utf-8").splitlines())
+    calls.out = result.stdout
+    return calls
 
 
 FIELD_MANAGER = "dfe-toolbox-idle"
@@ -527,6 +640,41 @@ def test_check_reads_a_probe_with_no_busy_line_as_busy(tmp_path: Path) -> None:
     assert not scaled(run_check(tmp_path, started=9000, idle="1800", probe=probe))
 
 
+@pytest.mark.requires_tool("bash")
+@pytest.mark.parametrize(
+    ("limits", "probe_age", "busy", "said"),
+    [
+        pytest.param(
+            {"started": 4000, "idle": "1800"}, None, "0", "would scale", id="scale"
+        ),
+        pytest.param(
+            {"started": 9000, "idle": "1800"}, 1600, "0", "would warn", id="warn"
+        ),
+        pytest.param(
+            {"started": 7300, "ttl": "7200"}, 1, "1", "would scale", id="ceiling"
+        ),
+        pytest.param({"started": 9000, "idle": "1800"}, 30, "0", None, id="keep"),
+    ],
+)
+def test_dry_run_says_what_it_would_do_and_does_neither(
+    tmp_path: Path,
+    limits: dict[str, Any],
+    probe_age: int | None,
+    busy: str,
+    said: str | None,
+) -> None:
+    activity = "" if probe_age is None else str(seconds_ago(probe_age))
+    probe = f"activity={activity}\nbusy={busy}\nwarned="
+    calls = run_check(tmp_path, dry_run=True, probe=probe, **limits)
+    assert not scaled(calls)
+    assert warnings(calls) == []
+    assert not any(call.startswith("patch") for call in calls)
+    assert ("would" in calls.out) == (said is not None)
+    if said is not None:
+        assert said in calls.out
+        assert "(idleDryRun)" in calls.out
+
+
 # --- the chart renders ------------------------------------------------------------
 
 
@@ -581,17 +729,20 @@ def test_both_limits_empty_renders_nothing_extra() -> None:
 
 @pytest.mark.requires_tool("helm")
 @pytest.mark.parametrize(
-    ("sets", "idle", "warn", "ttl"),
+    ("sets", "idle", "warn", "ttl", "dry"),
     [
-        pytest.param(["toolbox.pod.idleSeconds=1800"], "1800", "300", "", id="idle"),
         pytest.param(
-            ["toolbox.pod.ttlSeconds=14400"], "", "300", "14400", id="ceiling"
+            ["toolbox.pod.idleSeconds=1800"], "1800", "300", "", "false", id="idle"
+        ),
+        pytest.param(
+            ["toolbox.pod.ttlSeconds=14400"], "", "300", "14400", "false", id="ceiling"
         ),
         pytest.param(
             ["toolbox.pod.idleSeconds=1800", "toolbox.pod.ttlSeconds=14400"],
             "1800",
             "300",
             "14400",
+            "false",
             id="both",
         ),
         pytest.param(
@@ -599,6 +750,7 @@ def test_both_limits_empty_renders_nothing_extra() -> None:
             "600",
             "120",
             "",
+            "false",
             id="warn-window-set",
         ),
         pytest.param(
@@ -606,17 +758,31 @@ def test_both_limits_empty_renders_nothing_extra() -> None:
             "600",
             "0",
             "",
+            "false",
             id="warning-off",
+        ),
+        pytest.param(
+            ["toolbox.pod.idleSeconds=600", "toolbox.pod.idleDryRun=true"],
+            "600",
+            "300",
+            "",
+            "true",
+            id="dry-run",
         ),
     ],
 )
 def test_a_limit_renders_the_check_the_hook_and_the_scripts(
-    sets: list[str], idle: str, warn: str, ttl: str
+    sets: list[str], idle: str, warn: str, ttl: str, dry: str
 ) -> None:
     docs = render(*sets)
     env = cronjob_env(docs)
-    seen = (env["IDLE_SECONDS"], env["IDLE_WARN_SECONDS"], env["TTL_SECONDS"])
-    assert seen == (idle, warn, ttl)
+    seen = (
+        env["IDLE_SECONDS"],
+        env["IDLE_WARN_SECONDS"],
+        env["TTL_SECONDS"],
+        env["IDLE_DRY_RUN"],
+    )
+    assert seen == (idle, warn, ttl, dry)
 
     container = toolbox_pod(docs)["containers"][0]
     hook = {e["name"]: e["value"] for e in container["env"]}
@@ -661,6 +827,8 @@ def test_numbers_from_a_values_file_render_as_strings(tmp_path: Path) -> None:
         (["toolbox.pod.ttlSeconds=1h"], "ttlSeconds"),
         (["toolbox.pod.ttlSeconds=0"], "ttlSeconds"),
         (["toolbox.pod.idleWarnSeconds=soon"], "idleWarnSeconds"),
+        (["toolbox.pod.idleDryRun=yes"], "idleDryRun"),
+        (["toolbox.pod.idleDryRun=1"], "idleDryRun"),
     ],
 )
 def test_a_bad_limit_fails_the_render(sets: list[str], message: str) -> None:

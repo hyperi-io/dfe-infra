@@ -99,6 +99,7 @@ _ENV_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
     (("toolbox", "pod", "kubeApiAccess"), "DFE_TOOLBOX_POD_KUBE_API_ACCESS"),
     (("toolbox", "pod", "idleSeconds"), "DFE_TOOLBOX_POD_IDLE_SECONDS"),
     (("toolbox", "pod", "idleWarnSeconds"), "DFE_TOOLBOX_POD_IDLE_WARN_SECONDS"),
+    (("toolbox", "pod", "idleDryRun"), "DFE_TOOLBOX_POD_IDLE_DRY_RUN"),
     (("toolbox", "pod", "ttlSeconds"), "DFE_TOOLBOX_POD_TTL_SECONDS"),
     # The edge module's whole-module switch, carried onto the cluster secret as
     # both a label and an annotation because an ApplicationSet cluster selector

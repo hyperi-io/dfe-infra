@@ -66,6 +66,12 @@ FIELDS = (
         "300",
     ),
     (
+        "idleDryRun",
+        "DFE_TOOLBOX_POD_IDLE_DRY_RUN",
+        "dfe.hyperi.io/toolbox_pod_idle_dry_run",
+        "false",
+    ),
+    (
         "ttlSeconds",
         "DFE_TOOLBOX_POD_TTL_SECONDS",
         "dfe.hyperi.io/toolbox_pod_ttl_seconds",
@@ -74,6 +80,8 @@ FIELDS = (
 )
 # The limits are whole seconds and reach the chart as strings.
 STRING_FIELDS = ("idleSeconds", "idleWarnSeconds", "ttlSeconds")
+# The switches are real booleans, which the chart's validate.yaml requires.
+BOOL_FIELDS = ("enabled", "kubeApiAccess", "idleDryRun")
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import render_dial  # noqa: E402
@@ -147,16 +155,12 @@ def test_the_appset_passes_every_field_as_a_parameter() -> None:
             force_string[f"toolbox.pod.{field}"] is True,
             f"got {force_string[f'toolbox.pod.{field}']}",
         )
-    expect(
-        "enabled is left to Helm's own type inference, so a bare true/false becomes a real bool",
-        force_string["toolbox.pod.enabled"] is False,
-        f"got {force_string['toolbox.pod.enabled']}",
-    )
-    expect(
-        "kubeApiAccess is left to Helm's own type inference too",
-        force_string["toolbox.pod.kubeApiAccess"] is False,
-        f"got {force_string['toolbox.pod.kubeApiAccess']}",
-    )
+    for field in BOOL_FIELDS:
+        expect(
+            f"{field} is left to Helm's own type inference, so a bare true/false becomes a real bool",
+            force_string[f"toolbox.pod.{field}"] is False,
+            f"got {force_string[f'toolbox.pod.{field}']}",
+        )
 
 
 # --- the dial ----------------------------------------------------------------
@@ -176,6 +180,7 @@ def test_the_dial_renders_every_key() -> None:
                     "kubeApiAccess": "true",
                     "idleSeconds": "1800",
                     "idleWarnSeconds": "120",
+                    "idleDryRun": "true",
                     "ttlSeconds": "3600",
                 }
             }
@@ -205,6 +210,11 @@ def test_the_dial_renders_every_key() -> None:
         == ("1800", "120"),
         f"got {turned_on.get('DFE_TOOLBOX_POD_IDLE_SECONDS')}, "
         f"{turned_on.get('DFE_TOOLBOX_POD_IDLE_WARN_SECONDS')}",
+    )
+    expect(
+        "and the dry-run switch, still the text a YAML parser reads as a boolean",
+        turned_on.get("DFE_TOOLBOX_POD_IDLE_DRY_RUN") == "true",
+        f"got {turned_on.get('DFE_TOOLBOX_POD_IDLE_DRY_RUN')}",
     )
 
 
