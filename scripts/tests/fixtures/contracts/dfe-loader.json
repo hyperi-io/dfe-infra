@@ -424,13 +424,13 @@
       "topics_path": "config.kafka.topics"
     }
   },
-  "base_image": "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0",
+  "base_image": "ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db",
   "native_deps": {
     "apt_repos": [],
     "apt_packages": [
       "curl"
     ],
-    "distro": "trixie"
+    "distro": "resolute"
   },
   "image_profile": "production",
   "oci_labels": {
@@ -1305,7 +1305,11 @@
           },
           "protocol": {
             "type": "string",
-            "default": "http"
+            "default": "http",
+            "enum": [
+              "http",
+              "native"
+            ]
           },
           "insert_format": {
             "description": "Row encoding for INSERT: `rowbinary` (default) or `jsoneachrow`. The\ndocumented spellings `row_binary` and `json_each_row` parse as aliases.",
@@ -3040,9 +3044,10 @@
           "default": "http",
           "description": "Wire protocol: 'http' (8123, 8443 with TLS) or 'native' (9000, 9440 with TLS). json_each_row inserts need 'http'.",
           "enum_values": [
-            "native",
-            "http"
-          ]
+            "http",
+            "native"
+          ],
+          "schema_path": "clickhouse.protocol"
         }
       ]
     },

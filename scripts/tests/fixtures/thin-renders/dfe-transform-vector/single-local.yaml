@@ -137,6 +137,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-transform-vector-<pin:chart-version.dfe-transform-vector>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-transform-vector
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:

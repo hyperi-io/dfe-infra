@@ -110,6 +110,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-loader-<pin:chart-version.dfe-loader>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-loader
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:
