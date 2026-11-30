@@ -82,19 +82,21 @@ LIBRARIES = {
     "2.14.15": "sha256:f7330b648692e2eca2ec0819a82944b05a1dcb4b27cf8b95afce6912ed94a823",
     "2.14.30": "sha256:5218182a56f69797bfe5e0b06177f426c3dfe759042bc13873f84d200e10f392",
     "2.14.40": "sha256:1e04e4375bc3a33ae922b39bcc75deda0bb2e65311bf48940eace972c4648676",
+    "2.14.48": "sha256:b859a77a3eed9a11ff442c69fd01bff6b024370653856c9898eed3768a72465e",
+    "2.14.49": "sha256:ec843d3500a8bb26cdf04ab86b5cf955dfc78bfd5f661b2c96f482cdc8398c6d",
 }
 LIBRARY_VERSION = "2.14.30"
 COMPONENT_LIBRARY = {
     "culvert": "2.14.15",
-    "dfe-archiver": "2.14.40",
+    "dfe-archiver": "2.14.48",
     "dfe-engine": "2.14.15",
-    "dfe-fetcher": "2.14.40",
+    "dfe-fetcher": "2.14.49",
     "dfe-hyperdx": "2.14.15",
-    "dfe-loader": "2.14.40",
-    "dfe-receiver": "2.14.40",
-    "dfe-transform-elastic": "2.14.40",
-    "dfe-transform-vector": "2.14.40",
-    "dfe-transform-vrl": "2.14.40",
+    "dfe-loader": "2.14.48",
+    "dfe-receiver": "2.14.48",
+    "dfe-transform-elastic": "2.14.48",
+    "dfe-transform-vector": "2.14.48",
+    "dfe-transform-vrl": "2.14.48",
 }
 
 

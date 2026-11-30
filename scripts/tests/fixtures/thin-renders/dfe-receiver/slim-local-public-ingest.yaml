@@ -173,6 +173,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-receiver-<pin:chart-version.dfe-receiver>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-receiver
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:
