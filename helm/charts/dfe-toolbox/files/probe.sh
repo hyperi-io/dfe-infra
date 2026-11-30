@@ -14,6 +14,8 @@
 #  exists, with or without a terminal, so a long query, a log tail or a one-shot
 #  kubectl exec all count) and warned= (the token the last notice was written for).
 #  A shell is never work in itself: its commands are, and a shell at a prompt is not.
+#  Seeing busy writes the current epoch to the activity file, so a command that has
+#  just finished leaves the pod a full idle limit.
 
 set -euo pipefail
 
@@ -103,6 +105,12 @@ main() {
             break
         fi
     done
+
+    if ((busy)); then
+        activity=$(date +%s)
+        # Renamed into place like activity.sh does, and a read-only /tmp skips the write.
+        { printf '%s\n' "${activity}" >"${ACTIVITY_FILE}.$$" && mv -f "${ACTIVITY_FILE}.$$" "${ACTIVITY_FILE}"; } 2>/dev/null || true
+    fi
 
     printf 'activity=%s\nbusy=%s\nwarned=%s\n' "${activity}" "${busy}" "${warned}"
 }

@@ -363,7 +363,20 @@ PROBE_CASES = [
 def test_probe_counts_any_live_command_but_not_its_own_chain(
     pod: Pod, procs: list[Proc], busy: str
 ) -> None:
-    assert probed(pod, procs)["busy"] == busy
+    """Busy refreshes the activity file, so a finished command leaves the full idle limit."""
+    old = "1000000000"
+    activity = pod.state / ".dfe-toolbox-activity"
+    activity.write_text(old + "\n", encoding="utf-8")
+    seen = probed(pod, procs)
+    assert seen["busy"] == busy
+    if busy == "1":
+        refreshed = int(activity.read_text(encoding="utf-8"))
+        assert abs(refreshed - time.time()) < 60
+        assert seen["activity"] == str(refreshed)
+    else:
+        assert activity.read_text(encoding="utf-8") == old + "\n"
+        assert seen["activity"] == old
+    assert [path.name for path in pod.state.iterdir()] == [activity.name]
 
 
 @pytest.mark.requires_tool("bash")
