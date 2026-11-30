@@ -13,6 +13,7 @@
 #  the environment. It lists the toolbox pod, asks it for its activity through
 #  probe.sh, hands the numbers to decide.sh and acts on the answer: a notice
 #  into every open terminal through warn.sh, or a scale to zero.
+#  With IDLE_DRY_RUN=true it prints what it would do and does neither.
 #  A pod that cannot be probed counts as busy, so only the ttl ceiling can scale it.
 
 set -euo pipefail
@@ -69,13 +70,21 @@ main() {
 
     case "${action}" in
         scale)
-            echo "${pod}: ${reason} limit reached -- scaling ${deployment} to zero"
-            kubectl patch "deployment/${deployment}" -n "${namespace}" \
-                --type=merge -p '{"spec":{"replicas":0}}' --field-manager="${FIELD_MANAGER}"
+            if [[ "${IDLE_DRY_RUN:-false}" == true ]]; then
+                echo "${pod}: ${reason} limit reached -- would scale ${deployment} to zero (idleDryRun)"
+            else
+                echo "${pod}: ${reason} limit reached -- scaling ${deployment} to zero"
+                kubectl patch "deployment/${deployment}" -n "${namespace}" \
+                    --type=merge -p '{"spec":{"replicas":0}}' --field-manager="${FIELD_MANAGER}"
+            fi
             ;;
         warn)
-            echo "${pod}: ${reason} limit in ${left}s -- warning the open terminals"
-            kubectl exec -n "${namespace}" "${pod}" -c toolbox -- bash "${SCRIPTS}/warn.sh" "${left}" "${reason}" "${token}"
+            if [[ "${IDLE_DRY_RUN:-false}" == true ]]; then
+                echo "${pod}: ${reason} limit in ${left}s -- would warn the open terminals (idleDryRun)"
+            else
+                echo "${pod}: ${reason} limit in ${left}s -- warning the open terminals"
+                kubectl exec -n "${namespace}" "${pod}" -c toolbox -- bash "${SCRIPTS}/warn.sh" "${left}" "${reason}" "${token}"
+            fi
             ;;
         *)
             echo "${pod}: ${left}s left on the ${reason} limit -- leaving it running"

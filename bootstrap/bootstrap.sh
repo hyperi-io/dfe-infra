@@ -664,6 +664,7 @@ export DFE_TOOLBOX_POD_ENABLED="${DFE_TOOLBOX_POD_ENABLED:-false}"
 export DFE_TOOLBOX_POD_KUBE_API_ACCESS="${DFE_TOOLBOX_POD_KUBE_API_ACCESS:-false}"
 export DFE_TOOLBOX_POD_IDLE_SECONDS="${DFE_TOOLBOX_POD_IDLE_SECONDS:-}"
 export DFE_TOOLBOX_POD_IDLE_WARN_SECONDS="${DFE_TOOLBOX_POD_IDLE_WARN_SECONDS:-300}"
+export DFE_TOOLBOX_POD_IDLE_DRY_RUN="${DFE_TOOLBOX_POD_IDLE_DRY_RUN:-false}"
 export DFE_TOOLBOX_POD_TTL_SECONDS="${DFE_TOOLBOX_POD_TTL_SECONDS:-}"
 # The edge module's whole-module switch (deployment.yaml's edge.enabled,
 # render_dial.py's DFE_EDGE_ENABLED). ON by default, because a deployment with

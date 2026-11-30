@@ -20,6 +20,8 @@ toolbox:
     idleSeconds: ""
     # Seconds before a scale-down that open terminals get a notice. 0: no notice.
     idleWarnSeconds: 300
+    # true: the idle check logs what it would scale or warn and does neither.
+    idleDryRun: false
     # Hard ceiling in seconds from the pod's start. Empty: none. With both limits
     # empty no CronJob renders.
     ttlSeconds: ""
