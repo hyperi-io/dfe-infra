@@ -164,6 +164,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-transform-vrl-<pin:chart-version.dfe-transform-vrl>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-transform-vrl
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:

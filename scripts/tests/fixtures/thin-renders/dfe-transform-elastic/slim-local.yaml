@@ -109,6 +109,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-transform-elastic-<pin:chart-version.dfe-transform-elastic>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-transform-elastic
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:

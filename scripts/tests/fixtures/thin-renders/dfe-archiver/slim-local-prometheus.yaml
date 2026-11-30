@@ -109,6 +109,15 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-archiver-<pin:chart-version.dfe-archiver>
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: dfe-archiver
+              topologyKey: kubernetes.io/hostname
+            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:
