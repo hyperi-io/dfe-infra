@@ -110,7 +110,7 @@ Every override prints a support-drift notice, from `dfe-stack resolve` and again
 
 To apply an override, `--emit-values` writes per-service fragments (`image.tag` and `image.digest`, which the thin chart joins into `tag@digest`). Merge them into the service's existing `values/{service}-{instance}-values.yaml`. A separate file would become an Argo application of its own.
 
-Each release's `versions.yaml` has `stack.previous`, the verified from-versions for that release. `dfe-stack graph` derives the whole upgrade graph from those entries, so no graph file needs curating. `dfe-stack check-upgrade --from A --to B` gives the verdict. A declared `previous` list is authoritative for its release. Otherwise the rule is sequential minors with free patch hops.
+Each release's `versions.yaml` has `stack.previous`, the verified from-versions for that release. `dfe-stack graph` derives the whole upgrade graph from those entries, so no graph file needs curating. `dfe-stack check-upgrade --from A --to B` gives the verdict. A declared `previous` list is authoritative for its release, plus a derived edge from the release its own candidates start at. Otherwise the rule is sequential minors with free patch hops.
 
 `upgrade-order.yaml` sets the order an upgrade applies in: bootstrap, operators, data services, then apps. `stack.upgrade-order` in `versions.yaml` is a record the rendered manifest prints, and no code orders a rollout by it. [Upgrades](upgrades.md) walks an upgrade and [rollback](upgrade-rollback.md) undoes one.
 
