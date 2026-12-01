@@ -62,7 +62,7 @@ spec:
             {{- $pins := dict
                 "culvert" "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
                 "dfe-archiver" "sha256:55761fb806e51043e919761845e0f4cf98c1ae3c7c4d60aa4bd8de20aa4e03b5"
-                "dfe-engine" "sha256:318006a4b1bfbd769b6570a4cae62c542faf6927e26886d044e7c52e8068520f"
+                "dfe-engine" "sha256:91e50080000d8938e7b0b7193ac63753b2565ff4b1f2dab5a74a4849d11942e0"
                 "dfe-fetcher" "sha256:f5e22defa262157349d54e843a55c7672323ee7728599e36cb686db6dcf63d0d"
                 "dfe-hyperdx" "sha256:379a02e14c19abe4abd690de502814f5b208f43c5c3c7cb62b243225e73d3c9d"
                 "dfe-loader" "sha256:85b50ec0d98685589a6fa0fff993005849049680fb470af7800392bb8762d07c"
@@ -70,7 +70,7 @@ spec:
                 "dfe-transform-elastic" "sha256:48f0d791f5d556a72b3ba27edc1d26647500023d5b3c99d2c854b92a17e566fa"
                 "dfe-transform-vector" "sha256:d7256d1e67b02eb558c4a10243b09d09e7683ddf654ffc0e45e301843c18856d"
                 "dfe-transform-vrl" "sha256:6b099291b0318dbe4db7078c311f5d5a26f99559b94c1e508035e036f61f5c04"
-                "dfe-ui" "sha256:e94b21169f9b7e3ec9d60ed6d6a2c280c6397447e96c96ca994a7e70c45c51ad"
+                "dfe-ui" "sha256:40df30262a2e429e2df8c9b4c53f8eca5ce5c6a411f986d76365d7384479b1b5"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
             {{- if not $pin -}}
