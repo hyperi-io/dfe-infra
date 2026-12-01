@@ -122,6 +122,16 @@ Before the stack can be tagged, the minimum gate runs against a deployment of it
 | `ga-full` | every pinned DFE image digest | `release-gate --require-ga-gate`, at `release` maturity |
 | `upgrade` | every pinned DFE image digest, for one `--from` edge in `stack.previous` | `release-gate` warns on each untested edge at `release` maturity, and fails once `REFUSE_UNTESTED_EDGES` is on |
 
+An `upgrade` gate runs before the tag too. Run the upgrade from the cut PR's branch with `dfe-ops upgrade apply --to <stack> --target-revision <the PR's head commit>`, because Argo can't resolve a stack tag that doesn't exist yet. Record the result on the branch, then merge:
+
+<!-- docs-gate: off process -- the command names a stack tag -->
+
+    python3 scripts/dfe-stack record-gate --stack 2.2.6 --kind upgrade --from 2.2.5 --run <run URL or cycle id> --result pass
+
+<!-- docs-gate: on process -->
+
+Once the tag exists, run `dfe-ops upgrade apply --to <stack> --target-revision <stack>` again to move the cluster secret onto the tag. A secret left on a commit makes the next upgrade refuse until `--target-revision` names a ref.
+
 The release workflow passes `--require-ga-gate` once the repository variable `DFE_REQUIRE_GA_GATE` is `true`. A cut never carries `gates:` or `hotfix:` forward, because both describe the stack they were written for.
 
 ## How a cut reaches each target
