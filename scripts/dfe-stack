@@ -243,6 +243,38 @@ def stack_previous(v: dict) -> list[str]:
     ]
 
 
+def stack_predecessors(root: dict, name: str) -> list[str]:
+    """Every stack `name` upgrades from: its declared stack.previous, then the derived ones.
+
+    A release cut through its own candidates gets a derived edge from each release
+    those candidates start at, so a box that takes releases only still has a route.
+    """
+    stacks = root.get("stacks", {})
+    declared = stack_previous(stacks[name])
+    own = semver_key(name)
+    if own is None or stacks[name].get("maturity") != "release":
+        return declared
+    by_norm = {_norm_version(n): n for n in stack_names(root)}
+    known = {_norm_version(p) for p in declared}
+    derived: list[str] = []
+    walk, visited = list(declared), set()
+    while walk:
+        node = by_norm.get(_norm_version(walk.pop()))
+        if node is None or node in visited:
+            continue
+        visited.add(node)
+        key = semver_key(node)
+        if key is None or key >= own:
+            continue
+        if stacks[node].get("maturity") == "release":
+            if _norm_version(node) not in known:
+                known.add(_norm_version(node))
+                derived.append(node)
+        elif key[:3] == own[:3]:
+            walk.extend(stack_previous(stacks[node]))
+    return [*declared, *sorted(derived, key=semver_key)]
+
+
 def cut_previous(source: str, source_previous: list[str]) -> list[str]:
     """The `stack.previous` a cut from `source` declares, in order.
 
@@ -466,7 +498,7 @@ def upgrade_route(root: dict, frm: str, to: str) -> list[tuple[str, str]] | None
         return None
     forward: dict[str, list[str]] = {}
     for name in upgrade_targets(root):
-        for p in stack_previous(stacks[name]):
+        for p in stack_predecessors(root, name):
             src = by_norm.get(_norm_version(p))
             if src is not None:
                 forward.setdefault(src, []).append(name)
@@ -946,12 +978,15 @@ def cmd_graph(args: argparse.Namespace) -> int:
     nodes: list[str] = list(names)
     edges: list[dict[str, str]] = []
     for name in upgrade_targets(root):
-        for p in stack_previous(root["stacks"][name]):
+        declared = stack_previous(root["stacks"][name])
+        for p in stack_predecessors(root, name):
             edge = {"from": by_norm.get(_norm_version(p), p), "to": name}
             run = edge_test_run(root["stacks"][name], p)
             edge["tested"] = run is not None
             if run:
                 edge["run"] = run
+            if p not in declared:
+                edge["derived"] = True
             edges.append(edge)
     graph = {"nodes": nodes, "edges": edges}
     withdrawn = [n for n in names if is_withdrawn(root["stacks"][n])]
@@ -1068,6 +1103,7 @@ def cmd_check_upgrade(args: argparse.Namespace) -> int:
         print(f"{args.frm} -> {args.to}: NOT A VERIFIED PATH ({args.to} is withdrawn)")
         return 1
     declared = stack_previous(stacks[to_name])
+    derived = [p for p in stack_predecessors(root, to_name) if p not in declared]
     if declared:
         ok = any(_norm_version(p) == _norm_version(args.frm) for p in declared)
         reason = (
@@ -1075,6 +1111,11 @@ def cmd_check_upgrade(args: argparse.Namespace) -> int:
             if ok
             else f"{args.frm} is not in {args.to}'s declared stack.previous ({', '.join(declared)})"
         )
+        if not ok and any(_norm_version(p) == _norm_version(args.frm) for p in derived):
+            ok = True
+            reason = (
+                f"derived: {args.to} was cut through its own candidates from {args.frm}"
+            )
     else:
         ok, reason = _sequential_ok(kf, kt)
     if not ok:

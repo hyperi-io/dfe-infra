@@ -7755,14 +7755,15 @@ def test_apply_to_a_stack_with_the_same_pins_judges_the_cluster_secret(
     ("frm", "to", "allow", "ok", "says"),
     [
         ("2.2.2-rc.4", "2.2.2", False, True, "SUPPORTED"),
-        ("2.2.1", "2.2.2", False, False, "--allow-unverified-path runs it anyway"),
-        ("2.2.1", "2.2.2", True, True, "run anyway: --allow-unverified-path"),
+        ("2.2.1", "2.2.2", False, True, "derived"),
+        ("2.2.0", "2.2.2", False, False, "--allow-unverified-path runs it anyway"),
+        ("2.2.0", "2.2.2", True, True, "run anyway: --allow-unverified-path"),
     ],
 )
 def test_the_upgrade_path_check_reads_the_stacks_declared_previous(
     frm: str, to: str, allow: bool, ok: bool, says: str
 ) -> None:
-    """Released stacks in the repo's versions.yaml: 2.2.2 lists only 2.2.2-rc.4 as its previous."""
+    """Released stacks in the repo's versions.yaml: 2.2.2 declares only 2.2.2-rc.4 and derives 2.2.1."""
     got_ok, why = REAL_CHECK_UPGRADE_PATH(frm, to, allow_unverified=allow)
     assert got_ok is ok, why
     assert says in why
