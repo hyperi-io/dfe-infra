@@ -8,18 +8,20 @@ Every upgrade is a committed diff in the deployment repo, applied in a declared 
 
 ## Stack upgrade
 
-A move is `SUPPORTED` when the target release's `stack.previous` ([stack versioning](stack-versioning.md#overrides-and-upgrades)) names the stack you run. Any other move is a fresh deploy. `dfe-stack check-upgrade` reads it and exits 0 for `SUPPORTED`:
+A move is `SUPPORTED` when the target's `stack.previous` ([stack versioning](stack-versioning.md#overrides-and-upgrades)) names the stack you run, or the target is a release cut through its own candidates from that stack. Any other move is a fresh deploy. `dfe-stack check-upgrade` reads it and exits 0 for `SUPPORTED`:
 
 ```console
+$ dfe-stack check-upgrade --from 2.2.0 --to 2.2.2
+2.2.0 -> 2.2.2: NOT A VERIFIED PATH (2.2.0 is not in 2.2.2's declared stack.previous (2.2.2-rc.4); route 2.2.0 -> 2.2.1 -> 2.2.2, upgrade to 2.2.1 first)
 $ dfe-stack check-upgrade --from 2.2.1 --to 2.2.2
-2.2.1 -> 2.2.2: NOT A VERIFIED PATH (2.2.1 is not in 2.2.2's declared stack.previous (2.2.2-rc.4))
+2.2.1 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (derived: 2.2.2 was cut through its own candidates from 2.2.1)
 $ dfe-stack check-upgrade --from 2.2.2-rc.4 --to 2.2.2
 2.2.2-rc.4 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (declared stack.previous of 2.2.2: 2.2.2-rc.4)
 ```
 
 A supported edge is `TESTED` when a passing `upgrade` gate on the target names it, and `DECLARED` when none does. An untested edge warns. It's refused once `REFUSE_UNTESTED_EDGES` in `scripts/dfe-stack` is on.
 
-Each candidate names the one before it, and a release names its last candidate. A release can also name the release before it: 2.2.4 names 2.2.4-rc.7 and 2.2.3. A move that skips stacks walks the named edges one at a time, and `dfe-stack route --from <stack> --to <stack>` prints that walk, through releases before candidates:
+Each candidate names the one before it, and a release names its last candidate. A release can also name the release before it: 2.2.4 names 2.2.4-rc.7 and 2.2.3. A release that names only its candidate still takes a derived edge from the release those candidates start at, marked `"derived": true` in the graph, so a box that takes releases only has a route. A move that skips stacks walks the named edges one at a time, and `dfe-stack route --from <stack> --to <stack>` prints that walk, through releases before candidates:
 
 ```console
 $ dfe-stack route --from 2.2.4-rc.5 --to 2.2.4

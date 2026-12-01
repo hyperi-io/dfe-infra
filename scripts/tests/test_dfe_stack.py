@@ -2261,6 +2261,44 @@ def test_a_route_prefers_release_stops_and_labels_each_edge() -> None:
     expect("refusal mode refuses it", rc == 1 and "REFUSED" in out, out)
 
 
+def test_a_release_cut_through_its_candidates_derives_an_edge_from_the_last_release() -> (
+    None
+):
+    import argparse
+    import json
+
+    root = stack.parse_simple_yaml(
+        'current: "9.9.2-rc.1"\nstacks:\n'
+        + _stack_block("9.9.0", "release", "")
+        + _stack_block("9.9.1-rc.1", "rc", "9.9.0")
+        + _stack_block("9.9.1-rc.2", "rc", "9.9.1-rc.1")
+        + _stack_block("9.9.1", "release", "9.9.1-rc.2")
+        + _stack_block("9.9.2-rc.1", "rc", "9.9.1")
+    )
+    for name, want in (
+        ("9.9.1", ["9.9.1-rc.2", "9.9.0"]),
+        ("9.9.2-rc.1", ["9.9.1"]),
+        ("9.9.0", []),
+    ):
+        got = stack.stack_predecessors(root, name)
+        expect(f"{name} upgrades from {want}", got == want, f"{got}")
+    expect(
+        "a release-only route skips the candidates",
+        stack.upgrade_route(root, "9.9.0", "9.9.1") == [("9.9.0", "9.9.1")],
+        f"{stack.upgrade_route(root, '9.9.0', '9.9.1')}",
+    )
+    rc, out = _with_root(root, lambda: stack.cmd_graph(argparse.Namespace()))
+    derived = [
+        (e["from"], e["to"]) for e in json.loads(out)["edges"] if e.get("derived")
+    ]
+    expect(
+        "the graph marks only that edge derived", derived == [("9.9.0", "9.9.1")], out
+    )
+    check = lambda: stack.cmd_check_upgrade(argparse.Namespace(frm="9.9.0", to="9.9.1"))  # noqa: E731
+    rc, out = _with_root(root, check)
+    expect("check-upgrade supports it", rc == 0 and "derived" in out, out)
+
+
 def test_an_upgrade_gate_marks_only_its_own_edge_tested() -> None:
     import argparse
     import json
