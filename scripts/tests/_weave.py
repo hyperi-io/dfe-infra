@@ -84,6 +84,7 @@ LIBRARIES = {
     "2.14.40": "sha256:1e04e4375bc3a33ae922b39bcc75deda0bb2e65311bf48940eace972c4648676",
     "2.14.48": "sha256:b859a77a3eed9a11ff442c69fd01bff6b024370653856c9898eed3768a72465e",
     "2.14.49": "sha256:ec843d3500a8bb26cdf04ab86b5cf955dfc78bfd5f661b2c96f482cdc8398c6d",
+    "2.14.54": "sha256:95deef6308384dc45e40196bd698079f6bceab8be887d33194dfb0f764449ffc",
 }
 LIBRARY_VERSION = "2.14.30"
 COMPONENT_LIBRARY = {
@@ -92,8 +93,8 @@ COMPONENT_LIBRARY = {
     "dfe-engine": "2.14.15",
     "dfe-fetcher": "2.14.49",
     "dfe-hyperdx": "2.14.15",
-    "dfe-loader": "2.14.48",
-    "dfe-receiver": "2.14.48",
+    "dfe-loader": "2.14.54",
+    "dfe-receiver": "2.14.54",
     "dfe-transform-elastic": "2.14.48",
     "dfe-transform-vector": "2.14.48",
     "dfe-transform-vrl": "2.14.48",
