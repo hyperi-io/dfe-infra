@@ -80,9 +80,11 @@ RAW_FILES = "https://raw.githubusercontent.com"
 _ABSENT = re.compile(r"not found|manifest unknown", re.IGNORECASE)
 
 # Registry/network failures worth a retry -- never an absence, never an auth error.
+# GitHub's release CDN answers `618 jwt:expired` when its signed download URL lapses, and
+# a fresh request gets a new one.
 _TRANSIENT = re.compile(
     r"\b(?:500|502|503|504|429)\b|toomanyrequests|i/o timeout|tls handshake timeout"
-    r"|connection reset|\beof\b",
+    r"|connection reset|\beof\b|jwt:expired",
     re.IGNORECASE,
 )
 
