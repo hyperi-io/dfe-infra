@@ -41,6 +41,11 @@ ECR_429_HELM = (
     '"https://public.ecr.aws/v2/karpenter/karpenter/manifests/1.14.1": '
     "response status code 429: toomanyrequests: Data limit exceeded"
 )
+# What helm printed when GitHub's release CDN let a signed download URL lapse.
+GITHUB_JWT_EXPIRED = (
+    "Error: failed to fetch https://github.com/metallb/metallb/releases/download/"
+    "metallb-chart-0.16.1/metallb-0.16.1.tgz : 618 jwt:expired"
+)
 INDEX = (
     '{"schemaVersion": 2, "manifests": ['
     '{"platform": {"os": "linux", "architecture": "amd64"}},'
@@ -87,6 +92,27 @@ def serve(monkeypatch: pytest.MonkeyPatch, registry: FakeRegistry) -> FakeRegist
 def gate_budget() -> pins.RetryBudget:
     """The budget check_image_arch.main gives a run: patient waits, capped in total."""
     return pins.RetryBudget(pins.RUN_RETRY_SECONDS)
+
+
+def test_a_chart_fetch_retries_an_expired_github_download_url(
+    monkeypatch, slept
+) -> None:
+    registry = serve(
+        monkeypatch,
+        FakeRegistry(helm=[(1, "", GITHUB_JWT_EXPIRED), (0, "", "")]),
+    )
+
+    result, err = pins.run_with_retry(
+        ["helm", "pull", "metallb"], "github.com", gate_budget()
+    )
+
+    assert (result.returncode, err) == (0, "")
+    assert len(registry.calls) == 2
+    assert slept == [4.0]
+
+
+def test_a_version_holding_618_is_not_taken_for_the_cdn_error() -> None:
+    assert not pins._TRANSIENT.search("Error: chart 1.618.0 not found in repository")
 
 
 def test_an_image_read_waits_out_two_429s_and_then_answers(monkeypatch, slept) -> None:
