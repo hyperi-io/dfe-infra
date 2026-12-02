@@ -1570,6 +1570,12 @@ def run_findings(repo: str, runs: list[dict], head_sha: str) -> list[Finding]:
     return findings
 
 
+def _superseded(run: dict, head_sha: str) -> bool:
+    """A run cancelled behind the head, which a newer push stopped before it checked anything."""
+    behind = bool(head_sha) and run.get("head_sha") != head_sha
+    return behind and _text(run.get("conclusion")) == "cancelled"
+
+
 def _digest(*parts: object) -> str:
     """The first 12 hex digits of a SHA-256 over the parts, one to a line."""
     return hashlib.sha256("\n".join(map(_text, parts)).encode("utf-8")).hexdigest()[:12]
@@ -1704,7 +1710,7 @@ def _ci(
         return findings
     for run in latest_runs(runs):
         suite = run.get("check_suite_id")
-        if not suite:
+        if not suite or _superseded(run, head_sha):
             continue
 
         def annotated(run: dict = run, suite: object = suite) -> list[Finding]:

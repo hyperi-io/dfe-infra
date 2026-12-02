@@ -942,6 +942,43 @@ def test_annotations_are_one_finding_per_distinct_warning() -> None:
     assert annotations[0].extra["jobs"] == ["test", "lint"]
 
 
+SUITE_500 = "repos/example-org/dfe-engine/check-suites/500/"
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "sha", "annotated"),
+    [
+        ("cancelled", "b" * 40, False),
+        ("cancelled", HEAD, True),
+        ("failure", "b" * 40, True),
+    ],
+    ids=["cancelled-behind-head", "cancelled-at-head", "failed-behind-head"],
+)
+def test_a_run_cancelled_behind_the_head_carries_no_annotations(
+    conclusion: str, sha: str, annotated: bool
+) -> None:
+    api, calls = _answers(
+        {
+            "repos/example-org/dfe-engine/actions/workflows/1/runs": [
+                {
+                    "id": 100,
+                    "name": "CI",
+                    "path": ".github/workflows/ci.yml",
+                    "workflow_id": 1,
+                    "conclusion": conclusion,
+                    "head_sha": sha,
+                    "created_at": "2026-10-06T01:00:00Z",
+                    "check_suite_id": 500,
+                },
+            ],
+        }
+    )
+    annotations = _by_tool(_collect(api)).get("ci_annotations", [])
+    read = any(endpoint.startswith(SUITE_500) for endpoint, _, _ in calls)
+    assert bool(annotations) is annotated
+    assert read is annotated
+
+
 def test_each_active_workflow_is_read_once_on_the_default_branch() -> None:
     api, calls = _answers()
     _collect(api)
