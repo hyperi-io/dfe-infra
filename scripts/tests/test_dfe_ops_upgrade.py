@@ -1470,6 +1470,74 @@ def test_check_clickhouse_merges_no_pod(monkeypatch: pytest.MonkeyPatch) -> None
     assert "no pod matching" in detail
 
 
+EXTERNAL_DIAL = "clickhouse:\n  mode: external  # in_cluster | external\n"
+IN_CLUSTER_DIAL = "clickhouse:\n  mode: in_cluster  # in_cluster | external\n"
+NO_CLICKHOUSE_PODS = _proc(0, stdout=json.dumps({"items": []}))
+
+
+def test_dial_clickhouse_mode_reads_the_dial(tmp_path: Path) -> None:
+    dial = tmp_path / "deployment.yaml"
+    dial.write_text(EXTERNAL_DIAL, encoding="utf-8")
+    assert u.dial_clickhouse_mode(None) is None
+    assert u.dial_clickhouse_mode(str(dial)) == "external"
+    with pytest.raises(u.UpgradeError, match="no deployment dial at"):
+        u.dial_clickhouse_mode(str(tmp_path / "absent.yaml"))
+
+
+@pytest.mark.parametrize(
+    ("dial_text", "pod_queries", "ok", "names_dial"),
+    [
+        pytest.param(None, 2, False, True, id="no-dial"),
+        pytest.param(IN_CLUSTER_DIAL, 2, False, True, id="in_cluster"),
+        pytest.param(EXTERNAL_DIAL, 0, True, False, id="external"),
+    ],
+)
+def test_clickhouse_pod_checks_follow_the_dial(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    dial_text: str | None,
+    pod_queries: int,
+    ok: bool,
+    names_dial: bool,
+) -> None:
+    dial = None
+    if dial_text is not None:
+        dial = tmp_path / "deployment.yaml"
+        dial.write_text(dial_text, encoding="utf-8")
+    calls = _mock_run(monkeypatch, NO_CLICKHOUSE_PODS, NO_CLICKHOUSE_PODS)
+    external = u.dial_clickhouse_mode(None if dial is None else str(dial)) == "external"
+    checks = u._clickhouse_pod_checks(
+        "kc",
+        u.DEFAULT_CLICKHOUSE_NAMESPACE,
+        u.DEFAULT_CLICKHOUSE_SELECTOR,
+        u.DEFAULT_CLICKHOUSE_MERGE_THRESHOLD,
+        u.DEFAULT_CLICKHOUSE_CREDENTIALS,
+        external=external,
+    )
+    assert len(calls) == pod_queries
+    assert [name for name, _ok, _detail in checks] == [
+        "clickhouse merges under threshold",
+        "schema lock quorum part held",
+    ]
+    for _name, check_ok, detail in checks:
+        assert check_ok is ok
+        if names_dial:
+            assert "no pod matching" in detail
+            assert "--dial" in detail
+        else:
+            assert detail == u.EXTERNAL_CLICKHOUSE_SKIP
+
+
+def test_preflight_takes_the_dial_flag() -> None:
+    parser = argparse.ArgumentParser()
+    u.add_upgrade_subparser(parser.add_subparsers())
+    args = parser.parse_args(
+        ["upgrade", "preflight", "--deploy", "d", "--dial", "deployment.yaml"]
+    )
+    assert args.dial == "deployment.yaml"
+    assert parser.parse_args(["upgrade", "preflight", "--deploy", "d"]).dial is None
+
+
 PROFILES = sorted(
     path.stem.removeprefix("profile-")
     for path in (REPO_ROOT / "argocd" / "values").glob("profile-*.yaml")
@@ -2281,6 +2349,7 @@ def test_cmd_upgrade_apply_dial_commits_the_refreshed_sizing(
         u, "wait_for_argo", lambda *_args, **_kwargs: (True, "converged")
     )
     _bootstrap_runs(monkeypatch, "v1.1.0")
+    (tmp_path / "deployment.yaml").write_text(IN_CLUSTER_DIAL, encoding="utf-8")
     calls: list[list[str]] = []
     staged: dict[str, str] = {}
 
