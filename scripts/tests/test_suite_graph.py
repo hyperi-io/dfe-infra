@@ -43,6 +43,7 @@ EDGE_KIND_NAMES = [
     "derived-pins",
     "generated-file",
     "image-pin",
+    "lock-dep",
     "mirrored-logic",
     "python-dep",
     "vendored-file",
@@ -449,6 +450,7 @@ def header_at(lines: list[str]) -> int:
 def test_mermaid_and_docs_render() -> None:
     g = suite_graph.parse_block_yaml(SAMPLE)
     services = suite_graph.mermaid_overview(g, "services")
+    libraries = suite_graph.mermaid_overview(g, "libraries")
     platform = suite_graph.mermaid_overview(g, "platform")
     expect(
         "the services overview holds the service nodes, boxed by language",
@@ -458,10 +460,15 @@ def test_mermaid_and_docs_render() -> None:
         services,
     )
     expect(
-        "the platform overview holds every other node, boxed by role",
-        'subgraph libraries["Libraries"]' in platform
-        and "<b>app-b</b>" not in platform
-        and "<b>lib-a</b>" in platform,
+        "the libraries overview holds the library nodes alone",
+        'subgraph libraries["Libraries"]' in libraries
+        and "<b>app-b</b>" not in libraries
+        and "<b>lib-a</b>" in libraries,
+        libraries,
+    )
+    expect(
+        "the platform overview holds neither a service nor a library",
+        "<b>app-b</b>" not in platform and "<b>lib-a</b>" not in platform,
         platform,
     )
     expect(
@@ -590,9 +597,14 @@ def test_consumers_with_the_same_arrow_share_one_box() -> None:
 def test_block_names_and_unknown_blocks() -> None:
     g = suite_graph.parse_block_yaml(SAMPLE)
     expect(
-        "the page can carry both overview halves and one block per producer",
+        "the page can carry the three overview blocks and one block per producer",
         suite_graph.block_names(g)
-        == ["overview:services", "overview:platform", "producer:lib-a"],
+        == [
+            "overview:services",
+            "overview:libraries",
+            "overview:platform",
+            "producer:lib-a",
+        ],
         str(suite_graph.block_names(g)),
     )
     for name in ("overview", "producer:ghost", "nonsense"):
@@ -653,7 +665,13 @@ def test_class_lines_are_the_house_style() -> None:
     """merrow fills each block with the house frontmatter, classDef lines and boundary styles."""
     g = suite_graph.parse_block_yaml(SAMPLE)
     sample = suite_graph.render_blocks(
-        g, ["overview:services", "overview:platform", "producer:lib-a"]
+        g,
+        [
+            "overview:services",
+            "overview:libraries",
+            "overview:platform",
+            "producer:lib-a",
+        ],
     )
     blocks = [*sample.values(), *(block for _, block in _live_blocks())]
     for block in blocks:
@@ -769,7 +787,7 @@ def test_live_file() -> None:
         all(m in g["nodes"] for lane in g["lanes"] for m in lane["members"]),
     )
     expect(
-        "the edge-kind vocabulary is the documented nine",
+        "the edge-kind vocabulary is the documented ten",
         sorted(g["edge_kinds"]) == EDGE_KIND_NAMES,
         str(sorted(g["edge_kinds"])),
     )

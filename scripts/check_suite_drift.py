@@ -249,14 +249,34 @@ def check_citations(graph: dict, clones: Clones) -> list[str]:
                 fails.append(f"{where}: file has fewer than {end} lines")
                 continue
             kind = edge.get("kind")
-            if side != "evidence" or kind not in manifest_deps.PACKAGE_KINDS:
+            if side != "evidence" or kind not in (
+                *manifest_deps.PACKAGE_KINDS,
+                "lock-dep",
+            ):
                 continue
             package = (graph["nodes"].get(edge["from"]) or {}).get("package")
             if not package:
                 fails.append(f"{where}: node {edge['from']} declares no `package`")
+            elif kind == "lock-dep":
+                if problem := lock_problem(rel, content, package):
+                    fails.append(f"{where}: {problem}")
             elif problem := declaration_problem(kind, content, package):
                 fails.append(f"{where}: {problem}")
     return fails
+
+
+def lock_problem(rel: str, lock: str, package: str) -> str | None:
+    """Why a lock-dep edge's cited lock no longer supports it, or None when it does."""
+    kind = {name: kind for kind, name in manifest_deps.LOCK_FILES.items()}.get(
+        Path(rel).name
+    )
+    if kind is None:
+        return f"a lock-dep edge cites {rel}, which is not a Cargo.lock or uv.lock"
+    try:
+        versions = manifest_deps.locked(lock, kind, package)
+    except ValueError as exc:
+        return f"the lock is not readable TOML ({exc})"
+    return None if versions else f"the lock no longer resolves {package}"
 
 
 # A producer's package is resolved into the lock of the ecosystem it publishes to.
