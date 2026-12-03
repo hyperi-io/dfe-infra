@@ -262,7 +262,7 @@ def test_parse_edge_takes_the_deployments_own_defaults_for_an_absent_block() -> 
     settings = probe.parse_edge({})
     assert settings.enabled is True
     assert settings.product_public is True
-    assert settings.tls_min_version == "1.2"
+    assert settings.tls_min_version == "1.3"
     assert settings.hsts is True
     assert settings.admin_uis_external is False
     # common.yaml's door, read the way render_dial.py reads it, closed with no senders.
