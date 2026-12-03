@@ -590,7 +590,7 @@ _EDGE_ENUMS: dict[tuple[str, ...], tuple[str, ...]] = {
 # What each enum takes when the dial omits it. edge.flavour comes from k8s.cloud
 # and edge.groups.ingest.door from the cloud overlay, so neither is here.
 _EDGE_ENUM_DEFAULTS: dict[tuple[str, ...], str] = {
-    ("edge", "product", "tls", "min_version"): "1.2",
+    ("edge", "product", "tls", "min_version"): "1.3",
     ("edge", "product", "rate_limit", "unit"): "Minute",
     ("edge", "product", "rate_limit", "scope"): "local",
     ("edge", "product", "waf", "mode"): "none",

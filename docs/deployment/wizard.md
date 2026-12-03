@@ -110,7 +110,7 @@ edge:
     public: true
     domain: "dfe.example.com"
     tls:
-      min_version: "1.2"
+      min_version: "1.3"
       hsts: true
     rate_limit:
       enabled: true

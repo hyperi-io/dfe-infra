@@ -866,7 +866,7 @@ def build_dial_text(a: Answers) -> str:
         f"    public: {_bool(ui_public['dfe_ui'])}\n"
         f'    domain: "{a.public_zone}"\n'
         "    tls:\n"
-        '      min_version: "1.2"\n'
+        '      min_version: "1.3"\n'
         "      hsts: true\n"
         "    rate_limit:\n"
         "      enabled: true\n"
