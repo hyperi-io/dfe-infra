@@ -137,6 +137,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-receiver
+        - name: DFE_RECEIVER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/spool/dfe/dlq=1Gi
         - name: OPENSSL_CONF

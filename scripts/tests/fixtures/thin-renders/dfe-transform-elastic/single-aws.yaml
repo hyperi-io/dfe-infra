@@ -141,6 +141,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-elastic
+        - name: DFE_TRANSFORM_ELASTIC_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/lib/dfe/geoip=512Mi,/var/spool/scalo/dlq=1Gi
         - name: OPENSSL_CONF

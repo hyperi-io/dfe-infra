@@ -146,6 +146,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-archiver
+        - name: DFE_ARCHIVER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/spool/dfe/archiver=10Gi
         - name: OPENSSL_CONF

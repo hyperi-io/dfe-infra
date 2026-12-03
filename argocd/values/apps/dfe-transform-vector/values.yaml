@@ -1,3 +1,7 @@
+# The engine makes this app's release check, so the app's own stays off.
+versionCheck:
+  enabled: false
+
 # The file alone, not its directory: the lookup tables mount inside it.
 configMount:
   subPath: true

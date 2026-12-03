@@ -1,5 +1,9 @@
 # dfe-fetcher's wiring over its thin chart. See docs/deployment/values-tiers-apps.md#per-app-notes.
 
+# The engine makes this app's release check, so the app's own stays off.
+versionCheck:
+  enabled: false
+
 # One pod per fetcher config: N replicas of one config poll the same source N times.
 replicaCount: 1
 keda:

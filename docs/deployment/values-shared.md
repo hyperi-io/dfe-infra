@@ -30,7 +30,7 @@ An empty `hyperdxEndpoint` derives `{project}-otel-collector-gateway` in `teleme
 
 `otel.ingress` is OTLP ingest from outside the cluster on `otel.{domain}`, off because the stack's telemetry reaches the collector on its Service. The gateway renders the route and the collector the bearer-token receiver behind it, so a deployment turns it on in the deploy repo's `infra/common.yaml`. There is no unauthenticated mode: with `auth.remoteKey` empty both charts fail to render.
 
-Every service boots with an opt-out release check. It is one POST of product, version, OS, architecture and an install id (a one-way UUIDv5, deployment names never sent) to the HyperI releases endpoint. Unset `versionCheck` leaves the apps' default, which is on. Set it fleet-wide in `common.yaml` or per app in the overlay. `enabled: false` is the full opt-out for an air gap, `sendInstanceId: false` strips the id and keeps the check, and `apiUrl` points it at a mirror.
+Every service boots with an opt-out release check. It is one POST of product, version, OS, architecture and an install id (a one-way UUIDv5, deployment names never sent) to the HyperI releases endpoint. The app pods have no internet egress, so each app's own check is off in its values file and the engine makes it. The engine chart's `DFE_ENGINE_STACK_APP_VERSIONS` carries every app's version from `versions.yaml`. The engine checks each app its deploy repo deploys, with the version a `pins.yaml` override names where there is one. Set `versionCheck` fleet-wide in `common.yaml`. `enabled: false` is the full opt-out for an air gap and stops the engine's checks for the apps too. `sendInstanceId: false` strips the id and keeps the check, and `apiUrl` points it at a mirror.
 
 ## Kafka and ClickHouse endpoints
 

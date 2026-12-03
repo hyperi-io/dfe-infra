@@ -92,6 +92,12 @@ thin chart's env.
             - name: DFE_ENGINE_STACK_VERSION
               value: {{ . | quote }}
             {{- end }}
+            {{- with (dig "appVersions" dict (.Values.extras | default dict)) }}
+            # Every app's version, from versions.yaml. The apps have no internet egress and run no release check of their own, so
+            # the engine makes one per app its deploy repo deploys, with the version a deploy-repo pin names where there is one.
+            - name: DFE_ENGINE_STACK_APP_VERSIONS
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- with .Values.profile }}
             # The tier, from the cluster secret annotation that selects profile-<x>.yaml. Without it the console lists every
             # optional app.

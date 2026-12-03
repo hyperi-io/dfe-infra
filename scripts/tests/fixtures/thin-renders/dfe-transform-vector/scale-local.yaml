@@ -198,6 +198,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-vector
+        - name: DFE_TRANSFORM_VECTOR_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: DFE_TRANSFORM_VECTOR_SOURCE_SASL_USERNAME
           valueFrom:
             secretKeyRef:
