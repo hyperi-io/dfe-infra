@@ -158,6 +158,9 @@ spec:
         - mountPath: /etc/hyperdx/dashboards
           name: dashboards
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
         - mountPath: /etc/dfe/clickhouse-ca
           name: clickhouse-ca
           readOnly: true
@@ -266,6 +269,10 @@ spec:
             path: ca.crt
           optional: true
           secretName: dfe-clickhouse-ca
+      - name: dfe-tls
+        secret:
+          optional: true
+          secretName: dfe-hyperdx-tls
 ---
 apiVersion: v1
 data:

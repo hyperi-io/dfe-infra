@@ -242,6 +242,9 @@ spec:
         - mountPath: /var/run/secrets/dfe/ingest-bearer-tokens
           name: ingest-bearer-tokens
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       enableServiceLinks: false
       initContainers:
       - command:
@@ -302,6 +305,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-ingest-bearer-tokens
+      - name: dfe-tls
+        secret:
+          optional: true
+          secretName: dfe-receiver-tls
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

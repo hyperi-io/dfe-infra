@@ -116,10 +116,18 @@ extraVolumes:
       items:
         - key: '{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }}'
           path: '{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }}'
+  # Optional: dfe-extras issues it only where an in-cluster hop runs TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
 
 extraVolumeMounts:
   - name: dashboards
     mountPath: '{{ .Values.dashboards.mountPath }}'
+    readOnly: true
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
     readOnly: true
   - name: clickhouse-ca
     mountPath: /etc/dfe/clickhouse-ca

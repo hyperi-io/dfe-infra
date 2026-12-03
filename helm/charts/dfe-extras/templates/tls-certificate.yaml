@@ -1,0 +1,26 @@
+{{- define "dfe-extras.tls.grpc" -}}
+{{- if and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- include "dfe-extras.tlsCertificate" . -}}
+{{- end -}}
+{{- end -}}
+{{- define "dfe-extras.tls.engine" -}}
+{{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles. */ -}}
+{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- include "dfe-extras.tlsCertificate" . -}}
+{{- end -}}
+{{- end -}}
+{{- define "dfe-extras.tls.hyperdx" -}}
+{{- if include "hyperdx.inClusterCa" . -}}
+{{- include "dfe-extras.tlsCertificate" . -}}
+{{- end -}}
+{{- end -}}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.grpc" "charts" (list
+  "dfe-receiver"
+  "dfe-loader"
+  "dfe-archiver"
+  "dfe-transform-vrl"
+  "dfe-transform-vector"
+  "dfe-transform-elastic"
+)) }}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.engine" "charts" (list "dfe-engine")) }}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.hyperdx" "charts" (list "dfe-hyperdx")) }}

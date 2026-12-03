@@ -1,0 +1,31 @@
+{{- define "dfe-extras.poolBackendTls" -}}
+{{- if and (include "dfe-common.meshEnabled" .) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- $name := include "dfe-common.fullname" . -}}
+# The mesh proxy dials the pool over TLS, verified against the CA in the pool's own cert Secret.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ include "dfe-common.meshAlias" . }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: {{ $name }}
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: Secret
+        name: {{ include "dfe-extras.tlsSecret" . }}
+    hostname: {{ printf "%s.%s.svc.cluster.local" $name .Release.Namespace }}
+{{- end -}}
+{{- end -}}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.poolBackendTls" "charts" (list
+  "dfe-receiver"
+  "dfe-loader"
+  "dfe-archiver"
+  "dfe-transform-vrl"
+  "dfe-transform-vector"
+  "dfe-transform-elastic"
+)) }}
