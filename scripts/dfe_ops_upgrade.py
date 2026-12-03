@@ -1211,6 +1211,9 @@ def _clickhouse_login(
     )
 
 
+_NO_POD_HINT = "for an external ClickHouse pass --dial"
+
+
 def check_clickhouse_merges(
     kubeconfig: str | None,
     namespace: str = DEFAULT_CLICKHOUSE_NAMESPACE,
@@ -1230,7 +1233,7 @@ def check_clickhouse_merges(
         for item in doc.get("items") or []
     ]
     if not pods:
-        return False, f"no pod matching {selector!r} in {namespace}"
+        return False, f"no pod matching {selector!r} in {namespace}; {_NO_POD_HINT}"
     try:
         login = _clickhouse_login(kubeconfig, namespace, credentials, pods[0])
     except UpgradeError as exc:
@@ -1305,7 +1308,7 @@ def check_schema_lock_quorum(
         for item in doc.get("items") or []
     ]
     if not pods:
-        return False, f"no pod matching {selector!r} in {namespace}"
+        return False, f"no pod matching {selector!r} in {namespace}; {_NO_POD_HINT}"
     try:
         login = _clickhouse_login(kubeconfig, namespace, credentials, pods[0])
     except UpgradeError as exc:
@@ -2395,6 +2398,50 @@ def _finalise_values(
     )
 
 
+def dial_clickhouse_mode(dial: str | None) -> str | None:
+    """clickhouse.mode the deployment dial sets, or None when no dial is given."""
+    if dial is None:
+        return None
+    path = Path(dial)
+    if not path.is_file():
+        raise UpgradeError(f"no deployment dial at {path}")
+    text = path.read_text(encoding="utf-8")
+    return yaml_subset.value_at(text, ("clickhouse", "mode"))
+
+
+EXTERNAL_CLICKHOUSE_SKIP = (
+    "skipped: external ClickHouse, so merges and the schema lock are the provider's"
+)
+
+
+def _clickhouse_pod_checks(
+    kubeconfig: str | None,
+    namespace: str,
+    selector: str,
+    threshold_seconds: float,
+    credentials: str,
+    *,
+    external: bool,
+) -> list[tuple[str, bool, str]]:
+    """The merge and schema-lock checks, both skipped for an external ClickHouse."""
+    merges = "clickhouse merges under threshold"
+    lock = "schema lock quorum part held"
+    if external:
+        return [
+            (merges, True, EXTERNAL_CLICKHOUSE_SKIP),
+            (lock, True, EXTERNAL_CLICKHOUSE_SKIP),
+        ]
+    return [
+        (
+            merges,
+            *check_clickhouse_merges(
+                kubeconfig, namespace, selector, threshold_seconds, credentials
+            ),
+        ),
+        (lock, *check_schema_lock_quorum(kubeconfig, namespace, selector, credentials)),
+    ]
+
+
 def run_preflight(
     deploy: Path,
     moves: list[Move],
@@ -2408,6 +2455,7 @@ def run_preflight(
     clickhouse_selector: str = DEFAULT_CLICKHOUSE_SELECTOR,
     clickhouse_merge_threshold: float = DEFAULT_CLICKHOUSE_MERGE_THRESHOLD,
     clickhouse_credentials: str = DEFAULT_CLICKHOUSE_CREDENTIALS,
+    clickhouse_external: bool = False,
     nodes_file: Path | None = None,
     backup_marker: str = DEFAULT_BACKUP_MARKER,
     allow_unverified_path: bool = False,
@@ -2445,28 +2493,13 @@ def run_preflight(
     checks.append(
         ("no KafkaRebalance in progress", *check_no_kafka_rebalance(kubeconfig))
     )
-    checks.append(
-        (
-            "clickhouse merges under threshold",
-            *check_clickhouse_merges(
-                kubeconfig,
-                clickhouse_namespace,
-                clickhouse_selector,
-                clickhouse_merge_threshold,
-                clickhouse_credentials,
-            ),
-        )
-    )
-    checks.append(
-        (
-            "schema lock quorum part held",
-            *check_schema_lock_quorum(
-                kubeconfig,
-                clickhouse_namespace,
-                clickhouse_selector,
-                clickhouse_credentials,
-            ),
-        )
+    checks += _clickhouse_pod_checks(
+        kubeconfig,
+        clickhouse_namespace,
+        clickhouse_selector,
+        clickhouse_merge_threshold,
+        clickhouse_credentials,
+        external=clickhouse_external,
     )
     conversion = next(
         (move for move in moves if "stored-version conversion" in move.step.before),
@@ -3829,6 +3862,12 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
     if from_note:
         print(from_note)
 
+    try:
+        clickhouse_external = dial_clickhouse_mode(args.dial) == "external"
+    except UpgradeError as err:
+        print(f"dfe-ops upgrade preflight: {err}", file=sys.stderr)
+        return EXIT_PREFLIGHT_FAILED
+
     steps = load_steps()
     moves = plan_moves(steps, flatten_stack(from_pins), flatten_stack(to_pins))
     checks = run_preflight(
@@ -3846,6 +3885,7 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
         nodes_file=Path(args.nodes_file) if args.nodes_file else None,
         backup_marker=args.backup_marker,
         allow_unverified_path=args.allow_unverified_path,
+        clickhouse_external=clickhouse_external,
     )
     failed = _print_checks(checks)
     print()
@@ -4198,6 +4238,11 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         return EXIT_BLOCKED
 
     if not args.dry_run:
+        try:
+            clickhouse_external = dial_clickhouse_mode(args.dial) == "external"
+        except UpgradeError as err:
+            print(f"dfe-ops upgrade apply: {err}", file=sys.stderr)
+            return EXIT_PREFLIGHT_FAILED
         checks = run_preflight(
             deploy,
             moves,
@@ -4213,6 +4258,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             nodes_file=Path(args.nodes_file) if args.nodes_file else None,
             backup_marker=args.backup_marker,
             allow_unverified_path=args.allow_unverified_path,
+            clickhouse_external=clickhouse_external,
         )
         failed = _print_checks(checks)
         if failed:
@@ -5212,6 +5258,11 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         "--allow-unverified-path",
         action="store_true",
         help="upgrade even when TO does not list FROM in its stack.previous",
+    )
+    preflight.add_argument(
+        "--dial",
+        default=None,
+        help="deployment.yaml dial; clickhouse.mode external skips the two ClickHouse pod checks",
     )
     _add_deploy_target_args(preflight)
     _add_preflight_args(preflight)
