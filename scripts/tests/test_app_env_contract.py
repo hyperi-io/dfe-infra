@@ -94,6 +94,10 @@ OVERLAY_TLS = "overlay-tls"
 # secret, and an in-cluster one.
 MANAGED = "managed"
 IN_CLUSTER = "in-cluster"
+# A Redpanda cluster on the scale tier, with the bootstrapServers its guide has the
+# deployer set (docs/deployment/kafka/redpanda-limitations.md).
+REDPANDA_SCALE = "redpanda-scale"
+REDPANDA_BOOTSTRAP = "dfe-kafka.strimzi.svc.cluster.local:9093"
 
 # Every annotation layer2-apps' values block reads, as bootstrap.sh writes it --
 # always present, empty where the fact does not apply. The endpoint is an RFC
@@ -113,6 +117,10 @@ CLUSTER_ANNOTATIONS = {
         "dfe.hyperi.io/kafka_message_max_bytes": "",
         "dfe.hyperi.io/image_pull_secret": "",
     },
+}
+CLUSTER_ANNOTATIONS[REDPANDA_SCALE] = {
+    **CLUSTER_ANNOTATIONS[IN_CLUSTER],
+    "dfe.hyperi.io/kafka_provider": "redpanda",
 }
 
 # The deployer's instance values behind every DIALLED row, set together on the bus.
@@ -672,6 +680,13 @@ def _live(app: str, scenario: str) -> tuple[dict, ...]:
         docs = render_app(app, *DIAL_CELL, overlay=dials(app))
     elif scenario == OVERLAY_TLS:
         docs = render_app(app, *DIAL_CELL, overlay=OVERLAY_TLS_VALUES)
+    elif scenario == REDPANDA_SCALE:
+        docs = render_app(
+            app,
+            *MANAGED_CELL,
+            annotations=CLUSTER_ANNOTATIONS[scenario],
+            infra={"kafka": {"bootstrapServers": REDPANDA_BOOTSTRAP}},
+        )
     else:
         docs = render_app(app, *MANAGED_CELL, annotations=CLUSTER_ANNOTATIONS[scenario])
     return tuple(docs)
@@ -909,6 +924,39 @@ def test_an_in_cluster_broker_keeps_the_plain_listener() -> None:
                 "tls" not in (written.get(side) or {}),
                 f"got {(written.get(side) or {}).get('tls')!r}",
             )
+
+
+def test_redpanda_on_scale_dials_the_deployers_plain_listener() -> None:
+    """The Redpanda operator serves no TLS listener, so the profile's Strimzi 9093 never reaches an app."""
+    dial = yaml.safe_load(COMMON_VALUES.read_text(encoding="utf-8"))["kafka"][
+        "securityProtocol"
+    ]
+    for app in KAFKA_TLS_LISTENER_APPS:
+        docs = live(app, REDPANDA_SCALE)
+        env = env_of(docs, app)
+        brokers = {k: v for k, v in env.items() if k.endswith("BROKERS")}
+        expect(
+            f"{app} dials the deployer's bootstrapServers [{REDPANDA_SCALE}]",
+            bool(brokers) and set(brokers.values()) == {REDPANDA_BOOTSTRAP},
+            f"got {brokers!r}",
+        )
+        got = env.get(PROTOCOL_ENV.get(app, f"{app}-unlisted"))
+        expect(
+            f"{app} keeps the plain listener's protocol [{REDPANDA_SCALE}]",
+            got in (None, "", dial),
+            f"got {got!r}",
+        )
+        ca = sorted(k for k in env if "TLS__CA_PATHS" in k or "TLS_CA_PATHS" in k)
+        expect(f"{app} is handed no cluster CA [{REDPANDA_SCALE}]", not ca, f"got {ca}")
+    tls = (
+        config_file(live("dfe-receiver", REDPANDA_SCALE), "dfe-receiver").get("kafka")
+        or {}
+    ).get("tls") or {}
+    expect(
+        f"the receiver's file names no cluster CA [{REDPANDA_SCALE}]",
+        not tls.get("ca_paths"),
+        f"got {tls!r}",
+    )
 
 
 def test_no_provider_key_overrides_the_protocol_dial() -> None:

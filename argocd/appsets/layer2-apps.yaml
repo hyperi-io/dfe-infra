@@ -137,7 +137,9 @@ spec:
               {{- $kafkaSecurityProtocol := index .metadata.annotations "dfe.hyperi.io/kafka_security_protocol" }}
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
-              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs }}
+              {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
+              {{- $plainListener := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") }}
+              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
               kafka:
                 {{- if $kafkaMode }}
                 # A managed broker (msk, confluent-cloud, redpanda-cloud) is the
@@ -174,11 +176,17 @@ spec:
                 # for the topics it creates.
                 topicRetentionMs: {{ $kafkaRetentionMs | quote }}
                 {{- end }}
+                {{- if $plainListener }}
+                # The Redpanda operator's cluster serves no TLS listener, so the
+                # apps dial kafka.bootstrapServers, not the profile's Strimzi 9093.
+                tls:
+                  bootstrapServers: ""
+                {{- end }}
               {{- end }}
-              {{- $managedKafka := eq ($kafkaMode | default "") "external" }}
-              {{- if or $kafkaMessageMaxBytes $managedKafka }}
-              {{- $managedReceiver := and $managedKafka (eq .deploy.service "dfe-receiver") }}
-              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $managedReceiver) }}
+              {{- $noClusterCA := or (eq ($kafkaMode | default "") "external") $plainListener }}
+              {{- if or $kafkaMessageMaxBytes $noClusterCA }}
+              {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
+              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
               configOverrides:
                 kafka:
                   {{- if $kafkaMessageMaxBytes }}
@@ -190,9 +198,10 @@ spec:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
                     statistics.interval.ms: {{ ternary "0" "5000" (eq .deploy.service "dfe-receiver") | quote }}
                   {{- end }}
-                  {{- if $managedReceiver }}
-                  # A managed broker's certificate chains to the OS store, not
-                  # the in-cluster CA apps/dfe-receiver/profile-scale.yaml trusts.
+                  {{- if $resetReceiver }}
+                  # A managed broker's certificate chains to the OS store, and a
+                  # plain listener reads no CA, so neither keeps the in-cluster CA
+                  # apps/dfe-receiver/profile-scale.yaml trusts.
                   tls:
                     trust: native
                     ca_paths: []
@@ -302,7 +311,9 @@ spec:
               {{- $kafkaSecurityProtocol := index .metadata.annotations "dfe.hyperi.io/kafka_security_protocol" }}
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
-              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs }}
+              {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
+              {{- $plainListener := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") }}
+              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
               kafka:
                 {{- if $kafkaMode }}
                 mode: {{ $kafkaMode | quote }}
@@ -322,11 +333,15 @@ spec:
                 {{- if $kafkaRetentionMs }}
                 topicRetentionMs: {{ $kafkaRetentionMs | quote }}
                 {{- end }}
+                {{- if $plainListener }}
+                tls:
+                  bootstrapServers: ""
+                {{- end }}
               {{- end }}
-              {{- $managedKafka := eq ($kafkaMode | default "") "external" }}
-              {{- if or $kafkaMessageMaxBytes $managedKafka }}
-              {{- $managedReceiver := and $managedKafka (eq .deploy.service "dfe-receiver") }}
-              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $managedReceiver) }}
+              {{- $noClusterCA := or (eq ($kafkaMode | default "") "external") $plainListener }}
+              {{- if or $kafkaMessageMaxBytes $noClusterCA }}
+              {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
+              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
               configOverrides:
                 kafka:
                   {{- if $kafkaMessageMaxBytes }}
@@ -334,7 +349,7 @@ spec:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
                     statistics.interval.ms: {{ ternary "0" "5000" (eq .deploy.service "dfe-receiver") | quote }}
                   {{- end }}
-                  {{- if $managedReceiver }}
+                  {{- if $resetReceiver }}
                   tls:
                     trust: native
                     ca_paths: []
