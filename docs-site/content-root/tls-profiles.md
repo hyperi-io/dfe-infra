@@ -45,6 +45,7 @@ We measured scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U wi
 | `cnsa2-strict` | ML-KEM-1024, ML-DSA-87 chain | 527 us | 23,094 |
 
 - Post-quantum costs bytes, not time. The ML-DSA-87 chain is what makes `cnsa2-strict` about 23 KB a handshake.
+- `cnsa2-strict` is the fastest here, because an ML-DSA-87 chain verifies faster than P-384. It still isn't the default: only a peer with an ML-DSA-87 chain can connect, and ClickHouse, Kafka, browsers and most senders have none.
 - 1,000 new connections a second on `standard` cost about 0.32 of a core on the server.
 - Bulk encryption ran at 1.88 GiB/s for AES-256-GCM, the cipher every profile uses, against 2.13 GiB/s for AES-128-GCM.
 
