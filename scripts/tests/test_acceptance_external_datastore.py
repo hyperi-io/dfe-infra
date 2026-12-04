@@ -180,8 +180,9 @@ def _acceptance(
     expect: int = 0,
     environ: dict[str, str] | None = None,
     ca: str = "",
+    suite: str = "source",
 ) -> dict:
-    """Run cmd_acceptance --suite source against a dfe-cluster secret carrying *annotations*.
+    """Run cmd_acceptance --suite *suite* against a dfe-cluster secret carrying *annotations*.
 
     None makes the secret unreadable. Returns what the run did: the forwards it
     started, the datastore URLs it probed directly, the secrets it read, the
@@ -200,7 +201,8 @@ def _acceptance(
         returncode = 0
 
     def fake_run(cmd, *, env=None, **_kwargs):
-        if "run.py" in str(cmd[1]):
+        # The source suite's runner, or the engine's pytest the flows suite runs.
+        if "run.py" in str(cmd[1]) or list(cmd[:3]) == ["uv", "run", "pytest"]:
             did["ch"] = {
                 k: v for k, v in (env or {}).items() if k.startswith("DFE_E2E_CH_")
             }
@@ -255,7 +257,7 @@ def _acceptance(
             "--repo",
             "/nonexistent/dfe-engine",
             "--suite",
-            "source",
+            suite,
             "--ui-url",
             "https://dfe.example",
             "--shots-dir",
@@ -339,6 +341,18 @@ def test_an_in_cluster_tls_datastore_is_forwarded_to_its_https_port(
     forwards = {args[0]: args[2:6] for args in did["forwards"]}
     assert forwards["datastore"] == ("clickhouse", "svc/dfe-clickhouse", 18123, 8443)
     assert (APP_NAMESPACE, CA_SECRET, "ca.crt") in did["secrets"]
+    assert did["ch"]["DFE_E2E_CH_SECURE"] == "true"
+    assert Path(did["ch"]["DFE_E2E_CH_CA_FILE"]).read_text(encoding="utf-8") == ROOT_PEM
+
+
+def test_the_engine_flows_suite_gets_the_same_ca(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The engine's tests/e2e conftest hands DFE_E2E_CH_CA_FILE to clickhouse-connect as ca_cert."""
+    from test_internal_ca import ROOT_PEM
+
+    did = _acceptance(monkeypatch, tmp_path, IN_CLUSTER, ca=ROOT_PEM, suite="flows")
+    assert did["ch"]["DFE_E2E_CH_PORT"] == "18123"
     assert did["ch"]["DFE_E2E_CH_SECURE"] == "true"
     assert Path(did["ch"]["DFE_E2E_CH_CA_FILE"]).read_text(encoding="utf-8") == ROOT_PEM
 
