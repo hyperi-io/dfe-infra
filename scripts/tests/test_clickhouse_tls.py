@@ -267,8 +267,8 @@ def test_the_cascade_turns_tls_on_where_the_internal_ca_is() -> None:
         f"got {TLS['internalCA']!r}",
     )
     expect(
-        "with the plaintext ports still open",
-        TLS["required"] is False,
+        "with the plaintext ports closed wherever TLS is on",
+        TLS["required"] is True,
         f"got {TLS['required']!r}",
     )
 
@@ -304,8 +304,8 @@ def test_cluster_mode_hands_the_certificate_to_the_operator() -> None:
         cert = one(docs, "Certificate")
         tls = (cr or {}).get("spec", {}).get("settings", {}).get("tls")
         expect(
-            f"{tier} operator TLS is on and optional",
-            tls is not None and tls["enabled"] is True and tls["required"] is False,
+            f"{tier} operator TLS is on and required, closing 8123 and 9000",
+            tls is not None and tls["enabled"] is True and tls["required"] is True,
             f"got {tls!r}",
         )
         if tls and cert:
@@ -314,6 +314,60 @@ def test_cluster_mode_hands_the_certificate_to_the_operator() -> None:
                 tls["serverCertSecret"]["name"] == cert["spec"]["secretName"],
                 f"got {tls!r}",
             )
+            expect(
+                f"{tier} servers verify Keeper against the CA in that Secret",
+                tls.get("caBundle")
+                == {"name": cert["spec"]["secretName"], "key": "ca.crt"},
+                f"got {tls.get('caBundle')!r}",
+            )
+
+
+def test_keeper_serves_its_secure_port_from_its_own_certificate() -> None:
+    """The operator writes `secure: 1` and port 2281 into every server's zookeeper
+    nodes when the KeeperCluster's TLS is on (clickhouse-operator v0.0.7
+    internal/controller/clickhouse/config.go clusterConfigGenerator)."""
+    for tier in ("scale", "mesh"):
+        docs = server(tier)
+        keeper = one(docs, "KeeperCluster")
+        cr = one(docs, "ClickHouseCluster")
+        tls = (keeper or {}).get("spec", {}).get("settings", {}).get("tls")
+        secret = (tls or {}).get("serverCertSecret", {}).get("name")
+        cert = next(
+            (
+                c
+                for c in every(docs, "Certificate")
+                if c["spec"]["secretName"] == secret
+            ),
+            None,
+        )
+        expect(
+            f"{tier} Keeper TLS is on and required, closing 2181",
+            tls is not None and tls["enabled"] is True and tls["required"] is True,
+            f"got {tls!r}",
+        )
+        expect(
+            f"{tier} Keeper's Secret comes from a Certificate of its own",
+            cert is not None and secret != KEYPAIR,
+            f"secret {secret!r}",
+        )
+        if cert is None or keeper is None or cr is None:
+            continue
+        headless = f"{cr['spec']['keeperClusterRef']['name']}-keeper-headless"
+        expect(
+            f"{tier} Keeper's certificate names every replica under {headless}",
+            f"*.{headless}.{DATA_NS}.svc.cluster.local" in cert["spec"]["dnsNames"],
+            f"got {cert['spec']['dnsNames']}",
+        )
+        expect(
+            f"{tier} Keeper's certificate comes from the server's issuer",
+            cert["spec"]["issuerRef"]["name"] == TLS["internalCA"]["issuerName"],
+            f"got {cert['spec']['issuerRef']!r}",
+        )
+        expect(
+            f"{tier} Keeper keeps the operator's probe, which follows it to 2281",
+            "livenessProbe" not in keeper["spec"]["containerTemplate"],
+            f"got {keeper['spec']['containerTemplate'].get('livenessProbe')!r}",
+        )
 
 
 def test_single_mode_serves_https_from_the_certificate() -> None:
@@ -355,6 +409,32 @@ def test_single_mode_serves_https_from_the_certificate() -> None:
             ("tls", "8443") in wide,
             tls_xml,
         )
+        listen_xml = config["data"].get("dfe-listen.xml", "")
+        listen = ElementTree.fromstring(listen_xml or "<clickhouse/>")  # noqa: S314
+        plain_wide = {
+            p.findtext("port")
+            for p in listen.iterfind("protocols/*")
+            if p.findtext("host") not in ("127.0.0.1", "::1")
+        }
+        expect(
+            f"{tier} binds plaintext 8123 and 9000 to loopback alone",
+            not plain_wide & {"8123", "9000"},
+            listen_xml,
+        )
+        closed = {8123, 9000}
+        expect(
+            f"{tier} Service and container offer neither plaintext port",
+            not closed & {p["port"] for p in service["spec"]["ports"]}
+            and not closed & {p["containerPort"] for p in container["ports"]},
+            f"{service['spec']['ports']} {container['ports']}",
+        )
+        for probe in ("readinessProbe", "livenessProbe"):
+            get = container[probe]["httpGet"]
+            expect(
+                f"{tier} {probe} pings over HTTPS",
+                get.get("scheme") == "HTTPS" and get.get("port") == "https",
+                f"got {get!r}",
+            )
         for leaf in ("tls.crt", "tls.key"):
             path = f"/etc/clickhouse-server/tls/{leaf}"
             volume = mounted_file(sts, container, path)
@@ -903,6 +983,18 @@ def test_edge_off_with_nothing_named_stays_on_http() -> None:
             ),
             "",
         )
+        expect(
+            f"{tier} edge off keeps 8123, since required closes it only where TLS is on",
+            sts is None
+            or any(p["containerPort"] == 8123 for p in sts["containers"][0]["ports"]),
+            "",
+        )
+        keeper = one(docs, "KeeperCluster")
+        expect(
+            f"{tier} edge off gives Keeper no TLS",
+            keeper is None or "tls" not in keeper["spec"]["settings"],
+            "",
+        )
         for chart in CLIENTS:
             expect(
                 f"{tier} edge off: {chart} dials http",
@@ -994,24 +1086,35 @@ def test_a_render_with_no_ca_stays_plaintext() -> None:
         )
 
 
-def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
-    server_cases = (
-        (
-            (*cascade("scale"), *EDGE_OFF, "--set", "clickhouse.tls.required=true"),
-            "clickhouse.tls.required",
-        ),
-        (
-            (*cascade("slim"), "--set", "clickhouse.tls.required=true"),
-            "clickhouse.tls.required",
-        ),
-    )
-    for args, key in server_cases:
-        err = refusal("clickhouse-cluster", *args)
-        expect(
-            f"clickhouse-cluster {args[-1]} is refused naming {key}",
-            key in err,
-            f"stderr={err[-300:]!r}",
+def test_required_acts_only_where_tls_is_on() -> None:
+    """TLS turned off renders, with the plaintext ports open, rather than a server with none."""
+    for tier in ("scale", "slim"):
+        err = refusal(
+            "clickhouse-cluster",
+            *cascade(tier),
+            "--set",
+            "clickhouse.tls.enabled=false",
         )
+        expect(f"{tier} TLS off with required renders", not err, err[-300:])
+        if err:
+            continue
+        docs = server(tier, "--set", "clickhouse.tls.enabled=false")
+        cr = one(docs, "ClickHouseCluster")
+        sts = pods(docs).get("dfe-clickhouse")
+        expect(
+            f"{tier} TLS off keeps the plaintext ports",
+            (cr is not None and "tls" not in cr["spec"]["settings"])
+            or (
+                sts is not None
+                and any(
+                    p["containerPort"] == 8123 for p in sts["containers"][0]["ports"]
+                )
+            ),
+            "",
+        )
+
+
+def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
     client_cases = (
         (
             "dfe-loader",

@@ -1,5 +1,6 @@
 {{- if eq .Values.clickhouse.mode "single" }}
 {{- $tls := include "dfe-clickhouse.tlsEnabled" . }}
+{{- $required := include "dfe-clickhouse.tlsRequired" . }}
 # Standalone server, no operator, Keeper embedded. docs/deployment/clickhouse.md, What a self-hosted server provides.
 apiVersion: v1
 kind: Service
@@ -12,12 +13,14 @@ spec:
   selector:
     {{- include "dfe-common.selectorLabels" . | nindent 4 }}
   ports:
+    {{- if not $required }}
     - name: http
       port: 8123
       targetPort: http
     - name: native
       port: 9000
       targetPort: native
+    {{- end }}
     {{- if $tls }}
     - name: https
       port: 8443
@@ -54,10 +57,12 @@ spec:
         - name: clickhouse
           image: "clickhouse/clickhouse-server:{{ .Values.clickhouse.version }}{{ with .Values.clickhouse.imageDigest }}@{{ . }}{{ end }}"
           ports:
+            {{- if not $required }}
             - name: http
               containerPort: 8123
             - name: native
               containerPort: 9000
+            {{- end }}
             {{- if $tls }}
             - name: https
               containerPort: 8443
@@ -132,16 +137,19 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          # The kubelet skips certificate verification on an HTTPS probe.
           readinessProbe:
             httpGet:
               path: /ping
-              port: http
+              port: {{ ternary "https" "http" (eq $required "true") }}
+              scheme: {{ ternary "HTTPS" "HTTP" (eq $required "true") }}
             initialDelaySeconds: 10
             periodSeconds: 5
           livenessProbe:
             httpGet:
               path: /ping
-              port: http
+              port: {{ ternary "https" "http" (eq $required "true") }}
+              scheme: {{ ternary "HTTPS" "HTTP" (eq $required "true") }}
             initialDelaySeconds: 30
             periodSeconds: 15
       volumes:
@@ -236,10 +244,11 @@ data:
       <interserver_listen_host>127.0.0.1</interserver_listen_host>
       <http_port remove="remove"/>
       <tcp_port remove="remove"/>
-      <!-- The client listeners are IPv4 only: a :: entry fails with EAI in docker and EADDRINUSE on kind. -->
+      <!-- The client listeners are IPv4 only: a :: entry fails with EAI in docker and EADDRINUSE on kind. TLS required keeps the plaintext pair on loopback. -->
+      {{- $plainHost := ternary "127.0.0.1" "0.0.0.0" (eq $required "true") }}
       <protocols>
-        <http><type>http</type><host>0.0.0.0</host><port>8123</port><description>http</description></http>
-        <tcp><type>tcp</type><host>0.0.0.0</host><port>9000</port><description>native protocol</description></tcp>
+        <http><type>http</type><host>{{ $plainHost }}</host><port>8123</port><description>http</description></http>
+        <tcp><type>tcp</type><host>{{ $plainHost }}</host><port>9000</port><description>native protocol</description></tcp>
       </protocols>
     </clickhouse>
   # Async inserts for every writer. docs/deployment/clickhouse.md, Server and Keeper settings.
