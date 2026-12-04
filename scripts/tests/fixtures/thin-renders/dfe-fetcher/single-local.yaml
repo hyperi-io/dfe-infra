@@ -64,6 +64,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-fetcher-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
@@ -118,9 +119,9 @@ spec:
         - name: DFE_FETCHER_DLQ_TOPIC
           value: dfe_fetcher_dlq
         - name: DFE_FETCHER_KAFKA_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_FETCHER_KAFKA_SECURITY_PROTOCOL
-          value: ''
+          value: SASL_SSL
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
@@ -149,6 +150,9 @@ spec:
         envFrom:
         - secretRef:
             name: dfe-fetcher-credentials
+            optional: true
+        - configMapRef:
+            name: dfe-fetcher-kafka-tls
             optional: true
         image: registry.example.com/dfe/dfe-fetcher:<pin:apps.dfe-fetcher>@<pin:digests.dfe-fetcher>
         imagePullPolicy: IfNotPresent
@@ -272,3 +276,19 @@ spec:
         secret:
           optional: true
           secretName: dfe-kafka-ca
+---
+apiVersion: v1
+data:
+  DFE_FETCHER_KAFKA__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_FETCHER_KAFKA__TLS__TRUST: bundle
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-fetcher
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-fetcher>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-fetcher-kafka-tls

@@ -138,7 +138,8 @@ spec:
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
               {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
-              {{- $plainListener := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") }}
+              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
+              {{- $plainListener := or (and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale")) (and $edgeOff (eq $profile "single")) }}
               {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
               kafka:
                 {{- if $kafkaMode }}
@@ -177,8 +178,9 @@ spec:
                 topicRetentionMs: {{ $kafkaRetentionMs | quote }}
                 {{- end }}
                 {{- if $plainListener }}
-                # The Redpanda operator's cluster serves no TLS listener, so the
-                # apps dial kafka.bootstrapServers, not the profile's Strimzi 9093.
+                # The Redpanda operator's cluster serves no TLS listener, and with
+                # the edge module off no CA signs the single tier's, so the apps
+                # dial kafka.bootstrapServers, not the profile's 9093.
                 tls:
                   bootstrapServers: ""
                 {{- end }}
@@ -312,7 +314,8 @@ spec:
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
               {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
-              {{- $plainListener := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") }}
+              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
+              {{- $plainListener := or (and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale")) (and $edgeOff (eq $profile "single")) }}
               {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
               kafka:
                 {{- if $kafkaMode }}

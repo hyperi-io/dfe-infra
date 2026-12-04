@@ -153,6 +153,7 @@ OVERLAY_TLS_VALUES = {
 
 # Where each live scenario renders.
 DIAL_CELL = ("single", "local")
+PLAIN_SINGLE_LABELS = {"dfe.hyperi.io/edge": "false"}
 MANAGED_CELL = ("scale", "aws")
 
 # The two transforms read their TLS switch from DFE_TRANSFORM_{VRL,VECTOR}_KAFKA_SECURITY_PROTOCOL
@@ -679,7 +680,10 @@ def _live(app: str, scenario: str) -> tuple[dict, ...]:
     if scenario == DIALLED:
         docs = render_app(app, *DIAL_CELL, overlay=dials(app))
     elif scenario == OVERLAY_TLS:
-        docs = render_app(app, *DIAL_CELL, overlay=OVERLAY_TLS_VALUES)
+        # The edge module off leaves the single tier no CA, so its apps keep the plain listener.
+        docs = render_app(
+            app, *DIAL_CELL, overlay=OVERLAY_TLS_VALUES, labels=PLAIN_SINGLE_LABELS
+        )
     elif scenario == REDPANDA_SCALE:
         docs = render_app(
             app,

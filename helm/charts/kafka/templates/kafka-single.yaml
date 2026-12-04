@@ -1,7 +1,9 @@
 {{- if eq .Values.kafka.mode "single" }}
 {{- $name := .Values.kafka.name }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name .Release.Namespace }}
+{{- $tls := include "dfe-kafka.singleTls" . }}
 # The single tier: a plain StatefulSet with no operator, and the same SASL/SCRAM-SHA-512 user as the cluster tier (kafka-single-user.yaml).
+# With kafka.tls set it also serves SASL_SSL on 9093 from the keypair kafka-single-tls.yaml issues.
 apiVersion: v1
 kind: Service
 metadata:
@@ -16,6 +18,11 @@ spec:
     - name: sasl
       port: 9092
       targetPort: 9092
+    {{- if $tls }}
+    - name: sasl-ssl
+      port: 9093
+      targetPort: 9093
+    {{- end }}
 {{- if eq .Values.kafka.provider "redpanda" }}
 {{- if not .Values.kafka.redpanda.acceptLicense }}
 {{- fail "Redpanda is source-available under the Business Source License 1.1: set kafka.redpanda.acceptLicense=true once you have read it. See docs/deployment/kafka/redpanda-limitations.md." }}
@@ -39,6 +46,12 @@ spec:
         {{- include "dfe-common.labels" . | nindent 8 }}
     spec:
       {{- include "dfe-common.scheduling" . | nindent 6 }}
+      {{- if $tls }}
+      # The image's redpanda group, which reads the 0440 keypair.
+      securityContext:
+        fsGroup: 101
+        fsGroupChangePolicy: OnRootMismatch
+      {{- end }}
       containers:
         - name: redpanda
           image: "{{ .Values.kafka.redpanda.image.repository }}:{{ .Values.kafka.redpanda.image.tag }}{{ with .Values.kafka.redpanda.image.digest }}@{{ . }}{{ end }}"
@@ -57,10 +70,14 @@ spec:
               kafka_batch_max_bytes: {{ include "dfe-kafka.messageMaxBytes" . }}
               kafka_max_message_size_upper_limit_bytes: {{ include "dfe-kafka.messageMaxBytes" . }}
               CFG
+              # Each listener names sasl itself: one from --kafka-addr has none and offers the client no mechanism.
+              rpk redpanda config set redpanda.kafka_api '[{"name":"SASL_PLAINTEXT","address":"0.0.0.0","port":9092,"authentication_method":"sasl"}{{ if $tls }},{"name":"SASL_SSL","address":"0.0.0.0","port":9093,"authentication_method":"sasl"}{{ end }}]' --format json
+              rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"SASL_PLAINTEXT","address":"{{ $fqdn }}","port":9092}{{ if $tls }},{"name":"SASL_SSL","address":"{{ $fqdn }}","port":9093}{{ end }}]' --format json
+              {{- if $tls }}
+              rpk redpanda config set redpanda.kafka_api_tls '[{"name":"SASL_SSL","enabled":true,"cert_file":"/mnt/tls/tls.crt","key_file":"/mnt/tls/tls.key","truststore_file":"/mnt/tls/ca.crt","require_client_auth":false}]' --format json
+              {{- end }}
               rpk redpanda start --overprovisioned --smp 1 --memory 1G --reserve-memory 0M \
-                --node-id 0 --check=false \
-                --kafka-addr SASL_PLAINTEXT://0.0.0.0:9092 \
-                --advertise-kafka-addr SASL_PLAINTEXT://{{ $fqdn }}:9092 &
+                --node-id 0 --check=false &
               RP_PID=$!
               until rpk cluster health >/dev/null 2>&1; do kill -0 "${RP_PID}" || exit 1; sleep 2; done
               rpk security user create "${KAFKA_USER}" -p "${KAFKA_PASSWORD}" --mechanism SCRAM-SHA-512 || true
@@ -103,6 +120,9 @@ spec:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: password }
           ports:
             - containerPort: 9092
+            {{- if $tls }}
+            - containerPort: 9093
+            {{- end }}
           # Without a probe the headless Service publishes the pod IP before the listener binds.
           readinessProbe:
             tcpSocket:
@@ -111,8 +131,20 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/redpanda/data
+            {{- if $tls }}
+            - name: tls
+              mountPath: /mnt/tls
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.kafka.resources | nindent 12 }}
+      {{- if $tls }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $name }}-tls
+            defaultMode: 0440
+      {{- end }}
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:
@@ -136,15 +168,20 @@ data:
   server.properties.template: |
     process.roles=broker,controller
     node.id=1
-    controller.quorum.voters=1@localhost:9093
-    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://:9093
-    advertised.listeners=SASL_PLAINTEXT://{{ $fqdn }}:9092
-    listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT
+    controller.quorum.voters=1@localhost:9094
+    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://:9094{{ if $tls }},SASL_SSL://:9093{{ end }}
+    advertised.listeners=SASL_PLAINTEXT://{{ $fqdn }}:9092{{ if $tls }},SASL_SSL://{{ $fqdn }}:9093{{ end }}
+    listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
     controller.listener.names=CONTROLLER
     inter.broker.listener.name=SASL_PLAINTEXT
     sasl.enabled.mechanisms=SCRAM-SHA-512
     sasl.mechanism.inter.broker.protocol=SCRAM-SHA-512
     listener.name.sasl_plaintext.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
+    {{- if $tls }}
+    listener.name.sasl_ssl.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
+    listener.name.sasl_ssl.ssl.keystore.type=PEM
+    listener.name.sasl_ssl.ssl.keystore.location=/tmp/kafka-tls/keystore.pem
+    {{- end }}
     log.dirs=/var/lib/kafka/data
     offsets.topic.replication.factor=1
     transaction.state.log.replication.factor=1
@@ -166,6 +203,11 @@ data:
     CONF=/tmp/server.properties
     sed -e "s|__USER__|${KAFKA_USER}|g" -e "s|__PASSWORD__|${KAFKA_PASSWORD}|g" \
       /mnt/config/server.properties.template > "$CONF"
+    if [ -f /mnt/tls/tls.crt ]; then
+      mkdir -p /tmp/kafka-tls
+      (umask 077 && cat /mnt/tls/tls.key /mnt/tls/tls.crt > /tmp/kafka-tls/keystore.pem)
+      cp /mnt/tls/tls.crt /tmp/kafka-tls/loaded.crt
+    fi
     if [ ! -f "$DATA/meta.properties" ]; then
       CID=$(/opt/kafka/bin/kafka-storage.sh random-uuid)
       /opt/kafka/bin/kafka-storage.sh format -t "$CID" -c "$CONF" \
@@ -191,6 +233,12 @@ spec:
         {{- include "dfe-common.labels" . | nindent 8 }}
     spec:
       {{- include "dfe-common.scheduling" . | nindent 6 }}
+      {{- if $tls }}
+      # The image's appuser group, which reads the 0440 keypair.
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      {{- end }}
       containers:
         - name: kafka
           image: "apache/kafka:{{ .Values.kafka.version }}{{ with .Values.kafka.imageDigest }}@{{ . }}{{ end }}"
@@ -205,22 +253,46 @@ spec:
           ports:
             - containerPort: 9092
               name: sasl
+            {{- if $tls }}
+            - containerPort: 9093
+              name: sasl-ssl
+            {{- end }}
           # Without a probe the headless Service publishes the pod IP before KRaft is listening.
           readinessProbe:
             tcpSocket:
               port: 9092
             periodSeconds: 5
+          {{- if $tls }}
+          # Kafka never reloads a PEM keystore, so a renewed certificate restarts the broker.
+          # SHORTCUT: one broker restart per renewal, move to a dynamic keystore reload if that outage matters.
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "[ \"$(cat /mnt/tls/tls.crt)\" = \"$(cat /tmp/kafka-tls/loaded.crt)\" ]"]
+            initialDelaySeconds: 60
+            periodSeconds: 60
+          {{- end }}
           volumeMounts:
             - name: config
               mountPath: /mnt/config
             - name: data
               mountPath: /var/lib/kafka/data
+            {{- if $tls }}
+            - name: tls
+              mountPath: /mnt/tls
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.kafka.resources | nindent 12 }}
       volumes:
         - name: config
           configMap:
             name: {{ $name }}-config
+        {{- if $tls }}
+        - name: tls
+          secret:
+            secretName: {{ $name }}-tls
+            defaultMode: 0440
+        {{- end }}
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

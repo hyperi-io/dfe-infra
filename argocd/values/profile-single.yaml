@@ -29,6 +29,12 @@ kafka:
   sizing:
     consumerCeiling: 3
     minPartitionsPerBroker: 3
+  # The broker's 9093, signed by the internal CA and copied into the app namespace as caSecretName.
+  # The appsets blank it with the edge module off. See docs/threat-model.md#in-cluster-transport.
+  tls:
+    bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
+    securityProtocol: SASL_SSL
+    caSecretName: dfe-kafka-ca
 
 kafbat:
   enabled: true

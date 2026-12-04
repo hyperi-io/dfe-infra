@@ -199,9 +199,13 @@ def test_an_unsized_spool_still_renders_a_volume() -> None:
 
 def test_the_broker_reaches_the_app() -> None:
     """The app reads DFE_ARCHIVER_KAFKA_*; BOOTSTRAP_SERVERS left it on localhost:9092."""
+    # The edge module off leaves the single tier on its plain listener, which bootstrapServers names.
     env = env_of(
         render_app(
-            ARCHIVER, *BUS, overlay={"kafka": {"bootstrapServers": "broker:9092"}}
+            ARCHIVER,
+            *BUS,
+            overlay={"kafka": {"bootstrapServers": "broker:9092"}},
+            labels={"dfe.hyperi.io/edge": "false"},
         )
     )
     expect(
@@ -223,11 +227,10 @@ def test_the_sasl_credential_rides_its_secret() -> None:
     for where, docs in bus_goldens():
         at = "/".join(where[1:])
         env = env_of(docs)
-        # The scale tier dials Strimzi's TLS listener, the single tier its plain one.
-        want = "SASL_SSL" if where[1] == "scale" else "SASL_PLAINTEXT"
+        # Both bus tiers dial their broker's TLS listener.
         expect(
             f"the listener protocol is named [{at}]",
-            env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL") == want,
+            env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL") == "SASL_SSL",
             f"got {env.get('DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL')!r}",
         )
         for name, key in (

@@ -376,7 +376,10 @@ data:
   DFE_LOADER_CLICKHOUSE__PROTOCOL: http
   DFE_LOADER_DLQ_MODE: kafka_only
   DFE_LOADER_DLQ_TOPIC: dfe_loader_dlq
-  DFE_LOADER_KAFKA_BROKERS: dfe-kafka.strimzi.svc.cluster.local:9092
+  DFE_LOADER_KAFKA_BROKERS: dfe-kafka.strimzi.svc.cluster.local:9093
+  DFE_LOADER_KAFKA_SECURITY_PROTOCOL: SASL_SSL
+  DFE_LOADER_KAFKA__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_LOADER_KAFKA__TLS__TRUST: bundle
   SSL_CERT_FILE: /etc/dfe-trust/ca-bundle.pem
 kind: ConfigMap
 metadata:

@@ -1,4 +1,4 @@
-{{- /* Strimzi's cluster CA for apps whose thin-chart extraEnv cannot leave a name unset: <fullname>-kafka-tls, read through
+{{- /* The broker's CA (kafka.tls.caSecretName) for apps whose thin-chart extraEnv cannot leave a name unset: <fullname>-kafka-tls, read through
        extraEnvFrom, and only on the TLS listener (dfe-extras.kafkaListener). The receiver's is in its config file and the
        loader's in dfe-loader-env. */}}
 {{- define "dfe-extras.kafkaTlsEnv" -}}

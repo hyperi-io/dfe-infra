@@ -229,7 +229,10 @@ def test_the_bus_hands_the_fetcher_the_deployments_broker() -> None:
 
 
 def test_the_fetcher_takes_the_upstream_credentials_whole_and_optional() -> None:
-    want = [{"secretRef": {"name": "dfe-fetcher-credentials", "optional": True}}]
+    want = [
+        {"secretRef": {"name": "dfe-fetcher-credentials", "optional": True}},
+        {"configMapRef": {"name": "dfe-fetcher-kafka-tls", "optional": True}},
+    ]
     assert (
         _pod(golden("dfe-fetcher", "single", "aws"))["containers"][0]["envFrom"] == want
     )

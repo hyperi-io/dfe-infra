@@ -1,9 +1,10 @@
 {{- $caSecret := dig "tls" "caSecretName" "" .Values.kafka }}
-{{- if and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") $caSecret .Values.appNamespace }}
-{{- $source := printf "%s-cluster-ca-cert" .Values.kafka.name }}
+{{- $strimziCluster := and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") }}
+{{- if and (or $strimziCluster (include "dfe-kafka.singleTls" .)) $caSecret .Values.appNamespace }}
+{{- $source := include "dfe-kafka.caSource" . }}
 {{- $reader := printf "%s-reader" $source }}
-# Strimzi's cluster CA, which signs the 9093 listener, copied into the app namespace as kafka.tls.caSecretName.
-# Strimzi keeps the CA's key in <name>-cluster-ca, which the Role below never names.
+# The CA that signs the TLS listener, copied into the app namespace as kafka.tls.caSecretName: Strimzi's cluster CA, or the single tier's CA-only Secret.
+# Neither Secret holds a private key, and the Role below names nothing else.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -77,7 +78,7 @@ spec:
     - matchLabels:
         kubernetes.io/metadata.name: {{ .Values.appNamespace | quote }}
   externalSecretSpec:
-    # Strimzi renews the CA ahead of expiry, and the copy follows within the hour.
+    # The issuer renews the CA ahead of expiry, and the copy follows within the hour.
     refreshInterval: 1h
     secretStoreRef:
       name: {{ $source }}

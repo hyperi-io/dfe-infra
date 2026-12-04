@@ -53,7 +53,7 @@ The `scale` profile's `kafka.tls` block names Strimzi's TLS listener. With `DFE_
 
 ## How it differs from Strimzi
 
-Both run SASL/SCRAM-SHA-512 from first boot, with TLS off on the in-cluster listener. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
+Both run SASL/SCRAM-SHA-512 from first boot. On the `single` profile both brokers also serve SASL_SSL on 9093 from the internal CA, and on `scale` only Strimzi does. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
 
 | | Strimzi | Redpanda |
 |---|---|---|
