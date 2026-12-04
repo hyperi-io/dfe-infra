@@ -158,6 +158,8 @@ internal:
     local-development.md: "developer docs: design, internals or dev setup"
   factbook-rs:
     all-pages: "a library's developer docs"
+  grippo-rs:
+    all-pages: "a library's developer docs"
   logreducer:
     all-pages: "a library's developer docs"
   scalo-py:

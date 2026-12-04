@@ -404,6 +404,7 @@ def test_the_real_journeys_file_places_every_member_that_publishes() -> None:
         "scalo-rs",
         "scalo-py",
         "factbook-rs",
+        "grippo-rs",
         "logreducer",
         "vector-vrl",
         "dfe-clickhouse-rs",
