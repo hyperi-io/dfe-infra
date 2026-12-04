@@ -15313,10 +15313,10 @@ stacks:
       clickhouse-operator: "0.0.8"
       redpanda-operator: "26.2.5"
       # renovate: datasource=github-releases depName=kubernetes-sigs/aws-load-balancer-controller
-      aws-load-balancer-controller: "3.6.3"
+      aws-load-balancer-controller: "3.7.0"
       # image: public.ecr.aws/karpenter/karpenter
       # renovate: datasource=github-releases depName=aws/karpenter-provider-aws
-      karpenter: "1.14.3"
+      karpenter: "1.14.4"
       # renovate: datasource=github-releases depName=awslabs/amazon-eks-ami
       karpenter-al2023-ami: "v20261119"
       # image: ghcr.io/documentdb/documentdb-operator
@@ -15340,7 +15340,7 @@ stacks:
       # image: code.forgejo.org/forgejo/forgejo
       forgejo: "15.0.9"
       # renovate: datasource=docker depName=otel/opentelemetry-collector-contrib
-      otel-collector: "0.165.0"
+      otel-collector: "0.166.0"
       # renovate: datasource=docker depName=ghcr.io/openconfig/gnmic
       gnmic: "0.49.1"
       hyperdx: "2.46.0"
@@ -15473,23 +15473,23 @@ stacks:
       # renovate: datasource=docker depName=debian
       debian: "trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
       # renovate: datasource=github-releases depName=kubernetes/kubernetes
-      kubectl: "v1.35.10"
+      kubectl: "v1.35.11"
       # renovate: datasource=github-releases depName=helm/helm
       helm: "v4.3.2"
       # renovate: datasource=github-releases depName=argoproj/argo-cd
-      argocd-cli: "v3.5.6"
+      argocd-cli: "v3.6.3"
       argocd-cli-arm64-sha256: "281aea75a1eaea15e2839f12626e78684f76099f09ffb0b05d35f64344ed1256"
       # renovate: datasource=docker depName=quay.io/argoproj/argocd
       argocd-cli-image: "v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335"
       # renovate: datasource=github-releases depName=opentofu/opentofu
-      tofu: "1.13.9"
+      tofu: "1.13.10"
       # renovate: datasource=github-releases depName=mikefarah/yq
       yq: "v4.54.3"
       yq-arm64-sha256: "89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"
       # renovate: datasource=docker depName=ghcr.io/mikefarah/yq
       yq-image: "4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2"
       # renovate: datasource=github-tags depName=aws/aws-cli
-      aws-cli: "2.40.4"
+      aws-cli: "2.42.5"
       # renovate: datasource=github-releases depName=aws/session-manager-plugin
       aws-session-manager-plugin: "1.2.896.0"
       gcloud: "587.0.0"
