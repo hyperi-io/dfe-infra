@@ -52,7 +52,8 @@ clickhouse:
         cpu: "1"
         # Keeper's default log caches take 1.5 GiB before a request.
         memory: 3Gi
-    # ruok replaces the operator's TCP probe, which makes Keeper log a Warning each time. Empty keeps the operator's.
+    # ruok replaces the operator's TCP probe, which makes Keeper log a Warning each time. Empty keeps the operator's,
+    # and so does TLS required, because ruok has no TLS client.
     livenessProbe:
       exec:
         command: ["sh", "-c", "echo ruok | nc 127.0.0.1 2181 | grep -q imok"]
@@ -71,6 +72,9 @@ clickhouse:
       create: true
       name: dfe-keeper
       automountServiceAccountToken: false
+    # Keeper serves 2281 under clickhouse.tls, and with clickhouse.tls.required closes 2181.
+    tls:
+      secretName: dfe-keeper-tls
   # mode: external. The password is read from the secrets store at <project>/<env>/clickhouse/external.
   external:
     host: ""
@@ -81,7 +85,7 @@ clickhouse:
   # HTTPS and native TLS beside the plaintext ports. docs/deploy-tls-trust.md, In-cluster ClickHouse.
   tls:
     enabled: false
-    # true closes 8123 and 9000, cluster mode only.
+    # true closes 8123, 9000 and Keeper's 2181. Single mode keeps 8123 and 9000 on loopback for the server's own use.
     required: false
     issuerRef:
       name: ""

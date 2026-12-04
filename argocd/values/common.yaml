@@ -165,7 +165,8 @@ clickhouse:
   # HTTPS between the apps and ClickHouse. See docs/deployment/values-shared.md#clickhouse-tls.
   tls:
     enabled: true
-    required: false
+    # Closes 8123, 9000 and Keeper's 2181 wherever TLS is on.
+    required: true
     port: 8443
     nativePort: 9440
     verify: true

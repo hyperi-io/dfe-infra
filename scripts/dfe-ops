@@ -1445,16 +1445,18 @@ def _stop_forwards() -> None:
 atexit.register(_stop_forwards)
 
 
-def _forward_ready(url: str, label: str, timeout: float) -> bool:
+def _forward_ready(
+    url: str, label: str, timeout: float, context: ssl.SSLContext | None = None
+) -> bool:
     """Whether a forwarded endpoint answers at all.
 
     Any HTTP status counts: the endpoint answering proves the tunnel, and the
-    suite judges the response itself.
+    suite judges the response itself. An https URL is verified with `context`.
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=5) as response:
+            with urllib.request.urlopen(url, timeout=5, context=context) as response:
                 response.read()
                 print(f"  forward {label} ready", file=sys.stderr)
                 return True
@@ -2727,7 +2729,17 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         return 1
     # An external ClickHouse is dialled with no forward, and read only now so a taken port is refused before any cluster call.
     external_ch = _external_datastore(kube)
-    ch_scheme = "https" if external_ch is not None and external_ch["secure"] else "http"
+    ch_ca_file = ""
+    if external_ch is not None:
+        ch_scheme = "https" if external_ch["secure"] else "http"
+    else:
+        # A TLS server closes 8123, so the forward reaches its HTTPS port and verifies with the apps' CA.
+        ch_tls_port, ch_ca_file = _clickhouse_tls_forward(kube, namespace)
+        ch_scheme = "https" if ch_ca_file else "http"
+        if ch_tls_port:
+            forwards = [
+                (*f[:4], ch_tls_port) if f[0] == "datastore" else f for f in forwards
+            ]
     if external_ch is not None:
         missing = [k for k in ("host", "port") if not external_ch[k]]
         if missing:
@@ -2758,8 +2770,16 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             str(args.ch_port),
             args.ch_user or "default",
         )
+        ch_context = (
+            ssl.create_default_context(cafile=ch_ca_file) if ch_ca_file else None
+        )
         ready = (
-            _forward_ready(f"http://localhost:{args.ch_port}/ping", "datastore", 90.0)
+            _forward_ready(
+                f"{ch_scheme}://localhost:{args.ch_port}/ping",
+                "datastore",
+                90.0,
+                ch_context,
+            )
             and ready
         )
     else:
@@ -2812,6 +2832,8 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             "DFE_E2E_CH_HOST": ch_host,
             "DFE_E2E_CH_PORT": ch_port,
             "DFE_E2E_CH_SECURE": "true" if ch_scheme == "https" else "false",
+            # Empty verifies against the system roots, as an external server's is.
+            "DFE_E2E_CH_CA_FILE": ch_ca_file,
             "DFE_E2E_CH_USER": ch_user,
             # The app namespace's copy, which clickhouse-cluster projects for an external server too.
             "DFE_E2E_CH_PASSWORD": _secret_value(
@@ -3317,6 +3339,34 @@ def _profile_clickhouse_target(mode: str | None) -> str:
             else host
         )
     return f"svc/{host.split('.')[0]}" if host else "svc/dfe-clickhouse"
+
+
+def _clickhouse_tls_forward(kube: list[str], namespace: str) -> tuple[int, str]:
+    """The in-cluster datastore's HTTPS port and a file holding its CA, or (0, "") where it serves plain HTTP.
+
+    The CA-only Secret the apps verify with is in the app namespace exactly when the server serves TLS
+    (argocd/values/common.yaml clickhouse.tls.ca), and its certificate names localhost, so a forward verifies.
+    """
+    from ruamel.yaml import YAML
+
+    doc = YAML(typ="safe").load(
+        (ARGO_VALUES / "common.yaml").read_text(encoding="utf-8")
+    )
+    tls = (doc.get("clickhouse") or {}).get("tls") or {}
+    ca = tls.get("ca") or {}
+    pem = _secret_value(
+        kube,
+        namespace,
+        ca.get("secretName") or "dfe-clickhouse-ca",
+        ca.get("dataKey") or "ca.crt",
+    )
+    if not pem:
+        return 0, ""
+    fd, path = tempfile.mkstemp(prefix="dfe-clickhouse-ca-", suffix=".crt")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(pem)
+    atexit.register(lambda: Path(path).unlink(missing_ok=True))
+    return int(tls.get("port") or 8443), path
 
 
 def _merge_values(base: dict, overlay: dict) -> dict:
