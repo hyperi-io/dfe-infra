@@ -108,7 +108,7 @@ This table lists gaps DFE can't close itself: upstream, third-party and customer
 
 | Gap | Exposure | Data stays sensitive | Rating | Resolved by |
 |---|---|---|---|---|
-| Strimzi 1.3.1 on Java 21 negotiates classical key exchange on Kafka's TLS listener. Measured: X25519 only | Internal only | Event data in transit, for as long as the topic's retention | Low | Strimzi 1.4.0 (Java 25), unreleased and untested here |
+| The Strimzi-managed Kafka TLS listener negotiates classical key exchange. Measured on 4 Dec 2026: X25519 only | Internal only | Event data in transit, for as long as the topic's retention | Low | A Strimzi release whose broker JVM offers the ML-KEM hybrid |
 | Microsoft endpoints (Entra, Graph, ARM, Blob) negotiate classical P-384 on DFE's outbound connections | Outbound to Microsoft | Tokens and API payloads, short-lived | Medium | Microsoft enabling ML-KEM on those endpoints |
 | TLS 1.2 senders, on a site that sets `tls.profiles.standard.allow_tls12`: Windows Server 2016 and 2019, RHEL 7. TLS 1.2 has no ML-KEM | Customer network | Whatever the sender ships: logs, often years | Medium | The customer upgrading the sender, then turning `allow_tls12` off |
 | cert-manager has no ML-DSA-87 CA, so `cnsa2-strict` isn't deployable | Not deployable | n/a | Low | A cert-manager release that issues from an ML-DSA-87 CA |
