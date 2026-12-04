@@ -223,9 +223,11 @@ def test_the_sasl_credential_rides_its_secret() -> None:
     for where, docs in bus_goldens():
         at = "/".join(where[1:])
         env = env_of(docs)
+        # The scale tier dials Strimzi's TLS listener, the single tier its plain one.
+        want = "SASL_SSL" if where[1] == "scale" else "SASL_PLAINTEXT"
         expect(
             f"the listener protocol is named [{at}]",
-            env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL") == "SASL_PLAINTEXT",
+            env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL") == want,
             f"got {env.get('DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL')!r}",
         )
         for name, key in (

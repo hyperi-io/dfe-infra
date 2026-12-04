@@ -50,6 +50,7 @@ KNOWN_STORE_TEMPLATES = {
     REPO_ROOT / "helm/charts/clickhouse-cluster/templates/clickhouse-admin-appns.yaml",
     REPO_ROOT / "helm/charts/clickhouse-cluster/templates/tls-ca-extra.yaml",
     REPO_ROOT / "helm/charts/kafka/templates/kafka-single-user-appns.yaml",
+    REPO_ROOT / "helm/charts/kafka/templates/cluster-ca-appns.yaml",
     REPO_ROOT / "helm/charts/documentdb/templates/auth.yaml",
     REPO_ROOT / "helm/charts/dfe-extras/templates/engine-service-clickhouse.yaml",
 }
@@ -225,6 +226,43 @@ def test_kafka_cluster_mode_renders_no_single_tier_store() -> None:
     ]
     expect(
         "kafka: cluster mode renders no single-tier store", not stores, f"got {stores}"
+    )
+
+
+def test_the_kafka_cluster_ca_store_serves_only_the_app_namespace_and_reads_only_the_ca() -> (
+    None
+):
+    docs = render(
+        "kafka",
+        "kafka.mode=cluster",
+        "kafka.provider=strimzi",
+        "kafka.tls.caSecretName=dfe-kafka-ca",
+        "appNamespace=dfe",
+        namespace="strimzi",
+    )
+    (store,) = [
+        s
+        for s in every(docs, "ClusterSecretStore")
+        if s["metadata"]["name"] == "dfe-kafka-cluster-ca-cert"
+    ]
+    assert_store_matches_its_copies(
+        tuple(
+            d
+            for d in docs
+            if d is store
+            or (
+                d.get("kind") == "ClusterExternalSecret"
+                and d["spec"]["externalSecretSpec"]["secretStoreRef"]["name"]
+                == "dfe-kafka-cluster-ca-cert"
+            )
+        ),
+        "kafka cluster CA copy",
+    )
+    role = role_secrets(docs, store_role(docs, store) or "")
+    expect(
+        "kafka: the cluster CA store's Role names only the CA certificate, never the CA key",
+        role == {"dfe-kafka-cluster-ca-cert"},
+        f"got {sorted(role)}",
     )
 
 

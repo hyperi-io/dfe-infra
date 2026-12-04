@@ -1,8 +1,15 @@
 extraEnv:
-  DFE_ARCHIVER_KAFKA_BROKERS: '{{ .Values.kafka.bootstrapServers }}'
-  DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL: '{{ .Values.kafka.securityProtocol }}'
+  # kafka.tls's 9093 listener for the in-cluster broker, else bootstrapServers (dfe-extras.kafkaListener's rule).
+  DFE_ARCHIVER_KAFKA_BROKERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
+  DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.securityProtocol }}{{ else }}{{ .Values.kafka.securityProtocol }}{{ end }}'
   DFE_ARCHIVER_DLQ_TOPIC: '{{ .Values.dlq.topic }}'
   DFE_ARCHIVER_DLQ_MODE: '{{ .Values.dlq.mode }}'
+
+# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
+      optional: true
 
 keda:
   extraTriggers:

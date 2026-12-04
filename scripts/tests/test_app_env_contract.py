@@ -156,6 +156,15 @@ ONE_WAY_TLS = ("dfe-transform-vector", "dfe-transform-vrl")
 # plaintext value rendered to either switches TLS off.
 TLS_BOTH_WAYS = ("dfe-fetcher", "dfe-receiver")
 
+# The apps that dial profile-scale.yaml's kafka.tls listener for an in-cluster broker.
+KAFKA_TLS_LISTENER_APPS = (
+    "dfe-archiver",
+    "dfe-fetcher",
+    "dfe-loader",
+    "dfe-receiver",
+    "dfe-transform-vrl",
+)
+
 # The scalo cascade keys under version_check (scalo-rs 2.13 src/version_check/mod.rs:186).
 VERSION_CHECK_KEYS = ("ENABLED", "SEND_INSTANCE_ID", "API_URL", "INSTANCE_ID")
 
@@ -849,11 +858,29 @@ def test_a_managed_broker_turns_tls_on_in_every_app() -> None:
             got == "SASL_SSL",
             f"got {got!r}",
         )
+    tls = (
+        config_file(live("dfe-receiver", MANAGED), "dfe-receiver").get("kafka") or {}
+    ).get("tls") or {}
+    expect(
+        f"the receiver trusts the OS store for a managed broker, not the cluster CA [{MANAGED}]",
+        tls.get("trust") == "native" and not tls.get("ca_paths"),
+        f"got {tls!r}",
+    )
+    in_cluster = (
+        config_file(live("dfe-receiver", IN_CLUSTER), "dfe-receiver").get("kafka") or {}
+    ).get("tls") or {}
+    expect(
+        f"and trusts Strimzi's cluster CA alone in cluster [{IN_CLUSTER}]",
+        in_cluster.get("trust") == "bundle"
+        and in_cluster.get("ca_paths") == ["/etc/dfe-kafka-ca/ca.crt"],
+        f"got {in_cluster!r}",
+    )
 
 
 def test_an_in_cluster_broker_keeps_the_plain_listener() -> None:
     """bootstrap.sh leaves the managed annotations empty for strimzi and redpanda,
-    so the block writes no kafka key and common.yaml's dial stands."""
+    so the block writes no kafka key and common.yaml's dial stands, except for the
+    apps that dial the scale tier's kafka.tls listener."""
     block = yaml.safe_load(appset_values(IN_CLUSTER)) or {}
     expect(
         "layer2-apps writes no kafka key for an in-cluster broker",
@@ -863,11 +890,15 @@ def test_an_in_cluster_broker_keeps_the_plain_listener() -> None:
     dial = yaml.safe_load(COMMON_VALUES.read_text(encoding="utf-8"))["kafka"][
         "securityProtocol"
     ]
+    tls_dial = yaml.safe_load(SCALE_VALUES.read_text(encoding="utf-8"))["kafka"]["tls"][
+        "securityProtocol"
+    ]
     for app, name in sorted({**PROTOCOL_ENV, **ENGINE_PROTOCOL}.items()):
         got = env_of(live(app, IN_CLUSTER), app).get(name)
+        want = (tls_dial,) if app in KAFKA_TLS_LISTENER_APPS else (None, "", dial)
         expect(
-            f"{app} renders {name} as {dial} or not at all [{IN_CLUSTER}]",
-            got in (None, "", dial),
+            f"{app} renders {name} as one of {want} [{IN_CLUSTER}]",
+            got in want,
             f"got {got!r}",
         )
     for app in ONE_WAY_TLS:
@@ -1116,7 +1147,10 @@ def test_the_fetcher_reads_the_deployment_brokers() -> None:
             yaml.safe_load(profile_values.read_text(encoding="utf-8")).get("kafka")
             or {}
         )
-        wanted = kafka.get("bootstrapServers", common["bootstrapServers"])
+        # The profile's TLS listener where it names one, else its plain bootstrap.
+        wanted = (kafka.get("tls") or {}).get("bootstrapServers") or kafka.get(
+            "bootstrapServers", common["bootstrapServers"]
+        )
         got = env_of(docs, "dfe-fetcher").get("DFE_FETCHER_KAFKA_BROKERS")
         expect(
             f"the fetcher is handed the deployment's broker list [{at}]",

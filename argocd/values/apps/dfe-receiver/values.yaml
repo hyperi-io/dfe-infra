@@ -82,7 +82,15 @@ extraVolumes:
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
+  # Optional: the kafka chart copies Strimzi's cluster CA in only where kafka.tls names the TLS listener.
+  - name: dfe-kafka-ca
+    secret:
+      secretName: '{{ dig "tls" "caSecretName" "dfe-kafka-ca" (.Values.kafka | default dict) }}'
+      optional: true
 extraVolumeMounts:
+  - name: dfe-kafka-ca
+    mountPath: /etc/dfe-kafka-ca
+    readOnly: true
   - name: ingest-bearer-tokens
     mountPath: /var/run/secrets/dfe/ingest-bearer-tokens
     readOnly: true

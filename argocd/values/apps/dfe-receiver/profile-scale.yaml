@@ -1,0 +1,8 @@
+# Strimzi's cluster CA for the 9093 listener (kafka.tls). The config file, because the receiver reads no nested env
+# under --config. layer2-apps resets it for a managed broker.
+configOverrides:
+  kafka:
+    tls:
+      trust: bundle
+      ca_paths:
+        - /etc/dfe-kafka-ca/ca.crt
