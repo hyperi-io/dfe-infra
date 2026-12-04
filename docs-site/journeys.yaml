@@ -75,6 +75,7 @@ placement:
     operate/day-to-day.md: "Operate / Day to day and troubleshooting"
     operate/lakehouse-export.md: "Operate / Archiving"
     ai-agents.md: "Reference / Using the docs with an AI agent"
+    tls-profiles.md: "Reference / Security"
   culvert:
     default: "Deploy / Remote access (culvert, optional)"
   dfe-archiver:

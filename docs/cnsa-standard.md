@@ -12,49 +12,74 @@ Copyright: HyperI / DFE contributors
 
 # DFE cryptographic standard
 
-DFE targets the NSA Commercial National Security Algorithm (CNSA) family for the same reason the stack is built for big and scaled down: it is a lot easier to build sensibly secure up front than to shoehorn security into something that is not (cue your cyber security team here). National-security deployment is in scope. Algorithm choices favour strength and future proofing: crypto requirements rise year on year, so strong now means less remediation later.
+DFE took the NSA Commercial National Security Algorithm (CNSA) family as its crypto baseline early in the 2.2 line. CNSA 2.0 groups the standards in one place, and cryptanalysis keeps finding weaknesses in the algorithms it drops. The choice doesn't rest on a forecast of practical quantum computers. National-security deployment is in scope, and algorithm choices favour strength over reach where the two conflict.
 
-DFE's symmetric and hash primitives are at CNSA 2.0. Its asymmetric primitives (key establishment and signatures) are the CNSA 1.0 classical suite (the Suite B successor), which is what CNSA 2.0 is migrating away from. So the accurate description is: **a CNSA 1.0-aligned classical baseline, with AES-256/SHA-384 meeting CNSA 2.0, a hybrid post-quantum key-exchange layer enabled on the wire, and a documented migration to full CNSA 2.0 (ML-KEM-1024, ML-DSA-87)**.
-
-This document covers the deployment layer: transport (TLS), certificates, and data at rest. Application signing (the ES384 JWT) is covered by dfe-engine's `docs/auth-envoy-topology.md`.
+This document covers the deployment layer: transport (TLS), certificates and data at rest. Application signing (the ES384 JWT) is covered by dfe-engine's `docs/auth-envoy-topology.md`. The exposure of each gap, and the date it was assessed, is in the [post-quantum risks](threat-model.md#post-quantum-risks) table. This page lists no gaps.
 
 ## What "CNSA" means here
 
 | Function | DFE | CNSA 1.0 | CNSA 2.0 | Status |
 |---|---|---|---|---|
-| Symmetric | AES-256-GCM | AES-256 | AES-256 | **CNSA 2.0** |
-| Hash | SHA-384 | SHA-384 | SHA-384 / 512 | **CNSA 2.0** |
-| Key establishment | ECDH P-384 **+ hybrid ML-KEM on the wire** | ECDH P-384 | ML-KEM-1024 | CNSA 1.0 classical, hybrid PQC in transit |
+| Symmetric | AES-256-GCM | AES-256 | AES-256 | CNSA 2.0 |
+| Hash | SHA-384 | SHA-384 | SHA-384 / 512 | CNSA 2.0 |
+| Key establishment | ML-KEM hybrids first, P-384 or P-256 as the counted fallback (`standard`). ML-KEM-1024 (`cnsa2`, `cnsa2-strict`) | ECDH P-384 | ML-KEM-1024 | Hybrid post-quantum in transit |
 | Signatures (certs, JWT) | ECDSA / ES384 P-384 | ECDSA P-384 | ML-DSA-87 | CNSA 1.0 classical |
 | Firmware signing | n/a | - | LMS / XMSS | not in scope |
 
-The residual quantum exposure is the asymmetric layer. There are two risks. Harvest-now-decrypt-later hits the key exchange, and the hybrid ML-KEM transport layer below mitigates it. Forge-later hits long-lived signing keys and roots, and short lifetimes plus crypto-agility mitigate it until ML-DSA is deployable.
+Two quantum risks apply. Harvest-now-decrypt-later hits the key exchange, which the hybrid groups cover on every connection where the peer has ML-KEM. Forge-later hits long-lived signing keys and roots, which short certificate lifetimes and crypto-agility cover until ML-DSA is deployable.
 
 ## Profiles
 
-`prod` and `highsec` are target postures, not a switch. The stack has no profile key. The gateway ships the `prod` floor (`tls.edge.minVersion: "1.2"` and `ui.tls.min_version: "1.2"` in `helm/edge/gateway`), and a deployment that needs TLS 1.3 alone sets both to `"1.3"` in its gateway overlay. Quote it: an unquoted `1.2` parses as a float and the chart rejects it.
+Every TLS client and server in the DFE Rust apps takes its protocol versions, cipher suites, key-exchange groups and signature schemes from a named profile in scalo-rs. A connection never builds its own list. scalo-rs's `docs/tls-profiles.md` is the reference for the profiles. This page records how DFE uses them.
 
-| Layer | `prod` (default, commercial-safe) | `highsec` (national-security) |
+| | `standard` (default) | `cnsa2` | `cnsa2-strict` |
+|---|---|---|---|
+| TLS | 1.3. 1.2 only with `tls.profiles.standard.allow_tls12` | 1.3 only | 1.3 only |
+| TLS 1.3 suite | AES-256-GCM | AES-256-GCM | AES-256-GCM |
+| TLS 1.2 suites | ECDHE-ECDSA and ECDHE-RSA with AES-256-GCM | none | none |
+| Groups, in order | X25519MLKEM768, SecP256r1MLKEM768, ML-KEM-1024, P-384, P-256 | ML-KEM-1024, SecP384r1MLKEM1024, P-384 | ML-KEM-1024 |
+| Signatures verified | ECDSA P-256, P-384 and P-521, RSA-PSS and RSA PKCS#1, ML-DSA-44, -65 and -87 | ECDSA P-384 with SHA-384, ML-DSA-87 | ML-DSA-87 |
+| `allow_tls12` | false, per site opt-in | refused | no setting |
+
+- `standard` is FIPS-clean: every algorithm in it is FIPS-approvable, so it is the same profile in every build. A peer without ML-KEM falls back to P-384 or P-256, and `tls_handshakes_total{key_exchange="classical"}` counts each one.
+- `cnsa2` suits peers that hold P-384 certificates. `cnsa2-strict` has no classical group or signature, so it agrees only with a peer that has an ML-DSA-87 certificate chain. cert-manager has no ML-DSA-87 CA, so `cnsa2-strict` isn't deployable in DFE yet.
+- FIPS 140-3 is a build mode, not a profile. No current build is the validated AWS-LC FIPS 4.0.0 module, and `profile: fips` fails at config load.
+- `strong`, `commercial`, `prod` and `devtest` load as `standard` with one warning. `highsec` loads as `cnsa2`. Any other name fails config load.
+- Receivers ship with `allow_tls12` off. A site that has TLS 1.2 senders sets it on `standard`. Every TLS 1.2 handshake then logs a warning and counts in `tls_tls12_handshakes_total{role, profile}`.
+
+### What each profile costs
+
+Measured with scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U (12 threads, AES-NI), idle, on 4 December 2026. Each handshake is client and server in one thread, full TLS 1.3, no resumption, a two-certificate chain. A server alone is about half.
+
+| Key exchange (ECDSA P-384 chain, AES-256-GCM) | Both ends, median | Bytes on the wire |
 |---|---|---|
-| TLS floor | 1.2 minimum, 1.3 preferred | 1.3 only |
-| Symmetric | AES-256-GCM | AES-256-GCM |
-| Hashing | SHA-384 | SHA-384 / SHA-512 |
-| Certificates / signatures | ECDSA P-384, SHA-384 | ECDSA P-384 -> ML-DSA-87 |
-| Key establishment | ECDHE P-384 + hybrid ML-KEM where offered | hybrid ML-KEM required, ML-KEM-1024 target |
-| SSH | Ed25519, ML-KEM hybrid KEX | Ed25519, ML-KEM hybrid KEX |
+| X25519MLKEM768 | 537 us | 3,727 |
+| SecP256r1MLKEM768 | 573 us | 3,795 |
+| ML-KEM-1024 | 593 us | 4,529 |
+| X25519 | 574 us | 1,455 |
+| P-256 | 623 us | 1,523 |
+| P-384 | 868 us | 1,585 |
 
-`prod` is what the gateway ships. Its TLS 1.2 floor is deliberate. TLS 1.3 is universal in modern browsers, but 1.3-*only* breaks a long tail of enterprise middleboxes and legacy API clients. So `prod` needs 1.2 as a floor (removing SSLv3/TLS 1.0/1.1) with 1.3 preferred, and holds AES-256-GCM at the 1.2 layer via an explicit cipher list. `highsec` raises the floor to TLS 1.3-only. Both offer hybrid post-quantum key exchange where the peer supports it.
+- ML-KEM adds no measurable time: X25519MLKEM768 ran at X25519's speed, and ML-KEM-1024 added about 20 us and 3 KB on the wire.
+- The P-384 certificate costs more than the key exchange: 629 us a handshake against 316 us for P-256, on X25519MLKEM768.
+- 1,000 new connections a second on `standard` (X25519MLKEM768, P-384 chain) took about 0.27 of a core on the server.
+- AES-256-GCM sealed and opened 1.93 GiB/s on one core against 2.17 GiB/s for AES-128-GCM, 11% slower.
 
-Protocol floors, curves, cipher policy and signing algorithms are configuration, not code, so raising a profile or adopting a PQC primitive is a config change.
+### Where the profile is set
+
+- A Rust app names a profile on each connection, and sets per-profile options such as `allow_tls12` once under `tls.profiles`.
+- For in-cluster hops, `inClusterTls.profile` in `argocd/values/common.yaml` names the profile. It takes `standard`, `cnsa2` or `cnsa2-strict`, and the dfe-extras chart fails the render on any other value. `inClusterTls.enabled` is on. Each hop has its own switch (`grpc`, `engine`, `hyperdx`), all off by default, and a hop with no CA to sign it stays plain. [threat-model.md](threat-model.md#in-cluster-transport) lists each hop.
+- The edge gateway is Envoy, set by chart values, not by a scalo profile. The next section gives its values.
 
 ## Transport (TLS)
 
-- Edge. The single Envoy front layer terminates TLS (1.2 floor in `prod`, 1.3-only in `highsec`). At TLS 1.2 it offers `ECDHE-ECDSA-AES256-GCM-SHA384` and `ECDHE-RSA-AES256-GCM-SHA384` alone (`tls.edge.ciphers`). At TLS 1.3 Envoy's BoringSSL fixes the suite set and ignores the list, so `TLS_AES_128_GCM_SHA256` and ChaCha20 are offered beside `TLS_AES_256_GCM_SHA384`. The key-exchange groups are X25519MLKEM768, P-384 and X25519, in that order (`tls.edge.ecdhCurves`). A post-quantum-capable client gets PQC key agreement and a classical client P-384 or X25519, with no protocol break.
-- Backing services, target. Every backing service speaks TLS with certificates from the internal certificate authority, and broker authentication is SCRAM-SHA-512 over TLS.
-- Backing services as built. ClickHouse speaks TLS where the deployment has a CA (the edge module on, or `clickhouse.tls.issuerRef`), with 8123 and 9000 still open beside it (`clickhouse.tls.required: false`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 over a plaintext listener (`kafka.securityProtocol: SASL_PLAINTEXT`), and Keeper has no TLS. Managed brokers are SASL over TLS. [threat-model.md](threat-model.md#in-cluster-transport) lists each hop.
+- Edge. The single Envoy front layer terminates TLS 1.3 only (`tls.edge.minVersion` and `maxVersion` are `"1.3"`, and `ui.tls.min_version` is `"1.3"`). Quote the value: an unquoted `1.3` parses as a float and the chart rejects it. The key-exchange groups are ML-KEM-1024, X25519MLKEM768 and P-384, in that order (`tls.edge.ecdhCurves`). At TLS 1.3 Envoy's BoringSSL fixes the suite set and ignores `tls.edge.ciphers`, so `TLS_AES_128_GCM_SHA256` and ChaCha20 are offered beside `TLS_AES_256_GCM_SHA384`. A client with ML-KEM gets post-quantum key agreement and a classical client gets P-384.
+- In-cluster hops. Each hop that has its `inClusterTls` switch on and a CA runs TLS on a certificate from `inClusterTls.issuerRef` or the internal CA, at the profile in `inClusterTls.profile`.
+- Backing services. ClickHouse speaks TLS where the deployment has a CA (the edge module on, or `clickhouse.tls.issuerRef`), with 8123 and 9000 still open beside it (`clickhouse.tls.required: false`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 over a plaintext listener (`kafka.securityProtocol: SASL_PLAINTEXT`), and Keeper has no TLS. Managed brokers are SASL over TLS.
+- OTLP. Apps and the DaemonSet send OTLP to the collector in plaintext. The exporters in scalo-rs get TLS in its next crypto release, and the OTLP hop moves to TLS when DFE takes that release.
 - Federation. Outbound connections to external OIDC identity providers use TLS and verify the provider's certificate, but negotiate whatever cipher and group the provider supports. The federation leg doesn't require CNSA ciphers, so interoperability with Google, Okta, Entra ID and ADFS is preserved.
 
-Managed-service caveat: where a deployment fronts DFE with a managed load balancer or CDN (AWS ALB/CloudFront, Azure, GCP), TLS policy is a named bundle, not an a-la-carte suite. The closest policy usually admits AES-128 and P-256 as well. DFE's Envoy edge expresses the suite exactly, and a managed front can't. A deployment that uses one MUST pin the specific named policy and record the deltas from this standard, rather than assume a clean suite. Cloud KMS offers ECC P-384 for signing/mTLS but no ML-KEM/ML-DSA keys yet, which is part of why the asymmetric layer stays classical.
+Where a deployment fronts DFE with a managed load balancer or CDN (AWS ALB/CloudFront, Azure, GCP), TLS policy is a named bundle, not an a-la-carte suite. The closest policy usually admits AES-128 and P-256 as well. A deployment that uses one MUST pin the specific named policy and record the deltas from this standard. Cloud KMS offers ECC P-384 for signing and mTLS and no ML-KEM or ML-DSA keys yet, which is part of why the asymmetric layer stays classical.
 
 ## Certificates
 
@@ -83,10 +108,10 @@ The JWT signature is ES384 (ECDSA P-384 + SHA-384). It stays classical because M
 
 CNSA 2.0's asymmetric end-state is ML-KEM-1024 (FIPS 203) for key establishment and ML-DSA-87 (FIPS 204) for signatures.
 
-- Key establishment (live). DFE offers the hybrid X25519MLKEM768 group at the edge. It ships in mainstream TLS stacks (Chrome, Firefox, OpenSSL 3.5, Go 1.24, BoringSSL/aws-lc-rs) and gives harvest-now-decrypt-later protection with no custom code. Two caveats. Its post-quantum strength is ML-KEM-768 (NIST level 3), below CNSA 2.0's ML-KEM-1024. And its classical half is X25519, not a NIST curve. The CNSA-pure hybrid is SecP384r1MLKEM1024 (P-384 + ML-KEM-1024), which is specified but has far thinner deployment. X25519MLKEM768 is enabled because it interoperates widely, and SecP384r1MLKEM1024 becomes the preferred group once BoringSSL and Envoy support it. The key-exchange group is a config value, so that's a one-line change. The group name Envoy accepts depends on the build (older builds used `X25519Kyber768Draft00`), so recheck it when the proxy image moves.
-- Signatures (roadmap). ES384 is in use across the chain. ML-DSA-87 replaces it once its JOSE binding standardises and the verifiers (Envoy, server and browser libraries) support it. With `kid`-tagged keys and a config-driven `alg`, the change is a key rotation.
+- Key establishment (live). The edge offers ML-KEM-1024 first, then the hybrid X25519MLKEM768 that Chrome, Firefox, Go 1.24+ and OpenSSL 3.5+ send by default. The Rust apps' `standard` profile leads with the same hybrids. X25519MLKEM768's post-quantum strength is ML-KEM-768 (NIST level 3), below CNSA 2.0's ML-KEM-1024, and its classical half is X25519, not a NIST curve. `cnsa2` lists ML-KEM-1024 first, then SecP384r1MLKEM1024 (P-384 and ML-KEM-1024), which Go 1.26 offers by default.
+- Signatures (roadmap). ES384 is in use across the chain. ML-DSA-87 replaces it once its JOSE binding standardises, the verifiers support it and cert-manager can issue from an ML-DSA-87 CA. `cnsa2-strict` is the profile that needs that CA.
 
-The state of commercial and open-source crypto is reviewed periodically against the full CNSA 2.0 target, and the floors, groups and algorithms on this page move up as the libraries, verifiers and managed services mature.
+The floors, groups and algorithms on this page move up as the libraries, verifiers and managed services mature.
 
 No CI policy gate checks this standard yet. The floors, curves and cipher list are chart values, so a reviewer checks them in the gateway and cert-manager values a deployment sets.
 
@@ -94,4 +119,5 @@ No CI policy gate checks this standard yet. The floors, curves and cipher list a
 
 - [NSA CNSA 1.0 (Suite B successor)](https://media.defense.gov/2021/Sep/27/2002862527/-1/-1/0/CNSS%20WORKSHEET.PDF) and [NSA CNSA 2.0 FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF)
 - dfe-engine `docs/auth-envoy-topology.md` - the ES384 JWT signing side.
+- scalo-rs `docs/tls-profiles.md` - the profile reference and the compatibility table.
 - FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 197 (AES), FIPS 180-4 (SHA-2), `draft-ietf-tls-ecdhe-mlkem` (hybrid groups).
