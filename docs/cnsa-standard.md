@@ -49,17 +49,17 @@ Every TLS client and server in the DFE Rust apps takes its protocol versions, ci
 
 ### What each profile costs
 
-Measured with scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U (12 threads, AES-NI), idle, on 5 December 2026, with rustls 0.23.48 on aws-lc-rs. Each handshake is both ends of a full TLS 1.3 handshake in one thread, no resumption. A server alone is about half.
+Measured with scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U (AES-NI), idle, on 5 December 2026, with rustls 0.23.48 on aws-lc-rs, pinned to one performance core. Medians of 2,000 full TLS 1.3 handshakes, no resumption, server and client CPU timed apart.
 
-| Profile | Key exchange and chain | Both ends | Bytes on the wire |
-|---|---|---|---|
-| `standard` | X25519MLKEM768, P-384 chain | 637 us | 3,735 |
-| `cnsa2` | ML-KEM-1024, P-384 chain | 594 us | 4,509 |
-| `cnsa2-strict` | ML-KEM-1024, ML-DSA-87 chain | 527 us | 23,094 |
+| Profile | Key exchange and chain | Server CPU | Client CPU | Bytes on the wire |
+|---|---|---|---|---|
+| `standard` | X25519MLKEM768, P-384 chain | 162 us | 473 us | 3,733 |
+| `cnsa2` | ML-KEM-1024, P-384 chain | 137 us | 453 us | 4,510 |
+| `cnsa2-strict` | ML-KEM-1024, ML-DSA-87 chain | 242 us | 264 us | 23,094 |
 
-- The ML-DSA-87 chain alone took 569 us and 22,318 bytes.
-- 1,000 new connections a second on `standard` cost about 0.32 of a core on the server.
-- AES-256-GCM ran at 1.88 GiB/s on one core, AES-128-GCM at 2.13 GiB/s and ChaCha20-Poly1305 at 0.90 GiB/s.
+- 1,000 new connections a second cost the server about 0.16, 0.14 and 0.24 of a core, in table order.
+- With an ECDSA chain the client verifies two signatures to the server's one. ML-DSA-87 signing takes about 270 us on the server.
+- AES-256-GCM ran at 1.90 GiB/s on one core, AES-128-GCM at 2.13 GiB/s and ChaCha20-Poly1305 at 0.87 GiB/s.
 - scalo-rs's `docs/tls-profiles.md` "What it costs" holds the per-group rows and is the record when the two disagree.
 
 ### Where the profile is set
@@ -107,7 +107,7 @@ CNSA 2.0's asymmetric end-state is ML-KEM-1024 (FIPS 203) for key establishment 
 
 - Key establishment (live). The edge offers ML-KEM-1024 first, then the hybrid X25519MLKEM768 that Chrome, Firefox, Go 1.24+ and OpenSSL 3.5+ send by default. The Rust apps' `standard` profile leads with the same hybrids. X25519MLKEM768's post-quantum strength is ML-KEM-768 (NIST level 3), below CNSA 2.0's ML-KEM-1024, and its classical half is X25519, not a NIST curve. `cnsa2` lists ML-KEM-1024 first, then SecP384r1MLKEM1024 (P-384 and ML-KEM-1024), which Go 1.26 offers by default.
 - Signatures (roadmap). ES384 is in use across the chain. ML-DSA-87 replaces it once its JOSE binding standardises, the verifiers support it and cert-manager can issue from an ML-DSA-87 CA. `cnsa2-strict` is the profile that needs that CA.
-- Why `cnsa2-strict` isn't the default. It benched the fastest handshake, because an ML-DSA-87 chain verifies faster than P-384, but it connects only to a peer holding an ML-DSA-87 chain. ClickHouse, Kafka, Envoy, the OpenTelemetry collector, the console, browsers and customers' senders hold none, and strict has no fallback, so each of those hops would fail. It costs 23 KB a handshake against 3.7 KB, which matters only with frequent new connections. The first place it fits is a gRPC hop between two DFE Rust apps, once an ML-DSA-87 CA can issue their certificates. Every other hop stays on `standard` or `cnsa2` until those peers support ML-DSA-87.
+- Why `cnsa2-strict` isn't the default. It has the lowest total for both sides together but the highest server cost, and it connects only to a peer holding an ML-DSA-87 chain. ClickHouse, Kafka, Envoy, the OpenTelemetry collector, the console, browsers and customers' senders hold none, and strict has no fallback, so each of those hops would fail. It costs 23 KB a handshake against 3.7 KB, which matters only with frequent new connections. The first place it fits is a gRPC hop between two DFE Rust apps, once an ML-DSA-87 CA can issue their certificates. Every other hop stays on `standard` or `cnsa2` until those peers support ML-DSA-87.
 
 The floors, groups and algorithms on this page move up as the libraries, verifiers and managed services mature.
 
