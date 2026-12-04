@@ -138,7 +138,7 @@ spec:
                 # imageTag and imageDigest are versions.yaml services.aws-load-balancer-controller-image, empty until pinned.
                 - chart: aws-load-balancer-controller
                   repo: https://aws.github.io/eks-charts
-                  version: "3.6.3"
+                  version: "3.7.0"
                   chartDigest: ""
                   imageTag: "v3.6.3"
                   imageDigest: "sha256:bc9bee8bc5b2b9f69fe914c06ed3ddb24ce9c94e234cf101dff1ec04693a6974"
@@ -149,7 +149,7 @@ spec:
                 # OCI, the only place Karpenter publishes. The chart's crds/ apply with the release.
                 - chart: karpenter
                   repo: public.ecr.aws/karpenter
-                  version: "1.14.3"
+                  version: "1.14.4"
                   chartDigest: "sha256:622aa6317b26c40d48237b3072ccb71a6ea09ff25ce5ee58c7c413d215a472a9"
                   namespace: kube-system
                   wave: "1"
