@@ -241,6 +241,9 @@ spec:
           name: writable-config
         - mountPath: /tmp
           name: writable-tmp
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
         - mountPath: /etc/dfe-engine/catalogue
           name: app-catalogue
           readOnly: true
@@ -436,6 +439,10 @@ spec:
       - emptyDir:
           sizeLimit: 1Mi
         name: ca-bundle
+      - name: dfe-tls
+        secret:
+          optional: true
+          secretName: dfe-engine-tls
 ---
 apiVersion: v1
 automountServiceAccountToken: false

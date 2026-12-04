@@ -20,9 +20,17 @@ secrets:
 extraVolumes:
   - name: archive
     emptyDir: {}
+  # Optional: dfe-extras issues it only where the gRPC hops run TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
 extraVolumeMounts:
   - name: archive
     mountPath: '{{ (.Values.archive | default dict).localPath | default "/var/lib/dfe-archiver/archive" }}'
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
+    readOnly: true
 
 keda:
   cpu:

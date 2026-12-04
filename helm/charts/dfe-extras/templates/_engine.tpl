@@ -377,14 +377,15 @@ automountServiceAccountToken: false
 {{/*
 An explicit hyperdx.baseUrl wins, for a fork outside the cluster. Otherwise it
 is derived from the fork's API service, defaulting to this release's namespace
-so a co-deployed fork needs no configuration at all.
+so a co-deployed fork needs no configuration at all. https once the fork serves TLS.
 */}}
 {{- define "dfe-engine.hyperdxBaseUrl" -}}
 {{- with .Values.hyperdx.baseUrl -}}
 {{ . }}
 {{- else -}}
 {{- $ns := .Values.hyperdx.namespace | default .Release.Namespace -}}
-{{- printf "http://%s.%s.svc.cluster.local:%v" .Values.hyperdx.service $ns .Values.hyperdx.apiPort -}}
+{{- $scheme := ternary "https" "http" (eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true") -}}
+{{- printf "%s://%s.%s.svc.cluster.local:%v" $scheme .Values.hyperdx.service $ns .Values.hyperdx.apiPort -}}
 {{- end -}}
 {{- end -}}
 

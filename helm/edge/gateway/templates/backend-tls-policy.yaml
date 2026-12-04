@@ -1,0 +1,32 @@
+{{- /* One policy per backend Service a TLS route reaches, beside it, since two routes can share one. */}}
+{{- $seen := dict }}
+{{- range $key := keys .Values.routes | sortAlpha }}
+{{- $r := index $.Values.routes $key }}
+{{- if and $r.backendService (include "envoy-gateway-config.routeEnabled" (dict "ctx" $ "key" $key)) (include "envoy-gateway-config.backendTls" (dict "ctx" $ "key" $key)) }}
+{{- $ns := include "envoy-gateway-config.routeNs" (dict "ctx" $ "key" $key) }}
+{{- $id := printf "%s/%s" $ns $r.backendService }}
+{{- if not (hasKey $seen $id) }}
+{{- $_ := set $seen $id true }}
+---
+# Envoy re-encrypts to the backend and verifies it against the CA in the backend's cert Secret.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ $r.backendService }}-edge
+  namespace: {{ $ns }}
+  labels:
+    {{- include "dfe-common.labels" $ | nindent 4 }}
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: {{ $r.backendService }}
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: Secret
+        name: {{ $r.backendTLSCaSecret | default (printf "%s-tls" $r.backendService) }}
+    hostname: {{ printf "%s.%s.svc.cluster.local" $r.backendService $ns }}
+{{- end }}
+{{- end }}
+{{- end }}

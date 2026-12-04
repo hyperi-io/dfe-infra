@@ -77,9 +77,17 @@ extraVolumes:
     secret:
       secretName: '{{ .Values.ingestBearer.secretName }}'
       optional: true
+  # Optional: dfe-extras issues it only where the gRPC hops run TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
 extraVolumeMounts:
   - name: ingest-bearer-tokens
     mountPath: /var/run/secrets/dfe/ingest-bearer-tokens
+    readOnly: true
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
     readOnly: true
 
 # Fixed in the config file, beyond any overlay: the gRPC listener for a Vector agent's `vector` sink (PushEvents), and the buffer figure.
