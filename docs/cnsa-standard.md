@@ -34,36 +34,33 @@ Every TLS client and server in the DFE Rust apps takes its protocol versions, ci
 
 | | `standard` (default) | `cnsa2` | `cnsa2-strict` |
 |---|---|---|---|
-| TLS | 1.3. 1.2 only with `tls.profiles.standard.allow_tls12` | 1.3 only | 1.3 only |
+| TLS | 1.3, and 1.2 where `allow_tls12` is on (the receiver's ingest listeners by default) | 1.3 only | 1.3 only |
 | TLS 1.3 suite | AES-256-GCM | AES-256-GCM | AES-256-GCM |
 | TLS 1.2 suites | ECDHE-ECDSA and ECDHE-RSA with AES-256-GCM | none | none |
 | Groups, in order | X25519MLKEM768, SecP256r1MLKEM768, ML-KEM-1024, P-384, P-256 | ML-KEM-1024, SecP384r1MLKEM1024, P-384 | ML-KEM-1024 |
 | Signatures verified | ECDSA P-256, P-384 and P-521, RSA-PSS and RSA PKCS#1, ML-DSA-44, -65 and -87 | ECDSA P-384 with SHA-384, ML-DSA-87 | ML-DSA-87 |
-| `allow_tls12` | false, per site opt-in | refused | no setting |
+| `allow_tls12` | true on the receiver's ingest listeners, false everywhere else | refused | no setting |
 
 - `standard` is FIPS-clean: every algorithm in it is FIPS-approvable, so it is the same profile in every build. A peer without ML-KEM falls back to P-384 or P-256, and `tls_handshakes_total{key_exchange="classical"}` counts each one.
 - `cnsa2` suits peers that hold P-384 certificates. `cnsa2-strict` has no classical group or signature, so it agrees only with a peer that has an ML-DSA-87 certificate chain. cert-manager has no ML-DSA-87 CA, so `cnsa2-strict` isn't deployable in DFE yet.
 - FIPS 140-3 is a build mode, not a profile. No current build is the validated AWS-LC FIPS 4.0.0 module, and `profile: fips` fails at config load.
 - `strong`, `commercial`, `prod` and `devtest` load as `standard` with one warning. `highsec` loads as `cnsa2`. Any other name fails config load.
-- Receivers ship with `allow_tls12` off. A site that has TLS 1.2 senders sets it on `standard`. Every TLS 1.2 handshake then logs a warning and counts in `tls_tls12_handshakes_total{role, profile}`.
+- The receiver's ingest listeners take TLS 1.2 senders on `standard`. Each TLS 1.2 handshake counts in `tls_tls12_handshakes_total{role, profile}`, and each sender's address is logged once an hour. `tls.profiles.standard.allow_tls12: false` makes them TLS 1.3 only. Every connection a DFE app dials stays TLS 1.3 only unless that key is `true`.
 
 ### What each profile costs
 
-Measured with scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U (12 threads, AES-NI), idle, on 4 December 2026. Each handshake is client and server in one thread, full TLS 1.3, no resumption, a two-certificate chain. A server alone is about half.
+Measured with scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U (12 threads, AES-NI), idle, on 5 December 2026, with rustls 0.23.48 on aws-lc-rs. Each handshake is both ends of a full TLS 1.3 handshake in one thread, no resumption. A server alone is about half.
 
-| Key exchange (ECDSA P-384 chain, AES-256-GCM) | Both ends, median | Bytes on the wire |
-|---|---|---|
-| X25519MLKEM768 | 537 us | 3,727 |
-| SecP256r1MLKEM768 | 573 us | 3,795 |
-| ML-KEM-1024 | 593 us | 4,529 |
-| X25519 | 574 us | 1,455 |
-| P-256 | 623 us | 1,523 |
-| P-384 | 868 us | 1,585 |
+| Profile | Key exchange and chain | Both ends | Bytes on the wire |
+|---|---|---|---|
+| `standard` | X25519MLKEM768, P-384 chain | 637 us | 3,735 |
+| `cnsa2` | ML-KEM-1024, P-384 chain | 594 us | 4,509 |
+| `cnsa2-strict` | ML-KEM-1024, ML-DSA-87 chain | 527 us | 23,094 |
 
-- ML-KEM adds no measurable time: X25519MLKEM768 ran at X25519's speed, and ML-KEM-1024 added about 20 us and 3 KB on the wire.
-- The P-384 certificate costs more than the key exchange: 629 us a handshake against 316 us for P-256, on X25519MLKEM768.
-- 1,000 new connections a second on `standard` (X25519MLKEM768, P-384 chain) took about 0.27 of a core on the server.
-- AES-256-GCM sealed and opened 1.93 GiB/s on one core against 2.17 GiB/s for AES-128-GCM, 11% slower.
+- The ML-DSA-87 chain alone took 569 us and 22,318 bytes.
+- 1,000 new connections a second on `standard` cost about 0.32 of a core on the server.
+- AES-256-GCM ran at 1.88 GiB/s on one core, AES-128-GCM at 2.13 GiB/s and ChaCha20-Poly1305 at 0.90 GiB/s.
+- scalo-rs's `docs/tls-profiles.md` "What it costs" holds the per-group rows and is the record when the two disagree.
 
 ### Where the profile is set
 

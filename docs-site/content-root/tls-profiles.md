@@ -18,15 +18,15 @@ FIPS is a build mode, not a profile. No current build is the validated module, s
 
 The profiles keep a few older names working. `strong`, `commercial`, `prod` and `devtest` load as `standard` with one warning, and `highsec` loads as `cnsa2`. Any other name fails config load.
 
-## TLS 1.2 is a per-site opt-in
+## TLS 1.2 at the receiver
 
-Receivers ship with TLS 1.2 off. If a sender can't speak TLS 1.3, set `tls.profiles.standard.allow_tls12: true` for the site. Every TLS 1.2 handshake then logs a warning and counts in `tls_tls12_handshakes_total`, so you can watch the old senders disappear.
+The receiver's ingest listeners take TLS 1.2 senders on `standard`, because plenty of log shippers still can't speak 1.3. Each TLS 1.2 handshake counts in `tls_tls12_handshakes_total`, and each sender's address is logged once an hour, so you can watch the old senders disappear. Set `tls.profiles.standard.allow_tls12: false` to make the listeners TLS 1.3 only. `cnsa2` and `cnsa2-strict` refuse TLS 1.2. Everything else, the connections DFE dials included, is TLS 1.3 only unless that key is `true`.
 
 ## Who can connect
 
 Each row comes from the supplier's own documentation or a probe, checked on 4 December 2026. Rows we couldn't confirm from a primary source are left out.
 
-| Profile | Can't connect until `allow_tls12` is set | Connects, classical key exchange | Connects, post-quantum |
+| Profile | Needs TLS 1.2 (receiver ingest only, unless `allow_tls12` is set) | Connects, classical key exchange | Connects, post-quantum |
 |---|---|---|---|
 | `standard` | Windows 10, Server 2016 and 2019 (Schannel has no TLS 1.3). RHEL 7. Browsers before Chrome 70, Firefox 63, Edge 79 and Safari 14, and IE 11. registry.npmjs.org | OpenSSL before 3.5: RHEL 8, Ubuntu 22.04 and 24.04, Debian 12. Windows 11 and Server 2025 unless `Enable-TlsEccCurve` is run. Windows Server 2022 has TLS 1.3 and no ML-KEM | Firefox desktop 132+, iOS, iPadOS and macOS 26, Go 1.24+, OpenSSL 3.5+ (RHEL 10.1+, Ubuntu 26.04, Debian 13), ClickHouse 25.11+ |
 | `cnsa2` | Peers with no P-384 or ML-DSA-87 certificate, and TLS 1.2-only peers | P-384 peers with no ML-KEM | Go 1.26+, which offers SecP384r1MLKEM1024 by default |
@@ -36,18 +36,19 @@ A peer without ML-KEM still connects on `standard` and `cnsa2`, with a classical
 
 ## What it costs
 
-We measured scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U with AES-NI, idle, on 4 December 2026. Each handshake is client and server in one thread, full TLS 1.3, no resumption, a two-certificate chain on ECDSA P-384. A server alone costs about half.
+We measured scalo-rs's `benches/tls_profiles.rs` on a 12th Gen Intel i7-1255U with AES-NI, idle, on 5 December 2026, with rustls 0.23.48 on aws-lc-rs. Each handshake is both ends of a full TLS 1.3 handshake in one thread, no resumption. A server alone costs about half.
 
-| Key exchange | Both ends, median | Bytes on the wire |
-|---|---|---|
-| X25519MLKEM768 | 537 us | 3,727 |
-| ML-KEM-1024 | 593 us | 4,529 |
-| X25519 | 574 us | 1,455 |
-| P-384 | 868 us | 1,585 |
+| Profile | Key exchange and chain | Both ends | Bytes on the wire |
+|---|---|---|---|
+| `standard` | X25519MLKEM768, P-384 chain | 637 us | 3,735 |
+| `cnsa2` | ML-KEM-1024, P-384 chain | 594 us | 4,509 |
+| `cnsa2-strict` | ML-KEM-1024, ML-DSA-87 chain | 527 us | 23,094 |
 
-- ML-KEM adds no time you can measure. It adds bytes: about 2 KB for the hybrid and 3 KB for ML-KEM-1024.
-- The P-384 certificate costs more than the key exchange. On X25519MLKEM768 a P-256 chain took 316 us against 629 us for P-384.
-- 1,000 new connections a second on `standard` took about 0.27 of a core on the server.
+- Post-quantum costs bytes, not time. The ML-DSA-87 chain is what makes `cnsa2-strict` about 23 KB a handshake.
+- 1,000 new connections a second on `standard` cost about 0.32 of a core on the server.
+- Bulk encryption ran at 1.88 GiB/s for AES-256-GCM, the cipher every profile uses, against 2.13 GiB/s for AES-128-GCM.
+
+scalo-rs's [tls-profiles.md](https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md#what-it-costs) holds the full results, and is the record when the two disagree.
 
 ## What runs on TLS inside the cluster
 
