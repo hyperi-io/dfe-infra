@@ -2,6 +2,17 @@ secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
 
+# Optional: dfe-extras issues it only where the gRPC hops run TLS.
+extraVolumes:
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
+extraVolumeMounts:
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
+    readOnly: true
+
 keda:
   cpu:
     targetUtilization: 70

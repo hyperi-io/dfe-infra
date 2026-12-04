@@ -267,9 +267,19 @@ ui:
     min_version: "1.3"
     hsts: true
 
+# Read-only here, owned by argocd/values/common.yaml: which in-cluster hops run TLS (docs/threat-model.md#in-cluster-transport).
+inClusterTls:
+  enabled: false
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+  grpc: false
+  engine: false
+  hyperdx: false
+
 # HTTPRoutes, mapping hostnames to backend services. A route's `class` (product | api | infra | ingest) picks its
 # exposure group, and the cascade deciding whether it renders is in
-# docs/edge-auth.md#route-class-and-the-switches-that-reach-it.
+# docs/edge-auth.md#route-class-and-the-switches-that-reach-it. backendTLS: docs/threat-model.md#in-cluster-transport.
 routes:
   dfeUi:
     class: product

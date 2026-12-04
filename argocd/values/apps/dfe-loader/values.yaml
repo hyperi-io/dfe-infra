@@ -130,7 +130,15 @@ extraVolumes:
           path: '{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }}'
   - name: ca-bundle
     emptyDir: {}
+  # Optional: dfe-extras issues it only where the Push listener runs TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
 extraVolumeMounts:
   - name: ca-bundle
     mountPath: /etc/dfe-trust
+    readOnly: true
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
     readOnly: true

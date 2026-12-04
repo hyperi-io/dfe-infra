@@ -3,15 +3,24 @@ The engine's JWKS endpoint, which oidc-proxy mode verifies every token against.
 
 An explicit dfeAuth.engineJwksUrl wins, for an engine outside the cluster. Otherwise
 it is derived from the engine's service, defaulting to this release's namespace so a
-co-deployed engine needs no configuration at all.
+co-deployed engine needs no configuration at all. https once the engine serves TLS.
 */}}
 {{- define "hyperdx.engineJwksUrl" -}}
 {{- with .Values.dfeAuth.engineJwksUrl -}}
 {{ . }}
 {{- else -}}
 {{- $ns := .Values.dfeAuth.engineNamespace | default .Release.Namespace -}}
-{{- printf "http://%s.%s.svc.cluster.local:%v/.well-known/jwks.json" .Values.dfeAuth.engineService $ns .Values.dfeAuth.enginePort -}}
+{{- $scheme := ternary "https" "http" (eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) "true") -}}
+{{- printf "%s://%s.%s.svc.cluster.local:%v/.well-known/jwks.json" $scheme .Values.dfeAuth.engineService $ns .Values.dfeAuth.enginePort -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+hyperdx.inClusterCa -- "true" when Node trusts the in-cluster CA from the <fullname>-tls Secret: the engine's JWKS or
+the fork's own API is on TLS.
+*/}}
+{{- define "hyperdx.inClusterCa" -}}
+{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) -}}true{{- end -}}
 {{- end -}}
 
 {{/*
@@ -54,10 +63,17 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             - name: CLICKHOUSE_HOST
               value: {{ printf "http://%s:%v" .Values.clickhouse.host .Values.clickhouse.port | quote }}
             {{- if $clickhouseCa }}
+            {{- if and (include "hyperdx.inClusterCa" .) (dig "issuerRef" "name" "" .Values.clickhouse.tls) (ne (dig "issuerRef" "name" "" .Values.clickhouse.tls) (dig "issuerRef" "name" "" (.Values.inClusterTls | default dict))) }}
+            {{- fail "clickhouse.tls.issuerRef and inClusterTls.issuerRef name different CAs, and Node trusts one extra CA file -- give both the same issuer" }}
+            {{- end }}
             # Added to Node's bundled roots, not in place of them, for every
             # process in the image: the ClickHouse client and proxy verify 8443.
             - name: NODE_EXTRA_CA_CERTS
               value: {{ printf "/etc/dfe/clickhouse-ca/%s" (.Values.clickhouse.tls.ca.dataKey | default "ca.crt") | quote }}
+            {{- else if include "hyperdx.inClusterCa" . }}
+            # The in-cluster CA, beside Node's bundled roots, for the engine's https JWKS.
+            - name: NODE_EXTRA_CA_CERTS
+              value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
             {{- end }}
             {{- if .Values.mongodb.passwordSecretName }}
             # Declared before MONGO_URI: kubelet $(VAR) expansion reads only earlier env. Referenced only when the deploy

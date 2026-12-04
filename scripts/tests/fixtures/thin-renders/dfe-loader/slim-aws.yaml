@@ -201,6 +201,9 @@ spec:
         - mountPath: /etc/dfe-trust
           name: ca-bundle
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       enableServiceLinks: false
       initContainers:
       - command:
@@ -295,6 +298,10 @@ spec:
           secretName: dfe-clickhouse-ca
       - emptyDir: {}
         name: ca-bundle
+      - name: dfe-tls
+        secret:
+          optional: true
+          secretName: dfe-loader-tls
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
