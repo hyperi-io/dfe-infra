@@ -32,13 +32,15 @@ TLS_ON = (
 )
 
 
-def helm(chart: Path, *sets: str, files: tuple[Path, ...] = ()) -> list[dict]:
+def render(
+    chart: Path, *sets: str, files: tuple[Path, ...] = ()
+) -> subprocess.CompletedProcess[str]:
     cmd = ["helm", "template", "x", str(chart)]
     for f in files:
         cmd += ["-f", str(f)]
     for item in sets:
         cmd += ["--set", item]
-    out = subprocess.run(
+    return subprocess.run(
         cmd,
         capture_output=True,
         text=True,
@@ -46,6 +48,10 @@ def helm(chart: Path, *sets: str, files: tuple[Path, ...] = ()) -> list[dict]:
         errors="replace",
         check=False,
     )
+
+
+def helm(chart: Path, *sets: str, files: tuple[Path, ...] = ()) -> list[dict]:
+    out = render(chart, *sets, files=files)
     assert out.returncode == 0, f"helm template failed for {sets}:\n{out.stderr}"
     return [d for d in yaml.safe_load_all(out.stdout) if d]
 
@@ -116,15 +122,23 @@ def test_an_explicit_issuer_is_a_ca_to_sign_with() -> None:
     assert config["exporters"]["clickhouse"]["endpoint"].endswith(":9440?secure=true")
 
 
-def test_verification_off_skips_it_in_both_clients_and_mounts_no_ca() -> None:
-    config, deployment = gateway(*TLS_ON, "clickhouse.tls.verify=false")
-    assert config["exporters"]["clickhouse"]["tls"] == {"insecure_skip_verify": True}
-    assert (
-        "skip_verify=true" in config["receivers"]["sql_query/clickhouse"]["datasource"]
+def test_a_verify_key_fails_the_render() -> None:
+    out = render(
+        COLLECTOR,
+        "clusterTelemetry.clickhouse.enabled=true",
+        *TLS_ON,
+        "clickhouse.tls.verify=false",
     )
-    assert "clickhouse-ca" not in {
-        v["name"] for v in pod(deployment).get("volumes", [])
-    }
+    assert out.returncode != 0
+    assert "clickhouse.tls.verify is removed" in out.stderr
+
+
+def test_both_clients_always_verify_against_the_mounted_ca() -> None:
+    config, deployment = gateway(*TLS_ON)
+    assert config["exporters"]["clickhouse"]["tls"] == {"ca_file": f"{CA_DIR}/ca.crt"}
+    datasource = config["receivers"]["sql_query/clickhouse"]["datasource"]
+    assert "skip_verify" not in datasource
+    assert "clickhouse-ca" in {v["name"] for v in pod(deployment).get("volumes", [])}
 
 
 def test_an_external_server_keeps_its_port_and_takes_a_named_bundle() -> None:

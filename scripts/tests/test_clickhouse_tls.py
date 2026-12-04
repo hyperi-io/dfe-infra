@@ -540,8 +540,8 @@ def test_every_engine_pod_dials_tls_and_verifies_with_the_ca() -> None:
                     f"{env.get('DFE_ENGINE_CLICKHOUSE_PORT')!r}",
                 )
                 expect(
-                    f"{where} {name} verifies",
-                    env.get("DFE_ENGINE_CLICKHOUSE_VERIFY") == "true",
+                    f"{where} {name} sets no removed verify variable",
+                    "DFE_ENGINE_CLICKHOUSE_VERIFY" not in env,
                     f"got {env.get('DFE_ENGINE_CLICKHOUSE_VERIFY')!r}",
                 )
                 ca = str(env.get("DFE_ENGINE_CLICKHOUSE_CA_CERT", ""))
@@ -1024,9 +1024,19 @@ def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
             "clickhouse.tls.port",
         ),
         (
+            "dfe-loader",
+            {"overlay": {"clickhouse": {"tls": {"verify": True}}}},
+            "clickhouse.tls.verify",
+        ),
+        (
             "dfe-engine",
             {"overlay": {"clickhouse": {"secure": True}}},
             "clickhouse.tls.enabled",
+        ),
+        (
+            "dfe-engine",
+            {"infra": {"clickhouse": {"tls": {"verify": False}}}},
+            "clickhouse.tls.verify",
         ),
         (
             "dfe-engine",

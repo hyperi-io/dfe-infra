@@ -13,13 +13,8 @@ Helm's `with` sets the scope only when its argument is non-empty, and `false`
 is empty. A template that renders an env var, a flag or a field inside
 `{{- with .Values.some.switch }}` therefore renders nothing at all when a
 deployment sets that switch to false -- and "absent" and "false" are different
-things to every consumer that has its own default. `DFE_ENGINE_CLICKHOUSE_VERIFY` was
-written that way and would have left certificate verification on for exactly
-the deployment that asked for it off. `if` is the form that renders both.
-
-The engine chart's own case is proven end to end in
-test_engine_deployment_facts.py, which renders `clickhouse.tls.verify=false` and
-asserts the variable arrives carrying "false". This file holds the class: every
+things to every consumer that has its own default. `if` is the form that renders
+both. This file holds the class: every
 `with` in every first-party chart, checked against the type its own values.yaml
 declares, so the next boolean dial cannot be written the same way.
 
@@ -120,19 +115,18 @@ def gated_booleans(template_text: str, values: dict) -> list[str]:
 
 
 def test_the_check_fires_on_a_boolean_dial() -> None:
-    """The shape it exists to catch, which is how DFE_ENGINE_CLICKHOUSE_VERIFY was
-    written before #277: `false` is empty, so `with` renders the whole block
-    away and the consumer's own default stands."""
+    """The shape it exists to catch: `false` is empty, so `with` renders the whole
+    block away and the consumer's own default stands."""
     found = gated_booleans(
-        "            {{- with .Values.clickhouse.verify }}\n"
-        "            - name: DFE_ENGINE_CLICKHOUSE_VERIFY\n"
+        "            {{- with .Values.engine.debug }}\n"
+        "            - name: DFE_ENGINE_DEBUG\n"
         "              value: {{ . | quote }}\n"
         "            {{- end }}\n",
-        {"clickhouse": {"verify": False}},
+        {"engine": {"debug": False}},
     )
     expect(
         "the boolean dial is reported",
-        found == ["1: with .Values.clickhouse.verify"],
+        found == ["1: with .Values.engine.debug"],
         f"{found}",
     )
     expect(

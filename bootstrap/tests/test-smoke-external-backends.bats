@@ -264,7 +264,6 @@ external_clickhouse() {
         DFE_ENGINE_CLICKHOUSE_HOST=ch.example.com \
         DFE_ENGINE_CLICKHOUSE_PORT="${1:-8443}" \
         DFE_ENGINE_CLICKHOUSE_SECURE="${2:-true}" \
-        DFE_ENGINE_CLICKHOUSE_VERIFY=true \
         DFE_ENGINE_CLICKHOUSE_USERNAME=default \
         DFE_ENGINE_CLICKHOUSE_PASSWORD="${3:-pw-held-by-the-engine}" > "${STUB_DIR}/engine-env"
 }

@@ -240,7 +240,6 @@ clickhouse:
   tls:
     enabled: false
     nativePort: 9440
-    verify: true
     issuerRef:
       name: ""
     internalCA:

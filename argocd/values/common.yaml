@@ -168,7 +168,6 @@ clickhouse:
     required: false
     port: 8443
     nativePort: 9440
-    verify: true
     issuerRef:
       name: ""
       kind: ClusterIssuer

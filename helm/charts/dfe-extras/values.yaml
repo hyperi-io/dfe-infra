@@ -85,7 +85,6 @@ extras:
         tls:
           enabled: false
           port: 8443
-          verify: true
           issuerRef:
             name: ""
           internalCA:
@@ -319,7 +318,6 @@ extras:
         tls:
           enabled: false
           port: 8443
-          verify: true
           issuerRef:
             name: ""
           internalCA:
