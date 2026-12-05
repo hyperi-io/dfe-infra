@@ -8,7 +8,7 @@
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 #
 # /// script
-# requires-python = ">=3.14"
+# requires-python = ">=3.15"
 # dependencies = ["scalo>=2.31.1"]
 # ///
 """Sweep every repo the DFE suite consists of for every open finding and work item on GitHub.
