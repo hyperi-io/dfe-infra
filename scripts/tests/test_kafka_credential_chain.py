@@ -69,6 +69,7 @@ import yaml
 
 from _expect import expect, standalone, summary
 from _gate import CLOUDS, COMPONENTS, effective_env, golden
+from _weave import render_data
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHARTS = REPO_ROOT / "helm" / "charts"
@@ -517,14 +518,123 @@ def test_kafbat_matches_the_broker_in_its_own_render() -> None:
                 cluster["properties"]["sasl.mechanism"] == "SCRAM-SHA-512",
                 f"got {cluster['properties']['sasl.mechanism']}",
             )
+            # dfe-transform-vector stays on the plain listener. The apps profile-scale's
+            # kafka.tls reaches dial 9093 over SASL_SSL.
             env = effective_env(
-                golden("dfe-archiver", profile, cloud), "Deployment/dfe-archiver"
+                golden("dfe-transform-vector", profile, cloud),
+                "Deployment/dfe-transform-vector",
             )
-            protocol = env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL")
+            protocol = env.get("DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL")
             expect(
-                f"{at}: the same protocol the tier's apps dial",
+                f"{at}: the same protocol the tier's plain-listener apps dial",
                 cluster["properties"]["security.protocol"] == protocol,
                 f"apps dial {protocol!r}",
+            )
+
+
+def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
+    """The apps on kafka.tls trust the CA that signs 9093, never a Secret holding a key."""
+    tls = yaml.safe_load(
+        (ARGO_VALUES / "profile-scale.yaml").read_text(encoding="utf-8")
+    )["kafka"]["tls"]
+    for cloud in CLOUDS:
+        docs = layer2_data(KAFKA, "scale", cloud)
+        copy_ = next(
+            (
+                d
+                for d in docs
+                if d.get("kind") == "ClusterExternalSecret"
+                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+            ),
+            None,
+        )
+        expect(
+            f"scale/{cloud}: the CA is copied as {tls['caSecretName']}",
+            copy_ is not None,
+        )
+        if copy_ is None:
+            continue
+        spec = copy_["spec"]["externalSecretSpec"]
+        expect(
+            f"scale/{cloud}: from Strimzi's cluster-ca-cert, key ca.crt",
+            spec["data"]
+            == [
+                {
+                    "secretKey": "ca.crt",
+                    "remoteRef": {
+                        "key": "dfe-kafka-cluster-ca-cert",
+                        "property": "ca.crt",
+                    },
+                }
+            ],
+            f"got {spec['data']}",
+        )
+        expect(
+            f"scale/{cloud}: into the app namespace alone",
+            namespaces(copy_) == {"dfe"},
+            f"got {namespaces(copy_)}",
+        )
+        readable = {
+            name
+            for d in docs
+            if d.get("kind") == "Role"
+            for rule in d["rules"]
+            for name in rule.get("resourceNames", [])
+            if "cluster-ca" in name
+        }
+        expect(
+            f"scale/{cloud}: no Role names the CA key's Secret",
+            readable == {"dfe-kafka-cluster-ca-cert"},
+            f"got {readable}",
+        )
+    for cloud in CLOUDS:
+        single = layer2_data(KAFKA, "single", cloud)
+        copy_ = next(
+            (
+                d
+                for d in single
+                if d.get("kind") == "ClusterExternalSecret"
+                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+            ),
+            None,
+        )
+        source = (copy_ or {}).get("spec", {}).get("externalSecretSpec", {})
+        expect(
+            f"single/{cloud}: the internal CA is copied from the CA-only Secret",
+            [r["remoteRef"]["key"] for r in source.get("data", [])]
+            == ["dfe-kafka-tls-ca"],
+            f"got {source.get('data')}",
+        )
+        certificate = next(
+            (d for d in single if d.get("kind") == "Certificate"), {}
+        ).get("spec", {})
+        expect(
+            f"single/{cloud}: the broker's keypair is P-384 in PKCS8 from the internal CA",
+            (certificate.get("privateKey") or {}).get("size") == 384
+            and (certificate.get("privateKey") or {}).get("encoding") == "PKCS8"
+            and (certificate.get("issuerRef") or {}).get("name") == "dfe-internal-ca",
+            f"got {certificate}",
+        )
+
+
+def test_the_single_tier_opens_no_tls_listener_with_the_edge_module_off() -> None:
+    """No internal CA signs 9093, so layer2-data blanks kafka.tls and the broker keeps 9092 alone."""
+    with tempfile.TemporaryDirectory() as deploy:
+        for labels, want in (({}, True), ({"dfe.hyperi.io/edge": "false"}, False)):
+            docs = render_data(
+                "kafka", "single", "local", Path(deploy), labels=labels or None
+            )
+            ports = {
+                p["port"]
+                for d in docs
+                if d.get("kind") == "Service" and d["metadata"]["name"] == "dfe-kafka"
+                for p in d["spec"]["ports"]
+            }
+            certificates = [d for d in docs if d.get("kind") == "Certificate"]
+            expect(
+                f"edge {labels or 'default'}: 9093 and its certificate {'render' if want else 'stay off'}",
+                (9093 in ports) is want and bool(certificates) is want,
+                f"got ports {sorted(ports)}, {len(certificates)} certificate(s)",
             )
 
 

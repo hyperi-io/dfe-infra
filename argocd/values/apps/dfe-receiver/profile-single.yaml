@@ -1,0 +1,8 @@
+# The internal CA for the broker's 9093 listener (kafka.tls). The config file, because the receiver reads no nested env
+# under --config. layer2-apps resets it where the apps keep the plain listener.
+configOverrides:
+  kafka:
+    tls:
+      trust: bundle
+      ca_paths:
+        - /etc/dfe-kafka-ca/ca.crt

@@ -168,6 +168,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-archiver
+        - name: DFE_ARCHIVER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/spool/dfe/archiver=10Gi
         - name: OPENSSL_CONF
@@ -241,6 +243,9 @@ spec:
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
           readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
+          readOnly: true
         - mountPath: /var/lib/dfe-archiver/archive
           name: archive
         - mountPath: /etc/dfe-tls
@@ -308,6 +313,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-archiver-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

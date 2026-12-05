@@ -33,6 +33,7 @@ The thin-chart cases need the scalo-service library (_weave.library).
 
 import copy
 import importlib
+import json
 import re
 import subprocess
 import sys
@@ -746,6 +747,19 @@ def test_the_e2e_posture_reaches_the_engine_env() -> None:
     )
     env = keyed(docs)[("ConfigMap", "dfe-engine-env")]["data"]
     assert (env["DFE_ENGINE_ENV"], env["DFE_ENGINE_E2E_SERVER"]) == ("test", "true")
+
+
+@pytest.mark.parametrize(("profile", "cloud"), [("slim", "local"), ("scale", "aws")])
+def test_the_engine_is_told_every_apps_version(profile: str, cloud: str) -> None:
+    """The apps run no release check of their own on Kubernetes, so the engine makes it from these."""
+    env = keyed(render("dfe-engine", profile, cloud))[("ConfigMap", "dfe-engine-env")][
+        "data"
+    ]
+    values = yaml.safe_load((EXTRAS / "values.yaml").read_text(encoding="utf-8"))
+    assert (
+        json.loads(env["DFE_ENGINE_STACK_APP_VERSIONS"])
+        == values["extras"]["appVersions"]
+    )
 
 
 def test_a_managed_broker_on_a_bus_profile_renders() -> None:

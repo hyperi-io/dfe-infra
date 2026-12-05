@@ -155,6 +155,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-loader
+        - name: DFE_LOADER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         - name: DFE_LOADER__CLICKHOUSE__PASSWORD
@@ -219,6 +221,9 @@ spec:
           name: writable-tmp
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
         - mountPath: /etc/dfe-trust
           name: ca-bundle
@@ -324,6 +329,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-loader-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

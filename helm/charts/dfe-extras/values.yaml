@@ -1,5 +1,5 @@
 # The component whose DFE-only objects render: its deploy.service, or dfe-hyperdx. Empty, or a component with none
-# (dfe-fetcher, dfe-transform-elastic), renders nothing.
+# (dfe-transform-elastic), renders nothing.
 chartName: ""
 
 # This chart's own settings. Every other key is one the component reads, at the same path.
@@ -105,6 +105,11 @@ extras:
       cloud: local
       service:
         pushPort: 6000
+    dfe-fetcher:
+      project: dfe
+      component: fetcher
+      env: local
+      cloud: local
     dfe-transform-vrl:
       project: dfe
       component: transform-vrl

@@ -1,0 +1,110 @@
+{{- if include "dfe-kafka.singleTls" . }}
+{{- $name := .Values.kafka.name }}
+{{- $ns := .Release.Namespace }}
+{{- $keypair := printf "%s-tls" $name }}
+{{- $reader := printf "%s-reader" $keypair }}
+{{- $issuer := dig "tls" "issuerRef" dict .Values.kafka }}
+# The single-tier broker's keypair for 9093, ECDSA P-384 from the in-cluster issuer. PKCS8 because Kafka's PEM keystore reads no other encoding.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $keypair }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $keypair }}
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - server auth
+  dnsNames:
+    - {{ $name }}
+    - {{ $name }}.{{ $ns }}
+    - {{ $name }}.{{ $ns }}.svc
+    - {{ $name }}.{{ $ns }}.svc.cluster.local
+    - {{ $name }}-0.{{ $name }}.{{ $ns }}.svc.cluster.local
+  issuerRef:
+    name: {{ $issuer.name | default (dig "tls" "internalCA" "issuerName" "dfe-internal-ca" (.Values.clickhouse | default dict)) }}
+    kind: {{ $issuer.kind | default "ClusterIssuer" }}
+    group: {{ $issuer.group | default "cert-manager.io" }}
+---
+# The only reader of the keypair Secret, which holds tls.key. A namespaced SecretStore, so only this namespace's ExternalSecret can use it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{ $keypair | quote }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $reader }}
+    namespace: {{ $ns }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $reader }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: {{ $ns }}
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: {{ $reader }}
+---
+# The CA-only Secret tls-ca-appns.yaml copies into the app namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ include "dfe-kafka.caSource" . }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: {{ $reader }}
+    kind: SecretStore
+  target:
+    name: {{ include "dfe-kafka.caSource" . }}
+    creationPolicy: Owner
+  data:
+    - secretKey: ca.crt
+      remoteRef:
+        key: {{ $keypair }}
+        property: ca.crt
+{{- end }}
