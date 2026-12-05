@@ -118,6 +118,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vrl-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster

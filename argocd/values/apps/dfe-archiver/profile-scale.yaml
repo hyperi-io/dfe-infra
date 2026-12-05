@@ -5,11 +5,14 @@ extraEnv:
   DFE_ARCHIVER_DLQ_TOPIC: '{{ .Values.dlq.topic }}'
   DFE_ARCHIVER_DLQ_MODE: '{{ .Values.dlq.mode }}'
 
-# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
+# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener, and a change to it rolls the pods.
 extraEnvFrom:
   - configMapRef:
       name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
       optional: true
+reload:
+  configmaps:
+    - dfe-archiver-kafka-tls
 
 keda:
   extraTriggers:

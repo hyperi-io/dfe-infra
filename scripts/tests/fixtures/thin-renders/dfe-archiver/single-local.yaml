@@ -64,6 +64,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-archiver-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-archiver-default-in-cluster
@@ -126,9 +127,9 @@ spec:
         - name: DFE_ARCHIVER_DLQ_TOPIC
           value: dfe_archiver_dlq
         - name: DFE_ARCHIVER_KAFKA_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
-          value: SASL_PLAINTEXT
+          value: SASL_SSL
         - name: DFE_ARCHIVER_S3_BUCKET
           value: ''
         - name: DFE_ARCHIVER_S3_ENDPOINT
@@ -174,6 +175,10 @@ spec:
               key: secret_access_key
               name: dfe-archiver-s3
               optional: true
+        envFrom:
+        - configMapRef:
+            name: dfe-archiver-kafka-tls
+            optional: true
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -352,3 +357,18 @@ spec:
       valueLocation: value
     metricType: Value
     type: metrics-api
+---
+apiVersion: v1
+data:
+  DFE_ARCHIVER_KAFKA_TLS_CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-archiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-archiver>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-archiver-kafka-tls

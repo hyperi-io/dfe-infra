@@ -14,6 +14,10 @@ extraEnvFrom:
   - configMapRef:
       name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
       optional: true
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-transform-vrl-kafka-tls
 
 configOverrides:
   source:

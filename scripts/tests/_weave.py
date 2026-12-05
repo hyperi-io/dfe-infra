@@ -425,7 +425,11 @@ DATA_APPSET = APPSETS / "layer2-data.yaml"
 
 
 def data_application(
-    app: str, profile: str, cloud: str, annotations: dict[str, str] | None = None
+    app: str,
+    profile: str,
+    cloud: str,
+    annotations: dict[str, str] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> tuple[dict, dict]:
     """layer2-data's Application for one chart, every field rendered, and its list element."""
     w = weave()
@@ -438,7 +442,11 @@ def data_application(
         if e["app"] == app
     )
     target = w.Target(
-        app, profile, cloud, annotations=tuple(sorted((annotations or {}).items()))
+        app,
+        profile,
+        cloud,
+        annotations=tuple(sorted((annotations or {}).items())),
+        labels=tuple(sorted((labels or {}).items())),
     )
     rendered = w.expand_template(
         doc["spec"]["template"], {**w.generator_params(target, None), **element}, helm()
@@ -453,13 +461,14 @@ def render_data(
     deploy: Path,
     annotations: dict[str, str] | None = None,
     extra_values: dict | None = None,
+    labels: dict[str, str] | None = None,
 ) -> list[dict]:
     """One layer2-data chart's objects, rendered over the deploy repo at ``deploy``.
 
     ``extra_values`` are layered after every value file and before the inline
     values, for a key no deploy-repo overlay would carry.
     """
-    rendered, element = data_application(app, profile, cloud, annotations)
+    rendered, element = data_application(app, profile, cloud, annotations, labels)
     source = rendered["spec"]["sources"][0]
     chart = REPO_ROOT / source["path"]
     chain = []
