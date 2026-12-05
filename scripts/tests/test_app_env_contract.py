@@ -199,6 +199,22 @@ VERSION_CHECK = (
 )
 
 
+# The engine makes every app's release check on Kubernetes, so each app's own switch is off in
+# every cell. The prefix is the one the app's cascade reads, at the file:line that sets it.
+OWN_CHECK_OFF = tuple(
+    (app, ALWAYS, f"{prefix}VERSION_CHECK__ENABLED", where)
+    for app, prefix, where in (
+        ("dfe-archiver", "DFE_ARCHIVER_", "crates/archiver/src/config/loader.rs:41"),
+        ("dfe-fetcher", "DFE_FETCHER_", "crates/fetcher/src/main.rs:105"),
+        ("dfe-loader", "DFE_LOADER_", "src/main.rs:79"),
+        ("dfe-receiver", "DFE_RECEIVER_", "src/main.rs:73"),
+        ("dfe-transform-elastic", "DFE_TRANSFORM_ELASTIC_", "src/config/loader.rs:151"),
+        ("dfe-transform-vector", "DFE_TRANSFORM_VECTOR_", "src/config/loader.rs:793"),
+        ("dfe-transform-vrl", "DFE_TRANSFORM_VRL_", "src/cli.rs:93"),
+    )
+)
+
+
 def _in_every_app(name: str, where: str) -> tuple[tuple[str, str, str, str], ...]:
     """One ALWAYS row per app, for a name scalo reads the same way in each."""
     return tuple((app, ALWAYS, name, where) for app in APPS)
@@ -577,7 +593,7 @@ APP_ROWS = (
     ),
 )
 
-CONTRACT = (*APP_ROWS, *VERSION_CHECK, *SCALO_OTEL)
+CONTRACT = (*APP_ROWS, *VERSION_CHECK, *OWN_CHECK_OFF, *SCALO_OTEL)
 
 # Each env-reading app's own name for the wire protocol, from the rows above.
 PROTOCOL_ENV = {
@@ -761,6 +777,21 @@ def test_every_app_renders_the_names_it_reads_on_the_direct_transport() -> None:
 
 def test_a_dial_that_is_set_renders_the_name_its_app_reads() -> None:
     expect_rendered(DIALLED, DIALLED)
+
+
+def test_every_app_leaves_its_release_check_to_the_engine() -> None:
+    """The pods have no internet egress, so each app's own check is off and the engine's is not."""
+    for app, _, name, _ in OWN_CHECK_OFF:
+        for at, docs in renders(app, BUS) + renders(app, DIRECT):
+            expect(
+                f"{app} turns its own release check off [{at}]",
+                env_of(docs, app).get(name) == "false",
+                f"{name} is {env_of(docs, app).get(name)!r}",
+            )
+    for at, docs in renders("dfe-engine", BUS) + renders("dfe-engine", DIRECT):
+        env = env_of(docs, "dfe-engine")
+        off = sorted(name for name in env if name.endswith("VERSION_CHECK__ENABLED"))
+        expect(f"the engine keeps its release check on [{at}]", not off, f"got {off}")
 
 
 def test_the_contract_covers_every_app() -> None:

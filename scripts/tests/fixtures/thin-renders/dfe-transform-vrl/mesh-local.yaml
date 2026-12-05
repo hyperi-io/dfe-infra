@@ -189,6 +189,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-vrl
+        - name: DFE_TRANSFORM_VRL_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>

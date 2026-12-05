@@ -166,9 +166,14 @@ internetEgress:
     - dfe-fetcher
     - dfe-archiver
     - dfe-hunt-runner   # sends hunt matches to Apprise alert targets
+    - dfe-engine        # makes the release check for every app, which has no egress of its own
   ports:
     - { port: 443, protocol: TCP }   # HTTPS APIs + S3/object storage
     - { port: 80,  protocol: TCP }   # plain-HTTP data sources (fetcher)
+  # An app named here gets these ports in place of `ports`.
+  appPorts:
+    dfe-engine:
+      - { port: 443, protocol: TCP }
   # Allowed destinations (default: the whole internet).
   allowCIDRs:
     - 0.0.0.0/0

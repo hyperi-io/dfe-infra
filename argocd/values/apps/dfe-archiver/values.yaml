@@ -1,5 +1,9 @@
 # dfe-archiver's wiring over its thin chart. See docs/deployment/values-tiers-apps.md#per-app-notes.
 
+# The engine makes this app's release check, so the app's own stays off.
+versionCheck:
+  enabled: false
+
 # An image that spools to a relative path still finds a writable one.
 workingDir: /tmp
 

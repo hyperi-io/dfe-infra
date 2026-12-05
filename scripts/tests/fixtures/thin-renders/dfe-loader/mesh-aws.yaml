@@ -155,6 +155,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-loader
+        - name: DFE_LOADER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         - name: DFE_LOADER__CLICKHOUSE__PASSWORD

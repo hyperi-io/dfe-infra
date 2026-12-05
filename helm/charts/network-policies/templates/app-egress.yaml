@@ -11,6 +11,7 @@
 {{- $except := $eg.exceptCIDRs | default (include "network-policies.internalCIDRs" . | fromYamlArray) }}
 {{- range $ns := .Values.dfeNamespaces }}
 {{- range $app := $eg.apps }}
+{{- $ports := get ($eg.appPorts | default dict) $app | default $eg.ports }}
 {{- range $sel := include "network-policies.appSelectors" (dict "root" $ "app" $app) | fromYamlArray }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -35,7 +36,7 @@ spec:
               {{- toYaml . | nindent 14 }}
             {{- end }}
       ports:
-        {{- range $eg.ports }}
+        {{- range $ports }}
         - port: {{ .port }}
           protocol: {{ .protocol | default "TCP" }}
         {{- end }}
