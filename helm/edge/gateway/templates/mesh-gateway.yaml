@@ -1,6 +1,34 @@
 {{- if and .Values.mesh .Values.mesh.enabled }}
 {{- $mesh := .Values.mesh }}
 {{- $gw := $mesh.gateway }}
+{{- $tls := include "envoy-gateway-config.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+{{- if $tls }}
+# Every pool alias is <name>.<namespace>, so one wildcard covers them in each in-cluster spelling.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $gw.name }}-tls
+  namespace: {{ $gw.namespace }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $gw.name }}-tls
+  commonName: {{ printf "*.%s.svc.cluster.local" $gw.namespace | quote }}
+  dnsNames:
+    - {{ printf "*.%s.svc.cluster.local" $gw.namespace | quote }}
+    - {{ printf "*.%s.svc" $gw.namespace | quote }}
+    - {{ printf "*.%s" $gw.namespace | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    {{- include "envoy-gateway-config.inClusterIssuer" . | nindent 4 }}
+---
+{{- end }}
 # The INTERNAL Gateway the stage pools sit behind on the direct transport, apart
 # from the edge one (docs/deployment/values-shared.md#mesh-pool-balancer). ONE
 # listener with no hostname: each pool's GRPCRoute carries its own.
@@ -21,8 +49,16 @@ spec:
       name: {{ $gw.name }}-proxy
   listeners:
     - name: mesh
-      protocol: HTTP
+      protocol: {{ ternary "HTTPS" "HTTP" (eq $tls "true") }}
       port: {{ $mesh.port }}
+      {{- if $tls }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ $gw.name }}-tls
+      {{- end }}
       allowedRoutes:
         namespaces:
           from: All

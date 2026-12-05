@@ -86,6 +86,11 @@ thin chart's env.
             - name: DFE_ENGINE_MESH_NAMESPACE
               value: {{ .Values.mesh.gateway.namespace | quote }}
             {{- end }}
+            {{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+            # The CA every Push listener's cert chains to: set, the engine compiles https:// endpoints trusting it.
+            - name: DFE_ENGINE_DIRECT_TLS_CA
+              value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+            {{- end }}
             {{- with .Values.stackVersion }}
             # From the cluster secret's stack_version annotation. GET /api/v1/system/version prefers the deploy repo's pins.yaml
             # and falls back to this.

@@ -70,14 +70,33 @@ ClickHouse TLS setup the loader cannot dial.
               value: {{ printf "0.0.0.0:%v" .Values.service.grpcPort | quote }}
             - name: DFE_LOADER_DLQ_MODE
               value: "disabled"
+{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+{{- $mount := include "dfe-extras.tlsMountPath" . }}
+            # scalo's server tls section for the Push listener, on the <fullname>-tls cert.
+            - name: DFE_LOADER_GRPC__LISTEN_TLS__PROFILE
+              value: {{ .Values.inClusterTls.profile | default "standard" | quote }}
+            - name: DFE_LOADER_GRPC__LISTEN_TLS__CERT_FILE
+              value: {{ printf "%s/tls.crt" $mount | quote }}
+            - name: DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE
+              value: {{ printf "%s/tls.key" $mount | quote }}
+{{- end }}
 {{- else }}
+{{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
             # A bare KAFKA_BOOTSTRAP_SERVERS matches nothing; DFE_LOADER is the app's prefix.
             - name: DFE_LOADER_KAFKA_BROKERS
-              value: {{ .Values.kafka.bootstrapServers | quote }}
-            {{- if contains "SSL" (upper (toString .Values.kafka.securityProtocol)) }}
+              value: {{ $listener.bootstrapServers | quote }}
+            {{- if contains "SSL" (upper (toString $listener.securityProtocol)) }}
             # TLS listeners only: the app turns kafka.tls on from an SSL value and ignores any other.
             - name: DFE_LOADER_KAFKA_SECURITY_PROTOCOL
-              value: {{ .Values.kafka.securityProtocol | quote }}
+              value: {{ $listener.securityProtocol | quote }}
+            {{- end }}
+            {{- $tlsListener := dig "tls" "bootstrapServers" "" .Values.kafka }}
+            {{- if and $tlsListener (eq $listener.bootstrapServers $tlsListener) }}
+            # Strimzi's cluster CA, trusted alone, through the figment cascade's nested names.
+            - name: DFE_LOADER_KAFKA__TLS__TRUST
+              value: "bundle"
+            - name: DFE_LOADER_KAFKA__TLS__CA_PATHS
+              value: "/etc/dfe-kafka-ca/ca.crt"
             {{- end }}
 {{- end }}
             # host:port in one string; hosts and protocol move together, and `__` nests protocol in the figment cascade.

@@ -338,8 +338,16 @@ extraVolumes:
   - name: ca-bundle
     '{{ if .Values.authConfig.caBundleConfigMap }}configMap{{ else }}emptyDir{{ end }}':
       '{{ if .Values.authConfig.caBundleConfigMap }}name{{ else }}sizeLimit{{ end }}': '{{ .Values.authConfig.caBundleConfigMap | default "1Mi" }}'
+  # Optional: dfe-extras issues it only where the engine API runs TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
 
 extraVolumeMounts:
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
+    readOnly: true
   - name: app-catalogue
     mountPath: /etc/dfe-engine/catalogue
     readOnly: true

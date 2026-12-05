@@ -61,6 +61,8 @@ Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operat
 - the on-prem node capacity holds the new sizing
 - a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step
 
+With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two ClickHouse checks report as skipped, since an external ClickHouse runs no pods for preflight to query. `apply` takes the same flag.
+
 ## What apply does
 
 `apply` runs preflight, reads the cluster secret and the Kafka CRs, and stops before anything moves if either is in a state it can't move. For each stage it then:

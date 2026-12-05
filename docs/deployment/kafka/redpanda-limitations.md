@@ -40,20 +40,16 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup hasn't been proven on a live cluster yet, so test it at your target size before you rely on it. It needs two more steps:
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup hasn't been proven on a live cluster yet, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. It needs one more step.
 
-1. Label the cluster secret, which is what installs the operator. Bootstrap doesn't set this label.
+Point the apps at the Redpanda cluster in the deploy repo's `infra/common.yaml`, because the `scale` profile names Strimzi's Service:
 
-   ```bash
-   kubectl -n argocd label secret dfe-cluster dfe.hyperi.io/kafka-provider=redpanda
-   ```
+```yaml
+kafka:
+  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
+```
 
-2. Point the apps at the Redpanda cluster in the deploy repo's `infra/common.yaml`, because the `scale` profile names Strimzi's Service:
-
-   ```yaml
-   kafka:
-     bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
-   ```
+The `scale` profile's `kafka.tls` block names Strimzi's TLS listener. With `DFE_KAFKA_PROVIDER=redpanda` the apps appset blanks it, so every app dials this `bootstrapServers` over the plain SASL listener.
 
 ## How it differs from Strimzi
 

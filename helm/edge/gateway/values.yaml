@@ -67,17 +67,15 @@ tls:
   # Edge TLS posture (ClientTrafficPolicy): docs/cnsa-standard.md#transport-tls.
   edge:
     enabled: true
-    # The `prod` floor, "1.3" for `highsec` (docs/cnsa-standard.md#profiles). Quote
-    # it: an unquoted 1.2 parses as a float and is rejected.
-    minVersion: "1.2"
+    # TLS 1.3 only (docs/cnsa-standard.md#profiles). Quote it: an unquoted 1.3
+    # parses as a float and is rejected.
+    minVersion: "1.3"
     maxVersion: "1.3"
-    # Preference order, hybrid post-quantum first
-    # (docs/cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20).
-    # The accepted group name depends on the Envoy build.
+    # ML-KEM-1024 first, X25519MLKEM768 for browsers, P-384 for classical clients.
     ecdhCurves:
+      - MLKEM1024
       - X25519MLKEM768
       - P-384
-      - X25519
     # TLS 1.2 only: AES-256-GCM, no AES-128, no CBC. At 1.3 BoringSSL fixes the suites.
     ciphers:
       - ECDHE-ECDSA-AES256-GCM-SHA384
@@ -266,12 +264,22 @@ ui:
   # Public edge TLS. Quote min_version, as for tls.edge.minVersion. hsts adds
   # Strict-Transport-Security to every public response.
   tls:
-    min_version: "1.2"
+    min_version: "1.3"
     hsts: true
+
+# Read-only here, owned by argocd/values/common.yaml: which in-cluster hops run TLS (docs/threat-model.md#in-cluster-transport).
+inClusterTls:
+  enabled: false
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+  grpc: false
+  engine: false
+  hyperdx: false
 
 # HTTPRoutes, mapping hostnames to backend services. A route's `class` (product | api | infra | ingest) picks its
 # exposure group, and the cascade deciding whether it renders is in
-# docs/edge-auth.md#route-class-and-the-switches-that-reach-it.
+# docs/edge-auth.md#route-class-and-the-switches-that-reach-it. backendTLS: docs/threat-model.md#in-cluster-transport.
 routes:
   dfeUi:
     class: product

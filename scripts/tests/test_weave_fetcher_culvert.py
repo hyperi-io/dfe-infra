@@ -224,7 +224,7 @@ def test_an_overlays_own_brokers_win() -> None:
 def test_the_bus_hands_the_fetcher_the_deployments_broker() -> None:
     env = _env(golden("dfe-fetcher", "scale", "aws"))
     assert env["DFE_FETCHER_KAFKA_BROKERS"]["value"] == (
-        "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092"
+        "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093"
     )
 
 

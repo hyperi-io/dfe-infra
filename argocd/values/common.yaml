@@ -182,6 +182,20 @@ clickhouse:
       dataKey: ca.crt
       extraNamespaces: [otel]
 
+# TLS on the in-cluster DFE hops, on certs from issuerRef or the internal CA. See docs/threat-model.md#in-cluster-transport.
+inClusterTls:
+  enabled: true
+  # standard | cnsa2 | cnsa2-strict, scalo's profile table.
+  profile: standard
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+  # Each hop turns on once both its ends speak TLS. grpc waits on dfe-engine compiling https:// Push endpoints.
+  grpc: false
+  # The engine API and dfe-hyperdx API listeners.
+  engine: false
+  hyperdx: false
+
 # Set derives the engine's egress to the secret backend.
 vault:
   address: ""

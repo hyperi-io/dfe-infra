@@ -230,8 +230,14 @@ spec:
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
           readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
+          readOnly: true
         - mountPath: /var/lib/dfe-archiver/archive
           name: archive
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
         workingDir: /tmp
       enableServiceLinks: false
       initContainers:
@@ -297,6 +303,14 @@ spec:
                 path: namespace
       - emptyDir: {}
         name: archive
+      - name: dfe-tls
+        secret:
+          optional: true
+          secretName: dfe-archiver-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

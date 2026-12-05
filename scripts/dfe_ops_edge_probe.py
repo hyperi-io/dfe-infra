@@ -175,7 +175,7 @@ class EdgeSettings:
     flavour: str = ""
     product_public: bool = True
     domain: str = ""
-    tls_min_version: str = "1.2"
+    tls_min_version: str = "1.3"
     hsts: bool = True
     rate_limit_enabled: bool = True
     rate_limit_requests: int = 6000
@@ -255,7 +255,7 @@ def parse_edge(tree: dict[str, object]) -> EdgeSettings:
         product_public=_flag(tree, ("edge", "product", "public"), True),
         domain=_scalar(tree, ("edge", "product", "domain")) or "",
         tls_min_version=_scalar(tree, ("edge", "product", "tls", "min_version"))
-        or "1.2",
+        or "1.3",
         hsts=_flag(tree, ("edge", "product", "tls", "hsts"), True),
         rate_limit_enabled=_flag(
             tree, ("edge", "product", "rate_limit", "enabled"), True
