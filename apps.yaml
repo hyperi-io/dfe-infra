@@ -328,6 +328,8 @@ apps:
     deployment_owned:
       config.kafka.brokers: DFE_RECEIVER_KAFKA_BROKERS
       config.kafka.tls.enabled: DFE_RECEIVER_KAFKA_SECURITY_PROTOCOL
+      config.kafka.tls.trust: configOverrides.kafka.tls.trust
+      config.kafka.tls.ca_paths: configOverrides.kafka.tls.ca_paths
       config.kafka.sasl.username: DFE_RECEIVER_KAFKA_SASL_USER
       config.kafka.sasl.password: DFE_RECEIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl.mechanism: DFE_RECEIVER_KAFKA_SASL_MECHANISM
@@ -389,6 +391,8 @@ apps:
       config.grpc.listen: DFE_LOADER_GRPC__LISTEN
       config.kafka.brokers: DFE_LOADER_KAFKA_BROKERS
       config.kafka.tls.enabled: DFE_LOADER_KAFKA_SECURITY_PROTOCOL
+      config.kafka.tls.trust: DFE_LOADER_KAFKA__TLS__TRUST
+      config.kafka.tls.ca_paths: DFE_LOADER_KAFKA__TLS__CA_PATHS
       config.kafka.sasl.username: DFE_LOADER__KAFKA__SASL__USERNAME
       config.kafka.sasl.password: DFE_LOADER__KAFKA__SASL__PASSWORD
       config.kafka.sasl.mechanism: DFE_LOADER_KAFKA_SASL_MECHANISM

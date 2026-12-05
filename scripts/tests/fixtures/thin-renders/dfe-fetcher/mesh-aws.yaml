@@ -181,6 +181,9 @@ spec:
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
           readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
+          readOnly: true
       enableServiceLinks: false
       initContainers:
       - command:
@@ -235,3 +238,7 @@ spec:
               - fieldRef:
                   fieldPath: metadata.namespace
                 path: namespace
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca

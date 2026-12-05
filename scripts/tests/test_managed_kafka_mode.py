@@ -189,11 +189,16 @@ def test_the_managed_overlay_points_the_apps_at_the_broker() -> None:
         MANAGED_BOOTSTRAP in brokers,
         f"got {brokers}",
     )
+    expect(
+        "and trusts the OS store for it, never the in-cluster cluster CA",
+        not any("__TLS__" in k for k in env),
+        f"got {sorted(k for k in env if '__TLS__' in k)}",
+    )
     in_cluster = effective_env(golden("dfe-loader", *APP_CELL), "Deployment/dfe-loader")
     expect(
-        "and an in-cluster deploy keeps the profile's broker",
+        "and an in-cluster deploy keeps the profile's TLS listener",
         in_cluster.get("DFE_LOADER_KAFKA_BROKERS")
-        == rendered["kafka"]["bootstrapServers"],
+        == rendered["kafka"]["tls"]["bootstrapServers"],
         f"got {in_cluster.get('DFE_LOADER_KAFKA_BROKERS')!r}",
     )
 

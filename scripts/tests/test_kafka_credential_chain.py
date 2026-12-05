@@ -517,15 +517,85 @@ def test_kafbat_matches_the_broker_in_its_own_render() -> None:
                 cluster["properties"]["sasl.mechanism"] == "SCRAM-SHA-512",
                 f"got {cluster['properties']['sasl.mechanism']}",
             )
+            # dfe-transform-vector stays on the plain listener. The apps profile-scale's
+            # kafka.tls reaches dial 9093 over SASL_SSL.
             env = effective_env(
-                golden("dfe-archiver", profile, cloud), "Deployment/dfe-archiver"
+                golden("dfe-transform-vector", profile, cloud),
+                "Deployment/dfe-transform-vector",
             )
-            protocol = env.get("DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL")
+            protocol = env.get("DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL")
             expect(
-                f"{at}: the same protocol the tier's apps dial",
+                f"{at}: the same protocol the tier's plain-listener apps dial",
                 cluster["properties"]["security.protocol"] == protocol,
                 f"apps dial {protocol!r}",
             )
+
+
+def test_strimzi_copies_its_cluster_ca_where_the_tls_listener_apps_mount_it() -> None:
+    """The apps on kafka.tls trust Strimzi's cluster CA, never the Secret holding its key."""
+    tls = yaml.safe_load(
+        (ARGO_VALUES / "profile-scale.yaml").read_text(encoding="utf-8")
+    )["kafka"]["tls"]
+    for cloud in CLOUDS:
+        docs = layer2_data(KAFKA, "scale", cloud)
+        copy_ = next(
+            (
+                d
+                for d in docs
+                if d.get("kind") == "ClusterExternalSecret"
+                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+            ),
+            None,
+        )
+        expect(
+            f"scale/{cloud}: the CA is copied as {tls['caSecretName']}",
+            copy_ is not None,
+        )
+        if copy_ is None:
+            continue
+        spec = copy_["spec"]["externalSecretSpec"]
+        expect(
+            f"scale/{cloud}: from Strimzi's cluster-ca-cert, key ca.crt",
+            spec["data"]
+            == [
+                {
+                    "secretKey": "ca.crt",
+                    "remoteRef": {
+                        "key": "dfe-kafka-cluster-ca-cert",
+                        "property": "ca.crt",
+                    },
+                }
+            ],
+            f"got {spec['data']}",
+        )
+        expect(
+            f"scale/{cloud}: into the app namespace alone",
+            namespaces(copy_) == {"dfe"},
+            f"got {namespaces(copy_)}",
+        )
+        readable = {
+            name
+            for d in docs
+            if d.get("kind") == "Role"
+            for rule in d["rules"]
+            for name in rule.get("resourceNames", [])
+            if "cluster-ca" in name
+        }
+        expect(
+            f"scale/{cloud}: no Role names the CA key's Secret",
+            readable == {"dfe-kafka-cluster-ca-cert"},
+            f"got {readable}",
+        )
+    for cloud in CLOUDS:
+        single = layer2_data(KAFKA, "single", cloud)
+        expect(
+            f"single/{cloud}: no TLS listener, so no CA copy",
+            not any(
+                d.get("kind") == "ClusterExternalSecret"
+                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+                for d in single
+            ),
+        )
 
 
 def test_the_matrix_expects_what_the_chart_derives() -> None:
