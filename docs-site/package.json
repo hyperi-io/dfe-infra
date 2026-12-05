@@ -55,7 +55,7 @@
     "webpack-dev-server": {
       "ws": "8.23.0"
     },
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "docusaurus-plugin-llms": {
       "minimatch": "11.0.8",
       "yaml": "2.8.3"
