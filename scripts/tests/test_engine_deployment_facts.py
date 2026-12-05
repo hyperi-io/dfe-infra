@@ -381,16 +381,14 @@ def test_an_external_tls_clickhouse_is_expressible() -> None:
         env.get("DFE_ENGINE_CLICKHOUSE_PORT") == "8123",
         f"got {env.get('DFE_ENGINE_CLICKHOUSE_PORT')!r}",
     )
-    expect(
-        "and a plaintext connection renders no verify dial",
-        "DFE_ENGINE_CLICKHOUSE_VERIFY" not in env,
-        "there is no certificate to verify on 8123",
-    )
     external = {
         "clickhouse": {
             "mode": "external",
             "host": "clickhouse.example.com",
-            "tls": {"enabled": True, "verify": False, "ca": {"secretName": ""}},
+            "tls": {
+                "enabled": True,
+                "ca": {"secretName": "", "configMapName": "corp-ca"},
+            },
         }
     }
     tls = literal_env("scale", infra=external)
@@ -405,10 +403,30 @@ def test_an_external_tls_clickhouse_is_expressible() -> None:
         f"got {tls.get('DFE_ENGINE_CLICKHOUSE_PORT')!r}",
     )
     expect(
-        "and a self-signed one renders verify false rather than dropping it",
-        tls.get("DFE_ENGINE_CLICKHOUSE_VERIFY") == "false",
-        f"got {tls.get('DFE_ENGINE_CLICKHOUSE_VERIFY')!r}",
+        "and a private CA reaches the engine as its CA file",
+        tls.get("DFE_ENGINE_CLICKHOUSE_CA_CERT") == "/etc/dfe/clickhouse-ca/ca.crt",
+        f"got {tls.get('DFE_ENGINE_CLICKHOUSE_CA_CERT')!r}",
     )
+    expect(
+        "and the removed verify variable is never rendered",
+        "DFE_ENGINE_CLICKHOUSE_VERIFY" not in tls,
+        "the engine refuses to start with it set",
+    )
+    for key, tls_block in (
+        ("clickhouse.tls.verify", {"verify": False}),
+        ("clickhouse.verify", None),
+    ):
+        clickhouse = dict(external["clickhouse"])
+        if tls_block is None:
+            clickhouse["verify"] = False
+        else:
+            clickhouse["tls"] = {**clickhouse["tls"], **tls_block}
+        err = refusal("scale", infra={"clickhouse": clickhouse})
+        expect(
+            f"{key} fails the render, naming the removed key",
+            key in err and "always verified" in err,
+            f"refusal={err[-300:]!r}",
+        )
 
 
 def test_the_token_lifetime_is_a_dial() -> None:

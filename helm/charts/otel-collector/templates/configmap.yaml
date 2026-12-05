@@ -381,14 +381,9 @@ data:
         # the only SQL it sends is INSERT.
         create_schema: false
         {{- $caKind := include "otel-collector.clickhouseCAKind" . }}
-        {{- if and (include "otel-collector.clickhouseSecure" .) (or $caKind (not (include "otel-collector.clickhouseVerify" .))) }}
+        {{- if and (include "otel-collector.clickhouseSecure" .) $caKind }}
         tls:
-          {{- if $caKind }}
           ca_file: {{ include "otel-collector.clickhouseCADir" . }}/{{ dig "tls" "ca" "dataKey" "ca.crt" (.Values.clickhouse | default dict) }}
-          {{- end }}
-          {{- if not (include "otel-collector.clickhouseVerify" .) }}
-          insecure_skip_verify: true
-          {{- end }}
         {{- end }}
         {{- with .Values.exporters.clickhouse.connectionParams }}
         connection_params:

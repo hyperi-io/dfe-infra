@@ -543,7 +543,6 @@ data:
   DFE_ENGINE_CLICKHOUSE_PORT: '8443'
   DFE_ENGINE_CLICKHOUSE_SECURE: 'true'
   DFE_ENGINE_CLICKHOUSE_USERNAME: default
-  DFE_ENGINE_CLICKHOUSE_VERIFY: 'true'
   DFE_ENGINE_DEPLOYMENT_TARGET: kubernetes
   DFE_ENGINE_ENV: dev
   DFE_ENGINE_FIELDMAPS_DIR: /config/fieldmaps
@@ -824,8 +823,6 @@ spec:
           value: dfe
         - name: DFE_ENGINE_CLICKHOUSE_SECURE
           value: 'true'
-        - name: DFE_ENGINE_CLICKHOUSE_VERIFY
-          value: 'true'
         - name: DFE_ENGINE_CLICKHOUSE_CA_CERT
           value: /etc/dfe/clickhouse-ca/ca.crt
         - name: DFE_ENGINE_CLICKHOUSE_USERNAME
@@ -1064,8 +1061,6 @@ spec:
         - name: DFE_ENGINE_CLICKHOUSE_DATA_DATABASE
           value: dfe
         - name: DFE_ENGINE_CLICKHOUSE_SECURE
-          value: 'true'
-        - name: DFE_ENGINE_CLICKHOUSE_VERIFY
           value: 'true'
         - name: DFE_ENGINE_CLICKHOUSE_CA_CERT
           value: /etc/dfe/clickhouse-ca/ca.crt

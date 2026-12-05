@@ -20,14 +20,12 @@ ch_url="${DFE_ENGINE_CLICKHOUSE_HOST:+${scheme}://${DFE_ENGINE_CLICKHOUSE_HOST}:
 # The credential reaches curl as an escaped config line on stdin, and the query on fd 3, so no argv carries it.
 # shellcheck disable=SC2016  # Expanded inside the engine container, not here.
 ENGINE_CH_QUERY="${ENGINE_CH_URL_SH}"'
-insecure=
-[ "${DFE_ENGINE_CLICKHOUSE_VERIFY:-}" = false ] && insecure=--insecure
 exec 3<&0
 {
   printf "user = \""
   printf "%s:%s" "${DFE_ENGINE_CLICKHOUSE_USERNAME:-default}" "${DFE_ENGINE_CLICKHOUSE_PASSWORD:-}" | sed "s/[\\\\\"]/\\\\&/g"
   printf "\"\n"
-} | curl -fsS --max-time 30 $insecure ${DFE_ENGINE_CLICKHOUSE_CA_CERT:+--cacert "$DFE_ENGINE_CLICKHOUSE_CA_CERT"} -K - --data-binary @/dev/fd/3 "$ch_url/"'
+} | curl -fsS --max-time 30 ${DFE_ENGINE_CLICKHOUSE_CA_CERT:+--cacert "$DFE_ENGINE_CLICKHOUSE_CA_CERT"} -K - --data-binary @/dev/fd/3 "$ch_url/"'
 
 # engine_ch_query NS QUERY: ClickHouse's answer to QUERY, asked from the engine in namespace NS.
 engine_ch_query() {

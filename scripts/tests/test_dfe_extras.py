@@ -1071,11 +1071,12 @@ def test_an_openvpn_profile_protocol_renders() -> None:
 @pytest.mark.parametrize(
     ("clickhouse", "message"),
     [
-        ({"tls": {"verify": False}}, "dfe-loader always verifies"),
+        ({"tls": {"verify": False}}, "clickhouse.tls.verify is removed"),
+        ({"tls": {"verify": True}}, "clickhouse.tls.verify is removed"),
         ({"tls": {"ca": {"configMapName": "example-ca-bundle"}}}, "not both"),
         ({"tls": {"port": 8123}}, "turns TLS on only for 8443, 9440"),
     ],
-    ids=["no-verify", "two-ca-sources", "plaintext-port"],
+    ids=["verify-false", "verify-true", "two-ca-sources", "plaintext-port"],
 )
 def test_a_clickhouse_tls_setup_the_loader_cannot_dial_is_refused(
     clickhouse: dict, message: str

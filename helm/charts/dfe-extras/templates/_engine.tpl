@@ -397,16 +397,19 @@ clickhouse-cluster's own rule, so both ends agree: on when tls.enabled AND the
 server has a CA to sign with (an issuerRef, or the edge module's internal CA),
 or when the server is external and brings its own certificate.
 
-A clickhouse.secure or clickhouse.verify key fails the render: nothing reads
-either, so a values file setting one would dial plaintext without a word.
+A clickhouse.secure key fails the render: nothing reads it, so a values file
+setting one would dial plaintext without a word. So do clickhouse.verify and
+clickhouse.tls.verify: the server certificate is always verified, and a private
+CA goes in clickhouse.tls.ca.
 */}}
 {{- define "dfe-engine.clickhouseTls" -}}
-{{- range $old := list "secure" "verify" -}}
-{{- if hasKey $.Values.clickhouse $old -}}
-{{- fail (printf "clickhouse.%s is not read -- set clickhouse.tls.%s, the one block clickhouse-cluster, dfe-loader and hyperdx read too" $old (ternary "enabled" "verify" (eq $old "secure"))) -}}
-{{- end -}}
+{{- if hasKey $.Values.clickhouse "secure" -}}
+{{- fail "clickhouse.secure is not read -- set clickhouse.tls.enabled, the one block clickhouse-cluster, dfe-loader and hyperdx read too" -}}
 {{- end -}}
 {{- $tls := .Values.clickhouse.tls | default dict -}}
+{{- if or (hasKey $.Values.clickhouse "verify") (hasKey $tls "verify") -}}
+{{- fail "clickhouse.verify and clickhouse.tls.verify are removed: the ClickHouse server certificate is always verified. Delete the key and set clickhouse.tls.ca to the CA that signed the server certificate" -}}
+{{- end -}}
 {{- $signed := or (eq (toString .Values.clickhouse.mode) "external") (dig "issuerRef" "name" "" $tls) (eq (toString (dig "internalCA" "present" false $tls)) "true") -}}
 {{- if and (eq (toString $tls.enabled) "true") $signed -}}true{{- end -}}
 {{- end -}}
@@ -443,8 +446,6 @@ clickhouseAuthEnv gives.
 - name: DFE_ENGINE_CLICKHOUSE_SECURE
   value: {{ ternary "true" "false" (eq $tls "true") | quote }}
 {{- if $tls }}
-- name: DFE_ENGINE_CLICKHOUSE_VERIFY
-  value: {{ ternary "false" "true" (eq (toString $ch.tls.verify) "false") | quote }}
 {{- with (include "dfe-engine.clickhouseCaDir" .) }}
 - name: DFE_ENGINE_CLICKHOUSE_CA_CERT
   value: {{ printf "%s/%s" . ($ch.tls.ca.dataKey | default "ca.crt") | quote }}
