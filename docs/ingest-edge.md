@@ -43,7 +43,7 @@ A fresh deploy exposes one listener, `http` 8080, the documented core data path 
 | `syslog` | 514 TCP and UDP, 6514 TCP |
 | `fluent` | 24224 |
 | `gelf` | 12201 |
-| `flow` (alpha) | 2055, 4739 and 6343, all UDP |
+| `flow` | 2055, 4739 and 6343, all UDP |
 
 The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml`, and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy of the same name is dfe-extras', on the `exposed` listeners.
 
