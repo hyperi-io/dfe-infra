@@ -15534,6 +15534,6 @@ stacks:
       confluentinc-confluent: "~> 2.86"
       redpanda-data-redpanda: "~> 2.3"
       hashicorp-archive: "~> 2.8"
-      okta-okta: "~> 7.0"
+      okta-okta: "~> 8.0"
       hashicorp-google: "~> 8.5"
       hashicorp-azuread: "~> 3.0"
