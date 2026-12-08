@@ -32,18 +32,18 @@ The residual quantum exposure is the signature layer. Forge-later hits long-live
 
 ## Profile
 
-Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop the charts turn on. `cnsa2-high` is the opt-in for deployments that want no classical fallback.
+Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop the charts turn on. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile, with no classical fallback and no exceptions.
 
-| Setting | `cnsa2` (default) | `cnsa2-high` |
+| Setting | `cnsa2` (default) | `cnsa2-strict` |
 |---|---|---|
 | TLS | 1.3 only | 1.3 only |
 | Cipher suite | AES-256-GCM | AES-256-GCM |
 | Key exchange, in order | ML-KEM-1024, SecP384r1MLKEM1024, P-384 | ML-KEM-1024 alone |
-| Certificate signatures | ECDSA P-384 with SHA-384, ML-DSA-87 | ECDSA P-384 with SHA-384, ML-DSA-87 |
+| Certificate signatures | ECDSA P-384 with SHA-384, ML-DSA-87 | ML-DSA-87 alone |
 
-On `cnsa2` a peer with no ML-KEM still connects on P-384, and `tls_handshakes_total{key_exchange="classical"}` counts it. On `cnsa2-high` it's refused. Either way, a peer that can't do TLS 1.3 or present a P-384 or ML-DSA-87 certificate is refused unless the connection carries a named exception. An exception extends one of scalo's named bases (`mozilla-modern`, `mozilla-intermediate`, `mozilla-old`, `iana-recommended`) with a reason, logs a line and labels its metrics. scalo-rs's [tls-profiles.md](https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md) sets out how to write one.
+On `cnsa2` a peer with no ML-KEM still connects on P-384, and `tls_handshakes_total{key_exchange="classical"}` counts it. A peer that can't do TLS 1.3 or present a P-384 or ML-DSA-87 certificate is refused unless the connection carries a named exception. An exception can add TLS versions, ciphers, groups and signature schemes. It needs a reason, logs a line at startup and labels `tls_handshakes_total`. `cnsa2-strict` takes no exception. scalo-rs's [tls-profiles.md](https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md) sets out how to write one.
 
-`inClusterTls.profile` in `argocd/values/common.yaml` is `cnsa2`, and unset means the same. It takes `cnsa2-high` too, except with ClickHouse on object storage, because S3 and Azure Blob refuse ML-KEM-1024 alone. Any other name fails the render. `cnsa2-strict` fails naming `cnsa2-high`, and the four bases fail because they're for exceptions, not profiles.
+`inClusterTls.profile` in `argocd/values/common.yaml` is `cnsa2`, and unset means `cnsa2` too. Any other name fails the render. `cnsa2-strict` fails because every in-cluster certificate is ECDSA P-384 (see cert-manager under [Recorded exceptions](#recorded-exceptions)). The old names `standard`, `strong`, `commercial`, `prod`, `devtest` and `highsec` fail scalo's config load.
 
 Protocol versions, groups, suites and signature schemes live in the profile, not in each connection, so moving the profile moves every hop at once.
 
