@@ -16,12 +16,14 @@ them over file://, so they need git and no network.
     python3 -m pytest scripts/tests/test_docs_aggregate.py -q
 """
 
+import http.server
 import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -1899,6 +1901,83 @@ def test_only_a_release_tag_pin_fetches_a_quickstart(ref: str) -> None:
         refs={"dfe-docker": ref} if ref else {},
     )
     assert aggregate.docker_quickstart(build, "2.2.1") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "assets", "outcome"),
+    [
+        ("2.2.3", ["quickstart.json"], "/releases/tags/v1.0.5"),
+        ("next", ["quickstart.json"], "/releases/latest"),
+        ("2.2.3", ["other.json"], "no quickstart.json asset"),
+    ],
+    ids=["tag", "latest", "no-asset"],
+)
+def test_a_token_reads_the_quickstart_through_the_api_and_keeps_it_off_the_redirect(
+    monkeypatch: pytest.MonkeyPatch, name: str, assets: list[str], outcome: str
+) -> None:
+    seen: dict[str, str | None] = {}
+
+    class Releases(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen[self.path] = self.headers.get("Authorization")
+            if self.path.startswith("/releases/"):
+                listed = [{"name": a, "url": f"{base}/assets/1"} for a in assets]
+                body, status = json.dumps({"assets": listed}).encode(), 200
+            elif self.path == "/assets/1":
+                self.send_response(302)
+                self.send_header("Location", f"{base}/storage")
+                self.end_headers()
+                return
+            else:
+                body, status = json.dumps(QUICKSTART).encode(), 200
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Releases)
+    base = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(aggregate, "DOCKER_API", f"{base}/releases")
+    monkeypatch.setenv("GH_TOKEN", "t")
+    build = aggregate.Build(
+        name=name, base_url="/", listed=True, refs={"dfe-docker": "v1.0.5"}
+    )
+    try:
+        if outcome.startswith("/"):
+            assert aggregate.docker_quickstart(build, "2.2.3")["form"] == "latest"
+            assert seen == {
+                outcome: "Bearer t",
+                "/assets/1": "Bearer t",
+                "/storage": None,
+            }
+        else:
+            with pytest.raises(aggregate.FetchError, match=outcome):
+                aggregate.docker_quickstart(build, "2.2.3")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_only_a_refused_fetch_counts_as_a_refused_member() -> None:
+    results = [
+        BuildResult(
+            Build("2.2.3", "/v/2.2.3/", True, {}),
+            findings=[
+                Finding("b", "", Rule.REFUSED),
+                Finding("c", "", Rule.NO_PIN),
+                Finding("d", "docs/X.md", Rule.CASE),
+            ],
+        ),
+        BuildResult(
+            Build("next", "/next/", False, {}),
+            findings=[Finding("a", "", Rule.REFUSED), Finding("b", "", Rule.REFUSED)],
+        ),
+    ]
+    assert aggregate.refused_members(results) == ["a", "b"]
+    assert aggregate.refused_members([BuildResult(Build("x", "/", True, {}))]) == []
 
 
 CLI_RENDERED = (

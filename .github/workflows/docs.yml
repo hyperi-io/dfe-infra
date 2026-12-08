@@ -54,9 +54,23 @@ jobs:
         working-directory: docs-site
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # Anonymous fetches only: every member repository is public.
+      # Reads dfe-docker's release assets for quickstart.json, which a private repo serves only with a token. A fork's pull request gets no secret.
+      - name: Mint a dfe-docker read token
+        id: docker-token
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: dfe-docker
+          permission-contents: read
+
+      # Member docs are fetched anonymously, so a private member is never published. One that refuses fails the run and the live site stays as it is.
       - name: Gather each member's docs at its pinned ref
-        run: python3 docs-site/scripts/aggregate.py --next
+        env:
+          GH_TOKEN: ${{ steps.docker-token.outputs.token }}
+        run: python3 docs-site/scripts/aggregate.py --next --require-members
 
       - name: Stray report
         run: cat docs-site/content/_reports/*.md >> "$GITHUB_STEP_SUMMARY"
@@ -82,6 +96,8 @@ jobs:
       # main's own pages, assembled the same way at the same moment, so a member's /next/ change reaches both trees.
       - name: Assemble main's pages for the docs gate
         if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ steps.docker-token.outputs.token }}
         run: |
           # The checkout is the pull request merged onto main as GitHub merged it for this run. Its first parent is that main, so a merge to main since then reaches neither tree.
           git fetch --no-tags --deepen 1 origin "$GITHUB_SHA"
