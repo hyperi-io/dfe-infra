@@ -41,9 +41,8 @@ service:
   type: ClusterIP
   port: 8080
 
-# Kafka cluster(s) Kafbat manages. The engine/overlay (or later, the dfe CLI)
-# points this at the deployed Kafka target(s) -- one entry per cluster. Empty
-# by default (no cluster configured until an overlay supplies one).
+# Kafka cluster(s) Kafbat manages. Empty means one `dfe` cluster for a broker the
+# stack deploys, and none for an external one (templates/_helpers.tpl kafbat.clusters).
 #
 # `provider` is a provider identity from the shared table in
 # helm/library/dfe-common/templates/_kafka.tpl (plaintext | strimzi-no-tls |

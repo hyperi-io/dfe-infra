@@ -1,4 +1,5 @@
 {{- if .Values.kafbat.enabled }}
+{{- $clusters := include "kafbat.clusters" . | fromYamlArray }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,7 +12,7 @@ data:
   application-local.yml: |
     kafka:
       clusters:
-        {{- range $i, $c := .Values.kafka.clusters }}
+        {{- range $i, $c := $clusters }}
         - name: {{ $c.name }}
           bootstrapServers: {{ $c.bootstrapServers | quote }}
           {{- $mechanism := "" }}
@@ -77,7 +78,7 @@ data:
       roles:
         # admin -- full control (maps OIDC admin groups + the break-glass account).
         - name: admin
-          clusters: [{{ range $i, $c := .Values.kafka.clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
+          clusters: [{{ range $i, $c := $clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
           subjects:
             {{- range $admins }}
             - { provider: oauth, type: role, value: {{ . | quote }} }
@@ -97,7 +98,7 @@ data:
             - { resource: audit,                 actions: [view] }
         # rw -- read + operate (produce, edit topics/schemas, reset consumers).
         - name: rw
-          clusters: [{{ range $i, $c := .Values.kafka.clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
+          clusters: [{{ range $i, $c := $clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
           subjects:
             {{- range .Values.rbac.roles.rw.subjects }}
             - { provider: oauth, type: role, value: {{ . | quote }} }
@@ -111,7 +112,7 @@ data:
             - { resource: ksql,                  actions: all }
         # ro -- read-only / observe.
         - name: ro
-          clusters: [{{ range $i, $c := .Values.kafka.clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
+          clusters: [{{ range $i, $c := $clusters }}{{ if $i }}, {{ end }}{{ $c.name }}{{ end }}]
           subjects:
             {{- range .Values.rbac.roles.ro.subjects }}
             - { provider: oauth, type: role, value: {{ . | quote }} }

@@ -486,12 +486,78 @@ def test_an_unknown_provider_refuses_to_render() -> None:
     )
 
 
+def kafbat_clusters(docs: list[dict]) -> list[dict]:
+    """The cluster list in kafbat's rendered application config."""
+    config = next(
+        d
+        for d in docs
+        if d.get("kind") == "ConfigMap"
+        and d["metadata"]["name"].endswith("kafbat-config")
+    )
+    app = yaml.safe_load(config["data"]["application-local.yml"])
+    return app["kafka"]["clusters"] or []
+
+
+def test_kafbat_dials_the_tiers_broker_with_no_deployer_overlay() -> None:
+    """kafbat shipped on single and scale with an empty cluster list, so it showed no broker."""
+    for profile in ("single", "scale"):
+        for cloud in CLOUDS:
+            at = f"{profile}/{cloud}"
+            docs = layer2_data(KAFBAT, profile, cloud)
+            clusters = kafbat_clusters(docs)
+            want = bootstrap_servers(profile, cloud)
+            expect(
+                f"{at}: one cluster, on the broker the tier's apps dial",
+                [c["bootstrapServers"] for c in clusters] == [want],
+                f"got {clusters}, apps dial {want}",
+            )
+            expect(
+                f"{at}: signed in with the projected credential",
+                secret_key_refs(docs, "dfe-kafka-user") == {"username", "password"},
+                f"got {secret_key_refs(docs, 'dfe-kafka-user')}",
+            )
+    infra = kafbat_infra("scale", "local")
+    infra["kafka"]["clusters"][0]["name"] = "deployer"
+    named = [
+        c["name"] for c in kafbat_clusters(layer2_data(KAFBAT, "scale", "local", infra))
+    ]
+    expect("a deployer's own list replaces it", named == ["deployer"], f"got {named}")
+    with tempfile.TemporaryDirectory() as deploy:
+        plain = render_data(
+            "kafbat",
+            "single",
+            "local",
+            Path(deploy),
+            labels={"dfe.hyperi.io/edge": "false"},
+        )
+    clusters = kafbat_clusters(plain)
+    properties = clusters[0]["properties"] if clusters else {}
+    expect(
+        "with the edge module off it takes the plain listener, with no CA to read",
+        [c["bootstrapServers"].rsplit(":", 1)[-1] for c in clusters] == ["9092"]
+        and properties.get("security.protocol") == "SASL_PLAINTEXT"
+        and "ssl.truststore.location" not in properties,
+        f"got {clusters}",
+    )
+    for profile, cloud in (("scale", "local"), ("single", "local")):
+        reached = {
+            frozenset(namespaces(d))
+            for d in layer2_data(KAFKA, profile, cloud)
+            if d.get("kind") == "ClusterExternalSecret"
+        }
+        expect(
+            f"{profile}: the credential and the CA both reach kafbat's namespace",
+            bool(reached) and all("kafka" in ns for ns in reached),
+            f"got {reached}",
+        )
+
+
 def test_kafbat_matches_the_broker_in_its_own_render() -> None:
     """The defect: one tier carried both the wrong protocol and the right one."""
     for profile in ("single", "scale"):
         for cloud in CLOUDS:
             at = f"{profile}/{cloud}"
-            docs = layer2_data(KAFBAT, profile, cloud, kafbat_infra(profile, cloud))
+            docs = layer2_data(KAFBAT, profile, cloud)
             config = [
                 d
                 for d in docs
@@ -793,9 +859,13 @@ MANAGED = ("msk", "confluent-cloud", "redpanda-cloud")
 # AmazonMSK_ secret is the one copy (test_msk_reads_the_one_copy_msk_holds).
 SEEDED = ("confluent-cloud", "redpanda-cloud")
 
-# Where apps read dfe-kafka-user: the app namespace, plus otel for the
-# collector's kafka_metrics receiver (common.yaml's extraAppNamespaces).
-APP_NAMESPACES = {"dfe-aws", "otel"}
+# Where apps read dfe-kafka-user: the app namespace, plus common.yaml's extraAppNamespaces.
+APP_NAMESPACES = {
+    "dfe-aws",
+    *yaml.safe_load((ARGO_VALUES / "common.yaml").read_text(encoding="utf-8"))["user"][
+        "password"
+    ]["extraAppNamespaces"],
+}
 
 
 def appset_values(broker: str) -> dict:
@@ -925,7 +995,7 @@ def test_a_managed_broker_projects_its_credential_into_the_app_namespaces() -> N
             "none rendered",
         )
         expect(
-            f"{broker}: into the app namespace and otel",
+            f"{broker}: into the app namespace, otel and kafka",
             namespaces(doc) == APP_NAMESPACES,
             f"got {sorted(namespaces(doc))}",
         )
@@ -1105,6 +1175,7 @@ def test_the_in_cluster_credential_is_unchanged() -> None:
         "namespaceSelectors": [
             {"matchLabels": {"kubernetes.io/metadata.name": "dfe-aws"}},
             {"matchLabels": {"kubernetes.io/metadata.name": "otel"}},
+            {"matchLabels": {"kubernetes.io/metadata.name": "kafka"}},
         ],
         "externalSecretSpec": {
             "refreshInterval": "1h",

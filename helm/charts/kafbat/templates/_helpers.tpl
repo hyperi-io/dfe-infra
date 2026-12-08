@@ -35,6 +35,33 @@ the ConfigMap.
 {{- end }}
 
 {{/*
+kafbat.clusters -- kafka.clusters as a YAML list, or, when it is empty and the stack
+deploys the broker (kafka.mode single or cluster), one `dfe` cluster built from the
+shared kafka values: the TLS listener and its CA where kafka.tls.bootstrapServers is
+set, else kafka.bootstrapServers. An external broker gets none: its credential is the
+deployment's to name.
+*/}}
+{{- define "kafbat.clusters" -}}
+{{- $kafka := .Values.kafka | default dict -}}
+{{- $clusters := $kafka.clusters | default list -}}
+{{- if and (not $clusters) (has (toString $kafka.mode) (list "single" "cluster")) -}}
+{{- $tls := $kafka.tls | default dict -}}
+{{- $redpanda := eq (toString $kafka.provider) "redpanda" -}}
+{{- $cluster := dict "name" "dfe" "credentialsSecretName" ($kafka.saslSecretName | default "dfe-kafka-user") -}}
+{{- if $tls.bootstrapServers -}}
+{{- $_ := set $cluster "provider" (ternary "redpanda" "strimzi" $redpanda) -}}
+{{- $_ = set $cluster "bootstrapServers" $tls.bootstrapServers -}}
+{{- $_ = set $cluster "caSecretName" (required "kafbat: kafka.tls.bootstrapServers is set, so kafka.tls.caSecretName must name the listener's CA" $tls.caSecretName) -}}
+{{- else -}}
+{{- $_ := set $cluster "provider" (ternary "redpanda-no-tls" "strimzi-no-tls" $redpanda) -}}
+{{- $_ = set $cluster "bootstrapServers" (required "kafbat: kafka.bootstrapServers names no broker" $kafka.bootstrapServers) -}}
+{{- end -}}
+{{- $clusters = list $cluster -}}
+{{- end -}}
+{{- toYaml $clusters -}}
+{{- end }}
+
+{{/*
 kafbat.clusterCADir -- where a cluster's caSecretName is mounted, by index.
 */}}
 {{- define "kafbat.clusterCADir" -}}
