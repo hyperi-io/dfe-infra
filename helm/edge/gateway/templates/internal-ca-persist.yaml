@@ -2,12 +2,10 @@
 {{- $p := $ca.persist -}}
 {{- $base := $p.remoteKey | default (printf "%s/%s/pki/internal-ca" .Values.project .Values.env) -}}
 {{- $pairKey := printf "%s-tls" $base -}}
-{{- $certKey := printf "%s-crt" $base -}}
-{{- $keyKey := printf "%s-key" $base -}}
 {{- /* ESO's AWS provider sets managed-by itself and refuses a push that names it. */ -}}
 {{- $tags := omit ($p.tags | default dict) "managed-by" -}}
-{{- /* A complete pair from the whole-Secret entry, else the two-entry layout, else the oldest one, else no write at all. */ -}}
-{{- $pick := `{{ if and (index . "tls.crt") (index . "tls.key") }}{{ index . "%[1]s" }}{{ else if and (index . "cert") (index . "key") }}{{ index . "%[2]s" }}{{ else if and (index . "%[3]s") (index . "%[4]s") }}{{ index . "%[5]s" }}{{ else }}{{ fail "the store holds no complete internal CA root" }}{{ end }}` -}}
+{{- /* A complete pair, else no write at all. */ -}}
+{{- $pick := `{{ if and (index . "tls.crt") (index . "tls.key") }}{{ index . "%s" }}{{ else }}{{ fail "the store holds no complete internal CA root" }}{{ end }}` -}}
 {{- if include "envoy-gateway-config.internalRootPersisted" (dict "ctx" .) }}
 # Root persistence for the self-signed internal CA (docs/deploy-tls-trust.md). The
 # ExternalSecret RESTORES the root and the PushSecret SAVES it. bootstrap.sh
@@ -43,25 +41,12 @@ spec:
       engineVersion: v2
       type: kubernetes.io/tls
       data:
-        tls.crt: {{ printf $pick "tls.crt" "cert" $p.certProperty $p.keyProperty $p.certProperty | quote }}
-        tls.key: {{ printf $pick "tls.key" "key" $p.certProperty $p.keyProperty $p.keyProperty | quote }}
-  # The two-entry layout an older release wrote.
-  data:
-    - secretKey: cert
-      remoteRef:
-        key: {{ $certKey }}
-        property: {{ $p.certProperty }}
-    - secretKey: key
-      remoteRef:
-        key: {{ $keyKey }}
-        property: {{ $p.keyProperty }}
-  # Read whole, because a property missing from an entry is an error on AWS rather than a skipped source: the
-  # whole-Secret entry, and the oldest layout's single entry.
+        tls.crt: {{ printf $pick "tls.crt" | quote }}
+        tls.key: {{ printf $pick "tls.key" | quote }}
+  # Read whole, so the cert and key come from the one entry the PushSecret wrote.
   dataFrom:
     - extract:
         key: {{ $pairKey }}
-    - extract:
-        key: {{ $base }}
 ---
 apiVersion: external-secrets.io/v1alpha1
 kind: PushSecret

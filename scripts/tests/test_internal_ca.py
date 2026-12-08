@@ -239,25 +239,16 @@ def test_self_signed_mode_renders_both_halves_against_the_same_entries() -> None
         return
     push, restore = pushes[0], restores[0]
     push_refs = [d["match"] for d in push["spec"]["data"]]
-    restore_refs = {
-        (d["remoteRef"]["key"], d["remoteRef"]["property"])
-        for d in restore["spec"]["data"]
-    }
     expect(
         "the push names one whole-Secret entry, {project}/{env}/pki/internal-ca-tls",
         push_refs == [{"remoteRef": {"remoteKey": PAIR_ENTRY}}],
         f"{push_refs}",
     )
     expect(
-        "and the restore reads it whole",
-        [d.get("extract", {}).get("key") for d in restore["spec"].get("dataFrom", [])]
-        == [PAIR_ENTRY, STORE_PATH],
-        f"{restore['spec'].get('dataFrom')}",
-    )
-    expect(
-        "beside both layouts older releases wrote",
-        restore_refs == {(CERT_ENTRY, "tls_crt"), (KEY_ENTRY, "tls_key")},
-        f"{restore_refs}",
+        "and the restore reads that entry whole, and nothing else",
+        restore["spec"].get("dataFrom") == [{"extract": {"key": PAIR_ENTRY}}]
+        and "data" not in restore["spec"],
+        f"{restore['spec']}",
     )
     expect(
         "the restore only acts while the Secret is absent",
@@ -344,22 +335,6 @@ TWO_ENTRY_PUSH = [
     },
 ]
 
-# The PushSecret data the oldest layout rendered: both properties on one key.
-SHARED_ENTRY_PUSH = [
-    {
-        "match": {
-            "secretKey": "tls.crt",
-            "remoteRef": {"remoteKey": STORE_PATH, "property": "tls_crt"},
-        }
-    },
-    {
-        "match": {
-            "secretKey": "tls.key",
-            "remoteRef": {"remoteKey": STORE_PATH, "property": "tls_key"},
-        }
-    },
-]
-
 
 def test_both_providers_store_the_pair_in_one_entry() -> None:
     """One data entry is one existence check and one write, so neither half lands alone."""
@@ -397,35 +372,19 @@ def test_an_interrupted_push_never_restores_a_mismatched_pair() -> None:
             expect(f"{name}: {store} restores a matched pair", got in MATCHED, f"{got}")
 
 
-def test_expected_fail_two_entries_restore_a_mismatched_pair() -> None:
+def test_expected_fail_two_entries_store_a_mismatched_pair() -> None:
     """The control: the two-entry layout cut off after the cert, then rebuilt."""
-    _push, restore = persist_pair()
+    mismatched = {
+        CERT_ENTRY: {"tls_crt": "MINTED-CRT"},
+        KEY_ENTRY: {"tls_key": "SECOND-KEY"},
+    }
     for name, exists in (("aws", aws_exists), ("vault", vault_exists)):
-        got = [
-            restored_pair(restore, store)
-            for store in interrupted_then_rebuilt(TWO_ENTRY_PUSH, exists)
-        ]
+        stores = interrupted_then_rebuilt(TWO_ENTRY_PUSH, exists)
         expect(
-            f"{name}: the first root's cert comes back with the second root's key",
-            ("MINTED-CRT", "SECOND-KEY") in got,
-            f"{got}",
+            f"{name}: the first root's cert is stored beside the second root's key",
+            mismatched in stores,
+            f"{stores}",
         )
-
-
-def test_expected_fail_one_shared_entry_loses_the_key_on_aws() -> None:
-    """The control: the single-entry layout this replaces, run through the same model."""
-    aws = push_if_not_exists(SHARED_ENTRY_PUSH, aws_exists, SOURCE)
-    vault = push_if_not_exists(SHARED_ENTRY_PUSH, vault_exists, SOURCE)
-    expect(
-        "aws stores only the cert",
-        aws == {STORE_PATH: {"tls_crt": "MINTED-CRT"}},
-        f"{aws}",
-    )
-    expect(
-        "while vault stores both, which is why only aws lost the root",
-        vault == {STORE_PATH: {"tls_crt": "MINTED-CRT", "tls_key": "MINTED-KEY"}},
-        f"{vault}",
-    )
 
 
 def read_store(restore: dict, store: dict[str, dict[str, str]]) -> dict[str, str]:
@@ -433,16 +392,6 @@ def read_store(restore: dict, store: dict[str, dict[str, str]]) -> dict[str, str
     data: dict[str, str] = {}
     for src in restore["spec"].get("dataFrom", []):
         data.update(store.get(src["extract"]["key"], {}))
-    for entry in restore["spec"]["data"]:
-        ref = entry["remoteRef"]
-        if ref["key"] not in store:
-            continue
-        if ref["property"] not in store[ref["key"]]:
-            # The AWS provider's plain error, which fails the whole read rather than skipping.
-            raise LookupError(
-                f"key {ref['property']} does not exist in secret {ref['key']}"
-            )
-        data[entry["secretKey"]] = store[ref["key"]][ref["property"]]
     return data
 
 
@@ -493,9 +442,12 @@ def run_restore_template(restore: dict, data: dict[str, str]) -> tuple[bool, obj
 WHOLE = {
     PAIR_ENTRY: {"tls.crt": "WHOLE-CRT", "tls.key": "WHOLE-KEY", "ca.crt": "WHOLE-CRT"}
 }
-NEW_PAIR = {CERT_ENTRY: {"tls_crt": "NEW-CRT"}, KEY_ENTRY: {"tls_key": "NEW-KEY"}}
-OLD_PAIR = {STORE_PATH: {"tls_crt": "OLD-CRT", "tls_key": "OLD-KEY"}}
-OLD_CERT_ONLY = {STORE_PATH: {"tls_crt": "OLD-CRT"}}
+# The layouts older releases wrote, which the restore never reads.
+OLDER = {
+    CERT_ENTRY: {"tls_crt": "OLD-CRT"},
+    KEY_ENTRY: {"tls_key": "OLD-KEY"},
+    STORE_PATH: {"tls_crt": "OLD-CRT", "tls_key": "OLD-KEY"},
+}
 
 
 def test_the_restore_reads_back_what_either_provider_stored() -> None:
@@ -511,34 +463,17 @@ def test_the_restore_reads_back_what_either_provider_stored() -> None:
         )
 
 
-def test_the_restore_picks_a_complete_pair_and_never_mixes_layouts() -> None:
-    """Every store shape a deployment can be in: new, old, both, and half of each."""
+def test_the_restore_reads_only_the_whole_secret_entry() -> None:
+    """The entry the push writes, and no layout an older release wrote."""
     _push, restore = persist_pair()
-    cases = (
-        ("the whole-Secret entry", WHOLE, ("WHOLE-CRT", "WHOLE-KEY")),
-        (
-            "the whole-Secret entry beside both older layouts",
-            {**WHOLE, **NEW_PAIR, **OLD_PAIR},
-            ("WHOLE-CRT", "WHOLE-KEY"),
-        ),
-        ("the two-entry layout", NEW_PAIR, ("NEW-CRT", "NEW-KEY")),
-        ("a Vault store an older release wrote", OLD_PAIR, ("OLD-CRT", "OLD-KEY")),
-        (
-            "an AWS store holding the old half-written entry too",
-            {**NEW_PAIR, **OLD_CERT_ONLY},
-            ("NEW-CRT", "NEW-KEY"),
-        ),
-        (
-            "a new cert alone beside a complete old pair",
-            {CERT_ENTRY: {"tls_crt": "NEW-CRT"}, **OLD_PAIR},
-            ("OLD-CRT", "OLD-KEY"),
-        ),
-    )
-    for name, store, (crt, key) in cases:
+    for name, store in (
+        ("the whole-Secret entry", WHOLE),
+        ("the whole-Secret entry beside the older layouts", {**WHOLE, **OLDER}),
+    ):
         ok, got = run_restore_template(restore, read_store(restore, store))
         expect(
-            f"{name}: restores {crt}/{key}",
-            ok and got == {"tls.crt": crt, "tls.key": key},
+            f"{name}: restores WHOLE-CRT/WHOLE-KEY",
+            ok and got == {"tls.crt": "WHOLE-CRT", "tls.key": "WHOLE-KEY"},
             f"{got}",
         )
 
@@ -553,8 +488,11 @@ def test_expected_fail_no_complete_pair_writes_nothing() -> None:
     )
     for name, store in (
         ("an empty store", {}),
-        ("the old half-written AWS entry alone", OLD_CERT_ONLY),
-        ("a new key alone", {KEY_ENTRY: {"tls_key": "NEW-KEY"}}),
+        ("the older layouts alone", OLDER),
+        (
+            "a whole-Secret entry missing its key",
+            {PAIR_ENTRY: {"tls.crt": "WHOLE-CRT"}},
+        ),
     ):
         ok, got = run_restore_template(restore, read_store(restore, store))
         expect(
@@ -565,7 +503,7 @@ def test_expected_fail_no_complete_pair_writes_nothing() -> None:
 
 
 def test_a_custom_remote_key_moves_every_entry_with_it() -> None:
-    """Every layout hangs off remoteKey, so an override moves all four entries."""
+    """The entry hangs off remoteKey, so an override moves the push and the restore."""
     push, restore = persist_pair("tls.internalCA.persist.remoteKey=acme/prod/pki/root")
     push_keys = [d["match"]["remoteRef"]["remoteKey"] for d in push["spec"]["data"]]
     expect(
@@ -573,27 +511,10 @@ def test_a_custom_remote_key_moves_every_entry_with_it() -> None:
         push_keys == ["acme/prod/pki/root-tls"],
         f"{push_keys}",
     )
-    read = [d["remoteRef"]["key"] for d in restore["spec"]["data"]]
     expect(
-        "and the restore reads every layout at it",
-        restore["spec"]["dataFrom"]
-        == [
-            {"extract": {"key": "acme/prod/pki/root-tls"}},
-            {"extract": {"key": "acme/prod/pki/root"}},
-        ]
-        and read == ["acme/prod/pki/root-crt", "acme/prod/pki/root-key"],
-        f"{restore['spec']['dataFrom']} {read}",
-    )
-
-
-def test_the_store_properties_carry_no_dot() -> None:
-    """The Vault provider reads a property as a gjson path, where a dot nests."""
-    _push, restore = persist_pair()
-    props = {d["remoteRef"]["property"] for d in restore["spec"]["data"]}
-    expect(
-        "the remote properties are tls_crt and tls_key",
-        props == {"tls_crt", "tls_key"},
-        f"{props}",
+        "and the restore reads it there",
+        restore["spec"]["dataFrom"] == [{"extract": {"key": "acme/prod/pki/root-tls"}}],
+        f"{restore['spec']['dataFrom']}",
     )
 
 
