@@ -1449,6 +1449,8 @@ def root_pages() -> dict[str, Path]:
 
 DOCKER_MEMBER = "dfe-docker"
 DOCKER_RELEASES = "https://github.com/hyperi-io/dfe-docker/releases"
+# The same releases through the API, read with GH_TOKEN when it is set.
+DOCKER_API = "https://api.github.com/repos/hyperi-io/dfe-docker/releases"
 # Each dfe-docker release from v1.0.3 attaches the Docker-only install commands here.
 DOCKER_QUICKSTART = "quickstart.json"
 # Where a build's copy of that file is kept beside the builds, for preview.py and /quickstart.json.
@@ -1461,6 +1463,39 @@ _QUICKSTART_REGION = re.compile(
     r"<!-- docker-quickstart: (up|demo) -->\n.*?<!-- /docker-quickstart -->\n",
     re.DOTALL,
 )
+
+
+def _read(request: str | urllib.request.Request) -> bytes:
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def _release_asset(tag: str | None, token: str) -> bytes:
+    """Read quickstart.json through the releases API, which a private dfe-docker needs.
+
+    Args:
+        tag: The release tag, or None for the latest release.
+        token: A token that can read dfe-docker's contents.
+
+    Returns:
+        The asset's bytes.
+
+    Raises:
+        FetchError: The release has no quickstart.json.
+    """
+
+    def get(url: str, accept: str) -> bytes:
+        request = urllib.request.Request(url, headers={"Accept": accept})
+        # Unredirected: the asset redirects to storage that rejects a second credential.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        return _read(request)
+
+    release = f"{DOCKER_API}/tags/{tag}" if tag else f"{DOCKER_API}/latest"
+    assets = json.loads(get(release, "application/vnd.github+json")).get("assets", [])
+    asset = next((a for a in assets if a.get("name") == DOCKER_QUICKSTART), None)
+    if asset is None:
+        raise FetchError(f"{release}: no {DOCKER_QUICKSTART} asset")
+    return get(asset["url"], "application/octet-stream")
 
 
 def docker_quickstart(build: Build, newest: str | None) -> dict | None:
@@ -1486,16 +1521,18 @@ def docker_quickstart(build: Build, newest: str | None) -> dict | None:
             use case and command.
     """
     if build.name == NEXT:
+        tag = None
         url, form = f"{DOCKER_RELEASES}/latest/download/{DOCKER_QUICKSTART}", "latest"
     else:
         ref = build.docs_refs.get(DOCKER_MEMBER) or build.refs.get(DOCKER_MEMBER, "")
         if not cli_reference.RELEASE_TAG.fullmatch(ref):
             return None
+        tag = ref
         url = f"{DOCKER_RELEASES}/download/{ref}/{DOCKER_QUICKSTART}"
         form = "latest" if build.name == newest else "pinned"
+    token = os.environ.get("GH_TOKEN", "")
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = json.load(response)
+        data = json.loads(_release_asset(tag, token) if token else _read(url))
     except (OSError, ValueError) as exc:
         raise FetchError(f"{url}: {exc}") from exc
     commands = [(data.get(kind) or {}).get(form) for kind in ("up", "demo")]
@@ -1947,6 +1984,13 @@ def summarise(result: BuildResult, emit: Callable[[str], None] = print) -> None:
         emit(f"  warning: {member}: {count} stray finding(s)")
 
 
+def refused_members(results: Iterable[BuildResult]) -> list[str]:
+    """Return the members any build left out because an anonymous fetch was refused."""
+    return sorted(
+        {f.member for r in results for f in r.findings if f.rule is Rule.REFUSED}
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Assemble the content tree for every requested build.
 
@@ -1999,6 +2043,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SITE_JSON",
         help="fetch /next/ at the member commits this site.json recorded, so two trees match",
     )
+    parser.add_argument(
+        "--require-members",
+        action="store_true",
+        help="fail when a member refuses an anonymous fetch, so a deploy never publishes without it",
+    )
     args = parser.parse_args(argv)
 
     text = VERSIONS_FILE.read_text(encoding="utf-8")
@@ -2036,6 +2085,14 @@ def main(argv: list[str] | None = None) -> int:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(stray_report(result), encoding="utf-8", newline="\n")
         summarise(result)
+    refused = refused_members(results)
+    if args.require_members and refused:
+        print(
+            f"error: {', '.join(refused)} refused an anonymous fetch, so the site would"
+            " publish without them. A private member's docs are never fetched with a token.",
+            file=sys.stderr,
+        )
+        return 1
     write_json(args.out / SITE_FILE, site_manifest(results, policy.dropped, journeys))
     return 0
 
