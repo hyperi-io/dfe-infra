@@ -1,12 +1,13 @@
 {{- $ca := .Values.tls.internalCA -}}
 {{- $p := $ca.persist -}}
 {{- $base := $p.remoteKey | default (printf "%s/%s/pki/internal-ca" .Values.project .Values.env) -}}
+{{- $pairKey := printf "%s-tls" $base -}}
 {{- $certKey := printf "%s-crt" $base -}}
 {{- $keyKey := printf "%s-key" $base -}}
 {{- /* ESO's AWS provider sets managed-by itself and refuses a push that names it. */ -}}
 {{- $tags := omit ($p.tags | default dict) "managed-by" -}}
-{{- /* A complete pair from the two-entry layout, else from the single-entry one, else no write at all. */ -}}
-{{- $pick := `{{ if and (index . "cert") (index . "key") }}{{ index . "%[1]s" }}{{ else if and (index . "%[2]s") (index . "%[3]s") }}{{ index . "%[4]s" }}{{ else }}{{ fail "the store holds no complete internal CA root" }}{{ end }}` -}}
+{{- /* A complete pair from the whole-Secret entry, else the two-entry layout, else the oldest one, else no write at all. */ -}}
+{{- $pick := `{{ if and (index . "tls.crt") (index . "tls.key") }}{{ index . "%[1]s" }}{{ else if and (index . "cert") (index . "key") }}{{ index . "%[2]s" }}{{ else if and (index . "%[3]s") (index . "%[4]s") }}{{ index . "%[5]s" }}{{ else }}{{ fail "the store holds no complete internal CA root" }}{{ end }}` -}}
 {{- if include "envoy-gateway-config.internalRootPersisted" (dict "ctx" .) }}
 # Root persistence for the self-signed internal CA (docs/deploy-tls-trust.md). The
 # ExternalSecret RESTORES the root and the PushSecret SAVES it. bootstrap.sh
@@ -42,8 +43,9 @@ spec:
       engineVersion: v2
       type: kubernetes.io/tls
       data:
-        tls.crt: {{ printf $pick "cert" $p.certProperty $p.keyProperty $p.certProperty | quote }}
-        tls.key: {{ printf $pick "key" $p.certProperty $p.keyProperty $p.keyProperty | quote }}
+        tls.crt: {{ printf $pick "tls.crt" "cert" $p.certProperty $p.keyProperty $p.certProperty | quote }}
+        tls.key: {{ printf $pick "tls.key" "key" $p.certProperty $p.keyProperty $p.keyProperty | quote }}
+  # The two-entry layout an older release wrote.
   data:
     - secretKey: cert
       remoteRef:
@@ -53,8 +55,11 @@ spec:
       remoteRef:
         key: {{ $keyKey }}
         property: {{ $p.keyProperty }}
-  # The single-entry layout, read whole because a property missing from it is an error on AWS rather than a skipped source.
+  # Read whole, because a property missing from an entry is an error on AWS rather than a skipped source: the
+  # whole-Secret entry, and the oldest layout's single entry.
   dataFrom:
+    - extract:
+        key: {{ $pairKey }}
     - extract:
         key: {{ $base }}
 ---
@@ -80,14 +85,12 @@ spec:
   selector:
     secret:
       name: dfe-internal-ca-tls
-  # One store entry per key: ESO checks IfNotExists per data entry, and the AWS provider asks whether the entry exists, not the property.
+  # The whole Secret as one entry: ESO checks IfNotExists once per data entry and writes the entry in one call, so
+  # the cert and key land together or not at all.
   data:
-    {{- range $entry := list (list "tls.crt" $certKey $p.certProperty) (list "tls.key" $keyKey $p.keyProperty) }}
     - match:
-        secretKey: {{ index $entry 0 }}
         remoteRef:
-          remoteKey: {{ index $entry 1 }}
-          property: {{ index $entry 2 }}
+          remoteKey: {{ $pairKey }}
       {{- if $tags }}
       metadata:
         apiVersion: kubernetes.external-secrets.io/v1alpha1
@@ -98,5 +101,4 @@ spec:
             {{ $k | quote }}: {{ $v | quote }}
             {{- end }}
       {{- end }}
-    {{- end }}
 {{- end }}
