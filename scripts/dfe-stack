@@ -2285,7 +2285,7 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
 
     Both pin checks run at every maturity (schemas_lock_finding, deploy_pin_finding).
     With --cloud-baseline, a cloud delta since that stack fails a release and warns below it.
-    Given no stack, it takes cloud_baseline's, and fails at any maturity when there is none.
+    Given no stack, it takes cloud_baseline's. Finding none fails a release and warns below it.
     """
     root = load_root()
     name, v = stack_pins(root, args.stack)
@@ -2309,12 +2309,15 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
     if baseline == CLOUD_BASELINE_AUTO:
         baseline = cloud_baseline(root, name)
         if baseline is None:
-            pins_failed = True
-            print(
-                f"release-gate FAIL: {name} has no stack at or below it with a passing "
-                "cloud gate over its pinned digests (dfe-stack record-gate --kind cloud)",
-                file=sys.stderr,
+            detail = (
+                "has no stack at or below it with a passing cloud gate over its "
+                "pinned digests (dfe-stack record-gate --kind cloud)"
             )
+            if maturity == "release":
+                pins_failed = True
+                print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+            else:
+                print(f"release-gate WARN: {name} {detail}")
         else:
             print(
                 f"release-gate {name}: cloud baseline {baseline}, from its cloud gate"
@@ -3289,7 +3292,8 @@ def main() -> int:
         const=CLOUD_BASELINE_AUTO,
         help="the last stack a cloud test cycle passed on: a cloud delta since it "
         "fails a release and warns below release. With no STACK, the newest stack "
-        "at or below this one with a passing cloud gate, and a failure if none has one",
+        "at or below this one with a passing cloud gate. Finding none fails a "
+        "release and warns below it",
     )
     p.set_defaults(func=cmd_release_gate)
 

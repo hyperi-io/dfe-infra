@@ -4652,16 +4652,27 @@ def test_cloud_baseline_is_the_newest_passing_cloud_gate_at_or_below_the_stack()
 
 def test_release_gate_finds_its_cloud_baseline_when_given_none() -> None:
     passed = _gate("cloud-1", "cloud", "pass", {"an-app": "sha256:aaa"})
-    for label, others, want_rc, says, compared in (
+    missing = "9.9.9 has no stack at or below it with a passing cloud gate"
+    for label, maturity, others, want_rc, says, compared in (
         (
-            "no passing cloud gate fails even an rc",
+            "no passing cloud gate fails a release",
+            "release",
             "\n" + _cloud_stack("9.9.8"),
             1,
-            "FAIL: 9.9.9 has no stack at or below it with a passing cloud gate",
+            f"FAIL: {missing}",
+            [],
+        ),
+        (
+            "and warns an rc",
+            "rc",
+            "\n" + _cloud_stack("9.9.8"),
+            0,
+            f"WARN: {missing}",
             [],
         ),
         (
             "a passing cloud gate becomes the baseline",
+            "rc",
             "\n" + _cloud_stack("9.9.8", gates=passed),
             0,
             "cloud baseline 9.9.8, from its cloud gate",
@@ -4678,7 +4689,7 @@ def test_release_gate_finds_its_cloud_baseline_when_given_none() -> None:
         stack.cloud_delta = delta
         try:
             rc, out = _run_release_gate(
-                "    maturity: rc\n",
+                f"    maturity: {maturity}\n",
                 _BOTH_ARCHES,
                 cloud_baseline=stack.CLOUD_BASELINE_AUTO,
                 others=others,
