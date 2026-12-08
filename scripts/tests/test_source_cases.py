@@ -30,6 +30,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -1799,31 +1800,34 @@ class LocalClickHouse:
         return json.dumps({"_json": record})
 
     def query(self, sql: str) -> list[list]:
-        done = subprocess.run(
-            [
-                CLICKHOUSE,
-                "local",
-                # A directory of its own: the default path is shared, and a second run holding it refuses the query.
-                "--tmp",
-                "--table",
-                self.table,
-                "--structure",
-                self.STRUCTURE,
-                "--input-format",
-                "JSONEachRow",
-                "--output-format",
-                "JSONCompact",
-                "--query",
-                sql,
-            ],
-            input="\n".join(self._line(record) for record in self.records),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=60,
-        )
+        # A path of its own: the default one is shared, and a second run holding it
+        # refuses the query. --path rather than --tmp, which the pinned 26.3 lacks.
+        with tempfile.TemporaryDirectory() as path:
+            done = subprocess.run(
+                [
+                    CLICKHOUSE,
+                    "local",
+                    "--path",
+                    path,
+                    "--table",
+                    self.table,
+                    "--structure",
+                    self.STRUCTURE,
+                    "--input-format",
+                    "JSONEachRow",
+                    "--output-format",
+                    "JSONCompact",
+                    "--query",
+                    sql,
+                ],
+                input="\n".join(self._line(record) for record in self.records),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=60,
+            )
         # Datastore.query's contract: a query the server refuses raises RuntimeError.
         if done.returncode != 0:
             raise RuntimeError(
