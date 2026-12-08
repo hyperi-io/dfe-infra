@@ -361,13 +361,21 @@ def test_trace_log_is_switched_off() -> None:
 
 
 def test_keeper_liveness_probe_asks_ruok_instead_of_a_bare_connect() -> None:
-    keeper = one(render(CLUSTER_CASCADE), "KeeperCluster")
-    probe = keeper["spec"]["containerTemplate"].get("livenessProbe") or {}
+    plain = one(
+        render(CLUSTER_CASCADE, "clickhouse.tls.required=false"), "KeeperCluster"
+    )
+    probe = plain["spec"]["containerTemplate"].get("livenessProbe") or {}
     command = " ".join((probe.get("exec") or {}).get("command") or [])
     expect(
-        "the KeeperCluster's liveness probe sends ruok on 2181 and wants imok",
+        "with 2181 open, the KeeperCluster's liveness probe sends ruok there and wants imok",
         "ruok" in command and "2181" in command and "imok" in command,
         f"got {probe!r}; the operator's TCP probe logs a Warning every 5 seconds",
+    )
+    required = one(render(CLUSTER_CASCADE), "KeeperCluster")
+    expect(
+        "with TLS required, 2181 is closed and ruok has no TLS client, so the operator's probe stays",
+        "livenessProbe" not in required["spec"]["containerTemplate"],
+        f"got {required['spec']['containerTemplate'].get('livenessProbe')!r}",
     )
     emptied = one(
         render(CLUSTER_CASCADE, "clickhouse.keeper.livenessProbe=null"), "KeeperCluster"

@@ -54,8 +54,10 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             - name: USAGE_STATS_ENABLED
               value: {{ .Values.usageStats.enabled | default false | quote }}
             # A URL: HyperDX refuses webhooks aimed at this host:port only when the value parses as one, and a bare host name registers no refusal at all.
+            # It names the port the server listens on, so a TLS server's 8443 is refused rather than its closed 8123.
+            {{- $clickhouseTls := eq (include "dfe-common.clickhouseTls" (dict "clickhouse" .Values.clickhouse "side" "client")) "true" }}
             - name: CLICKHOUSE_HOST
-              value: {{ printf "http://%s:%v" .Values.clickhouse.host .Values.clickhouse.port | quote }}
+              value: {{ printf "%s://%s:%v" (ternary "https" "http" $clickhouseTls) .Values.clickhouse.host (ternary .Values.clickhouse.tls.port .Values.clickhouse.port $clickhouseTls) | quote }}
             {{- if $clickhouseCa }}
             {{- if and (include "hyperdx.inClusterCa" .) (dig "issuerRef" "name" "" .Values.clickhouse.tls) (ne (dig "issuerRef" "name" "" .Values.clickhouse.tls) (dig "issuerRef" "name" "" (.Values.inClusterTls | default dict))) }}
             {{- fail "clickhouse.tls.issuerRef and inClusterTls.issuerRef name different CAs, and Node trusts one extra CA file -- give both the same issuer" }}
