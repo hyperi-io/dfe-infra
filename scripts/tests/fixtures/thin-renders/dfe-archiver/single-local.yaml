@@ -122,6 +122,8 @@ spec:
         env:
         - name: APP_ENV
           value: dev
+        - name: DFE_ARCHIVER_ARCHIVE_ALLOW_INSECURE_TRANSPORT
+          value: ''
         - name: DFE_ARCHIVER_DESTINATION
           value: ''
         - name: DFE_ARCHIVER_DLQ_MODE

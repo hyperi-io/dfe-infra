@@ -73,6 +73,16 @@ its value, which is how Helm coalesces a chart's values.yaml under a layer.
 {{- end -}}
 
 {{/*
+dfe-extras.kafkaPlaintext -- "true" when the chart dials an in-cluster broker on a plaintext listener: the edge
+module off on single, or Redpanda on scale. Each app's allow_insecure_transport goes with it, as production refuses it.
+*/}}
+{{- define "dfe-extras.kafkaPlaintext" -}}
+{{- $listener := include "dfe-extras.kafkaListener" . | fromJson -}}
+{{- $mode := toString (dig "mode" "" (.Values.kafka | default dict)) -}}
+{{- if and (include "dfe-common.transportIsBus" .) $listener.bootstrapServers (ne $mode "external") (not (contains "SSL" (upper (toString $listener.securityProtocol)))) -}}true{{- end -}}
+{{- end }}
+
+{{/*
 dfe-extras.kafkaListener -- the broker listener this component dials, as JSON {bootstrapServers, securityProtocol}:
 kafka.tls's TLS listener where the profile names one for its in-cluster broker, else kafka.bootstrapServers and
 kafka.securityProtocol, which a managed broker (kafka.mode external) always takes.

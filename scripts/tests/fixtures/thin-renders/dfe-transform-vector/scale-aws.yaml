@@ -118,6 +118,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vector-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
@@ -227,6 +228,10 @@ spec:
             secretKeyRef:
               key: sasl.mechanism
               name: dfe-kafka-user
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-vector-kafka-tls
+            optional: true
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -402,3 +407,19 @@ spec:
       valueLocation: value
     metricType: Value
     type: metrics-api
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_VECTOR_SINK__ALLOW_INSECURE_TRANSPORT: 'true'
+  DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT: 'true'
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vector
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vector-kafka-tls

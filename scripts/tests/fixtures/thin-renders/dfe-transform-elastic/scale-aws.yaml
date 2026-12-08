@@ -86,6 +86,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-elastic-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
@@ -181,6 +182,10 @@ spec:
             secretKeyRef:
               key: password
               name: dfe-kafka-user
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-elastic-kafka-tls
+            optional: true
         image: registry.example.com/dfe/dfe-transform-elastic:<pin:apps.dfe-transform-elastic>@<pin:digests.dfe-transform-elastic>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -341,3 +346,18 @@ spec:
       valueLocation: value
     metricType: Value
     type: metrics-api
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_ELASTIC_KAFKA_ALLOW_INSECURE_TRANSPORT: 'true'
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-elastic
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-elastic>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-elastic-kafka-tls

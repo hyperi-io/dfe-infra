@@ -24,8 +24,8 @@ true
 {{- end }}
 
 {{/*
-dfe-loader.clickhouseCaBundle -- "true" when a ClickHouse CA is merged into the
-loader's trust store, empty when the system store verifies the server alone.
+dfe-loader.clickhouseCaBundle -- "true" when the loader trusts a ClickHouse CA
+file beside the system store, empty when the system store verifies the server alone.
 */}}
 {{- define "dfe-loader.clickhouseCaBundle" -}}
 {{- if include "dfe-loader.clickhouseTls" . -}}
@@ -33,6 +33,15 @@ loader's trust store, empty when the system store verifies the server alone.
 {{- if or .secretName .configMapName -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+dfe-loader.noCa -- "true" when nothing signs in-cluster certificates: no
+clickhouse.tls.issuerRef and no internal CA, as with the edge module off.
+*/}}
+{{- define "dfe-loader.noCa" -}}
+{{- $tls := .Values.clickhouse.tls | default dict -}}
+{{- if not (or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "internalCA" "present" false $tls)) "true")) -}}true{{- end -}}
 {{- end }}
 
 {{/*
@@ -73,12 +82,18 @@ ClickHouse TLS setup the loader cannot dial.
 {{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") }}
 {{- $mount := include "dfe-extras.tlsMountPath" . }}
             # scalo's server tls section for the Push listener, on the <fullname>-tls cert.
+            {{- with include "dfe-common.tlsProfile" . }}
             - name: DFE_LOADER_GRPC__LISTEN_TLS__PROFILE
-              value: {{ .Values.inClusterTls.profile | default "standard" | quote }}
+              value: {{ . | quote }}
+            {{- end }}
             - name: DFE_LOADER_GRPC__LISTEN_TLS__CERT_FILE
               value: {{ printf "%s/tls.crt" $mount | quote }}
             - name: DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE
               value: {{ printf "%s/tls.key" $mount | quote }}
+{{- else }}
+            # Plaintext because inClusterTls.grpc is off or has no CA. Production refuses it without this.
+            - name: DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT
+              value: "true"
 {{- end }}
 {{- else }}
 {{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
@@ -89,6 +104,10 @@ ClickHouse TLS setup the loader cannot dial.
             # TLS listeners only: the app turns kafka.tls on from an SSL value and ignores any other.
             - name: DFE_LOADER_KAFKA_SECURITY_PROTOCOL
               value: {{ $listener.securityProtocol | quote }}
+            {{- else if include "dfe-extras.kafkaPlaintext" . }}
+            # Plaintext because the in-cluster listener has no TLS (dfe-extras.kafkaPlaintext). Production refuses it without this.
+            - name: DFE_LOADER_KAFKA__ALLOW_INSECURE_TRANSPORT
+              value: "true"
             {{- end }}
             {{- $tlsListener := dig "tls" "bootstrapServers" "" .Values.kafka }}
             {{- if and $tlsListener (eq $listener.bootstrapServers $tlsListener) }}
@@ -113,16 +132,29 @@ ClickHouse TLS setup the loader cannot dial.
             # Its own user, whose password is the Secret the contract's clickhouse group reads.
             - name: DFE_LOADER_CLICKHOUSE_USERNAME
               value: {{ $loader.user | quote }}
+{{- if include "dfe-loader.clickhouseTls" . }}
+            # scalo's client tls section under clickhouse.tls. Production refuses plaintext off loopback without it.
+            - name: DFE_LOADER_CLICKHOUSE__TLS__ENABLED
+              value: "true"
+            {{- with include "dfe-common.tlsProfile" . }}
+            - name: DFE_LOADER_CLICKHOUSE__TLS__PROFILE
+              value: {{ . | quote }}
+            {{- end }}
+{{- if $caBundle }}
+            # Trusted beside the system store, which ClickHouse Cloud's public chain still needs.
+            - name: DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS
+              value: {{ printf "/etc/dfe-clickhouse-ca/%s" (.Values.clickhouse.tls.ca.dataKey | default "ca.crt") | quote }}
+{{- end }}
+{{- else if and (include "dfe-loader.noCa" .) (ne (toString .Values.clickhouse.mode) "external") }}
+            # Plaintext because no internal CA is present. Production refuses it without this.
+            - name: DFE_LOADER_CLICKHOUSE__ALLOW_INSECURE_TRANSPORT
+              value: "true"
+{{- end }}
 {{- if (include "dfe-common.transportIsBus" .) }}
             # The per-app topic dfe-engine creates from the dfe-schemas topic set.
             - name: DFE_LOADER_DLQ_TOPIC
               value: {{ .Values.dlq.topic | quote }}
             - name: DFE_LOADER_DLQ_MODE
               value: {{ .Values.dlq.mode | quote }}
-{{- end }}
-{{- if $caBundle }}
-            # The merged store the clickhouse-ca-bundle init container writes, read in place of the system store.
-            - name: SSL_CERT_FILE
-              value: /etc/dfe-trust/ca-bundle.pem
 {{- end }}
 {{- end -}}

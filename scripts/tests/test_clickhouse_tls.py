@@ -610,7 +610,7 @@ def test_every_engine_pod_dials_tls_and_verifies_with_the_ca() -> None:
                 )
 
 
-def test_the_loader_dials_8443_through_a_merged_trust_store() -> None:
+def test_the_loader_dials_8443_trusting_the_clickhouse_ca() -> None:
     for tier in TIERS:
         docs = client("dfe-loader", tier)
         pod = pods(docs).get("dfe-loader")
@@ -625,35 +625,22 @@ def test_the_loader_dials_8443_through_a_merged_trust_store() -> None:
             == f"{dialled_host(tier)}:{TLS['port']}",
             f"got {env.get('DFE_LOADER_CLICKHOUSE_HOSTS')!r}",
         )
-        bundle = str(env.get("SSL_CERT_FILE", ""))
-        init = next(
-            (
-                c
-                for c in pod.get("initContainers") or []
-                if c["name"] == "clickhouse-ca-bundle"
-            ),
-            None,
-        )
-        script = " ".join((init or {}).get("command") or [])
         expect(
-            f"{tier} the init container writes the file SSL_CERT_FILE names",
-            bool(bundle) and f"> {bundle}" in script,
-            f"SSL_CERT_FILE={bundle!r}",
+            f"{tier} loader turns clickhouse.tls on",
+            env.get("DFE_LOADER_CLICKHOUSE__TLS__ENABLED") == "true",
+            f"got {env.get('DFE_LOADER_CLICKHOUSE__TLS__ENABLED')!r}",
+        )
+        ca = str(env.get("DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS", ""))
+        expect(
+            f"{tier} and trusts the ClickHouse CA the loader mounts",
+            bool(ca) and ca_volume_holds(mounted_file(pod, container, ca)),
+            f"CA_PATHS={ca!r}",
         )
         expect(
-            f"{tier} from the image's own roots plus the ClickHouse CA",
-            "/etc/ssl/certs/ca-certificates.crt" in script
-            and any(
-                ca_volume_holds(mounted_file(pod, init, part))
-                for part in script.split()
-                if part.startswith("/etc/dfe-clickhouse-ca/")
-            ),
-            script,
-        )
-        expect(
-            f"{tier} and the loader mounts that file",
-            mounted_file(pod, container, bundle) is not None,
-            f"no mount for {bundle!r}",
+            f"{tier} with no init container left to merge a bundle",
+            not pod.get("initContainers")
+            or all(c["name"] != "clickhouse-ca-bundle" for c in pod["initContainers"]),
+            str([c["name"] for c in pod.get("initContainers") or []]),
         )
 
 
@@ -1010,12 +997,10 @@ def test_an_external_server_brings_its_own_certificate() -> None:
         )
         loader_docs = client("dfe-loader", "scale", shape)
         literal = one(loader_docs, "ConfigMap", "dfe-loader-env")["data"]
-        # The bundle init container reads SSL_CERT_FILE from the same ConfigMap and
-        # writes nothing without it.
         expect(
             f"and the loader keeps its system store ({shape})",
-            "SSL_CERT_FILE" not in workload_env(loader_docs, "dfe-loader")
-            and "SSL_CERT_FILE" not in literal,
+            "DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS" not in literal
+            and literal.get("DFE_LOADER_CLICKHOUSE__TLS__ENABLED") == "true",
             f"{literal}",
         )
 

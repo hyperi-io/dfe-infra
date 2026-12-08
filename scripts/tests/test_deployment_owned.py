@@ -59,7 +59,6 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the OTel SDK's exporter",
         "APP_ENV": "scalo's environment detection, which gates production-only refusals",
     },
-    "dfe-loader": {"SSL_CERT_FILE": "the TLS stack's trust store"},
     "dfe-transform-elastic": {
         name: "scalo's KafkaConfig::from_env, outside the config file"
         for name in (
@@ -80,7 +79,14 @@ YIELDS_TO_THE_OVERLAY: dict[str, dict[str, str]] = {
 }
 
 # The env ConfigMaps carry some variables only on a TLS broker listener.
-INFRA_VARIANTS = (None, {"kafka": {"securityProtocol": "SASL_SSL"}})
+# Each one reaches names the default render leaves out: a TLS listener, a named
+# profile, and the edge module off (no CA, a plaintext listener).
+RENDER_VARIANTS = (
+    {},
+    {"infra": {"kafka": {"securityProtocol": "SASL_SSL"}}},
+    {"infra": {"inClusterTls": {"profile": "cnsa2"}}},
+    {"labels": {"dfe.hyperi.io/edge": "false"}},
+)
 CLOUDS = ("local", "aws")
 
 _MISSING = object()
@@ -187,8 +193,8 @@ def _env_configmap(service: str) -> frozenset[str]:
     found: set[str] = set()
     for profile in PROFILES:
         for cloud in CLOUDS:
-            for infra in INFRA_VARIANTS:
-                for doc in render_extras(service, profile, cloud, infra=infra):
+            for variant in RENDER_VARIANTS:
+                for doc in render_extras(service, profile, cloud, **variant):
                     if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith(
                         "-env"
                     ):

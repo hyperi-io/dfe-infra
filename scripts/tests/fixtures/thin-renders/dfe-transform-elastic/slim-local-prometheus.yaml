@@ -126,6 +126,8 @@ spec:
         env:
         - name: APP_ENV
           value: dev
+        - name: DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT
+          value: 'true'
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: ''
         - name: POD_NAMESPACE

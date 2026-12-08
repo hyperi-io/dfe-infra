@@ -13,6 +13,8 @@ extraEnv:
   DFE_ARCHIVER_DESTINATION: '{{ with (.Values.archive | default dict).localPath }}file://{{ . }}{{ end }}'
   DFE_ARCHIVER_S3_ENDPOINT: '{{ .Values.s3.endpoint }}'
   DFE_ARCHIVER_S3_BUCKET: '{{ .Values.s3.bucket }}'
+  # The plain http:// s3.endpoint opt-out the dfe-extras render guard checks.
+  DFE_ARCHIVER_ARCHIVE_ALLOW_INSECURE_TRANSPORT: '{{ if eq (toString (dig "allowInsecureTransport" false (.Values.archive | default dict))) "true" }}true{{ end }}'
 
 secrets:
   kafka:

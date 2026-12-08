@@ -136,6 +136,7 @@ DIALS = {
         "destTopic": "example_load",
         "securityProtocol": "SASL_SSL",
     },
+    "inClusterTls": {"profile": "cnsa2"},
 }
 # The apps whose integration values mount a transforms file set.
 TRANSFORM_FILES = {
@@ -376,9 +377,26 @@ APP_ROWS = (
         "DFE_LOADER_CLICKHOUSE__PROTOCOL",
         "src/config/loader.rs:148",
     ),
-    # common.yaml's clickhouse.tls mounts the ClickHouse CA; the loader's ClickHouse and
-    # release-check clients load their roots through rustls-native-certs (Cargo.lock 0.8.4).
-    ("dfe-loader", ALWAYS, "SSL_CERT_FILE", "rustls-native-certs 0.8.4 src/lib.rs:200"),
+    # common.yaml's clickhouse.tls turns TLS on with the internal CA: the clickhouse.tls
+    # section at src/config/loader.rs:194, TlsConfig at src/config/kafka.rs:388.
+    (
+        "dfe-loader",
+        ALWAYS,
+        "DFE_LOADER_CLICKHOUSE__TLS__ENABLED",
+        "src/config/kafka.rs:389",
+    ),
+    (
+        "dfe-loader",
+        DIALLED,
+        "DFE_LOADER_CLICKHOUSE__TLS__PROFILE",
+        "scalo ClientTlsConfig, flattened at src/config/kafka.rs:393",
+    ),
+    (
+        "dfe-loader",
+        ALWAYS,
+        "DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS",
+        "scalo ClientTlsConfig, flattened at src/config/kafka.rs:393",
+    ),
     # DFE_RECEIVER_*, applied after the file at src/config/mod.rs:210. The bind
     # address is the app's own default; test_the_receiver_listens_where_its_service_sends.
     ("dfe-receiver", BUS, "DFE_RECEIVER_KAFKA_BROKERS", "src/config/mod.rs:613"),
@@ -858,6 +876,80 @@ def test_a_tls_listener_turns_tls_on_in_every_app() -> None:
         expect(f"{app} renders {name}=SASL_SSL", got == "SASL_SSL", f"got {got!r}")
 
 
+# The allow_insecure_transport each app renders, as the edge-on goldens deploy it.
+# The direct transport's Push listeners have no TLS (inClusterTls.grpc is off),
+# and vector and elastic dial kafka.securityProtocol's plaintext listener.
+PLAINTEXT_ON_THE_BUS = {
+    "dfe-transform-elastic": {"DFE_TRANSFORM_ELASTIC_KAFKA_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vector": {
+        "DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT",
+        "DFE_TRANSFORM_VECTOR_SINK__ALLOW_INSECURE_TRANSPORT",
+    },
+}
+PLAINTEXT_ON_THE_DIRECT_TRANSPORT = {
+    "dfe-archiver": {"DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-loader": {"DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-elastic": {"DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vector": {"DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vrl": {"DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT"},
+}
+# What the chart's plaintext Kafka listener adds, with the edge off on single or
+# Redpanda on scale.
+PLAINTEXT_LISTENER = {
+    "dfe-archiver": {"DFE_ARCHIVER_KAFKA_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-fetcher": {"DFE_FETCHER_KAFKA_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-loader": {"DFE_LOADER_KAFKA__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-receiver": {"DFE_RECEIVER_KAFKA__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vrl": {
+        "DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT",
+        "DFE_TRANSFORM_VRL_SINK__ALLOW_INSECURE_TRANSPORT",
+    },
+}
+
+
+def plaintext_flags(docs: list[dict], app: str) -> set[str]:
+    """The allow_insecure_transport names an app renders true."""
+    env = env_of(docs, app)
+    return {n for n in env if "ALLOW_INSECURE_TRANSPORT" in n and env[n] == "true"}
+
+
+def test_only_a_plaintext_hop_the_chart_renders_allows_plaintext() -> None:
+    """Each plaintext hop the chart renders opts out, and nothing else does."""
+    for scenario, wanted in (
+        (BUS, PLAINTEXT_ON_THE_BUS),
+        (DIRECT, PLAINTEXT_ON_THE_DIRECT_TRANSPORT),
+    ):
+        for app in APPS:
+            for at, docs in renders(app, scenario):
+                got = plaintext_flags(docs, app)
+                expect(
+                    f"{app} allows plaintext on exactly its plaintext hops [{at}]",
+                    got == wanted.get(app, set()),
+                    f"got {sorted(got)}",
+                )
+    edge_off = {
+        **{app: set(names) for app, names in PLAINTEXT_ON_THE_BUS.items()},
+        "dfe-loader": {"DFE_LOADER_CLICKHOUSE__ALLOW_INSECURE_TRANSPORT"},
+    }
+    for app, names in PLAINTEXT_LISTENER.items():
+        edge_off[app] = edge_off.get(app, set()) | names
+    for app in sorted(edge_off):
+        got = plaintext_flags(live(app, OVERLAY_TLS), app)
+        expect(
+            f"{app} opts out of the edge-off single tier's plaintext hops",
+            got == edge_off[app],
+            f"got {sorted(got)}",
+        )
+    for app, names in PLAINTEXT_LISTENER.items():
+        got = plaintext_flags(live(app, REDPANDA_SCALE), app)
+        expect(
+            f"{app} opts out of the Redpanda listener [{REDPANDA_SCALE}]",
+            names <= got
+            and "DFE_LOADER_CLICKHOUSE__ALLOW_INSECURE_TRANSPORT" not in got,
+            f"got {sorted(got)}",
+        )
+
+
 def test_a_plaintext_listener_switches_no_tls_off() -> None:
     """common.yaml names a plaintext listener, and an overlay's own TLS outlives it.
 
@@ -981,7 +1073,11 @@ def test_redpanda_on_scale_dials_the_deployers_plain_listener() -> None:
             got in (None, "", dial),
             f"got {got!r}",
         )
-        ca = sorted(k for k in env if "TLS__CA_PATHS" in k or "TLS_CA_PATHS" in k)
+        ca = sorted(
+            k
+            for k in env
+            if "CLICKHOUSE" not in k and ("TLS__CA_PATHS" in k or "TLS_CA_PATHS" in k)
+        )
         expect(f"{app} is handed no cluster CA [{REDPANDA_SCALE}]", not ca, f"got {ca}")
     tls = (
         config_file(live("dfe-receiver", REDPANDA_SCALE), "dfe-receiver").get("kafka")

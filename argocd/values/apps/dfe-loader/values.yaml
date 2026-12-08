@@ -50,7 +50,6 @@ waitForEngine:
   timeoutSeconds: 600
   intervalSeconds: 5
 
-# Appends the ClickHouse CA to a copy of the image's roots, because SSL_CERT_FILE replaces the system store.
 initContainers:
   # BEGIN fragment wait-for-engine -- rendered by `python3 scripts/composition.py --write-fragments`
   - name: wait-for-engine
@@ -86,43 +85,6 @@ initContainers:
         done
         echo "dfe-engine is ready"
   # END fragment wait-for-engine
-  - name: clickhouse-ca-bundle
-    image: '{{ include "scalo-service.image" . }}'
-    imagePullPolicy: '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: true
-      capabilities:
-        drop:
-          - ALL
-    env:
-      - name: SSL_CERT_FILE
-        valueFrom:
-          configMapKeyRef:
-            name: '{{ include "scalo-service.fullname" . }}-env'
-            key: SSL_CERT_FILE
-            optional: true
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -eu
-        if [ -n "${SSL_CERT_FILE:-}" ]; then
-          cat /etc/ssl/certs/ca-certificates.crt /etc/dfe-clickhouse-ca/{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }} > /etc/dfe-trust/ca-bundle.pem
-        fi
-    volumeMounts:
-      - name: clickhouse-ca
-        mountPath: /etc/dfe-clickhouse-ca
-        readOnly: true
-      - name: ca-bundle
-        mountPath: /etc/dfe-trust
-    resources:
-      requests:
-        cpu: 10m
-        memory: 16Mi
-      limits:
-        cpu: 100m
-        memory: 32Mi
 
 extraVolumes:
   - name: clickhouse-ca
@@ -132,8 +94,6 @@ extraVolumes:
       items:
         - key: '{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }}'
           path: '{{ .Values.clickhouse.tls.ca.dataKey | default "ca.crt" }}'
-  - name: ca-bundle
-    emptyDir: {}
   # Optional: dfe-extras issues it only where the Push listener runs TLS.
   - name: dfe-tls
     secret:
@@ -148,8 +108,9 @@ extraVolumeMounts:
   - name: dfe-kafka-ca
     mountPath: /etc/dfe-kafka-ca
     readOnly: true
-  - name: ca-bundle
-    mountPath: /etc/dfe-trust
+  # Read through DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS.
+  - name: clickhouse-ca
+    mountPath: /etc/dfe-clickhouse-ca
     readOnly: true
   - name: dfe-tls
     mountPath: /etc/dfe-tls

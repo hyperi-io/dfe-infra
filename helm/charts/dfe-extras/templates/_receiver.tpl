@@ -24,6 +24,10 @@ while its condition holds.
             # TLS listeners only: the app sets kafka.tls.enabled from this, so a plaintext value would turn TLS off.
             - name: DFE_RECEIVER_KAFKA_SECURITY_PROTOCOL
               value: {{ $listener.securityProtocol | quote }}
+            {{- else if include "dfe-extras.kafkaPlaintext" . }}
+            # Plaintext because the in-cluster listener has no TLS (dfe-extras.kafkaPlaintext). Production refuses it without this.
+            - name: DFE_RECEIVER_KAFKA__ALLOW_INSECURE_TRANSPORT
+              value: "true"
             {{- end }}
             {{- with .Values.kafka.messageMaxBytes }}
             {{- if lt (int64 .) 8388608 }}

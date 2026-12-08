@@ -1,12 +1,12 @@
-{{- /* The broker's CA (kafka.tls.caSecretName) for apps whose thin-chart extraEnv cannot leave a name unset: <fullname>-kafka-tls, read through
-       extraEnvFrom, and only on the TLS listener (dfe-extras.kafkaListener). The receiver's is in its config file and the
-       loader's in dfe-loader-env. */}}
+{{- /* The broker's CA (kafka.tls.caSecretName) on the TLS listener, or the app's allow_insecure_transport on a plaintext
+       one the chart renders, for apps whose thin-chart extraEnv cannot leave a name unset: <fullname>-kafka-tls, read
+       through extraEnvFrom. The receiver's and the loader's are in their dfe-extras env. */}}
 {{- define "dfe-extras.kafkaTlsEnv" -}}
 {{- $listener := include "dfe-extras.kafkaListener" . | fromJson -}}
 {{- $tls := (.Values.kafka | default dict).tls | default dict -}}
+{{- $env := dict -}}
 {{- if and (include "dfe-common.transportIsBus" .) $tls.bootstrapServers (eq $listener.bootstrapServers $tls.bootstrapServers) -}}
 {{- $ca := "/etc/dfe-kafka-ca/ca.crt" -}}
-{{- $env := dict -}}
 {{- if eq .Chart.Name "dfe-archiver" -}}
 {{- /* Flat: the archiver reads no nested env, and this name sets trust bundle with it. */ -}}
 {{- $_ := set $env "DFE_ARCHIVER_KAFKA_TLS_CA_PATHS" $ca -}}
@@ -18,7 +18,29 @@
 {{- $_ := set $env (printf "DFE_TRANSFORM_VRL_%s__TLS__TRUST" $side) "bundle" -}}
 {{- $_ := set $env (printf "DFE_TRANSFORM_VRL_%s__TLS__CA_PATHS" $side) $ca -}}
 {{- end -}}
-{{- end }}
+{{- end -}}
+{{- else if include "dfe-extras.kafkaPlaintext" . -}}
+{{- if eq .Chart.Name "dfe-archiver" -}}
+{{- $_ := set $env "DFE_ARCHIVER_KAFKA_ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- else if eq .Chart.Name "dfe-fetcher" -}}
+{{- $_ := set $env "DFE_FETCHER_KAFKA_ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- else if eq .Chart.Name "dfe-transform-vrl" -}}
+{{- /* SOURCE covers the consumer, SINK the producer. */ -}}
+{{- $_ := set $env "DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- $_ := set $env "DFE_TRANSFORM_VRL_SINK__ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- end -}}
+{{- end -}}
+{{- /* vector and elastic dial kafka.bootstrapServers on kafka.securityProtocol, never the TLS listener. */ -}}
+{{- $kafka := .Values.kafka | default dict -}}
+{{- if and (include "dfe-common.transportIsBus" .) $kafka.bootstrapServers (ne (toString $kafka.mode) "external") (not (contains "SSL" (upper (toString $kafka.securityProtocol)))) -}}
+{{- if eq .Chart.Name "dfe-transform-vector" -}}
+{{- $_ := set $env "DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- $_ := set $env "DFE_TRANSFORM_VECTOR_SINK__ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- else if eq .Chart.Name "dfe-transform-elastic" -}}
+{{- $_ := set $env "DFE_TRANSFORM_ELASTIC_KAFKA_ALLOW_INSECURE_TRANSPORT" "true" -}}
+{{- end -}}
+{{- end -}}
+{{- if $env }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -32,5 +54,7 @@ data:
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.kafkaTlsEnv" "charts" (list
   "dfe-archiver"
   "dfe-fetcher"
+  "dfe-transform-elastic"
+  "dfe-transform-vector"
   "dfe-transform-vrl"
 )) }}

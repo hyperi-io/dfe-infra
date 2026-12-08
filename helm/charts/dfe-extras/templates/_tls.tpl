@@ -9,10 +9,7 @@ module's internal CA (the clickhouse.tls.internalCA.present fact the appsets set
 {{- $tls := $values.inClusterTls | default dict -}}
 {{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false ($values.clickhouse | default dict))) "true") -}}
 {{- if and (eq (toString $tls.enabled) "true") (eq (toString (get $tls .hop)) "true") $ca -}}
-{{- $profile := toString ($tls.profile | default "standard") -}}
-{{- if not (has $profile (list "standard" "cnsa2" "cnsa2-strict")) -}}
-{{- fail (printf "inClusterTls.profile is %q -- scalo's profiles are standard, cnsa2 and cnsa2-strict" $profile) -}}
-{{- end -}}
+{{- $_ := include "dfe-common.tlsProfile" .ctx -}}
 true
 {{- end -}}
 {{- end }}

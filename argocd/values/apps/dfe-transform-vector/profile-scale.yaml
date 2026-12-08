@@ -19,6 +19,15 @@ config:
   source:
     auto_offset_reset: smallest
 
+# dfe-extras' <fullname>-kafka-tls holds allow_insecure_transport on a plaintext listener, and a change to it rolls the pods.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
+      optional: true
+reload:
+  configmaps:
+    - dfe-transform-vector-kafka-tls
+
 keda:
   extraTriggers:
     # BEGIN fragment pressure-trigger -- rendered by `python3 scripts/composition.py --write-fragments`
