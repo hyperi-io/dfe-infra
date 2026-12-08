@@ -112,7 +112,7 @@ flowchart LR
 
 ## How it works
 
-1. `bootstrap/bootstrap.sh` checks for a StorageClass, cert-manager, External Secrets and Argo CD. It adopts a healthy one it finds and installs the rest. An Argo CD it installed is upgraded on every re-run, and an adopted one is never reconfigured.
+1. `bootstrap/bootstrap.sh` checks for a StorageClass, cert-manager, External Secrets and Argo CD. It adopts a healthy one it finds and installs the rest. Whatever it installed is upgraded on every re-run, and an adopted one is never reconfigured.
 2. Argo CD reads three sources: this repo's charts and ApplicationSets, the deploy repo dfe-engine writes, and each DFE app's thin chart over OCI, pinned by digest.
 3. Layer 1 and the platform sync first. KEDA, external-dns and the cloud controllers come up at waves 1-3, beside the network policies, the gateway, and Strimzi and the ClickHouse operator on `scale`.
 4. Layer 2 data brings ClickHouse, Kafka and the DocumentDB store up at wave 4. dfe-engine syncs at wave 5 and creates every table and topic. The OTel collector waits for its tables at wave 6, and every other app syncs at wave 7.

@@ -352,6 +352,13 @@ dfe_release_values() {
 # cluster they install correctly.
 dfe_have_crd() { kubectl get crd "$1" >/dev/null 2>&1; }
 
+# The annotation an operator's namespace gets when this script installs it. The
+# gate below upgrades what carries it, and destroy.sh removes only what carries it.
+DFE_OWNED_ANNOTATION='dfe.hyperi.io/installed-by-bootstrap'
+dfe_installed_by_bootstrap() {
+  [[ "$(kubectl get ns "$1" -o "jsonpath={.metadata.annotations.${DFE_OWNED_ANNOTATION//./\\.}}" 2>/dev/null)" == "true" ]]
+}
+
 # rc 0 when some StorageClass claims the cluster default. Step [1b/7] asks twice
 # -- once to pick its branch, once after the branches to decide whether the AWS
 # class it creates may claim default too.
@@ -390,6 +397,10 @@ dfe_should_install() {
   shift $(( $# < 4 ? $# : 4 ))
   if [[ "${DFE_FORCE_INSTALL:-false}" == "true" ]]; then
     echo "  [${name}] DFE_FORCE_INSTALL -> INSTALL DFE-owned"
+    return 0
+  fi
+  if [[ -n "${ns}" ]] && dfe_installed_by_bootstrap "${ns}"; then
+    echo "  [${name}] this bootstrap's own install (namespace ${ns} annotated) -> UPGRADE in place to the pinned chart"
     return 0
   fi
   if dfe_have_crd "${crd}"; then
@@ -1080,9 +1091,7 @@ if dfe_should_install cert-manager certificates.cert-manager.io cert-manager cer
     --version "${CERT_MANAGER_VERSION}" \
     ${DFE_RELEASE_VALUES[@]+"${DFE_RELEASE_VALUES[@]}"} \
     --wait --timeout 5m
-  # Marks the operator as this bootstrap's own, so destroy.sh removes only what it installed
-  # (OWNED_ANNOTATION there).
-  run kubectl annotate namespace cert-manager dfe.hyperi.io/installed-by-bootstrap=true --overwrite
+  run kubectl annotate namespace cert-manager "${DFE_OWNED_ANNOTATION}=true" --overwrite
 fi
 # Private-CA issuance (the chart's tls.vault issuer mode): seed the AppRole
 # SecretID cert-manager authenticates to Vault/OpenBao with. Outside the
@@ -1103,7 +1112,7 @@ if dfe_should_install external-secrets clustersecretstores.external-secrets.io e
     --version "${EXTERNAL_SECRETS_VERSION}" \
     ${DFE_RELEASE_VALUES[@]+"${DFE_RELEASE_VALUES[@]}"} \
     --wait --timeout 5m
-  run kubectl annotate namespace external-secrets dfe.hyperi.io/installed-by-bootstrap=true --overwrite
+  run kubectl annotate namespace external-secrets "${DFE_OWNED_ANNOTATION}=true" --overwrite
 fi
 
 echo "==> [3b/7] MetalLB (detect-or-install, on-prem only)"
@@ -1124,6 +1133,7 @@ else
     # ARP for the addresses once it is accepted.
     run kubectl -n metallb-system rollout status deployment/metallb-controller --timeout=300s
     run kubectl -n metallb-system rollout status daemonset/metallb-speaker --timeout=300s
+    run kubectl annotate namespace metallb-system "${DFE_OWNED_ANNOTATION}=true" --overwrite
   fi
   # Applied on every on-prem run, so a rebuild that adopts MetalLB still gets
   # the addresses this deployment's DNS records point at.
@@ -1312,7 +1322,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
   # name so the chart's credentialsSecret does not change between modes).
   echo "==> [4c/7] Ensuring Forgejo admin secret + engine deploy-repo write cred"
   if kubectl -n forgejo get secret dfe-forgejo-admin >/dev/null 2>&1; then
-    FORGEJO_ADMIN_PASSWORD=$(kubectl -n forgejo get secret dfe-forgejo-admin -o jsonpath='{.data.password}' | base64 -d)
+    FORGEJO_ADMIN_PASSWORD=$(kubectl -n forgejo get secret dfe-forgejo-admin -o jsonpath='{.data.password}' | base64 --decode)
   else
     FORGEJO_ADMIN_PASSWORD=$(openssl rand -hex 24)
   fi
@@ -1345,7 +1355,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
   # both ends carry the one value; minted once and reused, like the password
   # above. The Argo half is patched in [6/7], once argocd-secret exists.
   if kubectl -n forgejo get secret dfe-argo-webhook >/dev/null 2>&1; then
-    ARGO_WEBHOOK_SECRET=$(kubectl -n forgejo get secret dfe-argo-webhook -o jsonpath='{.data.secret}' | base64 -d)
+    ARGO_WEBHOOK_SECRET=$(kubectl -n forgejo get secret dfe-argo-webhook -o jsonpath='{.data.secret}' | base64 --decode)
   else
     ARGO_WEBHOOK_SECRET=$(openssl rand -hex 24)
   fi
@@ -1413,14 +1423,24 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
   fi
 fi
 
-# Valkey for ArgoCD cache — check if already running, skip install if so.
-# On fresh clusters: deploy plain Valkey manifest. On existing clusters: use existing.
+# Valkey for the Argo CD cache, from a plain manifest. Ours carries the
+# part-of/component labels bootstrap/templates/valkey.yaml sets and is applied
+# again at the pinned image. Any other cache under that name is adopted.
 VALKEY_SVC="${DFE_VALKEY_SERVICE:-valkey}"  # set to adopt an existing cache under another name
+dfe_bootstrap_valkey() {
+  [[ "$(kubectl -n argocd get svc "$1" -o 'jsonpath={.metadata.labels.app\.kubernetes\.io/part-of}/{.metadata.labels.app\.kubernetes\.io/component}' 2>/dev/null)" == "argocd/cache" ]]
+}
 echo "==> [5/7] Checking Valkey"
-if kubectl -n argocd get svc "${VALKEY_SVC}" > /dev/null 2>&1; then
-  echo "  Valkey service '${VALKEY_SVC}' already exists — skipping install"
-else
+valkey_apply=true
+if ! kubectl -n argocd get svc "${VALKEY_SVC}" > /dev/null 2>&1; then
   echo "  Deploying Valkey (ArgoCD cache) — plain manifest, no Bitnami"
+elif dfe_bootstrap_valkey "${VALKEY_SVC}"; then
+  echo "  Valkey service '${VALKEY_SVC}' is this bootstrap's own -> UPGRADE in place to the pinned image"
+else
+  echo "  Valkey service '${VALKEY_SVC}' already exists -> ADOPT existing, skip install"
+  valkey_apply=false
+fi
+if [[ "${valkey_apply}" == "true" ]]; then
   run kubectl apply -f "${TEMPLATES_DIR}/valkey.yaml"
   run kubectl -n argocd rollout status deployment/valkey --timeout=120s
 fi

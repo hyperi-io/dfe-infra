@@ -38,7 +38,13 @@ BOOTSTRAP = BOOTSTRAP_DIR / "bootstrap.sh"
 OPERATOR_APP = REPO_ROOT / "argocd" / "bootstrap" / "envoy-gateway-app.yaml"
 
 STEPS = ('echo "==> [1c/7]', 'echo "==> [3/7]')
-HELPERS = ("run", "dfe_have_crd", "dfe_release_values", "dfe_should_install")
+HELPERS = (
+    "run",
+    "dfe_have_crd",
+    "dfe_installed_by_bootstrap",
+    "dfe_release_values",
+    "dfe_should_install",
+)
 # bootstrap.sh's own lines that name the operator chart and resolve its release.
 OPERATOR_PINS = re.compile(r"(?m)^ENVOY_GATEWAY_[A-Z_]+=.*$")
 GATEWAYS_CRD = "gateways.gateway.networking.k8s.io"
@@ -86,7 +92,11 @@ def step_script() -> str:
     last = next(i for i in range(first, len(lines)) if lines[i].startswith(STEPS[1]))
     helpers = [line for name in HELPERS for line in function_lines(lines, name)]
     pins = OPERATOR_PINS.findall(text)
-    return "\n".join(["set -euo pipefail", *helpers, *pins, *lines[first:last]]) + "\n"
+    owned = [ln for ln in lines if ln.startswith("DFE_OWNED_ANNOTATION=")]
+    return (
+        "\n".join(["set -euo pipefail", *owned, *helpers, *pins, *lines[first:last]])
+        + "\n"
+    )
 
 
 def pinned(key: str) -> str:
