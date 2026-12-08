@@ -94,7 +94,7 @@ engine_env() {
         --set jwtAuthn.issuer=https://accounts.google.com \
         --set envoyGateway.patchPolicy=false
     [ "$status" -ne 0 ]
-    [[ "$output" =~ "jwtAuthn.enabled needs envoyGateway.patchPolicy" ]]
+    [[ "$output" == *"jwtAuthn.enabled needs envoyGateway.patchPolicy"* ]]
 }
 
 @test "the engine does not trust identity headers just because OIDC is on" {
