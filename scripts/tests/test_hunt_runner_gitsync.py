@@ -442,7 +442,10 @@ def test_the_runner_waits_for_the_engine() -> None:
         for d in docs
         if d.get("kind") == "Service" and d["metadata"]["name"] == ENGINE
     )
-    port = next(p["port"] for p in service["spec"]["ports"] if p.get("name") == "http")
+    # The observability port: its /readyz stays plain HTTP when the API port serves TLS.
+    port = next(
+        p["port"] for p in service["spec"]["ports"] if p.get("name") == "metrics"
+    )
     script = (container(doc, "wait-for-engine").get("command") or [""])[-1]
     want = f"http://{ENGINE}.{NAMESPACE}.svc.cluster.local:{port}/readyz"
     expect("it polls the engine Service's /readyz", f'URL="{want}"' in script, script)

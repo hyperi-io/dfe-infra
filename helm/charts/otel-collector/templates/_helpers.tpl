@@ -126,7 +126,7 @@ docs/clickhouse-identity.md.
 {{- if and $enabled (or .Values.exporters.clickhouse.enabled .Values.clusterTelemetry.clickhouse.enabled) }}
 {{- $service := $w.service | default "dfe-engine" -}}
 {{- $namespace := $w.namespace | default .Values.appNamespace | default (include "dfe-common.namespace" .) -}}
-{{- $port := $w.port | default 8000 -}}
+{{- $port := $w.port | default 9090 -}}
 {{- $timeout := $w.timeoutSeconds | default 600 -}}
 {{- $interval := $w.intervalSeconds | default 5 -}}
 {{- $image := $w.image | default dict -}}
