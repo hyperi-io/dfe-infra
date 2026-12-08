@@ -393,9 +393,7 @@ so a co-deployed fork needs no configuration at all. https once the fork serves 
 dfe-engine.clickhouseTls -- "true" when the engine and its sidecars dial
 ClickHouse over HTTPS, empty otherwise.
 
-clickhouse-cluster's own rule, so both ends agree: on when tls.enabled AND the
-server has a CA to sign with (an issuerRef, or the edge module's internal CA),
-or when the server is external and brings its own certificate.
+dfe-common.clickhouseTls holds the rule, the one clickhouse-cluster serves by.
 
 A clickhouse.secure key fails the render: nothing reads it, so a values file
 setting one would dial plaintext without a word. So do clickhouse.verify and
@@ -410,8 +408,7 @@ CA goes in clickhouse.tls.ca.
 {{- if or (hasKey $.Values.clickhouse "verify") (hasKey $tls "verify") -}}
 {{- fail "clickhouse.verify and clickhouse.tls.verify are removed: the ClickHouse server certificate is always verified. Delete the key and set clickhouse.tls.ca to the CA that signed the server certificate" -}}
 {{- end -}}
-{{- $signed := or (eq (toString .Values.clickhouse.mode) "external") (dig "issuerRef" "name" "" $tls) (eq (toString (dig "internalCA" "present" false $tls)) "true") -}}
-{{- if and (eq (toString $tls.enabled) "true") $signed -}}true{{- end -}}
+{{- include "dfe-common.clickhouseTls" (dict "clickhouse" .Values.clickhouse "side" "client") -}}
 {{- end -}}
 
 {{/*
@@ -421,9 +418,6 @@ the image's system roots verify the server. Takes the root context.
 {{- define "dfe-engine.clickhouseCaDir" -}}
 {{- if include "dfe-engine.clickhouseTls" . -}}
 {{- $ca := dig "tls" "ca" dict .Values.clickhouse -}}
-{{- if and $ca.secretName $ca.configMapName -}}
-{{- fail "clickhouse.tls.ca takes a secretName or a configMapName, not both" -}}
-{{- end -}}
 {{- if or $ca.secretName $ca.configMapName -}}/etc/dfe/clickhouse-ca{{- end -}}
 {{- end -}}
 {{- end -}}

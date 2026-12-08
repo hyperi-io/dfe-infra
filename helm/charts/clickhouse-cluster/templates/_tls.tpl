@@ -1,12 +1,10 @@
 {{/*
 dfe-clickhouse.tlsEnabled -- "true" when this chart serves ClickHouse over TLS, empty otherwise.
 
-On when clickhouse.tls.enabled is set and there is a CA to sign with. The clients apply the same rule to the same block. docs/deploy-tls-trust.md, In-cluster ClickHouse.
+dfe-common.clickhouseTls holds the rule the clients apply too.
 */}}
 {{- define "dfe-clickhouse.tlsEnabled" -}}
-{{- $tls := .Values.clickhouse.tls | default dict -}}
-{{- $issuer := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "internalCA" "present" false $tls)) "true") -}}
-{{- if and (eq (toString $tls.enabled) "true") $issuer (ne .Values.clickhouse.mode "external") -}}true{{- end -}}
+{{- include "dfe-common.clickhouseTls" (dict "clickhouse" .Values.clickhouse "side" "server") -}}
 {{- end }}
 
 {{/*

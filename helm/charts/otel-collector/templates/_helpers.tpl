@@ -17,15 +17,11 @@ extension's filename and the Deployment's mount both derive from it.
 
 {{/*
 otel-collector.clickhouseInClusterTLS -- "true" when the in-cluster ClickHouse
-serves its native protocol over TLS: clickhouse.tls.enabled and a CA to sign with
-(an issuerRef, or the internal CA), the rule every client applies to the shared
-block. An external server stays on its own settings.
+serves its native protocol over TLS, by the server side of
+dfe-common.clickhouseTls. An external server stays on its own settings.
 */}}
 {{- define "otel-collector.clickhouseInClusterTLS" -}}
-{{- $ch := .Values.clickhouse | default dict -}}
-{{- $tls := dig "tls" dict $ch -}}
-{{- $issuer := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "internalCA" "present" false $tls)) "true") -}}
-{{- if and (ne (toString (dig "mode" "" $ch)) "external") (eq (toString (dig "enabled" false $tls)) "true") $issuer -}}true{{- end -}}
+{{- include "dfe-common.clickhouseTls" (dict "clickhouse" (.Values.clickhouse | default dict) "side" "server") -}}
 {{- end -}}
 
 {{/*
