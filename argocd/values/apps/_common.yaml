@@ -32,3 +32,5 @@ telemetry:
 # otel.endpoint overrides this entry and is exported as written.
 extraEnv:
   OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpEndpointTemplate . }}'
+  # scalo's production-only refusals key on APP_ENV. A dev posture passes through, as the engine maps it, and anything else is production.
+  APP_ENV: '{{ $e := lower (trim (toString .Values.env)) }}{{ ternary $e "production" (has $e (list "dev" "development" "local" "test" "ci")) }}'
