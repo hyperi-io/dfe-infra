@@ -34,17 +34,43 @@ jobs:
         with:
           fetch-depth: 0   # full history: dfe-stack + tag existence checks
 
+      - name: List the repos suite.yaml gives cloud_paths
+        id: cloud-repos
+        run: |
+          python3 -I - <<'EOF' >> "$GITHUB_OUTPUT"
+          import sys
+          sys.path.insert(0, "scripts")
+          import suite_graph
+          nodes = suite_graph.load()["nodes"].values()
+          repos = sorted({n["repo"].split("/", 1)[1] for n in nodes if "cloud_paths" in n})
+          print("repos=" + ",".join(repos))
+          EOF
+
+      # cloud-delta compares commits in those repos. A private one needs this App token, and once
+      # every one is public github.token reads them all.
+      - name: Mint a read token for the cloud-delta compares
+        id: gate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.cloud-repos.outputs.repos }}
+          permission-contents: read
+
       # A hotfix stack always needs its recorded hotfix-minimum gate. The repo variable
       # DFE_REQUIRE_GA_GATE=true also makes a release need a recorded ga-full gate.
+      # --cloud-baseline fails a release whose cloud inputs moved since the last recorded cloud gate.
       - name: Gate -- drift + compatibility + release-gate
         env:
           REQUIRE_GA_GATE: ${{ vars.DFE_REQUIRE_GA_GATE }}
+          GH_TOKEN: ${{ steps.gate-token.outputs.token }}
         run: |
           set -euo pipefail
           python3 scripts/check_versions_drift.py
           python3 scripts/dfe-stack compat-check --strict
-          gate=()
-          if [ "${REQUIRE_GA_GATE:-}" = "true" ]; then gate=(--require-ga-gate); fi
+          gate=(--cloud-baseline)
+          if [ "${REQUIRE_GA_GATE:-}" = "true" ]; then gate+=(--require-ga-gate); fi
           python3 scripts/dfe-stack release-gate "${gate[@]}"
 
       # --resolve-charts reads each chart's appVersion with helm.
