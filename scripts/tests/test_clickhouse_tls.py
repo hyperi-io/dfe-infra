@@ -883,7 +883,8 @@ def test_hyperdx_names_the_clickhouse_host_as_a_url() -> None:
     closed port refuses nothing, so the URL names the port the server serves."""
     cases = (
         (None, "https", COMMON["clickhouse"]["tls"]["port"]),
-        ("edge-off", "http", COMMON["clickhouse"]["port"]),
+        ("edge-off", "https", COMMON["clickhouse"]["tls"]["port"]),
+        ("no-ca", "http", COMMON["clickhouse"]["port"]),
     )
     for tier in TIERS:
         for shape, scheme, port in cases:
