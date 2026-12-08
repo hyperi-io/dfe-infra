@@ -55,7 +55,9 @@ Subcommands:
                  dfe-engine's uv.lock locks, whose content.dfe-deploy template
                  names another stack, and a release-maturity stack with an
                  unpublished app or a DFE image lacking linux/amd64 or a native
-                 linux/arm64. --cloud-baseline STACK adds the cloud-delta verdict.
+                 linux/arm64. --cloud-baseline STACK adds the cloud-delta verdict,
+                 and --cloud-baseline alone takes the newest stack at or below
+                 this one with a passing cloud gate as STACK.
   cloud-delta    Exit 1 when CANDIDATE changes a cloud input since BASELINE, the
                  last stack the cloud test cycle passed on: a new minor, a pin
                  outside the app sections, a file on a suite.yaml node's
@@ -424,9 +426,12 @@ def dfe_owned_pins(v: dict) -> dict[str, str]:
 
 
 # A stack's `gates:` entry kinds: the minimum gate a hotfix stack needs before its
-# tag, the full gate a release runs on its promoted digests, and an upgrade onto
-# the stack from one it declares in stack.previous.
-GATE_KINDS = ("hotfix-minimum", "ga-full", "upgrade")
+# tag, the full gate a release runs on its promoted digests, an upgrade onto
+# the stack from one it declares in stack.previous, and the cloud test cycle.
+GATE_KINDS = ("hotfix-minimum", "ga-full", "upgrade", "cloud")
+
+# `release-gate --cloud-baseline` with no value: find the baseline from the cloud gates.
+CLOUD_BASELINE_AUTO = "auto"
 
 # True once a major customer runs 2.2.x: an upgrade edge no passing upgrade gate
 # names is then refused by check-upgrade, route and release-gate, not warned about.
@@ -436,8 +441,8 @@ REFUSE_UNTESTED_EDGES = False
 def gate_digests(v: dict, kind: str) -> dict[str, str]:
     """The image -> digest set a gate of `kind` must have checked for this stack.
 
-    hotfix-minimum covers the hotfix apps. ga-full and upgrade cover every DFE image
-    the stack pins a digest for, the apps and the content images both.
+    hotfix-minimum covers the hotfix apps. ga-full, upgrade and cloud cover every DFE
+    image the stack pins a digest for, the apps and the content images both.
     """
     digests = v.get("digests", {})
     names = (
@@ -466,6 +471,22 @@ def gate_finding(v: dict, kind: str) -> str | None:
             return None
     names = ", ".join(f"{app}@{digest}" for app, digest in want.items())
     return f"no passing {kind} gate names exactly {names} (dfe-stack record-gate)"
+
+
+def cloud_baseline(root: dict, candidate: str) -> str | None:
+    """The newest stack at or below `candidate` whose passing cloud gate names its pinned digests."""
+    ceiling = semver_key(candidate)
+    if ceiling is None:
+        return None
+    stacks = root.get("stacks", {})
+    passed = [
+        n
+        for n in stack_names(root)
+        if (key := semver_key(n)) is not None
+        and key <= ceiling
+        and gate_finding(stacks[n], "cloud") is None
+    ]
+    return passed[-1] if passed else None
 
 
 def edge_test_run(v: dict, from_name: str) -> str | None:
@@ -2264,6 +2285,7 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
 
     Both pin checks run at every maturity (schemas_lock_finding, deploy_pin_finding).
     With --cloud-baseline, a cloud delta since that stack fails a release and warns below it.
+    Given no stack, it takes cloud_baseline's. Finding none fails a release and warns below it.
     """
     root = load_root()
     name, v = stack_pins(root, args.stack)
@@ -2283,16 +2305,33 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
         pins_failed = True
         print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
     maturity = v.get("maturity", "")
-    if args.cloud_baseline:
-        reasons, _ = cloud_delta(root, args.cloud_baseline, name, args.registry)
+    baseline = args.cloud_baseline
+    if baseline == CLOUD_BASELINE_AUTO:
+        baseline = cloud_baseline(root, name)
+        if baseline is None:
+            detail = (
+                "has no stack at or below it with a passing cloud gate over its "
+                "pinned digests (dfe-stack record-gate --kind cloud)"
+            )
+            if maturity == "release":
+                pins_failed = True
+                print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+            else:
+                print(f"release-gate WARN: {name} {detail}")
+        else:
+            print(
+                f"release-gate {name}: cloud baseline {baseline}, from its cloud gate"
+            )
+    if baseline:
+        reasons, _ = cloud_delta(root, baseline, name, args.registry)
         if not reasons:
             print(
-                f"release-gate {name}: no cloud delta since {args.cloud_baseline}, "
+                f"release-gate {name}: no cloud delta since {baseline}, "
                 "so no cloud test cycle is needed"
             )
         for reason in reasons:
             said = " ".join(reason.split())
-            detail = f"cloud delta since {args.cloud_baseline}: {said}"
+            detail = f"cloud delta since {baseline}: {said}"
             if maturity == "release":
                 pins_failed = True
                 print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
@@ -2300,8 +2339,8 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
                 print(f"release-gate WARN: {name} {detail}")
         if reasons and maturity == "release":
             print(
-                f"release-gate FAIL: {name} needs a cloud test cycle: run it, then pass "
-                "the stack it passed on as --cloud-baseline",
+                f"release-gate FAIL: {name} needs a cloud test cycle: run it, then "
+                "record it (dfe-stack record-gate --kind cloud)",
                 file=sys.stderr,
             )
     if maturity == "release":
@@ -2439,7 +2478,7 @@ def cmd_record_gate(args: argparse.Namespace) -> int:
     """Write one `gates:` entry: what ran, against which pinned digests, and the result.
 
     The digest set comes from the stack itself, the hotfix apps for hotfix-minimum and
-    every app for ga-full, so the entry can only name what the stack pins now.
+    every pinned image for the other kinds, so the entry can only name what the stack pins now.
     release-gate accepts a passing entry only while those digests are unchanged.
     """
     root = load_root()
@@ -3249,8 +3288,12 @@ def main() -> int:
     p.add_argument(
         "--cloud-baseline",
         metavar="STACK",
+        nargs="?",
+        const=CLOUD_BASELINE_AUTO,
         help="the last stack a cloud test cycle passed on: a cloud delta since it "
-        "fails a release and warns below release",
+        "fails a release and warns below release. With no STACK, the newest stack "
+        "at or below this one with a passing cloud gate. Finding none fails a "
+        "release and warns below it",
     )
     p.set_defaults(func=cmd_release_gate)
 

@@ -525,14 +525,15 @@ def _run_release_gate(
     builders=_native_builders,
     require_ga_gate: bool = False,
     cloud_baseline: str | None = None,
+    others: str = "",
 ) -> tuple[int, str]:
-    """release-gate over one throwaway stack block, its registry and repository reads answered here."""
+    """release-gate over one throwaway stack block, plus `others` stacks, its registry and repository reads answered here."""
     import argparse
     import contextlib
     import io
     import tempfile
 
-    pins = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n  9.9.9:\n' + block
+    pins = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n  9.9.9:\n' + block + others
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "versions.yaml").write_text(pins, encoding="utf-8", newline="\n")
         original = stack.REPO_ROOT, stack.registry_pins.repo_file
@@ -4579,6 +4580,148 @@ def test_release_gate_reads_the_cloud_delta_when_given_a_baseline() -> None:
         "without a baseline nothing is compared",
         rc == 0 and "cloud" not in out,
         f"exit {rc}\n{out}",
+    )
+
+
+def _cloud_stack(name: str, digest: str = "sha256:aaa", gates: str = "") -> str:
+    """One stack block pinning an-app at `digest`, with optional `gates:` entries."""
+    block = (
+        f"  {name}:\n    maturity: rc\n"
+        '    apps:\n      an-app: "v1.0.0"\n'
+        f'    digests:\n      an-app: "{digest}"\n'
+    )
+    return block + ("    gates:\n" + gates if gates else "")
+
+
+def test_cloud_baseline_is_the_newest_passing_cloud_gate_at_or_below_the_stack() -> (
+    None
+):
+    on_aaa = {"an-app": "sha256:aaa"}
+    passed = _gate("cloud-1", "cloud", "pass", on_aaa)
+    failed = _gate("cloud-1", "cloud", "fail", on_aaa)
+    stale = _gate("cloud-1", "cloud", "pass", {"an-app": "sha256:old"})
+    other_kind = _gate("ga-full-1", "ga-full", "pass", on_aaa)
+    for label, stacks, want in (
+        ("no cloud gate anywhere", [_cloud_stack("9.9.8")], None),
+        ("a gate of another kind", [_cloud_stack("9.9.8", gates=other_kind)], None),
+        (
+            "the newer of two passing stacks",
+            [
+                _cloud_stack("9.9.7", gates=passed),
+                _cloud_stack("9.9.8", gates=passed),
+            ],
+            "9.9.8",
+        ),
+        (
+            "a failed run is passed over",
+            [
+                _cloud_stack("9.9.7", gates=passed),
+                _cloud_stack("9.9.8", gates=failed),
+            ],
+            "9.9.7",
+        ),
+        (
+            "a pass on digests the stack no longer pins is passed over",
+            [
+                _cloud_stack("9.9.7", gates=passed),
+                _cloud_stack("9.9.8", gates=stale),
+            ],
+            "9.9.7",
+        ),
+        (
+            "a stack above the candidate is never its baseline",
+            [_cloud_stack("10.0.0", gates=passed)],
+            None,
+        ),
+        ("the candidate's own pass", [_cloud_stack("9.9.9", gates=passed)], "9.9.9"),
+        (
+            "its own rc sorts below it",
+            [_cloud_stack("9.9.9-rc.1", gates=passed)],
+            "9.9.9-rc.1",
+        ),
+    ):
+        root = stack.parse_simple_yaml("schema: 2\nstacks:\n" + "".join(stacks))
+        got = stack.cloud_baseline(root, "9.9.9")
+        expect(f"{label}: {want}", got == want, f"got {got}")
+    expect(
+        "a candidate that is not a version has none",
+        stack.cloud_baseline({"stacks": {}}, "latest") is None,
+        "",
+    )
+
+
+def test_release_gate_finds_its_cloud_baseline_when_given_none() -> None:
+    passed = _gate("cloud-1", "cloud", "pass", {"an-app": "sha256:aaa"})
+    missing = "9.9.9 has no stack at or below it with a passing cloud gate"
+    for label, maturity, others, want_rc, says, compared in (
+        (
+            "no passing cloud gate fails a release",
+            "release",
+            "\n" + _cloud_stack("9.9.8"),
+            1,
+            f"FAIL: {missing}",
+            [],
+        ),
+        (
+            "and warns an rc",
+            "rc",
+            "\n" + _cloud_stack("9.9.8"),
+            0,
+            f"WARN: {missing}",
+            [],
+        ),
+        (
+            "a passing cloud gate becomes the baseline",
+            "rc",
+            "\n" + _cloud_stack("9.9.8", gates=passed),
+            0,
+            "cloud baseline 9.9.8, from its cloud gate",
+            [("9.9.8", "9.9.9")],
+        ),
+    ):
+        calls: list[tuple[str, str]] = []
+
+        def delta(_root, base, cand, _registry, calls=calls):
+            calls.append((base, cand))
+            return [], []
+
+        original = stack.cloud_delta
+        stack.cloud_delta = delta
+        try:
+            rc, out = _run_release_gate(
+                f"    maturity: {maturity}\n",
+                _BOTH_ARCHES,
+                cloud_baseline=stack.CLOUD_BASELINE_AUTO,
+                others=others,
+            )
+        finally:
+            stack.cloud_delta = original
+        expect(f"{label}: exits {want_rc}", rc == want_rc, f"exit {rc}\n{out}")
+        expect(f"{label}: says so", says in out, out)
+        expect(f"{label}: compares {compared}", calls == compared, f"{calls}")
+
+
+def test_record_gate_writes_a_cloud_gate_the_baseline_then_finds() -> None:
+    text = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n' + _cloud_stack("9.9.9")
+    refusal, after = _record_gate(text, "cloud")
+    root = stack.parse_simple_yaml(after)
+    entry = root["stacks"]["9.9.9"]["gates"].get("cloud-1", {})
+    expect(
+        "the cloud gate names every pinned digest",
+        refusal is None and entry.get("digests") == {"an-app": "sha256:aaa"},
+        f"{refusal}\n{after}",
+    )
+    expect(
+        "and the stack becomes its own baseline",
+        stack.cloud_baseline(root, "9.9.9") == "9.9.9",
+        after,
+    )
+    unpinned = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n' + _cloud_stack("9.9.9", "")
+    refusal, _ = _record_gate(unpinned, "cloud")
+    expect(
+        "a stack missing a digest is refused",
+        refusal is not None and "pins no digest for an-app" in refusal,
+        f"{refusal}",
     )
 
 
