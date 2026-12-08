@@ -61,7 +61,7 @@ Managed-service caveat: where a deployment fronts DFE with a managed load balanc
 ## Certificates
 
 - Leaf and CA certificates: ECDSA on the P-384 curve (CNSA 1.0 classical), signed with SHA-384. This applies to the front-door wildcard certificate, the internal CA, and every in-cluster service certificate.
-- Exception: Strimzi's inter-broker 9091, pod to pod in the kafka namespace. Strimzi 1.2 mints those leaves as RSA 2048 under any CA, and no DFE client dials it ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)).
+- Exception: Strimzi's inter-broker 9091, pod to pod in the kafka namespace. Strimzi 1.3 mints those leaves as RSA 2048 under any CA, and no DFE client dials it ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)).
 - Issuance: cert-manager issues in-cluster certificates from the P-384 internal CA. Public certificates come from the ACME issuer.
 - Lifetime and agility: certificates are short-lived and auto-rotated. Pinning is deliberately avoided, so the signature algorithm can advance (P-384 first, ML-DSA-87 when deployable) without re-pinning clients. Short lifetimes are the forge-later mitigation until ML-DSA is available.
 
