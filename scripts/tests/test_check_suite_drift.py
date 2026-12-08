@@ -228,6 +228,19 @@ LIB_C_SUITE = SUITE.replace("edges:\n", LIB_C_NODE + "edges:\n", 1).replace(
     "members: [lib-a]", "members: [lib-a, lib-c]", 1
 )
 LIB_C_EDGE_SUITE = LIB_C_SUITE.replace("lanes:\n", LIB_C_EDGE + "lanes:\n", 1)
+# app-b reaches libc-ext only through another member's range, so its lock is the citation.
+LIB_C_LOCK_EDGE_SUITE = LIB_C_SUITE.replace(
+    "lanes:\n",
+    LIB_C_EDGE.replace("kind: cargo-dep", "kind: lock-dep").replace(
+        "app-b/Cargo.toml", "app-b/Cargo.lock"
+    )
+    + "lanes:\n",
+    1,
+).replace(
+    "  image-pin:\n",
+    '  lock-dep:\n    means: "lock only"\n    check: "move the lock"\n    gates: [cargo-build]\n  image-pin:\n',
+    1,
+)
 LIB_C_UNCONSUMED_SUITE = LIB_C_EDGE_SUITE.replace(
     "    package: libc-ext\n",
     '    package: libc-ext\n    unconsumed: "No member uses libc-ext."\n',
@@ -341,6 +354,8 @@ def build(
     page = PAGE_HEAD + (
         "<!-- suite-graph:begin overview:services -->\n"
         "<!-- suite-graph:end overview:services -->\n"
+        "<!-- suite-graph:begin overview:libraries -->\n"
+        "<!-- suite-graph:end overview:libraries -->\n"
         "<!-- suite-graph:begin overview:platform -->\n"
         "<!-- suite-graph:end overview:platform -->\n"
         "<!-- suite-graph:begin producer:lib-a -->\n"
@@ -687,6 +702,20 @@ def main() -> int:
             suite=LIB_C_SUITE,
             cargo=CARGO_WITH_C,
             clone_files={"Cargo.lock": CARGO_LOCK_WITH_C},
+        )
+        _one_case(
+            "a lock-dep edge whose lock resolves the package is OK with no manifest declaration",
+            0,
+            "OK -- suite.yaml",
+            suite=LIB_C_LOCK_EDGE_SUITE,
+            clone_files={"Cargo.lock": CARGO_LOCK_WITH_C},
+        )
+        _one_case(
+            "a lock-dep edge whose lock no longer resolves the package FAILs",
+            1,
+            "the lock no longer resolves libc-ext",
+            suite=LIB_C_LOCK_EDGE_SUITE,
+            clone_files={"Cargo.lock": CARGO_LOCK},
         )
         _one_case(
             "the same lock with the edge drawn is OK",

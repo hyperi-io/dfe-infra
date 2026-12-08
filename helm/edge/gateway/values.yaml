@@ -27,6 +27,9 @@ envoyGateway:
   # services.envoy-gateway-proxy pin in versions.yaml.
   proxy:
     image: "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0"
+  # The controller's extensionApis.enableEnvoyPatchPolicy, on in argocd/bootstrap/envoy-gateway-app.yaml.
+  # False for a controller installed without it, and jwtAuthn is then refused.
+  patchPolicy: true
   # Per listener, per proxy replica (ClientTrafficPolicy connection.connectionLimit).
   connectionLimit:
     enabled: true
@@ -85,6 +88,13 @@ tls:
     # any other (docs/deployment/edge.md#response-hardening). true or false wins.
     hsts: ""
 
+  # Key exchange groups the edge and mesh proxies offer when they dial a backend
+  # over TLS. Envoy's default (X25519, P-256) shares nothing with a cnsa2 backend.
+  backend:
+    ecdhCurves:
+      - MLKEM1024
+      - P-384
+
   # Internal mesh CA: a self-signed root mints the ECDSA P-384 CA behind the
   # `dfe-internal-ca` ClusterIssuer, which backing-service certs (ClickHouse,
   # Kafka, OTLP) chain to. Inert until a Certificate references the issuer.
@@ -105,14 +115,9 @@ tls:
       secretStoreName: dfe-secret-store
       secretStoreKind: ClusterSecretStore
       # KV path in the {project}/{env}/<area>/<name> convention. Empty derives it.
-      # The root is stored as <remoteKey>-crt and <remoteKey>-key, and the path
-      # itself is read for a root an older release stored there.
+      # The root is stored whole as <remoteKey>-tls.
       remoteKey: ""
-      # Underscored, not tls.crt: the Vault provider reads a property as a gjson
-      # path, where a dot means nesting.
-      certProperty: tls_crt
-      keyProperty: tls_key
-      # Tags on the two store entries. AWS Secrets Manager applies them at
+      # Tags on the store entry. AWS Secrets Manager applies them at
       # CreateSecret, Vault ignores them. bootstrap.sh and layer2-edge.yaml fill
       # this from DFE_RESOURCE_TAGS.
       tags: {}

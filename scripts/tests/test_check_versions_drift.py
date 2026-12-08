@@ -820,65 +820,90 @@ _HELM_LINT = Path(".github/workflows/helm-lint.yml")
 _RELEASE = Path(".github/workflows/release.yml")
 
 
-def _workflow(version: str) -> str:
-    return f'name: x\nenv:\n  HELM_VERSION: "{version}"\njobs: {{}}\n'
+_READ_PIN = 'print("version=" + load_versions()["toolbox.helm"])\n'
 
 
-def test_the_committed_workflows_agree_on_helm() -> None:
-    texts = {path: drift.read_source(path) for path in drift.HELM_WORKFLOWS}
-    problems = drift.helm_version_problems(texts)
+def _install(version: str) -> str:
+    return (
+        "      - uses: azure/setup-helm@0123 # v5.1.0\n"
+        f"        with:\n          version: {version}\n"
+    )
+
+
+def test_ci_installs_only_the_toolbox_helm() -> None:
+    workflows = drift.workflow_texts()
+    problems = drift.helm_install_problems(
+        drift.read_source(drift.HELM_ACTION), workflows
+    )
+    expect("every install is toolbox.helm", problems == [], f"got {problems}")
     expect(
-        "helm-lint.yml and release.yml install one Helm",
-        problems == [],
-        f"got {problems}",
+        "and every workflow is read",
+        {_HELM_LINT, _RELEASE} <= set(workflows),
+        f"{sorted(workflows)}",
     )
+
+
+def test_a_helm_install_off_the_toolbox_pin_is_reported() -> None:
+    action = _READ_PIN + _install("${{ steps.pin.outputs.version }}")
+    uses = "      - " + drift.HELM_ACTION_USE
+    other = Path(".github/workflows/other.yml")
+    clean = {_HELM_LINT: uses, _RELEASE: uses}
+    cases = [
+        ("a literal version", _READ_PIN + _install('"4.3.0"'), {}, "[DRIFT]", "4.3.0"),
+        (
+            "an unquoted literal",
+            _READ_PIN + _install("v4.3.2"),
+            {},
+            "[DRIFT]",
+            "v4.3.2",
+        ),
+        (
+            "a second install with a literal",
+            action + _install('"4.2.4"'),
+            {},
+            "[DRIFT]",
+            "4.2.4",
+        ),
+        (
+            "an expression that never reads the pin",
+            _install("${{ vars.HELM }}"),
+            {},
+            "[missing]",
+            "never reads toolbox.helm",
+        ),
+        (
+            "an action with no install",
+            _READ_PIN,
+            {},
+            "[missing]",
+            "no azure/setup-helm",
+        ),
+        (
+            "a workflow running setup-helm itself",
+            action,
+            {other: _install('"4.3.0"')},
+            "[DRIFT]",
+            f"{other}: runs azure/setup-helm itself",
+        ),
+        (
+            "release.yml dropping the action",
+            action,
+            {_RELEASE: "jobs: {}\n"},
+            "[missing]",
+            f"{_RELEASE}: never installs",
+        ),
+    ]
     expect(
-        "and both files are read",
-        set(texts) == {_HELM_LINT, _RELEASE},
-        f"{sorted(texts)}",
+        "the clean inputs report nothing",
+        drift.helm_install_problems(action, clean) == [],
     )
-
-
-def test_a_helm_version_moved_in_one_workflow_is_drift() -> None:
-    problems = drift.helm_version_problems(
-        {_HELM_LINT: _workflow("4.3.0"), _RELEASE: _workflow("4.2.4")}
-    )
-    expect("one drift line", len(problems) == 1, f"got {problems}")
-    if problems:
+    for label, action_text, overrides, tag, detail in cases:
+        problems = drift.helm_install_problems(action_text, clean | overrides)
         expect(
-            "naming both values",
-            "4.3.0" in problems[0] and "4.2.4" in problems[0],
-            problems[0],
+            f"{label} is reported",
+            len(problems) == 1 and tag in problems[0] and detail in problems[0],
+            f"got {problems}",
         )
-        expect("and both files", str(_RELEASE) in problems[0], problems[0])
-
-
-def test_a_workflow_that_stops_pinning_helm_is_reported() -> None:
-    """A literal the pattern no longer finds would otherwise compare as agreement."""
-    problems = drift.helm_version_problems(
-        {
-            _HELM_LINT: _workflow("4.2.4"),
-            _RELEASE: "env:\n  HELM_VERSION: ${{ vars.HELM }}\n",
-        }
-    )
-    expect(
-        "the file with no literal is named",
-        any(str(_RELEASE) in p for p in problems),
-        f"got {problems}",
-    )
-
-
-def test_the_toolbox_helm_is_not_tied_to_the_workflows() -> None:
-    """toolbox.helm is the toolbox image's own pin, a separate decision."""
-    texts = {_HELM_LINT: _workflow("4.2.4"), _RELEASE: _workflow("4.2.4")}
-    expect(
-        "agreeing workflows pass whatever toolbox.helm says",
-        drift.helm_version_problems(texts) == [],
-    )
-    expect(
-        "and no check holds HELM_VERSION to it",
-        not any(c.file in (_HELM_LINT, _RELEASE) for c in drift.CHECKS),
-    )
 
 
 _APPS_APPSET = Path("argocd/appsets/layer2-apps.yaml")

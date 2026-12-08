@@ -250,6 +250,9 @@ spec:
         - mountPath: /etc/dfe/clickhouse-ca
           name: clickhouse-ca
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       nodeSelector:
         dfe.hyperi.io/workload: dfe
       securityContext:

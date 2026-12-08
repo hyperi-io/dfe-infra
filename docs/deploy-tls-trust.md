@@ -30,7 +30,7 @@ With `tls.internalCA.persist.enabled` on, the root persists across a rebuild, so
 
 ### The store
 
-The root is two entries, `<project>/<env>/pki/internal-ca-crt` (property `tls_crt`) and `<project>/<env>/pki/internal-ca-key` (property `tls_key`), because ESO checks `IfNotExists` per entry and the AWS provider checks the entry, not the property. The restore also reads `<project>/<env>/pki/internal-ca`, the single entry older releases wrote, and writes a complete pair from either layout or nothing. Properties are underscored because the Vault provider reads a property as a gjson path.
+The root is one entry, `<project>/<env>/pki/internal-ca-tls`, holding the whole cert-manager Secret (`tls.crt`, `tls.key`, `ca.crt`). ESO checks `IfNotExists` once per entry and writes an entry in one call, so the cert and key land together or not at all. The restore reads that entry alone and writes nothing unless it holds both the cert and the key.
 
 On AWS Secrets Manager the external-secrets role can create, write, tag and describe secrets under `<project>/<env>/pki/` and nowhere else (`terraform/modules/secrets/aws-sm`). ESO creates the root under the account's `aws/secretsmanager` key, not the deployment key, so it outlives the key a teardown schedules for deletion. The CA secrets have the cloud root's governance tag set, run tags included (`DFE_RESOURCE_TAGS`). Surviving a teardown holds for a persistent deployment. A tagged test run's root has that run's tags, so the run's sweep deletes it and the next run mints a fresh one.
 
@@ -63,7 +63,7 @@ Vault signs from the CSR's SANs, so the leaf has an empty subject and a critical
 
 ## In-cluster ClickHouse
 
-A deployment that has a CA runs its in-cluster hops over TLS with verification on. One without stays on plain HTTP. For ClickHouse that's one block, `clickhouse.tls` in `argocd/values/common.yaml`, which the server chart and every client chart read and apply by the same rule: `enabled` and a CA to sign with. Nothing is installed on a developer box, because pods alone verify this certificate.
+A deployment that has a CA runs its in-cluster hops over TLS with verification on. One without stays on plain HTTP. For ClickHouse that's one block, `clickhouse.tls` in `argocd/values/common.yaml`, which the server chart and every client chart read and apply by one rule, the dfe-common library's `dfe-common.clickhouseTls`: `enabled` and a CA to sign with. Nothing is installed on a developer box, because pods alone verify this certificate.
 
 - With the edge module on (bootstrap's default) the certificate comes from `dfe-internal-ca`. The data and apps appsets set `clickhouse.tls.internalCA.present` from the cluster's `dfe.hyperi.io/edge` label, the same one that decides whether the gateway chart minting that issuer is deployed.
 - `clickhouse.tls.issuerRef` names another cert-manager issuer (an estate PKI, AWS Private CA or corporate CA) in the deploy repo's `infra/common.yaml`, and turns TLS on with the edge module on or off. It has to sign for in-cluster Service names such as `dfe-clickhouse-clickhouse-headless.clickhouse.svc.cluster.local`. Public ACME can't, and a Vault sign role has to allow those names and their `*.` form.

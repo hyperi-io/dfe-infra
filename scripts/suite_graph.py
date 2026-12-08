@@ -456,7 +456,7 @@ _ROLE_TITLE = {
     "ui": "UI",
 }
 
-OVERVIEW_BLOCKS = ("overview:services", "overview:platform")
+OVERVIEW_BLOCKS = ("overview:services", "overview:libraries", "overview:platform")
 
 
 def _mid(name: str) -> str:
@@ -575,17 +575,21 @@ def _group_title(members: list[str], graph: dict) -> str:
 def mermaid_overview(graph: dict, block: str) -> str:
     """Nodes only, in boxes by what they share. Edges are the per-producer diagrams' job.
 
-    `services` is the service nodes boxed by language. `platform` is every other
-    node boxed by role.
+    `services` is the service nodes boxed by language, `libraries` the library
+    nodes, and `platform` every other node boxed by role.
     """
     nodes = graph["nodes"]
     if block == "services":
         key, titles = "language", _LANGUAGE
         picked = [n for n in nodes if nodes[n]["role"] == "service"]
         scope = "Suite overview, services"
+    elif block == "libraries":
+        key, titles = "role", _ROLE_TITLE
+        picked = [n for n in nodes if nodes[n]["role"] == "library"]
+        scope = "Suite overview, libraries"
     else:
         key, titles = "role", _ROLE_TITLE
-        picked = [n for n in nodes if nodes[n]["role"] != "service"]
+        picked = [n for n in nodes if nodes[n]["role"] not in ("service", "library")]
         scope = "Suite overview, platform"
     picked_sorted = sorted(picked)
     boxes: dict[str, list[str]] = {}
@@ -682,7 +686,7 @@ def mermaid_producer(graph: dict, producer: str) -> str:
 
 
 def block_names(graph: dict) -> list[str]:
-    """Every block the page can carry: the overview halves, then one per producer."""
+    """Every block the page can carry: the three overviews, then one per producer."""
     producers = sorted({e["from"] for e in graph.get("edges", [])})
     return [*OVERVIEW_BLOCKS, *(f"producer:{p}" for p in producers)]
 

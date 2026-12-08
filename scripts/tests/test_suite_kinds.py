@@ -36,6 +36,7 @@ from dfe_suite.kinds import (
     check_edge,
     check_generated_file,
     check_image_pin,
+    check_lock_dep,
     check_mirrored_logic,
     check_python_dep,
     check_vendored_file,
@@ -441,6 +442,82 @@ class PythonDepTests(unittest.TestCase):
         )
         assert result.moved is None
         assert "does not exist" in result.detail
+
+
+class LockDepTests(unittest.TestCase):
+    """A package the consumer resolves only through another member's range."""
+
+    _CARGO_LOCK = 'version = 4\n\n[[package]]\nname = "grippo"\nversion = "0.2.4"\n'
+    _UV_LOCK = 'version = 1\n\n[[package]]\nname = "grippo"\nversion = "0.2.4"\n'
+
+    def test_each_lock_and_what_it_answers(self) -> None:
+        cases = [
+            (
+                "Cargo.lock",
+                self._CARGO_LOCK,
+                True,
+                ACTION_REBUILD_RUST,
+                "resolves grippo 0.2.4",
+            ),
+            (
+                "uv.lock",
+                self._UV_LOCK,
+                True,
+                ACTION_REBUILD_PYTHON,
+                "resolves grippo 0.2.4",
+            ),
+            (
+                "Cargo.lock",
+                'version = 4\n\n[[package]]\nname = "tokio"\nversion = "1.0.0"\n',
+                None,
+                ACTION_HUMAN_READ,
+                "no longer resolves grippo",
+            ),
+            (
+                "Cargo.toml",
+                self._CARGO_LOCK,
+                None,
+                ACTION_HUMAN_READ,
+                "is not a Cargo.lock or uv.lock",
+            ),
+            (
+                "Cargo.lock",
+                "[[package]\nname =",
+                None,
+                ACTION_HUMAN_READ,
+                "is not readable TOML",
+            ),
+        ]
+        for name, text, moved, action, detail in cases:
+            with (
+                self.subTest(name=name, detail=detail),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                repo = Path(tmp) / "dfe-loader"
+                repo.mkdir()
+                (repo / name).write_text(text, encoding="utf-8", newline="\n")
+                edge = {
+                    "from": "grippo-rs",
+                    "to": "dfe-loader",
+                    "kind": "lock-dep",
+                    "evidence": f"dfe-loader/{name}",
+                }
+                result = check_lock_dep(
+                    edge, producer_version="0.2.5", consumer_repo=repo, package="grippo"
+                )
+                assert result.moved is moved
+                assert result.action == action
+                assert detail in result.detail
+
+    def test_no_package_on_the_node_is_not_a_verdict(self) -> None:
+        edge = {
+            "from": "grippo-rs",
+            "to": "dfe-loader",
+            "evidence": "dfe-loader/Cargo.lock",
+        }
+        result = check_lock_dep(edge, producer_version="0.2.5", consumer_repo=Path("."))
+        assert result.moved is None
+        assert result.action == ACTION_HUMAN_READ
 
 
 class GeneratedFileTests(unittest.TestCase):

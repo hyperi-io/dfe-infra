@@ -26,6 +26,9 @@ from dataclasses import dataclass
 
 import argocd_release
 
+# bootstrap.sh's DFE_OWNED_ANNOTATION: on the namespace of each operator it installed.
+OWNED_ANNOTATION = "dfe.hyperi.io/installed-by-bootstrap"
+
 
 @dataclass(frozen=True, slots=True)
 class HelmRelease:

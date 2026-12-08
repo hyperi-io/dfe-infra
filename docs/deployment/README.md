@@ -99,7 +99,7 @@ flowchart TB
 
 *Figure 1. L4 Detail -- Deployment layers.* Up: [L3 Components -- Argo CD](../argo-cd.md).
 
-- Bootstrap (`bootstrap/bootstrap.sh`) probes each dependency: StorageClass, cert-manager, External Secrets and Argo CD. A healthy controller on the cluster is adopted, otherwise we install our copy. The Argo CD we installed (release `argocd` in namespace `argocd`) is upgraded in place on every re-run, so a chart pin or an install flag reaches a live cluster. An adopted Argo is never reconfigured.
+- Bootstrap (`bootstrap/bootstrap.sh`) probes each dependency: StorageClass, cert-manager, External Secrets and Argo CD. A healthy controller on the cluster is adopted, otherwise we install our copy. What we installed is upgraded in place on every re-run, so a chart pin or an install flag reaches a live cluster. Argo CD is recognised by its release values, the Valkey cache by its labels, and cert-manager, External Secrets and MetalLB by the `dfe.hyperi.io/installed-by-bootstrap` annotation on their namespace. An adopted one is never reconfigured.
 - Layer 1 (`argocd/appsets/layer1-addons.yaml`, `layer2-data.yaml` and, on `scale`, `layer-scale.yaml`) is the addons and the backing services: ClickHouse, DocumentDB and Kafka where the tier has one, from base charts plus the deploy repo's `infra/` overlay.
 - Layer 2 (`argocd/appsets/layer2-apps.yaml`) is one Application per deploy-repo `values/*-values.yaml`, dfe-hyperdx included. Each is the component's thin chart over OCI, pinned by digest, beside `helm/charts/dfe-extras`, with the `$values` overlay layered last.
 

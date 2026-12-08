@@ -100,6 +100,15 @@ thin chart's env.
             - name: DFE_ENGINE_DIRECT_TLS_CA
               value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
             {{- end }}
+            {{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine") }}
+            # The API port serves HTTPS from the engine's in-cluster cert. Its callers trust the ca.crt beside it.
+            - name: DFE_ENGINE_API_TLS_CERT_FILE
+              value: {{ printf "%s/tls.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+            - name: DFE_ENGINE_API_TLS_KEY_FILE
+              value: {{ printf "%s/tls.key" (include "dfe-extras.tlsMountPath" .) | quote }}
+            - name: DFE_ENGINE_API_TLS_PROFILE
+              value: {{ .Values.inClusterTls.profile | default "standard" | quote }}
+            {{- end }}
             {{- with .Values.stackVersion }}
             # From the cluster secret's stack_version annotation. GET /api/v1/system/version prefers the deploy repo's pins.yaml
             # and falls back to this.

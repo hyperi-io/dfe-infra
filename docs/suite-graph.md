@@ -141,7 +141,97 @@ flowchart TB
 
 *Figure 1. L4 Detail -- Suite overview, services. Boxes group the services by language.* Up: top of dfe-infra.
 
-Everything that is not a service is a library, a piece of infra, content or a UI.
+The libraries are what the services build on.
+
+<!-- suite-graph:begin overview:libraries -->
+```mermaid
+---
+config:
+  theme: base
+  look: neo
+  fontFamily: Inter, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif
+  flowchart:
+    curve: linear
+    nodeSpacing: 40
+    rankSpacing: 64
+    padding: 18
+    wrappingWidth: 280
+    htmlLabels: true
+  elk:
+    preset: modelOrder
+  themeVariables:
+    fontSize: 15px
+    lineColor: "#64748B"
+    primaryTextColor: "#0F172A"
+    nodeBorder: "#334155"
+    clusterBorder: "#0072B2"
+    edgeLabelBackground: "#FFFFFF"
+  themeCSS: >-
+    p{margin:0}
+    .node[data-look] rect,.node[data-look] path,.node[data-look] polygon,.node[data-look] .outer-path{filter:drop-shadow(0 1px 2px rgba(15,23,42,.10)) drop-shadow(0 6px 14px rgba(15,23,42,.10))}
+    .node rect{rx:10px;ry:10px}
+    .cluster rect{rx:16px;ry:16px}
+    .node .label div{min-width:150px}
+    .node.decision .label div{min-width:0}
+    .cluster[data-look] rect{filter:none}
+    .nodeLabel{line-height:1.35}
+    .nodeLabel b{font-weight:600;font-size:15px;letter-spacing:-0.01em}
+    .nodeLabel span{font-size:12.5px;font-weight:400;color:#334155}
+    .cluster-label span.nodeLabel{display:inline-block;background:#FFFFFF;color:#0B2A3F;border:1.5px solid #0072B2;border-radius:999px;padding:2px 12px;font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+    .flowchart-link{stroke-width:1.75px}
+    .labelBkg{background:transparent!important}
+    span.edgeLabel{display:inline-block;background:#FFFFFF!important;color:#1E293B;border:1px solid #94A3B8;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:500}
+    span.edgeLabel p{background:transparent!important}
+    .label-icon{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
+    .icon-shape path[stroke-width="0"][fill="none"]{fill:#FFFFFF;stroke:#FFFFFF;stroke-width:12px;stroke-linejoin:round}
+    .icon-shape p{background:transparent!important;color:#0F172A}
+    .ingest .label-icon{color:#0E8A7D}
+    .xform .label-icon{color:#7B4FB0}
+    .load .label-icon{color:#0072B2}
+    .bus .label-icon{color:#A8517F}
+    .store .label-icon{color:#00785A}
+    .ui .label-icon{color:#D9480F}
+    .ext .label-icon{color:#64748B}
+---
+flowchart TB
+    accTitle: L4 Detail -- Suite overview, libraries
+    accDescr: The suite has 7 members that are not services, in 1 boxes. dfe-clickhouse-rs, factbook-rs, grippo-rs, logreducer, scalo-py, scalo-rs and vector-vrl sit in Libraries.
+
+    subgraph libraries["Libraries"]
+        direction LR
+        dfe_clickhouse_rs("<b>dfe-clickhouse-rs</b>")
+        factbook_rs("<b>factbook-rs</b>")
+        grippo_rs("<b>grippo-rs</b>")
+        logreducer("<b>logreducer</b>")
+        scalo_py("<b>scalo-py</b>")
+        scalo_rs("<b>scalo-rs</b>")
+        vector_vrl("<b>vector-vrl</b>")
+        dfe_clickhouse_rs ~~~ factbook_rs ~~~ grippo_rs
+        logreducer ~~~ scalo_py
+        scalo_rs ~~~ vector_vrl
+    end
+
+    class dfe_clickhouse_rs,factbook_rs,grippo_rs,logreducer,scalo_py,scalo_rs,vector_vrl part
+    %% merrow:begin
+    classDef ingest fill:#FFFFFF,stroke:#0E8A7D,stroke-width:3px,color:#0F172A
+    classDef xform fill:#FFFFFF,stroke:#7B4FB0,stroke-width:3px,color:#0F172A
+    classDef load fill:#FFFFFF,stroke:#0072B2,stroke-width:3px,color:#0F172A
+    classDef bus fill:#FFFFFF,stroke:#A8517F,stroke-width:3px,color:#0F172A
+    classDef store fill:#FFFFFF,stroke:#00785A,stroke-width:3px,color:#0F172A
+    classDef ui fill:#FFFFFF,stroke:#D9480F,stroke-width:3px,color:#0F172A
+    classDef ext fill:#F4F6F8,stroke:#94A3B8,stroke-width:1.5px,stroke-dasharray:5 4,color:#0F172A
+    classDef decision fill:#FFFFFF,stroke:#9A6700,stroke-width:3px,color:#0F172A
+    classDef error fill:#FFFFFF,stroke:#C2410C,stroke-width:3px,color:#0F172A
+    classDef control fill:#FFFFFF,stroke:#334155,stroke-width:3px,color:#0F172A
+    classDef part fill:#FFFFFF,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style libraries fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
+    %% merrow:end
+```
+<!-- suite-graph:end overview:libraries -->
+
+*Figure 2. L4 Detail -- Suite overview, libraries.* Up: top of dfe-infra.
+
+The rest is infra, content or a UI.
 
 <!-- suite-graph:begin overview:platform -->
 ```mermaid
@@ -195,20 +285,8 @@ config:
 ---
 flowchart TB
     accTitle: L4 Detail -- Suite overview, platform
-    accDescr: The suite has 12 members that are not services, in 4 boxes. dfe-clickhouse-rs, factbook-rs, logreducer, scalo-py, scalo-rs and vector-vrl sit in Libraries. dfe-deploy and dfe-schemas sit in Content. dfe-docker and dfe-infra sit in Infra. dfe-hyperdx and dfe-ui sit in UI.
+    accDescr: The suite has 6 members that are not services, in 3 boxes. dfe-deploy and dfe-schemas sit in Content. dfe-docker and dfe-infra sit in Infra. dfe-hyperdx and dfe-ui sit in UI.
 
-    subgraph libraries["Libraries"]
-        direction LR
-        dfe_clickhouse_rs("<b>dfe-clickhouse-rs</b>")
-        factbook_rs("<b>factbook-rs</b>")
-        logreducer("<b>logreducer</b>")
-        scalo_py("<b>scalo-py</b>")
-        scalo_rs("<b>scalo-rs</b>")
-        vector_vrl("<b>vector-vrl</b>")
-        dfe_clickhouse_rs ~~~ factbook_rs
-        logreducer ~~~ scalo_py
-        scalo_rs ~~~ vector_vrl
-    end
     subgraph content["Content"]
         direction LR
         dfe_deploy("<b>dfe-deploy</b>")
@@ -224,12 +302,10 @@ flowchart TB
         dfe_hyperdx("<b>dfe-hyperdx</b>")
         dfe_ui("<b>dfe-ui</b>")
     end
-    libraries ~~~ content
-    libraries ~~~ infra
-    libraries ~~~ ui
+    content ~~~ infra
+    content ~~~ ui
 
     class dfe_deploy,dfe_docker,dfe_infra control
-    class dfe_clickhouse_rs,factbook_rs,logreducer,scalo_py,scalo_rs,vector_vrl part
     class dfe_schemas store
     class dfe_hyperdx,dfe_ui ui
     %% merrow:begin
@@ -244,7 +320,6 @@ flowchart TB
     classDef error fill:#FFFFFF,stroke:#C2410C,stroke-width:3px,color:#0F172A
     classDef control fill:#FFFFFF,stroke:#334155,stroke-width:3px,color:#0F172A
     classDef part fill:#FFFFFF,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
-    style libraries fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
     style content fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
     style infra fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
     style ui fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
@@ -252,7 +327,7 @@ flowchart TB
 ```
 <!-- suite-graph:end overview:platform -->
 
-*Figure 2. L4 Detail -- Suite overview, platform. Boxes group the members by role.* Up: top of dfe-infra.
+*Figure 3. L4 Detail -- Suite overview, platform. Boxes group the members by role.* Up: top of dfe-infra.
 
 ## Reading an edge
 
@@ -267,6 +342,108 @@ The `kind` says HOW the two are tied, and `edge_kinds` in the file carries the c
 ## The build cycles
 
 One diagram per producer whose release puts something in motion. Every producer in the file has one, so a new producer with no block is an advisory the drift check raises, not a gap nobody sees. Solid arrows are lockstep or potential and dotted arrows are derived. Each caption says which kind is which.
+
+### grippo-rs
+
+scalo-rs and scalo-py declare grippo's range. Each Rust service takes grippo through scalo-rs features, so its own Cargo.lock is the only place the version shows. A grippo release inside scalo-rs's range moves with `cargo update -p grippo`, and one outside it waits for a scalo-rs release.
+
+<!-- suite-graph:begin producer:grippo-rs -->
+```mermaid
+---
+config:
+  theme: base
+  look: neo
+  fontFamily: Inter, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif
+  flowchart:
+    curve: linear
+    nodeSpacing: 40
+    rankSpacing: 64
+    padding: 18
+    wrappingWidth: 280
+    htmlLabels: true
+  elk:
+    preset: modelOrder
+  themeVariables:
+    fontSize: 15px
+    lineColor: "#64748B"
+    primaryTextColor: "#0F172A"
+    nodeBorder: "#334155"
+    clusterBorder: "#0072B2"
+    edgeLabelBackground: "#FFFFFF"
+  themeCSS: >-
+    p{margin:0}
+    .node[data-look] rect,.node[data-look] path,.node[data-look] polygon,.node[data-look] .outer-path{filter:drop-shadow(0 1px 2px rgba(15,23,42,.10)) drop-shadow(0 6px 14px rgba(15,23,42,.10))}
+    .node rect{rx:10px;ry:10px}
+    .cluster rect{rx:16px;ry:16px}
+    .node .label div{min-width:150px}
+    .node.decision .label div{min-width:0}
+    .cluster[data-look] rect{filter:none}
+    .nodeLabel{line-height:1.35}
+    .nodeLabel b{font-weight:600;font-size:15px;letter-spacing:-0.01em}
+    .nodeLabel span{font-size:12.5px;font-weight:400;color:#334155}
+    .cluster-label span.nodeLabel{display:inline-block;background:#FFFFFF;color:#0B2A3F;border:1.5px solid #0072B2;border-radius:999px;padding:2px 12px;font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+    .flowchart-link{stroke-width:1.75px}
+    .labelBkg{background:transparent!important}
+    span.edgeLabel{display:inline-block;background:#FFFFFF!important;color:#1E293B;border:1px solid #94A3B8;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:500}
+    span.edgeLabel p{background:transparent!important}
+    .label-icon{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
+    .icon-shape path[stroke-width="0"][fill="none"]{fill:#FFFFFF;stroke:#FFFFFF;stroke-width:12px;stroke-linejoin:round}
+    .icon-shape p{background:transparent!important;color:#0F172A}
+    .ingest .label-icon{color:#0E8A7D}
+    .xform .label-icon{color:#7B4FB0}
+    .load .label-icon{color:#0072B2}
+    .bus .label-icon{color:#A8517F}
+    .store .label-icon{color:#00785A}
+    .ui .label-icon{color:#D9480F}
+    .ext .label-icon{color:#64748B}
+---
+flowchart TB
+    accTitle: L4 Detail -- grippo-rs build cycle
+    accDescr: A grippo-rs release puts 9 consumers in motion. dfe-archiver, dfe-fetcher, dfe-loader, dfe-receiver, dfe-transform-elastic, dfe-transform-vector and dfe-transform-vrl take lock-dep. scalo-py takes python-dep. scalo-rs takes cargo-dep.
+
+    grippo_rs("<b>grippo-rs</b>")
+    subgraph rust_services["Rust services"]
+        direction LR
+        dfe_archiver("<b>dfe-archiver</b>")
+        dfe_fetcher("<b>dfe-fetcher</b>")
+        dfe_loader("<b>dfe-loader</b>")
+        dfe_receiver("<b>dfe-receiver</b>")
+        dfe_transform_elastic("<b>dfe-transform-elastic</b>")
+        dfe_transform_vector("<b>dfe-transform-vector</b>")
+        dfe_transform_vrl("<b>dfe-transform-vrl</b>")
+        dfe_archiver ~~~ dfe_fetcher ~~~ dfe_loader
+        dfe_receiver ~~~ dfe_transform_elastic
+        dfe_transform_vector ~~~ dfe_transform_vrl
+    end
+    scalo_py("<b>scalo-py</b>")
+    scalo_rs("<b>scalo-rs</b>")
+
+    grippo_rs -->|lock-dep| rust_services
+    grippo_rs -->|python-dep| scalo_py
+    grippo_rs -->|cargo-dep| scalo_rs
+
+    class dfe_fetcher,dfe_receiver ingest
+    class dfe_archiver,dfe_loader load
+    class grippo_rs,scalo_py,scalo_rs part
+    class dfe_transform_elastic,dfe_transform_vector,dfe_transform_vrl xform
+    %% merrow:begin
+    classDef ingest fill:#FFFFFF,stroke:#0E8A7D,stroke-width:3px,color:#0F172A
+    classDef xform fill:#FFFFFF,stroke:#7B4FB0,stroke-width:3px,color:#0F172A
+    classDef load fill:#FFFFFF,stroke:#0072B2,stroke-width:3px,color:#0F172A
+    classDef bus fill:#FFFFFF,stroke:#A8517F,stroke-width:3px,color:#0F172A
+    classDef store fill:#FFFFFF,stroke:#00785A,stroke-width:3px,color:#0F172A
+    classDef ui fill:#FFFFFF,stroke:#D9480F,stroke-width:3px,color:#0F172A
+    classDef ext fill:#F4F6F8,stroke:#94A3B8,stroke-width:1.5px,stroke-dasharray:5 4,color:#0F172A
+    classDef decision fill:#FFFFFF,stroke:#9A6700,stroke-width:3px,color:#0F172A
+    classDef error fill:#FFFFFF,stroke:#C2410C,stroke-width:3px,color:#0F172A
+    classDef control fill:#FFFFFF,stroke:#334155,stroke-width:3px,color:#0F172A
+    classDef part fill:#FFFFFF,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style rust_services fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
+    %% merrow:end
+```
+<!-- suite-graph:end producer:grippo-rs -->
+
+*Figure 4. L4 Detail -- grippo-rs build cycle. The two range declarations and the seven lock files are all potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### scalo-rs
 
@@ -364,7 +541,7 @@ flowchart TB
 ```
 <!-- suite-graph:end producer:scalo-rs -->
 
-*Figure 3. L4 Detail -- scalo-rs build cycle. The crate range is potential and the generated file is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 5. L4 Detail -- scalo-rs build cycle. The crate range is potential and the generated file is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### scalo-py
 
@@ -422,13 +599,17 @@ config:
 ---
 flowchart TB
     accTitle: L4 Detail -- scalo-py build cycle
-    accDescr: A scalo-py release puts 3 consumers in motion. culvert (optional) and vector-vrl take python-dep. dfe-engine takes contract-guard and python-dep.
+    accDescr: A scalo-py release puts 5 consumers in motion. culvert (optional), dfe-schemas, logreducer and vector-vrl take python-dep. dfe-engine takes contract-guard and python-dep.
 
     scalo_py("<b>scalo-py</b>")
     subgraph python_members["Python members"]
         direction LR
         culvert("<b>culvert</b><br/><span>optional</span>")
+        dfe_schemas("<b>dfe-schemas</b>")
+        logreducer("<b>logreducer</b>")
         vector_vrl("<b>vector-vrl</b>")
+        culvert ~~~ dfe_schemas
+        logreducer ~~~ vector_vrl
     end
     dfe_engine("<b>dfe-engine</b>")
 
@@ -436,7 +617,8 @@ flowchart TB
     scalo_py -->|contract-guard, python-dep| dfe_engine
 
     class culvert,dfe_engine control
-    class scalo_py,vector_vrl part
+    class scalo_py,logreducer,vector_vrl part
+    class dfe_schemas store
     %% merrow:begin
     classDef ingest fill:#FFFFFF,stroke:#0E8A7D,stroke-width:3px,color:#0F172A
     classDef xform fill:#FFFFFF,stroke:#7B4FB0,stroke-width:3px,color:#0F172A
@@ -454,7 +636,7 @@ flowchart TB
 ```
 <!-- suite-graph:end producer:scalo-py -->
 
-*Figure 4. L4 Detail -- scalo-py build cycle. The range declarations are potential and the contract guard is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 6. L4 Detail -- scalo-py build cycle. The range declarations are potential and the contract guard is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-engine
 
@@ -539,7 +721,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-engine -->
 
-*Figure 5. L4 Detail -- dfe-engine build cycle. The image pin is lockstep, and the generated and vendored files are potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 7. L4 Detail -- dfe-engine build cycle. The image pin is lockstep, and the generated and vendored files are potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-infra
 
@@ -625,7 +807,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-infra -->
 
-*Figure 6. L4 Detail -- dfe-infra build cycle. dfe-docker's `derived-pins` edge holds no copy, the `vendored-file` edge is lockstep and the `version-pin` edge is potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 8. L4 Detail -- dfe-infra build cycle. dfe-docker's `derived-pins` edge holds no copy, the `vendored-file` edge is lockstep and the `version-pin` edge is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-schemas
 
@@ -710,7 +892,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-schemas -->
 
-*Figure 7. L4 Detail -- dfe-schemas build cycle. The package range is potential and the version pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 9. L4 Detail -- dfe-schemas build cycle. The package range is potential and the version pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### logreducer
 
@@ -793,7 +975,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:logreducer -->
 
-*Figure 8. L4 Detail -- logreducer build cycle. The package range is potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 10. L4 Detail -- logreducer build cycle. The package range is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-clickhouse-rs
 
@@ -882,7 +1064,7 @@ flowchart TB
 ```
 <!-- suite-graph:end producer:dfe-clickhouse-rs -->
 
-*Figure 9. L4 Detail -- dfe-clickhouse-rs build cycle. The crate range is potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 11. L4 Detail -- dfe-clickhouse-rs build cycle. The crate range is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ## The build cycles: the deployed members
 
@@ -971,7 +1153,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-ui -->
 
-*Figure 10. L4 Detail -- dfe-ui build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 12. L4 Detail -- dfe-ui build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-hyperdx release moves one image pin in dfe-infra.
 
@@ -1052,7 +1234,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-hyperdx -->
 
-*Figure 11. L4 Detail -- dfe-hyperdx build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 13. L4 Detail -- dfe-hyperdx build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-deploy
 
@@ -1134,7 +1316,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-deploy -->
 
-*Figure 12. L4 Detail -- dfe-deploy build cycle. The version pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 14. L4 Detail -- dfe-deploy build cycle. The version pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### The components
 
@@ -1219,7 +1401,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-loader -->
 
-*Figure 13. L4 Detail -- dfe-loader build cycle. The image pin is lockstep and the mirrored logic is potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 15. L4 Detail -- dfe-loader build cycle. The image pin is lockstep and the mirrored logic is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-receiver release moves its image pin in dfe-infra, and dfe-engine carries a hand-written copy of its validation rules.
 
@@ -1300,7 +1482,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-receiver -->
 
-*Figure 14. L4 Detail -- dfe-receiver build cycle. The image pin is lockstep and the mirrored logic is potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 16. L4 Detail -- dfe-receiver build cycle. The image pin is lockstep and the mirrored logic is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-fetcher release moves one image pin in dfe-infra and nothing else.
 
@@ -1381,7 +1563,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-fetcher -->
 
-*Figure 15. L4 Detail -- dfe-fetcher build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 17. L4 Detail -- dfe-fetcher build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-archiver release moves one image pin in dfe-infra and nothing else.
 
@@ -1462,7 +1644,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-archiver -->
 
-*Figure 16. L4 Detail -- dfe-archiver build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 18. L4 Detail -- dfe-archiver build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-transform-vrl release moves one image pin in dfe-infra and nothing else.
 
@@ -1543,7 +1725,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-transform-vrl -->
 
-*Figure 17. L4 Detail -- dfe-transform-vrl build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 19. L4 Detail -- dfe-transform-vrl build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-transform-vector release moves one image pin in dfe-infra and nothing else.
 
@@ -1624,7 +1806,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-transform-vector -->
 
-*Figure 18. L4 Detail -- dfe-transform-vector build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 20. L4 Detail -- dfe-transform-vector build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 A dfe-transform-elastic release moves one image pin in dfe-infra and nothing else.
 
@@ -1705,7 +1887,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-transform-elastic -->
 
-*Figure 19. L4 Detail -- dfe-transform-elastic build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 21. L4 Detail -- dfe-transform-elastic build cycle. The image pin is lockstep.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ## The build-cycle table
 

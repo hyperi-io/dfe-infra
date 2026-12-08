@@ -239,11 +239,11 @@ def test_a_cluster_without_the_annotation_gets_no_tls_key(tmp_path: Path) -> Non
 # --- the gateway chart --------------------------------------------------------------
 
 
-def test_the_push_puts_the_tags_on_both_store_entries() -> None:
+def test_the_push_puts_the_tags_on_its_store_entry() -> None:
     entries = _push_entries(
         _gateway(set_json=("--set-json", f"tls.internalCA.persist.tags={TAGS_JSON}"))
     )
-    assert len(entries) == 2
+    assert len(entries) == 1
     for entry in entries:
         meta = entry["metadata"]
         assert meta["apiVersion"] == "kubernetes.external-secrets.io/v1alpha1", meta

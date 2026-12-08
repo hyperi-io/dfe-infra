@@ -250,6 +250,9 @@ spec:
         - mountPath: /etc/dfe/clickhouse-ca
           name: clickhouse-ca
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       securityContext:
         fsGroup: 1000
         runAsGroup: 1000

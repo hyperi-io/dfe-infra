@@ -385,7 +385,7 @@ def test_the_collector_waits_as_the_apps_do() -> None:
     gateway = _wait(_gateway(_chart("otel-collector", "aws", "scale", "otel")))
     assert _wait_shape(gateway) == _wait_shape(_wait(shim))
     assert (
-        f"http://dfe-engine.{APP_NAMESPACE}.svc.cluster.local:8000/readyz"
+        f"http://dfe-engine.{APP_NAMESPACE}.svc.cluster.local:9090/readyz"
         in gateway["command"][-1]
     )
     assert FETCH_LINES[1] in gateway["command"][-1]

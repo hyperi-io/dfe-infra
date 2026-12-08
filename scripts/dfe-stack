@@ -55,7 +55,14 @@ Subcommands:
                  dfe-engine's uv.lock locks, whose content.dfe-deploy template
                  names another stack, and a release-maturity stack with an
                  unpublished app or a DFE image lacking linux/amd64 or a native
-                 linux/arm64.
+                 linux/arm64. --cloud-baseline STACK adds the cloud-delta verdict,
+                 and --cloud-baseline alone takes the newest stack at or below
+                 this one with a passing cloud gate as STACK.
+  cloud-delta    Exit 1 when CANDIDATE changes a cloud input since BASELINE, the
+                 last stack the cloud test cycle passed on: a new minor, a pin
+                 outside the app sections, a file on a suite.yaml node's
+                 cloud_paths, or a deployment-contract key. A read that fails
+                 counts as a change. Prints what it found unchanged as evidence.
   suite          Read suite.yaml (membership + build-cycle edges): the whole
                  graph as JSON, the build-cycle table, a --producer,
                  --consumer or --lane slice, or (re)render the Mermaid blocks
@@ -72,6 +79,7 @@ Examples:
     python3 scripts/dfe-stack route --from 2.2.3 --to 2.2.4
     python3 scripts/dfe-stack resolve --pins ../dfe-deploy/pins.yaml
     python3 scripts/dfe-stack verify
+    python3 scripts/dfe-stack cloud-delta 2.2.4 2.2.5
     python3 scripts/dfe-stack suite --cycles
     python3 scripts/dfe-stack suite --producer scalo-rs
     python3 scripts/dfe-stack suite --consumer dfe-engine
@@ -83,19 +91,22 @@ chart-digests reads cut and bump-app make, read the registry through `docker
 buildx imagetools`. cut lists each app's published tags through the registry's
 OCI API. release-gate reads the pinned engine's uv.lock and the pinned dfe-deploy's
 pins.yaml from GitHub at every maturity. Every one of those reads is anonymous, so
-none needs a token.
+none needs a token. cloud-delta reads each thin chart's contract anonymously too, but
+diffs app repositories through `gh api` compare, which needs a gh login or GH_TOKEN.
 """
 
 import argparse
 import datetime
 import heapq
+import io
 import itertools
 import json
 import re
 import subprocess
 import sys
+import tarfile
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(__file__).resolve().parent
@@ -103,6 +114,7 @@ SCRIPTS = Path(__file__).resolve().parent
 # Sibling modules, imported by path so `python3 scripts/dfe-stack` works from any cwd.
 sys.path.insert(0, str(SCRIPTS))
 import composition  # noqa: E402
+import oci_registry  # noqa: E402
 import profiles  # noqa: E402
 import registry_pins  # noqa: E402
 import stack_freeze  # noqa: E402
@@ -414,9 +426,12 @@ def dfe_owned_pins(v: dict) -> dict[str, str]:
 
 
 # A stack's `gates:` entry kinds: the minimum gate a hotfix stack needs before its
-# tag, the full gate a release runs on its promoted digests, and an upgrade onto
-# the stack from one it declares in stack.previous.
-GATE_KINDS = ("hotfix-minimum", "ga-full", "upgrade")
+# tag, the full gate a release runs on its promoted digests, an upgrade onto
+# the stack from one it declares in stack.previous, and the cloud test cycle.
+GATE_KINDS = ("hotfix-minimum", "ga-full", "upgrade", "cloud")
+
+# `release-gate --cloud-baseline` with no value: find the baseline from the cloud gates.
+CLOUD_BASELINE_AUTO = "auto"
 
 # True once a major customer runs 2.2.x: an upgrade edge no passing upgrade gate
 # names is then refused by check-upgrade, route and release-gate, not warned about.
@@ -426,8 +441,8 @@ REFUSE_UNTESTED_EDGES = False
 def gate_digests(v: dict, kind: str) -> dict[str, str]:
     """The image -> digest set a gate of `kind` must have checked for this stack.
 
-    hotfix-minimum covers the hotfix apps. ga-full and upgrade cover every DFE image
-    the stack pins a digest for, the apps and the content images both.
+    hotfix-minimum covers the hotfix apps. ga-full, upgrade and cloud cover every DFE
+    image the stack pins a digest for, the apps and the content images both.
     """
     digests = v.get("digests", {})
     names = (
@@ -456,6 +471,22 @@ def gate_finding(v: dict, kind: str) -> str | None:
             return None
     names = ", ".join(f"{app}@{digest}" for app, digest in want.items())
     return f"no passing {kind} gate names exactly {names} (dfe-stack record-gate)"
+
+
+def cloud_baseline(root: dict, candidate: str) -> str | None:
+    """The newest stack at or below `candidate` whose passing cloud gate names its pinned digests."""
+    ceiling = semver_key(candidate)
+    if ceiling is None:
+        return None
+    stacks = root.get("stacks", {})
+    passed = [
+        n
+        for n in stack_names(root)
+        if (key := semver_key(n)) is not None
+        and key <= ceiling
+        and gate_finding(stacks[n], "cloud") is None
+    ]
+    return passed[-1] if passed else None
 
 
 def edge_test_run(v: dict, from_name: str) -> str | None:
@@ -1944,6 +1975,302 @@ def deploy_pin_finding(name: str, v: dict, org: str) -> tuple[str, str]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Cloud delta (dfe-stack cloud-delta) -- whether a stack changes anything only
+# the cloud test cycle exercises, since the last stack that cycle passed on.
+# ---------------------------------------------------------------------------
+
+# Stack sections not diffed as pins: app pins are read through each app's cloud
+# paths and deployment contract instead, and the rest is the stack's own metadata.
+NOT_CLOUD_SECTIONS = frozenset(
+    {
+        "apps",
+        "digests",
+        "chart-digests",
+        "content",
+        "constraints",
+        "stack",
+        "maturity",
+        "support",
+        "name",
+        "gates",
+        "hotfix",
+    }
+)
+
+# Deployment-contract keys that describe the image or the app's config, not how it deploys.
+NOT_DEPLOY_KEYS = frozenset(
+    {
+        "description",
+        "oci_labels",
+        "base_image",
+        "native_deps",
+        "image_profile",
+        "capabilities",
+        "config_schema",
+        "default_config",
+    }
+)
+
+# The suite node this checkout is, so its cloud paths are read from local git.
+SELF_NODE = "dfe-infra"
+
+# The compare API lists at most this many files, so a list this long may be cut short.
+COMPARE_FILE_CAP = 300
+
+HELM_CHART_LAYER = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+
+
+class CloudDeltaError(RuntimeError):
+    """A cloud input that could not be read, which counts as a delta."""
+
+
+def cloud_nodes() -> dict[str, tuple[str, list[str]]]:
+    """node -> (owner/repo, cloud_paths globs) for each suite.yaml node that declares any."""
+    found: dict[str, tuple[str, list[str]]] = {}
+    for name, node in suite_graph.load().get("nodes", {}).items():
+        globs = node.get("cloud_paths")
+        if globs is None:
+            continue
+        if not isinstance(globs, list) or not all(
+            isinstance(g, str) and g.lstrip("!") for g in globs
+        ):
+            raise SystemExit(
+                f"error: suite.yaml node {name}: cloud_paths must be a list of quoted globs"
+            )
+        found[name] = (str(node.get("repo", "")), globs)
+    return found
+
+
+def on_cloud_path(path: str, globs: list[str]) -> bool:
+    """Whether a path matches an include glob and no `!` exclude glob."""
+    p = PurePosixPath(path)
+    if any(p.full_match(g[1:]) for g in globs if g.startswith("!")):
+        return False
+    return any(p.full_match(g) for g in globs if not g.startswith("!"))
+
+
+def pin_delta(old: dict, new: dict) -> list[str]:
+    """`section.key old -> new` for each pin outside NOT_CLOUD_SECTIONS the stacks set differently."""
+    found: list[str] = []
+    for section in sorted((set(old) | set(new)) - NOT_CLOUD_SECTIONS):
+        a, b = old.get(section, {}), new.get(section, {})
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            if a != b:
+                found.append(f"{section} {a or '(unset)'} -> {b or '(unset)'}")
+            continue
+        for key in sorted(set(a) | set(b)):
+            if a.get(key) != b.get(key):
+                was, now = a.get(key) or "(unset)", b.get(key) or "(unset)"
+                found.append(f"{section}.{key} {was} -> {now}")
+    return found
+
+
+def _git_files(*args: str) -> list[str]:
+    """The paths one git listing prints in this checkout."""
+    out = _run(["git", "-C", str(REPO_ROOT), *args])
+    if out.returncode != 0:
+        raise CloudDeltaError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return [line for line in out.stdout.splitlines() if line]
+
+
+def infra_changed(baseline: str, candidate: str) -> list[str]:
+    """Files changed from the baseline's tag to the candidate's tag, or to the working tree when it has none.
+
+    --no-renames lists a moved file at both ends, so a move out of a cloud path still counts.
+    """
+    tagged = stack_freeze.is_tagged(candidate, REPO_ROOT)
+    to = [f"refs/tags/{candidate}"] if tagged else []
+    changed = _git_files(
+        "diff", "--name-only", "--no-renames", f"refs/tags/{baseline}", *to, "--"
+    )
+    if not to:
+        changed += _git_files("ls-files", "--others", "--exclude-standard")
+    return changed
+
+
+def repo_changed(repo: str, old: str, new: str) -> list[str]:
+    """Files a GitHub repository changed between two refs, a rename named at both ends."""
+    where = f"compare {repo} {old}...{new}"
+    out = _run(
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/compare/{old}...{new}?per_page=1",
+            "--jq",
+            "{n: (.files // [] | length), paths: [(.files // [])[]"
+            " | .filename, (.previous_filename // empty)]}",
+        ]
+    )
+    if out.returncode != 0:
+        raise CloudDeltaError(f"{where}: {out.stderr.strip() or 'gh api failed'}")
+    try:
+        listed = json.loads(out.stdout)
+    except ValueError as exc:
+        raise CloudDeltaError(f"{where}: {exc}") from exc
+    if listed["n"] >= COMPARE_FILE_CAP:
+        raise CloudDeltaError(
+            f"{where}: {listed['n']} files, the API's cap, so the list may be cut short"
+        )
+    return listed["paths"]
+
+
+def chart_contract(registry: str, chart: str, digest: str) -> dict:
+    """The deployment contract a thin chart carries as files/contract.json."""
+    host, _, org = registry.partition("/")
+    where = f"{registry}/charts/{chart}@{digest}"
+    repo = oci_registry.Repository(host, f"{org}/charts/{chart}")
+    try:
+        got = repo.manifest(digest)
+        if got is None:
+            raise CloudDeltaError(f"{where}: not in the registry")
+        layers = [
+            layer
+            for layer in got[1].get("layers", [])
+            if layer.get("mediaType") == HELM_CHART_LAYER
+        ]
+        if not layers:
+            raise CloudDeltaError(f"{where}: no chart layer")
+        blob = io.BytesIO(repo.blob(layers[0]["digest"]))
+        with tarfile.open(fileobj=blob, mode="r:gz") as tar:
+            member = tar.extractfile(f"{chart}/files/contract.json")
+            contract = json.loads(member.read()) if member else None
+    except (
+        oci_registry.RegistryReadError,
+        tarfile.TarError,
+        KeyError,
+        ValueError,
+    ) as exc:
+        raise CloudDeltaError(f"{where}: {exc}") from exc
+    if not isinstance(contract, dict):
+        raise CloudDeltaError(f"{where}: files/contract.json is not a JSON object")
+    return contract
+
+
+def contract_delta(old: dict, new: dict) -> list[str]:
+    """The deployment keys two contracts set differently, where null, empty and absent are one."""
+
+    def deploying(contract: dict) -> dict:
+        return {
+            k: v
+            for k, v in contract.items()
+            if k not in NOT_DEPLOY_KEYS and v not in (None, "", [], {})
+        }
+
+    a, b = deploying(old), deploying(new)
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+def _reason(kind: str, detail: str) -> str:
+    return f"{kind:<9}{detail}"
+
+
+def _repo_delta(
+    node: str, repo: str, globs: list[str], old: dict, new: dict, names: tuple[str, str]
+) -> tuple[list[str], list[str]]:
+    """(reasons, evidence) for one suite node's cloud paths between two stacks."""
+    base, cand = names
+    try:
+        if node == SELF_NODE:
+            label, changed = f"{base}...{cand}", infra_changed(base, cand)
+        else:
+            a, b = image_tag(old, node), image_tag(new, node)
+            if a == b:
+                return [], [_reason("path", f"{node} {a or 'unpinned'} in both")]
+            if not a or not b:
+                pinned = f"{a or '(unset)'} -> {b or '(unset)'}"
+                return [_reason("path", f"{node} pinned in one stack: {pinned}")], []
+            label, changed = f"{a}...{b}", repo_changed(repo, a, b)
+    except CloudDeltaError as exc:
+        return [_reason("unread", f"{node}: {exc}")], []
+    hits = sorted({p for p in changed if on_cloud_path(p, globs)})
+    if hits:
+        return [_reason("path", f"{node} {p} ({label})") for p in hits], []
+    count = len(set(changed))
+    return [], [_reason("path", f"{node} {label}: {count} file(s), none a cloud path")]
+
+
+def cloud_delta(
+    root: dict, baseline: str, candidate: str, registry: str
+) -> tuple[list[str], list[str]]:
+    """(reasons, evidence): why the candidate needs the cloud cycle the baseline passed, and what matched.
+
+    An input that cannot be read is a reason, so a failed read never skips the cycle.
+    """
+    base, old = stack_pins(root, baseline)
+    cand, new = stack_pins(root, candidate)
+    reasons: list[str] = []
+    evidence: list[str] = []
+    ka, kb = semver_key(base), semver_key(cand)
+    if ka is None or kb is None or ka[:2] != kb[:2]:
+        reasons.append(_reason("minor", f"{cand} is a new minor since {base}"))
+    pins = pin_delta(old, new)
+    reasons += [_reason("pin", p) for p in pins]
+    if not pins:
+        compared = sorted((set(old) | set(new)) - NOT_CLOUD_SECTIONS)
+        evidence.append(_reason("pin", f"same {', '.join(compared)}"))
+    for node, (repo, globs) in sorted(cloud_nodes().items()):
+        found, same = _repo_delta(node, repo, globs, old, new, (base, cand))
+        reasons += found
+        evidence += same
+    was = {chart: digest for _, chart, _, digest in chart_pins(old)}
+    unchanged: list[str] = []
+    for _, chart, _, digest in chart_pins(new):
+        before = was.pop(chart, None)
+        if before == digest:
+            unchanged.append(chart)
+        elif before is None or UNPUBLISHED_CHART in (before, digest):
+            moved = f"{(before or 'absent')[:19]} -> {digest[:19]}"
+            reasons.append(_reason("chart", f"{chart} {moved}"))
+        else:
+            try:
+                keys = contract_delta(
+                    chart_contract(registry, chart, before),
+                    chart_contract(registry, chart, digest),
+                )
+            except CloudDeltaError as exc:
+                reasons.append(_reason("unread", str(exc)))
+                continue
+            if keys:
+                reasons.append(_reason("contract", f"{chart}: {', '.join(keys)}"))
+            else:
+                unchanged.append(chart)
+    reasons += [_reason("chart", f"{chart} dropped in {cand}") for chart in sorted(was)]
+    if unchanged:
+        evidence.append(_reason("contract", f"same {', '.join(sorted(unchanged))}"))
+    return reasons, evidence
+
+
+def cmd_cloud_delta(args: argparse.Namespace) -> int:
+    """Exit 1 when the candidate changes a cloud input since the baseline, or one could not be read."""
+    reasons, evidence = cloud_delta(
+        load_root(), args.baseline, args.candidate, args.registry
+    )
+    if args.json:
+        record = {
+            "baseline": args.baseline,
+            "candidate": args.candidate,
+            "delta": bool(reasons),
+            "reasons": reasons,
+            "unchanged": evidence,
+        }
+        print(json.dumps(record, indent=2))
+        return 1 if reasons else 0
+    verdict = (
+        f"{len(reasons)} reason(s) to run the cloud test cycle"
+        if reasons
+        else "no delta, so the cloud test cycle can be skipped"
+    )
+    print(f"cloud-delta {args.baseline} -> {args.candidate}: {verdict}")
+    for line in reasons:
+        print(f"  {line}")
+    if evidence:
+        print("unchanged:")
+    for line in evidence:
+        print(f"  {line}")
+    return 1 if reasons else 0
+
+
 def cmd_release_gate(args: argparse.Namespace) -> int:
     """Fail a stack with a pin its repository contradicts, or a release with a gap.
 
@@ -1957,6 +2284,8 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
     their gate never touches the registry.
 
     Both pin checks run at every maturity (schemas_lock_finding, deploy_pin_finding).
+    With --cloud-baseline, a cloud delta since that stack fails a release and warns below it.
+    Given no stack, it takes cloud_baseline's. Finding none fails a release and warns below it.
     """
     root = load_root()
     name, v = stack_pins(root, args.stack)
@@ -1976,6 +2305,44 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
         pins_failed = True
         print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
     maturity = v.get("maturity", "")
+    baseline = args.cloud_baseline
+    if baseline == CLOUD_BASELINE_AUTO:
+        baseline = cloud_baseline(root, name)
+        if baseline is None:
+            detail = (
+                "has no stack at or below it with a passing cloud gate over its "
+                "pinned digests (dfe-stack record-gate --kind cloud)"
+            )
+            if maturity == "release":
+                pins_failed = True
+                print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+            else:
+                print(f"release-gate WARN: {name} {detail}")
+        else:
+            print(
+                f"release-gate {name}: cloud baseline {baseline}, from its cloud gate"
+            )
+    if baseline:
+        reasons, _ = cloud_delta(root, baseline, name, args.registry)
+        if not reasons:
+            print(
+                f"release-gate {name}: no cloud delta since {baseline}, "
+                "so no cloud test cycle is needed"
+            )
+        for reason in reasons:
+            said = " ".join(reason.split())
+            detail = f"cloud delta since {baseline}: {said}"
+            if maturity == "release":
+                pins_failed = True
+                print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+            else:
+                print(f"release-gate WARN: {name} {detail}")
+        if reasons and maturity == "release":
+            print(
+                f"release-gate FAIL: {name} needs a cloud test cycle: run it, then "
+                "record it (dfe-stack record-gate --kind cloud)",
+                file=sys.stderr,
+            )
     if maturity == "release":
         for frm in stack_previous(v):
             if edge_test_run(v, frm) is not None:
@@ -2111,7 +2478,7 @@ def cmd_record_gate(args: argparse.Namespace) -> int:
     """Write one `gates:` entry: what ran, against which pinned digests, and the result.
 
     The digest set comes from the stack itself, the hotfix apps for hotfix-minimum and
-    every app for ga-full, so the entry can only name what the stack pins now.
+    every pinned image for the other kinds, so the entry can only name what the stack pins now.
     release-gate accepts a passing entry only while those digests are unchanged.
     """
     root = load_root()
@@ -2918,7 +3285,31 @@ def main() -> int:
         action="store_true",
         help="a release must carry a passing ga-full gate over every pinned app digest",
     )
+    p.add_argument(
+        "--cloud-baseline",
+        metavar="STACK",
+        nargs="?",
+        const=CLOUD_BASELINE_AUTO,
+        help="the last stack a cloud test cycle passed on: a cloud delta since it "
+        "fails a release and warns below release. With no STACK, the newest stack "
+        "at or below this one with a passing cloud gate. Finding none fails a "
+        "release and warns below it",
+    )
     p.set_defaults(func=cmd_release_gate)
+
+    p = sub.add_parser(
+        "cloud-delta",
+        help="exit 1 when a stack changes a cloud input since the last stack a cloud "
+        "test cycle passed on",
+    )
+    p.add_argument("baseline", help="the last stack a cloud test cycle passed on")
+    p.add_argument("candidate", help="the stack to decide for")
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="print the reasons and the unchanged inputs as JSON",
+    )
+    p.set_defaults(func=cmd_cloud_delta)
 
     p = sub.add_parser(
         "record-gate", help="record a gate run against a stack's pinned digests"

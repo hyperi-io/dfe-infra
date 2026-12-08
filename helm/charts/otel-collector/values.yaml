@@ -81,7 +81,7 @@ waitForEngine:
   service: dfe-engine
   # Empty is appNamespace.
   namespace: ""
-  port: 8000
+  port: 9090  # the engine's /readyz on its observability port, plain HTTP when the API serves TLS
   timeoutSeconds: 600
   intervalSeconds: 5
   # The collector image has no shell, so the wait runs on busybox's wget.

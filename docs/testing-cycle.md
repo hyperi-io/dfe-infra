@@ -132,7 +132,7 @@ No step edits a tracked file. If a value belongs in git, it isn't estate-specifi
 
 ## The cluster contract ("vanilla Rancher") and preflight
 
-The product rule: assume a vanilla Rancher/RKE2 cluster and BRING what the stack needs. "Vanilla" means the things bootstrap CAN'T create. Everything else (cert-manager, ESO, Argo CD, MetalLB, local-path storage) is detect-or-install: an existing operator is adopted, an absent one installed. The Argo CD bootstrap installed is the exception. A re-run upgrades it in place to the pinned chart and flags, and preflight previews that as UPGRADES.
+The product rule: assume a vanilla Rancher/RKE2 cluster and BRING what the stack needs. "Vanilla" means the things bootstrap CAN'T create. Everything else (cert-manager, ESO, Argo CD, MetalLB, local-path storage) is detect-or-install: an existing operator is adopted, an absent one installed. What bootstrap installed is the exception. A re-run upgrades it in place to the pinned chart and flags, and preflight previews that as UPGRADES.
 
 What the cluster must supply:
 

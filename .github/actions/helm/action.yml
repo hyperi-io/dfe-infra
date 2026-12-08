@@ -1,0 +1,22 @@
+# Every Helm a workflow runs is the toolbox's, so CI renders what a deploy renders.
+name: toolbox Helm
+description: Installs the Helm versions.yaml pins as toolbox.helm. The caller checks out first.
+
+runs:
+  using: composite
+  steps:
+    - name: Read versions.yaml toolbox.helm
+      id: pin
+      shell: bash
+      run: |
+        python3 -I - <<'EOF' >> "$GITHUB_OUTPUT"
+        import sys
+        sys.path.insert(0, "scripts")
+        from check_versions_drift import load_versions
+        print("version=" + load_versions()["toolbox.helm"])
+        EOF
+
+    - name: Install Helm
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: ${{ steps.pin.outputs.version }}
