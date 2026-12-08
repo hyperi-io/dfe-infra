@@ -95,32 +95,16 @@ tls:
       - MLKEM1024
       - P-384
 
-  # Internal mesh CA: a self-signed root mints the ECDSA P-384 CA behind the
-  # `dfe-internal-ca` ClusterIssuer, which backing-service certs (ClickHouse,
-  # Kafka, OTLP) chain to. Inert until a Certificate references the issuer.
+  # Read-only here, owned by the internal-ca chart (helm/charts/internal-ca), which deploys the
+  # dfe-internal-ca ClusterIssuer on every cluster. The edge issues from it where tls.issuerName names it,
+  # and a root that is not persisted turns the HSTS default off (edgeHsts). The deploy repo's
+  # infra/common.yaml reaches both charts, so set persist there.
   internalCA:
     enabled: true
     issuerName: dfe-internal-ca
-    # A ClusterIssuer reads its CA secret from cert-manager's
-    # cluster-resource-namespace, so the CA cert and bootstrap Issuer live there.
-    namespace: cert-manager
-    duration: "87600h"     # 10y root
-    renewBefore: "720h"    # 30d
-
-    # Keeps the root across a rebuild (docs/deploy-tls-trust.md). Off by default, because an ExternalSecret aimed
-    # at a store the deployment lacks is Degraded forever and fails the Argo sync.
-    # `dfe-ops ca --status` says which a deployment is in. Vault issuer mode renders none of it.
     persist:
       enabled: false
       secretStoreName: dfe-secret-store
-      secretStoreKind: ClusterSecretStore
-      # KV path in the {project}/{env}/<area>/<name> convention. Empty derives it.
-      # The root is stored whole as <remoteKey>-tls.
-      remoteKey: ""
-      # Tags on the store entry. AWS Secrets Manager applies them at
-      # CreateSecret, Vault ignores them. bootstrap.sh and layer2-edge.yaml fill
-      # this from DFE_RESOURCE_TAGS.
-      tags: {}
 
   acme:
     email: ""

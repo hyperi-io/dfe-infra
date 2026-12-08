@@ -1,4 +1,4 @@
-# Wave 2: cluster platform config (network policy, the toolbox pod, node pools) as first-party charts.
+# Waves 1-2: cluster platform config (the internal CA, network policy, the toolbox pod, node pools) as first-party charts.
 # Generated here so a rebuild recreates them with the profile overlay and the domain.
 # The public gateway belongs to the edge module: layer2-edge.yaml.
 apiVersion: argoproj.io/v1alpha1
@@ -27,6 +27,12 @@ spec:
                 - app: dfe-toolbox
                   namespace: default
                   wave: "2"
+                  appProject: infra
+                # The dfe-internal-ca ClusterIssuer, edge module or not: every in-cluster certificate chains to it.
+                # Wave 1, ahead of the gateway and the data charts. A Certificate created first waits on the issuer and cert-manager issues it once the issuer is Ready.
+                - app: internal-ca
+                  namespace: cert-manager
+                  wave: "1"
                   appProject: infra
     # envoy-gateway-config, until dfe-infra#342 moves it to layer2-edge.yaml.
     # A secret written before the edge module has no dfe.hyperi.io/edge key, so layer2-edge generates nothing for it.
@@ -218,6 +224,15 @@ spec:
                 {{- toYaml . | nindent 2 }}
                 {{- end }}
                 {{- end }}
+              {{- end }}
+              {{- if eq .app "internal-ca" }}
+              # The cloud root's tag set, for the store entries the root's PushSecret creates. Parsed and re-emitted as JSON so every value stays a string.
+              {{- with index .metadata.annotations "dfe.hyperi.io/resource_tags" }}
+              tls:
+                internalCA:
+                  persist:
+                    tags: {{ . | fromJson | toJson }}
+              {{- end }}
               {{- end }}
               {{- $pullSecret := index .metadata.annotations "dfe.hyperi.io/image_pull_secret" | default "" }}
               {{- if $pullSecret }}

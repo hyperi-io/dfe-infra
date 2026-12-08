@@ -19,12 +19,12 @@ python3 scripts/dfe-ops ca --install   # writes the file, does the non-root half
 
 `--install` writes `.tmp/dfe-internal-ca.crt` and branches on `platform.system()`. On Linux it adds the certificate to the Chromium-family NSS store at `~/.pki/nssdb` (Brave and Chrome read that, not the system store, and it needs `libnss3-tools`) and prints `sudo cp <file> /usr/local/share/ca-certificates/` plus `sudo update-ca-certificates`. On macOS Chrome and Safari read the system keychain, so nothing runs without root and the one line printed is `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain <file>`. Plain `dfe-ops ca` prints both.
 
-With `tls.internalCA.persist.enabled` on, the root persists across a rebuild, so that trust is a one-off. The gateway chart pushes the minted root to the deployment's secret store once (`PushSecret`, `updatePolicy: IfNotExists`) and restores it before cert-manager can mint (`ExternalSecret`, `refreshPolicy: CreatedOnce`). bootstrap.sh renders that same pair ahead of Argo, so the restore is ordered before the Certificate rather than racing it. The root is reused and the leaf lifetimes rotate.
+With `tls.internalCA.persist.enabled` on, the root persists across a rebuild, so that trust is a one-off. The internal-ca chart pushes the minted root to the deployment's secret store once (`PushSecret`, `updatePolicy: IfNotExists`) and restores it before cert-manager can mint (`ExternalSecret`, `refreshPolicy: CreatedOnce`). bootstrap.sh renders that same pair ahead of Argo, so the restore is ordered before the Certificate rather than racing it. The root is reused and the leaf lifetimes rotate.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `tls.internalCA.persist.enabled` | gateway chart values | **Off by default.** An ExternalSecret against a store the deployment doesn't have is Degraded forever, which fails the Argo sync of a working deploy. Turn it on where there's a store. |
-| `tls.internalCA.persist.secretStoreName` | gateway chart values | The store both halves use (default `dfe-secret-store`). Empty renders neither. |
+| `tls.internalCA.persist.enabled` | the deploy repo's `infra/common.yaml`, read by the internal-ca and gateway charts | **Off by default.** An ExternalSecret against a store the deployment doesn't have is Degraded forever, which fails the Argo sync of a working deploy. Turn it on where there's a store. |
+| `tls.internalCA.persist.secretStoreName` | the same file | The store both halves use (default `dfe-secret-store`). Empty renders neither. |
 | `DFE_CA_PERSIST` | bootstrap env | Whether bootstrap pre-applies the restore. Defaults on when `DFE_VAULT_SECRET_ID` is set. |
 | `DFE_CA_RESTORE_TIMEOUT` | bootstrap env | Seconds to wait for the restore (default 60). A first bootstrap times out by design. |
 
@@ -65,9 +65,9 @@ Vault signs from the CSR's SANs, so the leaf has an empty subject and a critical
 
 A deployment that has a CA runs its in-cluster hops over TLS with verification on. One without stays on plain HTTP. For ClickHouse that's one block, `clickhouse.tls` in `argocd/values/common.yaml`, which the server chart and every client chart read and apply by one rule, the dfe-common library's `dfe-common.clickhouseTls`: `enabled` and a CA to sign with. Nothing is installed on a developer box, because pods alone verify this certificate.
 
-- With the edge module on (bootstrap's default) the certificate comes from `dfe-internal-ca`. The data and apps appsets set `clickhouse.tls.internalCA.present` from the cluster's `dfe.hyperi.io/edge` label, the same one that decides whether the gateway chart minting that issuer is deployed.
-- `clickhouse.tls.issuerRef` names another cert-manager issuer (an estate PKI, AWS Private CA or corporate CA) in the deploy repo's `infra/common.yaml`, and turns TLS on with the edge module on or off. It has to sign for in-cluster Service names such as `dfe-clickhouse-clickhouse-headless.clickhouse.svc.cluster.local`. Public ACME can't, and a Vault sign role has to allow those names and their `*.` form.
-- A cluster with the edge module off and no `issuerRef` stays on HTTP. No Certificate is requested, so nothing waits on one. dfe-docker Compose is HTTP the same way.
+- The certificate comes from `dfe-internal-ca`, which the internal-ca chart deploys on every cluster, edge module or not. `clickhouse.tls.internalCA.present` is `true` in `argocd/values/common.yaml`, and only a chart rendered outside the stack leaves it at its `false` default.
+- `clickhouse.tls.issuerRef` names another cert-manager issuer (an estate PKI, AWS Private CA or corporate CA) in the deploy repo's `infra/common.yaml`, in place of the internal CA. It has to sign for in-cluster Service names such as `dfe-clickhouse-clickhouse-headless.clickhouse.svc.cluster.local`. Public ACME can't, and a Vault sign role has to allow those names and their `*.` form.
+- dfe-docker Compose has no CA and stays on HTTP.
 - clickhouse-cluster issues `dfe-clickhouse-tls` and serves HTTPS on 8443 and native TLS on 9440 beside 8123 and 9000. A renewal lands in the same Secret, which both modes mount as a directory.
 - That Secret holds `tls.key`, so it's read inside the clickhouse namespace alone, by a namespaced SecretStore that copies `ca.crt` into `dfe-clickhouse-tls-ca`. That Secret of the CA alone is copied into the app namespace, as `dfe-clickhouse-ca`, through a ClusterSecretStore with conditions that admit the namespaces it copies into and no others.
 - dfe-engine reads the CA as `DFE_ENGINE_CLICKHOUSE_CA_CERT`, dfe-hyperdx as `NODE_EXTRA_CA_CERTS`, and dfe-loader through `SSL_CERT_FILE`, pointed at the image's roots with the CA appended. That variable replaces the trust store rather than adding to it.

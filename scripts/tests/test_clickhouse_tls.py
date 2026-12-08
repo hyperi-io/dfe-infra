@@ -64,7 +64,7 @@ DATA_NS = "clickhouse"
 
 # The parameter both appsets set from the edge label, and what that label says.
 PRESENT = "clickhouse.tls.internalCA.present"
-EDGE_OFF = ("--set", f"{PRESENT}=false")
+NO_CA = ("--set", f"{PRESENT}=false")
 BYO_ISSUER = ("--set", "clickhouse.tls.issuerRef.name=estate-pki")
 OBJECT_STORE = (
     "--set",
@@ -93,10 +93,15 @@ CLIENT_WORKLOADS = {
 }
 CLIENTS = tuple(CLIENT_WORKLOADS)
 
-# The same three shapes as a client deployment carries them: the cluster secret's
-# edge label, and the deploy repo's infra/common.yaml.
+# The shapes as a client deployment carries them: the cluster secret's edge label,
+# and the deploy repo's infra/common.yaml. No CA is a deployer's internalCA.present: false.
 EDGE_OFF_LABELS = {"dfe.hyperi.io/edge": "false"}
-BYO_INFRA = {"clickhouse": {"tls": {"issuerRef": {"name": "estate-pki"}}}}
+NO_CA_INFRA = {"clickhouse": {"tls": {"internalCA": {"present": False}}}}
+BYO_INFRA = {
+    "clickhouse": {
+        "tls": {"internalCA": {"present": False}, "issuerRef": {"name": "estate-pki"}}
+    }
+}
 EXTERNAL_INFRA = {
     "clickhouse": {
         "mode": "external",
@@ -106,7 +111,8 @@ EXTERNAL_INFRA = {
 }
 SHAPES: dict[str, dict] = {
     "edge-off": {"labels": EDGE_OFF_LABELS},
-    "edge-off-issuer": {"labels": EDGE_OFF_LABELS, "infra": BYO_INFRA},
+    "no-ca": {"infra": NO_CA_INFRA},
+    "no-ca-issuer": {"infra": BYO_INFRA},
     "external": {"infra": EXTERNAL_INFRA},
     "external-edge-off": {"labels": EDGE_OFF_LABELS, "infra": EXTERNAL_INFRA},
 }
@@ -841,7 +847,7 @@ def test_app_egress_reaches_the_tls_ports() -> None:
     )
 
 
-# --- edge on, edge off, and a named issuer ------------------------------------
+# --- edge on, edge off, no CA, and a named issuer ------------------------------
 
 
 def appset_parameter(appset: str, name: str) -> str:
@@ -850,64 +856,19 @@ def appset_parameter(appset: str, name: str) -> str:
     return next((p["value"] for p in params if p["name"] == name), "")
 
 
-def execute(template: str, labels: dict[str, str]) -> str:
-    """The appset expression, run by Helm's text/template and sprig -- the
-    library the ApplicationSet controller renders goTemplate with."""
-    with tempfile.TemporaryDirectory() as tmp:
-        chart = Path(tmp) / "appset"
-        (chart / "templates").mkdir(parents=True)
-        (chart / "Chart.yaml").write_text(
-            "apiVersion: v2\nname: appset\nversion: 0.0.0\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        # Wrapped in a ConfigMap, because Helm parses whatever it renders as a manifest.
-        (chart / "templates" / "out.yaml").write_text(
-            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: appset\ndata:\n"
-            '  value: "{{- with .Values }}' + template + '{{- end }}"\n',
-            encoding="utf-8",
-            newline="\n",
-        )
-        values = Path(tmp) / "labels.yaml"
-        values.write_text(
-            yaml.safe_dump({"metadata": {"labels": labels}}),
-            encoding="utf-8",
-            newline="\n",
-        )
-        out = subprocess.run(
-            ["helm", "template", "appset", str(chart), "-f", str(values)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-    if out.returncode != 0:
-        raise SystemExit(f"appset expression failed: {out.stderr}")
-    return next(d for d in yaml.safe_load_all(out.stdout) if d)["data"]["value"]
-
-
-def test_both_appsets_derive_the_internal_ca_from_the_edge_label() -> None:
-    """The label that decides whether the gateway -- and so dfe-internal-ca -- is
-    deployed: layer2-edge.yaml on "true", layer2-platform.yaml on no label."""
-    data = appset_parameter("layer2-data.yaml", PRESENT)
-    apps = appset_parameter("layer2-apps.yaml", PRESENT)
-    expect("layer2-data hands clickhouse-cluster the fact", bool(data), "no parameter")
-    expect(
-        "layer2-apps hands the clients the same expression",
-        data == apps and bool(apps),
-        f"data={data!r} apps={apps!r}",
-    )
-    for labels, want in (
-        ({"dfe.hyperi.io/edge": "true"}, "true"),
-        ({"dfe.hyperi.io/edge": "false"}, "false"),
-        ({}, "true"),
-    ):
-        got = execute(data, labels)
+def test_the_internal_ca_does_not_follow_the_edge_label() -> None:
+    """The internal-ca chart deploys on every cluster, so no appset derives the CA from the edge label."""
+    for appset in ("layer2-data.yaml", "layer2-apps.yaml"):
         expect(
-            f"edge label {labels or 'absent'} means the internal CA present={want}",
-            got == want,
-            f"got {got!r}",
+            f"{appset} sets no {PRESENT}",
+            not appset_parameter(appset, PRESENT),
+            f"got {appset_parameter(appset, PRESENT)!r}",
+        )
+    for chart in CLIENTS:
+        expect(
+            f"scale edge off: {chart} dials https",
+            client_scheme(chart, client(chart, "scale", "edge-off")) == "https",
+            "",
         )
 
 
@@ -926,17 +887,17 @@ def test_edge_on_serves_and_dials_tls() -> None:
             )
 
 
-def test_edge_off_with_nothing_named_stays_on_http() -> None:
+def test_no_ca_stays_on_http() -> None:
     """No CA means HTTP: no Certificate to wait on, and every client on 8123."""
     for tier in ("slim", "scale"):
-        docs = server(tier, *EDGE_OFF)
+        docs = server(tier, *NO_CA)
         expect(
-            f"{tier} edge off issues no certificate",
+            f"{tier} with no CA issues no certificate",
             one(docs, "Certificate") is None,
             "",
         )
         expect(
-            f"{tier} edge off renders no keypair reader or CA copy",
+            f"{tier} with no CA renders no keypair reader or CA copy",
             one(docs, "SecretStore") is None
             and one(docs, "ExternalSecret", CA_ONLY) is None
             and not any(
@@ -947,13 +908,13 @@ def test_edge_off_with_nothing_named_stays_on_http() -> None:
         )
         cr = one(docs, "ClickHouseCluster")
         expect(
-            f"{tier} edge off gives the operator no TLS",
+            f"{tier} with no CA gives the operator no TLS",
             cr is None or "tls" not in cr["spec"]["settings"],
             "",
         )
         sts = pods(docs).get("dfe-clickhouse")
         expect(
-            f"{tier} edge off opens no 8443",
+            f"{tier} with no CA opens no 8443",
             sts is None
             or not any(
                 p["containerPort"] == 8443 for p in sts["containers"][0]["ports"]
@@ -962,24 +923,24 @@ def test_edge_off_with_nothing_named_stays_on_http() -> None:
         )
         for chart in CLIENTS:
             expect(
-                f"{tier} edge off: {chart} dials http",
-                client_scheme(chart, client(chart, tier, "edge-off")) == "http",
+                f"{tier} with no CA: {chart} dials http",
+                client_scheme(chart, client(chart, tier, "no-ca")) == "http",
                 "",
             )
 
 
-def test_edge_off_with_a_named_issuer_serves_tls() -> None:
+def test_a_named_issuer_serves_tls_without_the_internal_ca() -> None:
     for tier in ("slim", "scale"):
-        cert = one(server(tier, *EDGE_OFF, *BYO_ISSUER), "Certificate")
+        cert = one(server(tier, *NO_CA, *BYO_ISSUER), "Certificate")
         expect(
-            f"{tier} edge off with an issuer requests from that issuer",
+            f"{tier} with an issuer and no internal CA requests from that issuer",
             cert is not None and cert["spec"]["issuerRef"]["name"] == "estate-pki",
             f"got {cert and cert['spec']['issuerRef']}",
         )
         for chart in CLIENTS:
             expect(
-                f"{tier} edge off with an issuer: {chart} dials https",
-                client_scheme(chart, client(chart, tier, "edge-off-issuer")) == "https",
+                f"{tier} with an issuer and no internal CA: {chart} dials https",
+                client_scheme(chart, client(chart, tier, "no-ca-issuer")) == "https",
                 "",
             )
 
@@ -1046,7 +1007,7 @@ def test_a_render_with_no_ca_stays_plaintext() -> None:
     for chart in CLIENTS:
         expect(
             f"enabled with no CA: {chart} dials http",
-            client_scheme(chart, client(chart, "scale", "edge-off")) == "http",
+            client_scheme(chart, client(chart, "scale", "no-ca")) == "http",
             "",
         )
 
@@ -1054,7 +1015,7 @@ def test_a_render_with_no_ca_stays_plaintext() -> None:
 def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
     server_cases = (
         (
-            (*cascade("scale"), *EDGE_OFF, "--set", "clickhouse.tls.required=true"),
+            (*cascade("scale"), *NO_CA, "--set", "clickhouse.tls.required=true"),
             "clickhouse.tls.required",
         ),
         (

@@ -46,7 +46,7 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-A deployment that has a CA runs its in-cluster hops over TLS with verification on. One without stays on plain HTTP, because there's nothing to verify against. A Kubernetes deployment with the edge module on (bootstrap's default) has one: bootstrap.sh detects or installs cert-manager, and the gateway chart's `dfe-internal-ca` ClusterIssuer signs. dfe-docker Compose and a cluster with the edge module off stay on HTTP unless an issuer is named in `clickhouse.tls.issuerRef`.
+A deployment that has a CA runs its in-cluster hops over TLS with verification on. Every Kubernetes deployment has one: bootstrap.sh detects or installs cert-manager, and the internal-ca chart's `dfe-internal-ca` ClusterIssuer signs, edge module or not. dfe-docker Compose stays on HTTP, because there's nothing to verify against.
 
 | Hop | Transport |
 |---|---|
@@ -57,10 +57,11 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | OTel collector -> ClickHouse | Native TLS 9440, verified, under the same CA rule as the apps |
 | Smoke tests and `scripts/` -> ClickHouse | HTTP 8123, plaintext |
 | Receiver, loader, fetcher, archiver, the three transforms, dfe-engine, the OTel collector's `kafka_metrics` scrape -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), verified against Strimzi's cluster CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces` |
-| The same clients -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA. With the edge module off they stay on 9092 |
+| The same clients -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA |
 | KEDA's broker autoscaler -> Strimzi Kafka | SASL_SSL on 9093, verified against the cluster CA |
 | Kafbat -> in-cluster Kafka | The cluster its deploy-repo overlay names. The staging example dials 9093 with `caSecretName` as a PEM truststore |
-| Every client on a Redpanda cluster, or a single tier with the edge module off | SCRAM-SHA-512 over SASL_PLAINTEXT on 9092, which both tiers keep open. The Redpanda operator's cluster serves no TLS listener |
+| The same clients -> a Redpanda cluster (scale tier) | SASL_SSL on 9093, the headless Service's Kafka listener, verified against the internal CA the kafka chart copies into the app namespace |
+| Anything still dialling 9092 | SCRAM-SHA-512 over SASL_PLAINTEXT. Strimzi and the single tier keep 9092 open, and the Redpanda cluster's listeners are TLS only |
 | Sender -> Push listener (loader, archiver, transforms, receiver `pushgrpc`), direct transport | Plaintext gRPC. `inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. Off by default: dfe-engine compiles every sender's endpoint as `http://` |
 | Edge gateway -> engine, dfe-ui, dfe-hyperdx, Argo CD, receiver | Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default |
 | dfe-ui -> engine API, dfe-hyperdx -> engine JWKS, engine -> dfe-hyperdx API | Plain HTTP. `https://` under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS. The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trusts the CA beside its own |

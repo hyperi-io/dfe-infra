@@ -263,7 +263,9 @@ def test_redpanda_brokers_require_the_broker_pool() -> None:
     redpanda = next(
         d for d in yaml.safe_load_all(out.stdout) if d and d.get("kind") == "Redpanda"
     )
-    assert redpanda["spec"]["clusterSpec"]["nodeSelector"] == {WORKLOAD: "kafka-broker"}
+    # Under the pod template: chart 26.2.5's schema rejects a top-level nodeSelector.
+    pod = redpanda["spec"]["clusterSpec"]["statefulset"]["podTemplate"]["spec"]
+    assert pod["nodeSelector"] == {WORKLOAD: "kafka-broker"}
 
 
 # ----------------------------------------------------------------- pools off

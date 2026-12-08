@@ -104,7 +104,7 @@ CONDITIONAL_FACTS = (
     ("DFE_RUN_TAGS", "dfe.hyperi.io/run_tags", "layer1-addons.yaml", "defaultTags"),
     # test_internal_ca_tags.py renders the appset to prove it lands on
     # tls.internalCA.persist.tags, deeper than this file's line check reaches.
-    ("DFE_RESOURCE_TAGS", "dfe.hyperi.io/resource_tags", "layer2-edge.yaml", "tls"),
+    ("DFE_RESOURCE_TAGS", "dfe.hyperi.io/resource_tags", "layer2-platform.yaml", "tls"),
     # test_edge_gateway_fence.py renders the appset to prove the pairing this
     # file's line check cannot.
     (

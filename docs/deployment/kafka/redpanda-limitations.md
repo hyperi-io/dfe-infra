@@ -40,20 +40,13 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup hasn't been proven on a live cluster yet, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. It needs one more step.
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup hasn't been proven on a live cluster yet, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
 
-Point the apps at the Redpanda cluster in the deploy repo's `infra/common.yaml`, because the `scale` profile names Strimzi's Service:
-
-```yaml
-kafka:
-  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
-```
-
-The `scale` profile's `kafka.tls` block names Strimzi's TLS listener. With `DFE_KAFKA_PROVIDER=redpanda` the apps appset blanks it, so every app dials this `bootstrapServers` over the plain SASL listener.
+The cluster has no external Service, so its listeners answer inside the cluster only.
 
 ## How it differs from Strimzi
 
-Both run SASL/SCRAM-SHA-512 from first boot. On the `single` profile both brokers also serve SASL_SSL on 9093 from the internal CA, and on `scale` only Strimzi does. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
+Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a CA on both profiles: the internal CA, or Strimzi's own cluster CA on `scale`. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
 
 | | Strimzi | Redpanda |
 |---|---|---|

@@ -1,0 +1,37 @@
+project: dfe
+component: internal-ca
+env: local
+cloud: local
+
+tls:
+  # A self-signed root mints the ECDSA P-384 CA behind the dfe-internal-ca ClusterIssuer, which every
+  # in-cluster certificate (ClickHouse, Kafka, OTLP, the edge on a private issuer) chains to.
+  # Deployed on every cluster, edge module or not. See docs/deploy-tls-trust.md.
+  internalCA:
+    enabled: true
+    issuerName: dfe-internal-ca
+    # A ClusterIssuer reads its CA secret from cert-manager's
+    # cluster-resource-namespace, so the CA cert and bootstrap Issuer live there.
+    namespace: cert-manager
+    duration: "87600h"     # 10y root
+    renewBefore: "720h"    # 30d
+
+    # Keeps the root across a rebuild (docs/deploy-tls-trust.md). Off by default, because an ExternalSecret aimed
+    # at a store the deployment lacks is Degraded forever and fails the Argo sync. Set it in the deploy repo's
+    # infra/common.yaml, which the gateway reads too for its HSTS default.
+    persist:
+      enabled: false
+      secretStoreName: dfe-secret-store
+      secretStoreKind: ClusterSecretStore
+      # KV path in the {project}/{env}/<area>/<name> convention. Empty derives it.
+      # The root is stored as <remoteKey>-crt and <remoteKey>-key, and the path
+      # itself is read for a root an older release stored there.
+      remoteKey: ""
+      # Underscored, not tls.crt: the Vault provider reads a property as a gjson
+      # path, where a dot means nesting.
+      certProperty: tls_crt
+      keyProperty: tls_key
+      # Tags on the two store entries. AWS Secrets Manager applies them at
+      # CreateSecret, Vault ignores them. bootstrap.sh and layer2-platform.yaml fill
+      # this from DFE_RESOURCE_TAGS.
+      tags: {}

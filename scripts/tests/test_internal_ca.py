@@ -54,7 +54,8 @@ from _charts import chart_dir
 from _expect import expect, standalone, summary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-CHART = chart_dir("envoy-gateway-config")
+CHART = chart_dir("internal-ca")
+GATEWAY = chart_dir("envoy-gateway-config")
 COMMON_VALUES = REPO_ROOT / "argocd" / "values" / "common.yaml"
 DFE_OPS = REPO_ROOT / "scripts" / "dfe-ops"
 
@@ -122,22 +123,14 @@ else:
 
 
 def render(*sets: str) -> list[dict]:
-    """The gateway chart's rendered documents for one set of values.
-
-    Needs the real hostnames map (common.yaml) the same as any other cloud
-    cascade: every route this chart enables by default now refuses to render
-    with no hostname to publish it on, and this test's own concern (the
-    internal-CA persistence pair) is unrelated to which routes exist.
-    """
+    """The internal-ca chart's rendered documents for one set of values, over common.yaml."""
     cmd = [
         "helm",
         "template",
-        "gw",
+        "internal-ca",
         str(CHART),
         "-f",
         str(COMMON_VALUES),
-        "--set",
-        "domain=dfe.example.com",
         "--set",
         "env=local",
     ]
@@ -518,26 +511,35 @@ def test_a_custom_remote_key_moves_every_entry_with_it() -> None:
     )
 
 
-def test_vault_mode_renders_neither_half() -> None:
-    """The estate PKI owns its root, so persisting a local one is meaningless."""
-    docs = render(
-        PERSIST_ON,
-        "tls.vault.server=https://bao.example.com:8200",
-        "tls.vault.path=pki_tls/sign/example-service",
-        "tls.vault.appRole.roleId=00000000-0000-0000-0000-000000000000",
-    )
-    expect("no PushSecret in vault mode", not by_kind(docs, "PushSecret"), "")
+VAULT_ISSUER = (
+    "tls.vault.server=https://bao.example.com:8200",
+    "tls.vault.path=pki_tls/sign/example-service",
+    "tls.vault.appRole.roleId=00000000-0000-0000-0000-000000000000",
+)
+
+
+def test_a_vault_edge_issuer_still_persists_the_internal_root() -> None:
+    """The internal root signs the in-cluster certificates whatever issues the edge's."""
+    docs = render(PERSIST_ON, *VAULT_ISSUER)
     expect(
-        "no restore ExternalSecret in vault mode",
-        not [
-            d
-            for d in by_kind(docs, "ExternalSecret")
-            if d["metadata"]["name"] == "dfe-internal-ca-restore"
-        ],
-        "",
+        "the PushSecret renders beside a Vault edge", by_kind(docs, "PushSecret"), ""
     )
+    cmd = ["helm", "template", "gw", str(GATEWAY), "-f", str(COMMON_VALUES)]
+    for item in ("domain=dfe.example.com", "env=local", *VAULT_ISSUER):
+        cmd += ["--set", item]
+    out = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if out.returncode != 0:
+        raise SystemExit(f"helm template gw failed:\n{out.stderr}")
+    gateway = [doc for doc in yaml.safe_load_all(out.stdout) if doc]
     issuers = [
-        d for d in by_kind(docs, "ClusterIssuer") if "vault" in (d.get("spec") or {})
+        d for d in by_kind(gateway, "ClusterIssuer") if "vault" in (d.get("spec") or {})
     ]
     expect(
         "and the edge issuer is the Vault-backed one",
@@ -552,7 +554,7 @@ def test_vault_mode_is_refused_on_aws() -> None:
         "helm",
         "template",
         "gw",
-        str(CHART),
+        str(GATEWAY),
         "-f",
         str(COMMON_VALUES),
         "--set",

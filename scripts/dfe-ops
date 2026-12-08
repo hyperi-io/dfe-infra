@@ -3496,7 +3496,8 @@ def _store_consumers(mode: str, env: Mapping[str, str]) -> list[str]:
     oidc = gateway.get("oidc") or {}
     if oidc.get("enabled") and oidc.get("secretStoreName") == STORE_NAME:
         uses.append("the gateway's OIDC client secret (externalsecret-oidc.yaml)")
-    persist = ((gateway.get("tls") or {}).get("internalCA") or {}).get("persist") or {}
+    internal_ca = _chart_values(HELM_CHARTS / "internal-ca", mode, cloud)
+    persist = ((internal_ca.get("tls") or {}).get("internalCA") or {}).get("persist") or {}
     if (persist.get("enabled") or env.get("DFE_CA_PERSIST") == "true") and not env.get(
         "DFE_CERTMANAGER_SECRET_ID"
     ):

@@ -43,12 +43,12 @@ Every service boots with an opt-out release check. It is one POST of product, ve
 
 ## ClickHouse TLS
 
-`clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the edge module's internal CA. No CA means HTTP, so a cluster with the edge module off and no `issuerRef` never waits on a Certificate.
+`clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the internal CA the internal-ca chart deploys on every cluster.
 
 - `required: false` keeps 8123 and 9000 open beside 8443 and 9440, for smoke tests that dial plaintext.
 - There is no `verify` key. Every client verifies the server certificate, and a chart rendering with `clickhouse.tls.verify` or `clickhouse.verify` set fails.
-- `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It turns TLS on with or without the edge module and must sign for in-cluster Service names, which public ACME cannot. Empty signs with the internal CA.
-- `internalCA.present` comes from the appsets, off the cluster's `dfe.hyperi.io/edge` label, which decides whether the gateway deploys. The `true` in the file is bootstrap's default of edge on, for a render outside Argo.
+- `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME cannot. Empty signs with the internal CA.
+- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
 
 ## Network ranges

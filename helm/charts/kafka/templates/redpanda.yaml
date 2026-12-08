@@ -10,7 +10,7 @@
 {{- end }}
 {{- $replicas := int (include "dfe-kafka.brokerCount" .) }}
 {{- $rf := min (int .Values.kafka.profile.scale.replicationFactor) $replicas }}
-# Redpanda cluster via the Redpanda operator (cluster.redpanda.com/v1alpha2), a thin CR as with Strimzi. SASL/SCRAM-512 with TLS off, matching Strimzi's plain listener.
+# Redpanda cluster via the Redpanda operator (cluster.redpanda.com/v1alpha2), a thin CR as with Strimzi. SASL/SCRAM-512 on 9093, over TLS once kafka.tls names it.
 # The operator makes the bootstrap superuser Secret. The service account is the User CR (redpanda-user.yaml), and the app-namespace Secret comes from the same ClusterExternalSecret as Strimzi.
 apiVersion: cluster.redpanda.com/v1alpha2
 kind: Redpanda
@@ -51,6 +51,21 @@ spec:
       enabled: false
     statefulset:
       replicas: {{ $replicas }}
+      {{- $selector := include "dfe-kafka.poolSelector" (dict "root" $ "pool" "kafka-broker") | fromYaml }}
+      {{- $tolerations := dig "tolerations" list (.Values.nodeScheduling | default dict) }}
+      {{- if or $selector $tolerations }}
+      # The chart's schema takes both here, merged into its own pod spec, and refuses them at the top of clusterSpec.
+      podTemplate:
+        spec:
+          {{- with $selector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- end }}
     # The operator's chart refuses an image.tag that is not bare semver, so this CR cannot carry kafka.redpanda.image.digest.
     image:
       repository: {{ .Values.kafka.redpanda.image.repository }}
@@ -69,8 +84,30 @@ spec:
       limits:
         cpu: {{ .Values.kafka.resources.limits.cpu | quote }}
         memory: {{ .Values.kafka.resources.limits.memory | quote }}
+    # No external Service: clients are in-cluster. The chart still binds an external Kafka listener on each pod, so it takes the same certificate rather than the chart's own P-256 CA.
+    external:
+      enabled: false
     tls:
       enabled: false
+      {{- if include "dfe-kafka.ownTls" . }}
+      # Only the Kafka listeners take TLS, from kafka-tls.yaml's P-384 keypair. The chart's own certificates are P-256.
+      certs:
+        default:
+          secretRef:
+            name: {{ .Values.kafka.name }}-tls
+          caEnabled: true
+    listeners:
+      kafka:
+        tls:
+          enabled: true
+          cert: default
+          requireClientAuth: false
+        external:
+          default:
+            tls:
+              enabled: true
+              cert: default
+      {{- end }}
     auth:
       sasl:
         enabled: true
@@ -81,15 +118,5 @@ spec:
           mechanism: SCRAM-SHA-512
         # Must be set and the Secret must pre-exist (redpanda-superusers-secret.yaml): the chart only creates it when users[] is non-empty.
         secretRef: {{ .Values.kafka.name }}-superusers
-    {{- if .Values.nodeScheduling }}
-    {{- with include "dfe-kafka.poolSelector" (dict "root" $ "pool" "kafka-broker") | fromYaml }}
-    nodeSelector:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}
-    {{- if .Values.nodeScheduling.tolerations }}
-    tolerations:
-      {{- toYaml .Values.nodeScheduling.tolerations | nindent 6 }}
-    {{- end }}
-    {{- end }}
 {{- end }}
 {{- end }}

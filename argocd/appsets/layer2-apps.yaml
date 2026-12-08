@@ -127,9 +127,6 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
-              # Whether dfe-internal-ca exists. Same parameter as layer2-data, so every client dials the scheme the server serves.
-              - name: clickhouse.tls.internalCA.present
-                value: '{{ ne (index .metadata.labels "dfe.hyperi.io/edge" | default "true") "false" }}'
             # A string: the template is parsed as YAML before Go templating, so a conditional cannot be structured.
             values: |
               {{- $kafkaMode := index .metadata.annotations "dfe.hyperi.io/kafka_mode" }}
@@ -138,9 +135,8 @@ spec:
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
               {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
-              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
-              {{- $plainListener := or (and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale")) (and $edgeOff (eq $profile "single")) }}
-              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
+              {{- $redpandaCluster := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") (ne ($kafkaMode | default "") "external") }}
+              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $redpandaCluster }}
               kafka:
                 {{- if $kafkaMode }}
                 # A managed broker (msk, confluent-cloud, redpanda-cloud) is the
@@ -177,15 +173,16 @@ spec:
                 # for the topics it creates.
                 topicRetentionMs: {{ $kafkaRetentionMs | quote }}
                 {{- end }}
-                {{- if $plainListener }}
-                # The Redpanda operator's cluster serves no TLS listener, and with
-                # the edge module off no CA signs the single tier's, so the apps
-                # dial kafka.bootstrapServers, not the profile's 9093.
+                {{- if $redpandaCluster }}
+                # The Redpanda operator's cluster has no bootstrap Service. Its
+                # headless Service fronts every broker's 9093, which serves TLS
+                # from the kafka chart's keypair, so both names point there.
+                bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 tls:
-                  bootstrapServers: ""
+                  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 {{- end }}
               {{- end }}
-              {{- $noClusterCA := or (eq ($kafkaMode | default "") "external") $plainListener }}
+              {{- $noClusterCA := eq ($kafkaMode | default "") "external" }}
               {{- if or $kafkaMessageMaxBytes $noClusterCA }}
               {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
               {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
@@ -201,9 +198,8 @@ spec:
                     statistics.interval.ms: {{ ternary "0" "5000" (eq .deploy.service "dfe-receiver") | quote }}
                   {{- end }}
                   {{- if $resetReceiver }}
-                  # A managed broker's certificate chains to the OS store, and a
-                  # plain listener reads no CA, so neither keeps the in-cluster CA
-                  # apps/dfe-receiver/profile-scale.yaml trusts.
+                  # A managed broker's certificate chains to the OS store, not the
+                  # in-cluster CA apps/dfe-receiver/profile-scale.yaml trusts.
                   tls:
                     trust: native
                     ca_paths: []
@@ -305,8 +301,6 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
-              - name: clickhouse.tls.internalCA.present
-                value: '{{ ne (index .metadata.labels "dfe.hyperi.io/edge" | default "true") "false" }}'
             values: |
               {{- $kafkaMode := index .metadata.annotations "dfe.hyperi.io/kafka_mode" }}
               {{- $kafkaBootstrap := index .metadata.annotations "dfe.hyperi.io/kafka_bootstrap" }}
@@ -314,9 +308,8 @@ spec:
               {{- $kafkaMessageMaxBytes := index .metadata.annotations "dfe.hyperi.io/kafka_message_max_bytes" }}
               {{- $kafkaRetentionMs := index .metadata.annotations "dfe.hyperi.io/kafka_retention_ms" }}
               {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
-              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
-              {{- $plainListener := or (and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale")) (and $edgeOff (eq $profile "single")) }}
-              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $plainListener }}
+              {{- $redpandaCluster := and (eq (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "") "redpanda") (eq $profile "scale") (ne ($kafkaMode | default "") "external") }}
+              {{- if or $kafkaMode $kafkaMessageMaxBytes $kafkaRetentionMs $redpandaCluster }}
               kafka:
                 {{- if $kafkaMode }}
                 mode: {{ $kafkaMode | quote }}
@@ -336,12 +329,13 @@ spec:
                 {{- if $kafkaRetentionMs }}
                 topicRetentionMs: {{ $kafkaRetentionMs | quote }}
                 {{- end }}
-                {{- if $plainListener }}
+                {{- if $redpandaCluster }}
+                bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 tls:
-                  bootstrapServers: ""
+                  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 {{- end }}
               {{- end }}
-              {{- $noClusterCA := or (eq ($kafkaMode | default "") "external") $plainListener }}
+              {{- $noClusterCA := eq ($kafkaMode | default "") "external" }}
               {{- if or $kafkaMessageMaxBytes $noClusterCA }}
               {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
               {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
