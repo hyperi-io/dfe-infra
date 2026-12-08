@@ -80,6 +80,10 @@ spec:
       required: {{ .Values.clickhouse.tls.required }}
       serverCertSecret:
         name: {{ .Values.clickhouse.tls.secretName }}
+      # The issuing CA from the server's own Secret, which the client side verifies Keeper's 2281 against.
+      caBundle:
+        name: {{ .Values.clickhouse.tls.secretName }}
+        key: ca.crt
     {{- end }}
     extraConfig:
       # Tenant isolation needs SQL_. custom_ must stay: the operator injects custom_operator_reload_revision.

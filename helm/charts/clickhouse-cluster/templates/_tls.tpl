@@ -8,6 +8,13 @@ dfe-common.clickhouseTls holds the rule the clients apply too.
 {{- end }}
 
 {{/*
+dfe-clickhouse.tlsRequired -- "true" when TLS is on and required, so 8123, 9000 and Keeper's 2181 close.
+*/}}
+{{- define "dfe-clickhouse.tlsRequired" -}}
+{{- if and (include "dfe-clickhouse.tlsEnabled" .) (eq (toString .Values.clickhouse.tls.required) "true") -}}true{{- end -}}
+{{- end }}
+
+{{/*
 dfe-clickhouse.tlsIssuer -- the issuer the certificate is requested from: the explicit one, else the internal CA.
 */}}
 {{- define "dfe-clickhouse.tlsIssuer" -}}
@@ -46,19 +53,14 @@ dfe-clickhouse.tlsDnsNames -- every name on the certificate, one per line: the c
 {{- end }}
 
 {{/*
-dfe-clickhouse.validateTls -- refuse a TLS setting this deployment cannot honour.
+dfe-clickhouse.validateTls -- refuse a TLS setting this deployment cannot honour. required acts only where TLS is on
+(dfe-clickhouse.tlsRequired), so a deployment with TLS off or no CA stays plain.
 */}}
 {{- define "dfe-clickhouse.validateTls" -}}
 {{- $tls := .Values.clickhouse.tls | default dict -}}
-{{- if and (eq (toString $tls.required) "true") (ne .Values.clickhouse.mode "external") (not (include "dfe-clickhouse.tlsEnabled" .)) -}}
-{{- fail "clickhouse.tls.required needs TLS on -- clickhouse.tls.enabled and a CA to sign with (clickhouse.tls.issuerRef, or the edge module's internal CA) -- or it closes the plaintext ports and leaves none" -}}
-{{- end -}}
 {{- if include "dfe-clickhouse.tlsEnabled" . -}}
 {{- if not $tls.secretName -}}
 {{- fail "clickhouse.tls.enabled needs clickhouse.tls.secretName -- the Secret cert-manager writes the server keypair to" -}}
-{{- end -}}
-{{- if and (eq (toString $tls.required) "true") (eq .Values.clickhouse.mode "single") -}}
-{{- fail "clickhouse.tls.required is cluster mode only -- the single-node server keeps 8123 for its own probes" -}}
 {{- end -}}
 {{- if and (eq (include "dfe-clickhouse.tlsGroups" .) "MLKEM1024") (eq (include "dfe-clickhouse.storageBulk" .) "object") -}}
 {{- fail "inClusterTls.profile cnsa2-strict limits ClickHouse to ML-KEM-1024 for its outbound TLS too, and S3 and Azure Blob refuse that, so object storage would fail -- use cnsa2, or a local or tiered-block storage model" -}}

@@ -31,9 +31,12 @@ spec:
       limits:
         cpu: {{ .Values.clickhouse.keeper.resources.limits.cpu }}
         memory: {{ .Values.clickhouse.keeper.resources.limits.memory }}
+    {{- $keeperTls := include "dfe-clickhouse.tlsEnabled" . }}
+    {{- if not (and $keeperTls (eq (toString .Values.clickhouse.tls.required) "true")) }}
     {{- with .Values.clickhouse.keeper.livenessProbe }}
     livenessProbe:
       {{- toYaml . | nindent 6 }}
+    {{- end }}
     {{- end }}
   dataVolumeClaimSpec:
     accessModes: ["ReadWriteOnce"]
@@ -50,6 +53,14 @@ spec:
   settings:
     logger:
       {{- include "dfe-clickhouse.logger" .Values.clickhouse.keeper.log | nindent 6 }}
+    {{- if $keeperTls }}
+    # The operator then writes secure: 1 and port 2281 into each server's zookeeper nodes.
+    tls:
+      enabled: true
+      required: {{ .Values.clickhouse.tls.required }}
+      serverCertSecret:
+        name: {{ .Values.clickhouse.keeper.tls.secretName }}
+    {{- end }}
     extraConfig:
       keeper_server:
         four_letter_word_white_list: {{ .Values.clickhouse.keeper.fourLetterWords | quote }}

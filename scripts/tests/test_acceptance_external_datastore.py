@@ -56,6 +56,8 @@ from acceptance import clients  # noqa: E402
 
 APP_NAMESPACE = "dfe-aws-test"
 HOST = "ch.example.com"
+# argocd/values/common.yaml clickhouse.tls.ca.secretName, the CA-only copy in the app namespace.
+CA_SECRET = "dfe-clickhouse-ca"
 
 EXTERNAL = {
     "dfe.hyperi.io/clickhouse_mode": "external",
@@ -177,8 +179,10 @@ def _acceptance(
     answering: bool = True,
     expect: int = 0,
     environ: dict[str, str] | None = None,
+    ca: str = "",
+    suite: str = "source",
 ) -> dict:
-    """Run cmd_acceptance --suite source against a dfe-cluster secret carrying *annotations*.
+    """Run cmd_acceptance --suite *suite* against a dfe-cluster secret carrying *annotations*.
 
     None makes the secret unreadable. Returns what the run did: the forwards it
     started, the datastore URLs it probed directly, the secrets it read, the
@@ -197,7 +201,8 @@ def _acceptance(
         returncode = 0
 
     def fake_run(cmd, *, env=None, **_kwargs):
-        if "run.py" in str(cmd[1]):
+        # The source suite's runner, or the engine's pytest the flows suite runs.
+        if "run.py" in str(cmd[1]) or list(cmd[:3]) == ["uv", "run", "pytest"]:
             did["ch"] = {
                 k: v for k, v in (env or {}).items() if k.startswith("DFE_E2E_CH_")
             }
@@ -218,6 +223,8 @@ def _acceptance(
 
     def secret_value(_kube: list[str], namespace: str, name: str, key: str) -> str:
         did["secrets"].append((namespace, name, key))
+        if name == CA_SECRET:
+            return ca
         return "pw-from-the-app-namespace"
 
     def datastore_ready(url: str, _timeout: float) -> bool:
@@ -250,7 +257,7 @@ def _acceptance(
             "--repo",
             "/nonexistent/dfe-engine",
             "--suite",
-            "source",
+            suite,
             "--ui-url",
             "https://dfe.example",
             "--shots-dir",
@@ -272,6 +279,7 @@ def test_an_external_datastore_is_dialled_directly_with_no_forward(
         "DFE_E2E_CH_HOST": HOST,
         "DFE_E2E_CH_PORT": "8443",
         "DFE_E2E_CH_SECURE": "true",
+        "DFE_E2E_CH_CA_FILE": "",
         "DFE_E2E_CH_USER": "default",
         "DFE_E2E_CH_PASSWORD": "pw-from-the-app-namespace",
         "DFE_E2E_CH_DB": "dfe",
@@ -316,10 +324,37 @@ def test_an_in_cluster_datastore_keeps_its_forward(
         "DFE_E2E_CH_HOST": "localhost",
         "DFE_E2E_CH_PORT": "18123",
         "DFE_E2E_CH_SECURE": "false",
+        "DFE_E2E_CH_CA_FILE": "",
         "DFE_E2E_CH_USER": "default",
         "DFE_E2E_CH_PASSWORD": "pw-from-the-app-namespace",
         "DFE_E2E_CH_DB": "dfe",
     }
+
+
+def test_an_in_cluster_tls_datastore_is_forwarded_to_its_https_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A server with TLS closes 8123: the CA copy in the app namespace moves the forward to 8443, verified."""
+    from test_internal_ca import ROOT_PEM
+
+    did = _acceptance(monkeypatch, tmp_path, IN_CLUSTER, ca=ROOT_PEM)
+    forwards = {args[0]: args[2:6] for args in did["forwards"]}
+    assert forwards["datastore"] == ("clickhouse", "svc/dfe-clickhouse", 18123, 8443)
+    assert (APP_NAMESPACE, CA_SECRET, "ca.crt") in did["secrets"]
+    assert did["ch"]["DFE_E2E_CH_SECURE"] == "true"
+    assert Path(did["ch"]["DFE_E2E_CH_CA_FILE"]).read_text(encoding="utf-8") == ROOT_PEM
+
+
+def test_the_engine_flows_suite_gets_the_same_ca(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The engine's tests/e2e conftest hands DFE_E2E_CH_CA_FILE to clickhouse-connect as ca_cert."""
+    from test_internal_ca import ROOT_PEM
+
+    did = _acceptance(monkeypatch, tmp_path, IN_CLUSTER, ca=ROOT_PEM, suite="flows")
+    assert did["ch"]["DFE_E2E_CH_PORT"] == "18123"
+    assert did["ch"]["DFE_E2E_CH_SECURE"] == "true"
+    assert Path(did["ch"]["DFE_E2E_CH_CA_FILE"]).read_text(encoding="utf-8") == ROOT_PEM
 
 
 def test_expected_fail_an_external_datastore_that_never_answers_stops_the_run_without_naming_it(
