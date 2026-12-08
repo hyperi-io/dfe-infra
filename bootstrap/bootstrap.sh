@@ -10,8 +10,7 @@
 # Requirements:
 #   - kubectl configured and pointing at the target cluster
 #   - helm 3.x installed
-#   - terraform >=1.6 or opentofu >=1.6 -- OPTIONAL here (used earlier for the
-#     apply; bootstrap.sh only consumes its outputs via env, never invokes it)
+#   - tofu is not needed here: its outputs arrive as DFE_* env vars
 #   - python3 and openssl, and the aws CLI on DFE_CLOUD=aws for destroy.sh's
 #     sweep. bootstrap/check_tools.py holds the list and runs first, so a
 #     missing tool stops the deploy before any cluster call.
@@ -263,17 +262,6 @@ if [[ "${DFE_PROFILE:-}" == "mesh" ]]; then
   exit 1
 fi
 TEMPLATES_DIR="${SCRIPT_DIR}/templates"
-
-# Detect Terraform or OpenTofu (informational only). bootstrap.sh itself never
-# invokes the IaC tool -- terraform/tofu runs EARLIER (the apply), and its outputs
-# reach us as DFE_* env vars via bridge.py. So a missing binary is not fatal here:
-# a deployer driving bootstrap from a pre-computed .env need not have it on PATH.
-TF="$(command -v tofu || command -v terraform || true)"
-if [[ -n "${TF}" ]]; then
-  echo "Detected IaC tool: ${TF}"
-else
-  echo "No terraform/opentofu on PATH -- continuing (bootstrap.sh does not invoke it)."
-fi
 
 # Read versions from SSOT (versions.yaml)
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"

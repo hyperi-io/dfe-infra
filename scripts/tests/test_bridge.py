@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 #  Project:      dfe-infra
 #  File:         test_bridge.py
-#  Purpose:      Cover the terraform-output reader's state-file fallback, which
+#  Purpose:      Cover the tofu-output reader's state-file fallback, which
 #                is what lets a box with no tofu installed still deploy.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""Tests for bootstrap/bridge.py's terraform-output reader.
+"""Tests for bootstrap/bridge.py's tofu-output reader.
 
-`--from-terraform` used to require tofu or terraform on PATH and exited 1
-without them, which blocks deploying from any machine that holds the state but
-not the toolchain. The fallback reads terraform.tfstate directly.
+With no tofu on PATH it reads terraform.tfstate directly, so a machine that
+holds the state but not the toolchain can still deploy.
 
 Uses tempfile for its fixtures, so nothing is written outside the process.
 
@@ -137,8 +136,8 @@ def test_tofu_output_that_is_not_json_raises() -> None:
 
 
 def test_the_cli_reports_an_unreadable_root_and_exits_1() -> None:
-    """bridge.py's own command line keeps its ERROR line and exit code."""
-    with tempfile.TemporaryDirectory() as tmp, _path_holding({}):
+    """bridge.py's own command line keeps its ERROR line and exit code, and never runs terraform."""
+    with tempfile.TemporaryDirectory() as tmp, _path_holding({"terraform": "exit 0"}):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--tf-dir", tmp],
             capture_output=True,
@@ -150,7 +149,7 @@ def test_the_cli_reports_an_unreadable_root_and_exits_1() -> None:
     expect("exit 1", done.returncode == 1, f"exit {done.returncode}\n{done.stderr}")
     expect(
         "ERROR names the missing state",
-        "ERROR: neither terraform nor opentofu" in done.stderr,
+        "ERROR: tofu is not on PATH" in done.stderr,
         done.stderr,
     )
 

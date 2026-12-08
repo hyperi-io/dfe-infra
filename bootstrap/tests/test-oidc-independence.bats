@@ -3,7 +3,7 @@
 #
 # These tests ensure:
 # 1. Envoy Gateway SecurityPolicy is a static K8s CRD — no dfe-engine dependency
-# 2. OIDC secrets are provisioned by Terraform/ESO, not by dfe-engine
+# 2. OIDC secrets are provisioned by OpenTofu/ESO, not by dfe-engine
 # 3. Header forwarding is configured in Envoy, not computed by dfe-engine
 # 4. ArgoCD syncs OIDC config from git, not from dfe-engine API
 # 5. If dfe-engine is down, OIDC auth still works (Envoy handles it)
@@ -54,7 +54,7 @@ setup() {
     [[ "$output" == *"test-secret"* ]]
 }
 
-# --- Invariant 2: Secrets are ESO/Terraform managed ---
+# --- Invariant 2: Secrets are ESO/OpenTofu managed ---
 
 @test "dfe-engine OIDC secrets reference K8s Secrets, not dfe-engine endpoints" {
     # The engine's env ConfigMap from dfe-extras, the settings the engine pod reads:

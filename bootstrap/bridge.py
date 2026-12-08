@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 #  Project:      dfe-infra
 #  File:         bridge.py
-#  Purpose:      Read Terraform outputs and invoke bootstrap.sh with correct env vars
+#  Purpose:      Read OpenTofu outputs and invoke bootstrap.sh with correct env vars
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 
-"""Bridge from Terraform outputs to bootstrap.sh environment variables.
+"""Bridge from OpenTofu outputs to bootstrap.sh environment variables.
 
 Usage:
-    # From repo root after `terraform apply` in environments/local:
+    # From repo root after `tofu apply` in environments/local:
     python3 bootstrap/bridge.py --tf-dir terraform/environments/local
 
     # Dry-run (shows env vars, runs bootstrap in DFE_DRY_RUN=true mode):
@@ -31,11 +31,8 @@ class TerraformOutputError(RuntimeError):
 
 
 def _find_tf_binary() -> str | None:
-    """The IaC binary, or None -- a missing one has a fallback, so it is not fatal."""
-    for cmd in ("tofu", "terraform"):
-        if which(cmd):
-            return cmd
-    return None
+    """`tofu`, or None -- a missing one has a fallback, so it is not fatal."""
+    return "tofu" if which("tofu") else None
 
 
 def _outputs_from_state(tf_dir: str) -> dict[str, tuple[str, bool]]:
@@ -56,7 +53,7 @@ def _outputs_from_state(tf_dir: str) -> dict[str, tuple[str, bool]]:
     state = Path(tf_dir) / "terraform.tfstate"
     if not state.is_file():
         raise TerraformOutputError(
-            f"neither terraform nor opentofu is on PATH, and there is no "
+            f"tofu is not on PATH, and there is no "
             f"local state to fall back on at {state}"
         )
     try:
@@ -70,7 +67,7 @@ def _outputs_from_state(tf_dir: str) -> dict[str, tuple[str, bool]]:
         if v.get("value") is not None
     }
     print(
-        f"NOTE: no tofu/terraform on PATH -- read {len(outputs)} output(s) from "
+        f"NOTE: no tofu on PATH -- read {len(outputs)} output(s) from "
         f"the LOCAL state file {state}. If this environment uses remote state, "
         f"that file may be stale; install tofu to read authoritatively.",
         file=sys.stderr,
@@ -124,10 +121,10 @@ def _required_vars(env_vars: dict[str, str]) -> set[str]:
 
 
 def get_tf_outputs(tf_dir: str) -> dict[str, tuple[str, bool]]:
-    """Run `terraform output -json` and return name -> (value, sensitive).
+    """Run `tofu output -json` and return name -> (value, sensitive).
 
     `-json` does not redact a sensitive output -- only the human-readable,
-    no-flag `terraform output` display does that (it prints `<sensitive>`).
+    no-flag `tofu output` display does that (it prints `<sensitive>`).
     The `sensitive` field survives into the JSON right alongside the real
     value, so this reads it there rather than making a second `-raw` call per
     sensitive key that would only ever re-fetch the value this already has.
@@ -135,7 +132,7 @@ def get_tf_outputs(tf_dir: str) -> dict[str, tuple[str, bool]]:
     hand, is what lets main()'s summary print mask by the real flag instead of
     a guess from the key's name.
 
-    With no IaC binary installed, falls back to reading terraform.tfstate.
+    With no tofu installed, falls back to reading terraform.tfstate.
 
     Raises:
         TerraformOutputError: `output -json` failed or printed something that is
@@ -173,12 +170,12 @@ def get_tf_outputs(tf_dir: str) -> dict[str, tuple[str, bool]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Bridge Terraform outputs to bootstrap.sh"
+        description="Bridge OpenTofu outputs to bootstrap.sh"
     )
     parser.add_argument(
         "--tf-dir",
         default="terraform/environments/local",
-        help="Path to Terraform environment directory (default: terraform/environments/local)",
+        help="Path to the OpenTofu root (default: terraform/environments/local)",
     )
     parser.add_argument(
         "--dry-run",
@@ -193,30 +190,29 @@ def main() -> None:
     bootstrap_sh = repo_root / "bootstrap" / "bootstrap.sh"
 
     if not tf_dir.is_dir():
-        print(f"ERROR: Terraform directory not found: {tf_dir}", file=sys.stderr)
+        print(f"ERROR: OpenTofu root not found: {tf_dir}", file=sys.stderr)
         sys.exit(1)
 
     if not bootstrap_sh.is_file():
         print(f"ERROR: bootstrap.sh not found: {bootstrap_sh}", file=sys.stderr)
         sys.exit(1)
 
-    # Read Terraform outputs
-    print(f"Reading Terraform outputs from {tf_dir}...")
+    print(f"Reading OpenTofu outputs from {tf_dir}...")
     try:
         outputs = get_tf_outputs(str(tf_dir))
     except TerraformOutputError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    # Filter to DFE_* keys only, keeping the sensitive flag terraform reported
+    # Filter to DFE_* keys only, keeping the sensitive flag tofu reported
     # for each one -- the summary print below masks by that, not by a guess
     # from the key's name.
     env_vars = {k: v for k, (v, _sensitive) in outputs.items() if k.startswith("DFE_")}
     sensitive_keys = {k for k, (_v, sensitive) in outputs.items() if sensitive}
 
     if not env_vars:
-        print("ERROR: No DFE_* outputs found in Terraform state.", file=sys.stderr)
-        print("Did you run `terraform apply` first?", file=sys.stderr)
+        print("ERROR: No DFE_* outputs found in OpenTofu state.", file=sys.stderr)
+        print("Did you run `tofu apply` first?", file=sys.stderr)
         sys.exit(1)
 
     # Validate required vars
@@ -230,10 +226,10 @@ def main() -> None:
         sys.exit(1)
 
     # Show env vars summary
-    print(f"\n  {len(env_vars)} DFE_* variables loaded from Terraform")
+    print(f"\n  {len(env_vars)} DFE_* variables loaded from OpenTofu")
     for k in sorted(env_vars.keys()):
         v = env_vars[k]
-        # Masked by terraform's own `sensitive` flag, not by matching the key's
+        # Masked by tofu's own `sensitive` flag, not by matching the key's
         # name against TOKEN/SECRET/ROLE_ID -- a sensitive output named
         # anything else would otherwise print in the clear here.
         if k in sensitive_keys:

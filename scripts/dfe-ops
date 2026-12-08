@@ -6123,7 +6123,7 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument(
         "--skip-terraform",
         action="store_true",
-        help="skip terraform apply (use existing state)",
+        help="skip tofu apply (use existing state)",
     )
     dp.set_defaults(func=cmd_deploy)
 
@@ -6166,7 +6166,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-terraform",
         default=None,
         metavar="DIR",
-        help="read DFE_* outputs from a terraform env dir (terraform apply is a prereq)",
+        help="read DFE_* outputs from a terraform env dir (tofu apply is a prereq)",
     )
     sd.add_argument(
         "--target-revision",
@@ -6447,11 +6447,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="terraform env dir for --with-terraform (default: auto from --cloud)",
     )
-    # OpenTofu is the house IaC tool; plain terraform is the retiring fallback.
     td.add_argument(
         "--tf-bin",
-        default=("tofu" if shutil.which("tofu") else "terraform"),
-        help="IaC binary for --with-terraform (auto: tofu if on PATH, else terraform)",
+        default="tofu",
+        help="tofu binary for --with-terraform, a name on PATH or a path",
     )
     td.add_argument(
         "--from-terraform",
