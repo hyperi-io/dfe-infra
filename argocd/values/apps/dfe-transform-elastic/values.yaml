@@ -61,7 +61,7 @@ initContainers:
 waitForEngine:
   service: dfe-engine
   namespace: ""
-  port: 8000
+  port: 9090  # the engine's /readyz on its observability port, plain HTTP when the API serves TLS
   timeoutSeconds: 600
   intervalSeconds: 5
 

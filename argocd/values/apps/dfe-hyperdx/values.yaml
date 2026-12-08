@@ -93,6 +93,10 @@ initContainers:
       - name: clickhouse-ca
         mountPath: /etc/dfe/clickhouse-ca
         readOnly: true
+      # NODE_EXTRA_CA_CERTS names the in-cluster CA here when ClickHouse is plaintext and the engine hop is on.
+      - name: dfe-tls
+        mountPath: /etc/dfe-tls
+        readOnly: true
     resources:
       requests:
         cpu: 10m

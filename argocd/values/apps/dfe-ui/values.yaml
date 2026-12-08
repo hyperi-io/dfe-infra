@@ -4,17 +4,80 @@
 otel:
   protocol: http/protobuf
 
+# INTERNAL_API_URL and NODE_EXTRA_CA_CERTS, from dfe-extras: both follow inClusterTls.engine.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-env'
+reload:
+  configmaps:
+    - dfe-ui-env
+
 extraEnv:
   OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   # Heap cap at 70% of the pod memory limit, read from the cgroup by Node 24 and later.
   NODE_OPTIONS: "--max-old-space-size-percentage=70"
   NEXT_PUBLIC_API_URL: ""
-  INTERNAL_API_URL: '{{ .Values.config.internalApiUrl | default (printf "http://dfe-engine.%s.svc.cluster.local:8000" .Release.Namespace) }}'
   HYPERDX_URL: '{{ if .Values.config.hyperdxUrl }}{{ .Values.config.hyperdxUrl }}{{ else if .Values.domain }}https://{{ .Values.config.hyperdxHostname | default (dig "hyperdx" "hyperdx" (.Values.hostnames | default dict)) }}.{{ .Values.domain }}{{ end }}'
   # Scopes the session cookie to the parent domain, so the HyperDX iframe receives it.
   DFE_COOKIE_DOMAIN: '{{ .Values.domain }}'
   NEXTAUTH_URL: '{{ with .Values.domain }}https://{{ dig "dfe" "dfe" ($.Values.hostnames | default dict) }}.{{ . }}{{ end }}'
+
+initContainers:
+  # Holds the pod until the CA file exists, because Node reads NODE_EXTRA_CA_CERTS once as each process starts.
+  - name: wait-for-engine-ca
+    image: '{{ include "scalo-service.image" . }}'
+    imagePullPolicy: '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+    envFrom:
+      - configMapRef:
+          name: '{{ include "scalo-service.fullname" . }}-env'
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        if [ -z "${NODE_EXTRA_CA_CERTS:-}" ]; then
+          exit 0
+        fi
+        DEADLINE=$(( $(date +%s) + 600 ))
+        echo "waiting for ${NODE_EXTRA_CA_CERTS}"
+        until [ -s "${NODE_EXTRA_CA_CERTS}" ]; do
+          if [ "$(date +%s)" -ge "${DEADLINE}" ]; then
+            echo "no in-cluster CA at ${NODE_EXTRA_CA_CERTS} after 600s -- cert-manager has not issued Certificate {{ include "scalo-service.fullname" . }}-tls" >&2
+            exit 1
+          fi
+          sleep 5
+        done
+        echo "in-cluster CA present"
+    volumeMounts:
+      - name: dfe-tls
+        mountPath: /etc/dfe-tls
+        readOnly: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 32Mi
+
+# Optional: dfe-extras issues it only where the engine API runs TLS.
+extraVolumes:
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
+
+extraVolumeMounts:
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
+    readOnly: true
 
 config:
   nextauthSecretName: dfe-ui-nextauth
