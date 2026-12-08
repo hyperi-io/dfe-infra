@@ -147,7 +147,7 @@ jobs:
 
       # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
       - name: Set up uv and the repo's Python
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           activate-environment: true
           venv-path: ${{ runner.temp }}/venv
@@ -275,7 +275,7 @@ jobs:
       - name: Mint a dfe-engine read token
         id: engine-token
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
@@ -416,7 +416,7 @@ jobs:
 
       # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
       - name: Set up uv and the repo's Python
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           activate-environment: true
           venv-path: ${{ runner.temp }}/venv
@@ -471,7 +471,7 @@ jobs:
 
       # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
       - name: Set up uv and the repo's Python
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           activate-environment: true
           venv-path: ${{ runner.temp }}/venv
@@ -507,7 +507,7 @@ jobs:
 
       # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
       - name: Set up uv and the repo's Python
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           activate-environment: true
           venv-path: ${{ runner.temp }}/venv
@@ -521,7 +521,7 @@ jobs:
 
       - name: Mint a dfe-deploy read token
         id: deploy-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
