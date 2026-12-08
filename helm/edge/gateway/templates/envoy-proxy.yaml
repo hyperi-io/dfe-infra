@@ -33,6 +33,9 @@ metadata:
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
 spec:
+  {{- with include "envoy-gateway-config.backendTlsSettings" . }}
+  {{- . | nindent 2 }}
+  {{- end }}
   provider:
     type: Kubernetes
     kubernetes:

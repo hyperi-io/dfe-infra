@@ -85,6 +85,13 @@ tls:
     # any other (docs/deployment/edge.md#response-hardening). true or false wins.
     hsts: ""
 
+  # Key exchange groups the edge and mesh proxies offer when they dial a backend
+  # over TLS. Envoy's default (X25519, P-256) shares nothing with a cnsa2 backend.
+  backend:
+    ecdhCurves:
+      - MLKEM1024
+      - P-384
+
   # Internal mesh CA: a self-signed root mints the ECDSA P-384 CA behind the
   # `dfe-internal-ca` ClusterIssuer, which backing-service certs (ClickHouse,
   # Kafka, OTLP) chain to. Inert until a Certificate references the issuer.
