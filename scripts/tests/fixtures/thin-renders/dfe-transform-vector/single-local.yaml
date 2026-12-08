@@ -96,6 +96,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vector-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
@@ -155,13 +156,13 @@ spec:
         - name: APP_ENV
           value: dev
         - name: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
-          value: SASL_PLAINTEXT
+          value: SASL_SSL
         - name: DFE_TRANSFORM_VECTOR_SINK_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_TRANSFORM_VECTOR_SINK_TOPIC
           value: ''
         - name: DFE_TRANSFORM_VECTOR_SOURCE_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_TRANSFORM_VECTOR_SOURCE_GROUP_ID
           value: dfe-transform-vector
         - name: DFE_TRANSFORM_VECTOR_SOURCE_TOPICS
@@ -205,6 +206,10 @@ spec:
             secretKeyRef:
               key: sasl.mechanism
               name: dfe-kafka-user
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-vector-kafka-tls
+            optional: true
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -267,6 +272,9 @@ spec:
           readOnly: true
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
         - mountPath: /etc/dfe-tls
           name: dfe-tls
@@ -344,6 +352,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-transform-vector-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
@@ -387,3 +399,21 @@ spec:
       valueLocation: value
     metricType: Value
     type: metrics-api
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_VECTOR_SINK__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_TRANSFORM_VECTOR_SINK__TLS__TRUST: bundle
+  DFE_TRANSFORM_VECTOR_SOURCE__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_TRANSFORM_VECTOR_SOURCE__TLS__TRUST: bundle
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vector
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vector-kafka-tls

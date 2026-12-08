@@ -18,13 +18,18 @@ data:
           {{- if $c.provider }}
           {{- $mechanism = include "dfe-common.kafkaSaslMechanism" $c.provider }}
           {{- end }}
-          {{- if or $mechanism $c.properties }}
+          {{- if or $mechanism $c.properties $c.caSecretName }}
           properties:
             {{- if $mechanism }}
             security.protocol: {{ include "dfe-common.kafkaSecurityProtocol" $c.provider }}
             sasl.mechanism: {{ $mechanism | quote }}
             {{- $envPrefix := include "kafbat.clusterEnvPrefix" $i }}
             sasl.jaas.config: {{ printf "%s required username=\"${%s_USERNAME}\" password=\"${%s_PASSWORD}\";" (include "kafbat.jaasModule" $mechanism) $envPrefix $envPrefix | quote }}
+            {{- end }}
+            {{- if $c.caSecretName }}
+            # The Java client reads a PEM CA file directly, so no JKS truststore is built.
+            ssl.truststore.type: PEM
+            ssl.truststore.location: {{ printf "%s/ca.crt" (include "kafbat.clusterCADir" $i) | quote }}
             {{- end }}
             {{- with $c.properties }}
             {{- toYaml . | nindent 12 }}

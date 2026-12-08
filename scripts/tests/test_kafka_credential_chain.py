@@ -491,14 +491,26 @@ def test_kafbat_matches_the_broker_in_its_own_render() -> None:
     for profile in ("single", "scale"):
         for cloud in CLOUDS:
             at = f"{profile}/{cloud}"
+            docs = layer2_data(KAFBAT, profile, cloud, kafbat_infra(profile, cloud))
             config = [
                 d
-                for d in layer2_data(
-                    KAFBAT, profile, cloud, kafbat_infra(profile, cloud)
-                )
+                for d in docs
                 if d.get("kind") == "ConfigMap"
                 and d["metadata"]["name"].endswith("kafbat-config")
             ]
+            mounted = set()
+            for deployment in (d for d in docs if d.get("kind") == "Deployment"):
+                volumes = deployment["spec"]["template"]["spec"]["volumes"]
+                mounted |= {
+                    v["secret"]["secretName"]
+                    for v in volumes
+                    if v["name"] == "kafka-ca-0"
+                }
+            expect(
+                f"{at}: kafbat mounts the CA its cluster names",
+                mounted == {"dfe-kafka-ca"},
+                f"got {mounted}",
+            )
             expect(
                 f"{at}: kafbat renders a config", len(config) == 1, f"got {len(config)}"
             )
@@ -508,26 +520,32 @@ def test_kafbat_matches_the_broker_in_its_own_render() -> None:
                 "kafka"
             ]
             cluster = clusters["clusters"][0]
+            properties = cluster["properties"]
             expect(
-                f"{at}: kafbat speaks SASL_PLAINTEXT to a DFE-owned broker",
-                cluster["properties"]["security.protocol"] == "SASL_PLAINTEXT",
-                f"got {cluster['properties']['security.protocol']}",
+                f"{at}: kafbat speaks SASL_SSL to the DFE-owned broker's 9093",
+                properties["security.protocol"] == "SASL_SSL",
+                f"got {properties['security.protocol']}",
             )
             expect(
                 f"{at}: on the mechanism the broker serves",
-                cluster["properties"]["sasl.mechanism"] == "SCRAM-SHA-512",
-                f"got {cluster['properties']['sasl.mechanism']}",
+                properties["sasl.mechanism"] == "SCRAM-SHA-512",
+                f"got {properties['sasl.mechanism']}",
             )
-            # dfe-transform-vector stays on the plain listener. The apps profile-scale's
-            # kafka.tls reaches dial 9093 over SASL_SSL.
+            expect(
+                f"{at}: and verifies it against the mounted CA as a PEM truststore",
+                properties.get("ssl.truststore.type") == "PEM"
+                and properties.get("ssl.truststore.location")
+                == "/etc/kafbat-kafka-ca/0/ca.crt",
+                f"got {properties!r}",
+            )
             env = effective_env(
                 golden("dfe-transform-vector", profile, cloud),
                 "Deployment/dfe-transform-vector",
             )
             protocol = env.get("DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL")
             expect(
-                f"{at}: the same protocol the tier's plain-listener apps dial",
-                cluster["properties"]["security.protocol"] == protocol,
+                f"{at}: the same protocol the tier's apps dial",
+                properties["security.protocol"] == protocol,
                 f"apps dial {protocol!r}",
             )
 
@@ -569,10 +587,16 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
             ],
             f"got {spec['data']}",
         )
+        credential = next(
+            d
+            for d in docs
+            if d.get("kind") == "ClusterExternalSecret"
+            and d["spec"]["externalSecretName"] == "dfe-kafka-user"
+        )
         expect(
-            f"scale/{cloud}: into the app namespace alone",
-            namespaces(copy_) == {"dfe"},
-            f"got {namespaces(copy_)}",
+            f"scale/{cloud}: into the namespaces the credential reaches, otel's collector included",
+            namespaces(copy_) == namespaces(credential) and "otel" in namespaces(copy_),
+            f"got {namespaces(copy_)}, credential {namespaces(credential)}",
         )
         readable = {
             name

@@ -13,10 +13,14 @@
 {{- else if eq .Chart.Name "dfe-fetcher" -}}
 {{- $_ := set $env "DFE_FETCHER_KAFKA__TLS__TRUST" "bundle" -}}
 {{- $_ := set $env "DFE_FETCHER_KAFKA__TLS__CA_PATHS" $ca -}}
-{{- else if eq .Chart.Name "dfe-transform-vrl" -}}
+{{- else if eq .Chart.Name "dfe-transform-elastic" -}}
+{{- /* scalo's KafkaConfig::from_env, which this name sets trust bundle with. */ -}}
+{{- $_ := set $env "KAFKA_SSL_CA_LOCATION" $ca -}}
+{{- else if has .Chart.Name (list "dfe-transform-vector" "dfe-transform-vrl") -}}
+{{- $prefix := .Chart.Name | upper | replace "-" "_" -}}
 {{- range $side := list "SOURCE" "SINK" -}}
-{{- $_ := set $env (printf "DFE_TRANSFORM_VRL_%s__TLS__TRUST" $side) "bundle" -}}
-{{- $_ := set $env (printf "DFE_TRANSFORM_VRL_%s__TLS__CA_PATHS" $side) $ca -}}
+{{- $_ := set $env (printf "%s_%s__TLS__TRUST" $prefix $side) "bundle" -}}
+{{- $_ := set $env (printf "%s_%s__TLS__CA_PATHS" $prefix $side) $ca -}}
 {{- end -}}
 {{- end }}
 apiVersion: v1
@@ -32,5 +36,7 @@ data:
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.kafkaTlsEnv" "charts" (list
   "dfe-archiver"
   "dfe-fetcher"
+  "dfe-transform-elastic"
+  "dfe-transform-vector"
   "dfe-transform-vrl"
 )) }}

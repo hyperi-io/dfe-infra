@@ -309,6 +309,7 @@ user:
     secretStoreName: dfe-secret-store
     # The store with no path prefix, for a secret named outside the path: MSK's own (kafka.external.msk.credentialRef).
     unprefixedStoreName: dfe-secret-store-unprefixed
+    # Namespaces beyond appNamespace that get the credential, and kafka.tls.caSecretName where the TLS listener is on.
     extraAppNamespaces: []
 
 # Tolerations for the dedicated node pools scripts/resolve_sizing.py taints. Inert without such a taint. An overlay's nodeScheduling.tolerations replaces this list.

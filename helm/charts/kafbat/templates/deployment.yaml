@@ -80,6 +80,13 @@ spec:
             # rootfs is read-only, so give it a writable /tmp.
             - name: tmp
               mountPath: /tmp
+            {{- range $i, $c := .Values.kafka.clusters }}
+            {{- if $c.caSecretName }}
+            - name: {{ printf "kafka-ca-%d" $i }}
+              mountPath: {{ include "kafbat.clusterCADir" $i }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           livenessProbe:
@@ -100,4 +107,12 @@ spec:
             name: {{ include "dfe-common.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+        {{- range $i, $c := .Values.kafka.clusters }}
+        {{- if $c.caSecretName }}
+        # Required, as the credential is: the pod waits for the kafka chart's copy.
+        - name: {{ printf "kafka-ca-%d" $i }}
+          secret:
+            secretName: {{ $c.caSecretName }}
+        {{- end }}
+        {{- end }}
 {{- end }}

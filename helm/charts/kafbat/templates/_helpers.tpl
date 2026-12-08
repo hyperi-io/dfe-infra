@@ -35,6 +35,13 @@ the ConfigMap.
 {{- end }}
 
 {{/*
+kafbat.clusterCADir -- where a cluster's caSecretName is mounted, by index.
+*/}}
+{{- define "kafbat.clusterCADir" -}}
+{{- printf "/etc/kafbat-kafka-ca/%d" . -}}
+{{- end }}
+
+{{/*
 kafbat.effectiveAuthType -- the auth type actually rendered. OAUTH2 is only
 honoured when the oidc block is FILLED, which takes more than oidc.enabled:
 the issuer, the client id and the client secret's name are all required.

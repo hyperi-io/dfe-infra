@@ -96,6 +96,11 @@ spec:
               mountPath: {{ include "otel-collector.ingressTokenDir" . }}
               readOnly: true
             {{- end }}
+            {{- if include "otel-collector.kafkaTlsListener" . }}
+            - name: kafka-ca
+              mountPath: {{ include "otel-collector.kafkaCADir" . }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -117,4 +122,10 @@ spec:
         - name: ingress-token
           secret:
             secretName: {{ .Values.otel.ingress.auth.secretName }}
+        {{- end }}
+        {{- if include "otel-collector.kafkaTlsListener" . }}
+        # Required, so the pod waits for the kafka chart's copy and does not crashloop on a certificate error.
+        - name: kafka-ca
+          secret:
+            secretName: {{ dig "tls" "caSecretName" "dfe-kafka-ca" .Values.kafka }}
         {{- end }}

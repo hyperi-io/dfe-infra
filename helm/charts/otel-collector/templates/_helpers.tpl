@@ -225,9 +225,38 @@ otel-collector.kafkaTLS -- "true" when kafka_metrics must dial TLS: asked for
 explicitly, or the broker is a managed provider. Renders "" otherwise.
 */}}
 {{- define "otel-collector.kafkaTLS" -}}
-{{- if or .Values.clusterTelemetry.kafka.tls.enabled (include "otel-collector.kafkaProvider" .) -}}
+{{- if or .Values.clusterTelemetry.kafka.tls.enabled (include "otel-collector.kafkaProvider" .) (include "otel-collector.kafkaTlsListener" .) -}}
 true
 {{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.kafkaTlsListener -- "true" when kafka_metrics dials the in-cluster
+broker's kafka.tls listener and verifies it against kafka.tls.caSecretName, the
+rule dfe-extras.kafkaListener applies to the apps. Renders "" otherwise.
+*/}}
+{{- define "otel-collector.kafkaTlsListener" -}}
+{{- $kafka := .Values.kafka | default dict -}}
+{{- if and .Values.clusterTelemetry.kafka.enabled (dig "tls" "bootstrapServers" "" $kafka) (ne (toString $kafka.mode) "external") -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.kafkaBrokers -- the bootstrap list kafka_metrics dials: the TLS
+listener where kafkaTlsListener holds, else kafka.bootstrapServers.
+*/}}
+{{- define "otel-collector.kafkaBrokers" -}}
+{{- if include "otel-collector.kafkaTlsListener" . -}}
+{{- .Values.kafka.tls.bootstrapServers -}}
+{{- else -}}
+{{- .Values.kafka.bootstrapServers -}}
+{{- end -}}
+{{- end }}
+
+{{/* The mount the kafka_metrics receiver reads the broker CA from. */}}
+{{- define "otel-collector.kafkaCADir" -}}
+/etc/dfe-kafka-ca
 {{- end }}
 
 {{/*

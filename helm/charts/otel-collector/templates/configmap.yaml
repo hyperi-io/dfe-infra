@@ -159,7 +159,7 @@ data:
       {{- if .Values.clusterTelemetry.kafka.enabled }}
       kafka_metrics:
         brokers:
-          {{- range splitList "," .Values.kafka.bootstrapServers }}
+          {{- range splitList "," (include "otel-collector.kafkaBrokers" .) }}
           - {{ trim . | quote }}
           {{- end }}
         protocol_version: {{ .Values.clusterTelemetry.kafka.protocolVersion | quote }}
@@ -172,12 +172,13 @@ data:
             mechanism: {{ include "otel-collector.kafkaMechanism" . }}
             username: {{ .Values.clusterTelemetry.kafka.sasl.username }}
             password: ${env:KAFKA_PASSWORD}
-          {{- if include "otel-collector.kafkaTLS" . }}
-          tls: {}
-          {{- end }}
+        {{- end }}
+        {{- if include "otel-collector.kafkaTlsListener" . }}
+        tls:
+          ca_file: {{ include "otel-collector.kafkaCADir" . }}/ca.crt
         {{- else if include "otel-collector.kafkaTLS" . }}
-        auth:
-          tls: {}
+        # The system trust store.
+        tls: {}
         {{- end }}
       {{- end }}
       {{- if or .Values.clusterTelemetry.selfTelemetry.enabled .Values.clusterTelemetry.dfeServices.enabled .Values.clusterTelemetry.platformComponents.enabled (and .Values.clusterTelemetry.mskOpenMonitoring.enabled (eq (include "otel-collector.kafkaProvider" .) "msk") .Values.kafka.brokerHosts) }}

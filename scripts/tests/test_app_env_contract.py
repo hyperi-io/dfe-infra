@@ -47,6 +47,7 @@ library (_weave.library) for the live renders.
 
 import functools
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -166,13 +167,7 @@ ONE_WAY_TLS = ("dfe-transform-vector", "dfe-transform-vrl")
 TLS_BOTH_WAYS = ("dfe-fetcher", "dfe-receiver")
 
 # The apps that dial profile-scale.yaml's kafka.tls listener for an in-cluster broker.
-KAFKA_TLS_LISTENER_APPS = (
-    "dfe-archiver",
-    "dfe-fetcher",
-    "dfe-loader",
-    "dfe-receiver",
-    "dfe-transform-vrl",
-)
+KAFKA_TLS_LISTENER_APPS = (*APPS, "dfe-engine")
 
 # The scalo cascade keys under version_check (scalo-rs 2.13 src/version_check/mod.rs:186).
 VERSION_CHECK_KEYS = ("ENABLED", "SEND_INSTANCE_ID", "API_URL", "INSTANCE_ID")
@@ -927,10 +922,10 @@ def test_a_managed_broker_turns_tls_on_in_every_app() -> None:
     )
 
 
-def test_an_in_cluster_broker_keeps_the_plain_listener() -> None:
+def test_an_in_cluster_broker_dials_the_tls_listener() -> None:
     """bootstrap.sh leaves the managed annotations empty for strimzi and redpanda,
-    so the block writes no kafka key and common.yaml's dial stands, except for the
-    apps that dial the scale tier's kafka.tls listener."""
+    so the block writes no kafka key and every app dials the scale tier's kafka.tls
+    listener in place of common.yaml's."""
     block = yaml.safe_load(appset_values(IN_CLUSTER)) or {}
     expect(
         "layer2-apps writes no kafka key for an in-cluster broker",
@@ -966,22 +961,25 @@ def test_redpanda_on_scale_dials_the_deployers_plain_listener() -> None:
     dial = yaml.safe_load(COMMON_VALUES.read_text(encoding="utf-8"))["kafka"][
         "securityProtocol"
     ]
+    protocols = {**PROTOCOL_ENV, **ENGINE_PROTOCOL}
     for app in KAFKA_TLS_LISTENER_APPS:
         docs = live(app, REDPANDA_SCALE)
         env = env_of(docs, app)
-        brokers = {k: v for k, v in env.items() if k.endswith("BROKERS")}
+        brokers = {
+            k: v for k, v in env.items() if k.endswith(("BROKERS", "BOOTSTRAP_SERVERS"))
+        }
         expect(
             f"{app} dials the deployer's bootstrapServers [{REDPANDA_SCALE}]",
             bool(brokers) and set(brokers.values()) == {REDPANDA_BOOTSTRAP},
             f"got {brokers!r}",
         )
-        got = env.get(PROTOCOL_ENV.get(app, f"{app}-unlisted"))
+        got = env.get(protocols[app])
         expect(
             f"{app} keeps the plain listener's protocol [{REDPANDA_SCALE}]",
             got in (None, "", dial),
             f"got {got!r}",
         )
-        ca = sorted(k for k in env if "TLS__CA_PATHS" in k or "TLS_CA_PATHS" in k)
+        ca = sorted(k for k in env if re.search("TLS_?_CA_PATHS|SSL_CA_LOCATION", k))
         expect(f"{app} is handed no cluster CA [{REDPANDA_SCALE}]", not ca, f"got {ca}")
     tls = (
         config_file(live("dfe-receiver", REDPANDA_SCALE), "dfe-receiver").get("kafka")
@@ -998,8 +996,8 @@ def test_no_provider_key_overrides_the_protocol_dial() -> None:
     """The scale tier names provider strimzi, which scalo maps to SASL_SSL.
 
     dfe-transform-elastic applies a provider over its protocol when it builds the
-    transport (scalo-rs 2.13.0 src/transport/kafka/mod.rs:696), and that tier's
-    broker serves 9092 without TLS (helm/charts/kafka/templates/kafka.yaml).
+    transport (scalo-rs 2.13.0 src/transport/kafka/mod.rs:696), so the listener
+    kafka.tls names must decide the protocol, not the provider.
     """
     scale = yaml.safe_load(SCALE_VALUES.read_text(encoding="utf-8"))
     expect(
@@ -1007,9 +1005,7 @@ def test_no_provider_key_overrides_the_protocol_dial() -> None:
         bool(scale["kafka"].get("provider")),
         "no provider, so this render proves nothing",
     )
-    dial = yaml.safe_load(COMMON_VALUES.read_text(encoding="utf-8"))["kafka"][
-        "securityProtocol"
-    ]
+    dial = scale["kafka"]["tls"]["securityProtocol"]
     for cloud in CLOUDS:
         env = env_of(
             golden("dfe-transform-elastic", "scale", cloud), "dfe-transform-elastic"

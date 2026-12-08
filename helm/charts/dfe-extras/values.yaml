@@ -1,5 +1,4 @@
-# The component whose DFE-only objects render: its deploy.service, or dfe-hyperdx. Empty, or a component with none
-# (dfe-transform-elastic), renders nothing.
+# The component whose DFE-only objects render: its deploy.service, or dfe-hyperdx. Empty renders nothing.
 chartName: ""
 
 # This chart's own settings. Every other key is one the component reads, at the same path.
