@@ -21,10 +21,6 @@ concurrency:
   group: stack-release
   cancel-in-progress: false
 
-# The Helm helm-lint.yml pins (check_versions_drift.py holds the two equal).
-env:
-  HELM_VERSION: "4.3.0"
-
 jobs:
   release:
     name: gate, tag `current`, publish + sign the manifest
@@ -48,10 +44,8 @@ jobs:
           python3 scripts/dfe-stack release-gate "${gate[@]}"
 
       # --resolve-charts reads each chart's appVersion with helm.
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # The verdicts helm-lint.yml's arch job saved, so a digest-pinned image is not read twice.
       - name: Restore the proven image verdicts
