@@ -1,7 +1,7 @@
 {{- if .Values.tls.internalCA.enabled }}
 # Internal mesh CA: a self-signed bootstrap Issuer mints an ECDSA P-384 CA, whose
 # ClusterIssuer `dfe-internal-ca` signs the data plane's in-cluster certs so they
-# chain to one root (docs/cnsa-standard.md#certificates). Inert until a
+# chain to one root (docs/cnsa-standard.md#certificates-and-tokens). Inert until a
 # Certificate references the issuer.
 apiVersion: cert-manager.io/v1
 kind: Issuer
