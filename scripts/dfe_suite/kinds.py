@@ -518,6 +518,60 @@ def check_python_dep(
     )
 
 
+# A lock file and the range kind whose lock it is.
+_LOCK_KINDS = {"Cargo.lock": "cargo-dep", "uv.lock": "python-dep"}
+
+
+def check_lock_dep(
+    edge: dict,
+    *,
+    producer_version: str,
+    consumer_repo: Path,
+    package: str | None = None,
+    dry_run: bool = True,
+) -> CheckResult:
+    """Which version does the cited lock resolve, now the producer has released?
+
+    No manifest of the consumer's declares the package, so the range that bounds
+    it is another member's, and moving the lock is the whole check.
+    """
+    ref = _first(edge)
+    if not package:
+        return _no_package(edge, ref)
+    lock = ref._replace(start=None, end=None)
+    kind = _LOCK_KINDS.get(Path(lock.path).name)
+    if kind is None:
+        return CheckResult(
+            None,
+            _with_note(edge, f"{lock.describe()} is not a Cargo.lock or uv.lock."),
+            ACTION_HUMAN_READ,
+        )
+    try:
+        versions = manifest_deps.locked(cited_lines(lock, consumer_repo), kind, package)
+    except ValueError as exc:
+        return CheckResult(
+            None,
+            _with_note(edge, f"{lock.describe()} is not readable TOML: {exc}"),
+            ACTION_HUMAN_READ,
+        )
+    if not versions:
+        return CheckResult(
+            None,
+            _with_note(edge, f"{lock.describe()} no longer resolves {package}."),
+            ACTION_HUMAN_READ,
+        )
+    rebuild = ACTION_REBUILD_RUST if kind == "cargo-dep" else ACTION_REBUILD_PYTHON
+    return CheckResult(
+        True,
+        _with_note(
+            edge,
+            f"{lock.describe()} resolves {package} {', '.join(versions)}. Move it "
+            f"to {producer_version} if the range the other member declares admits it.",
+        ),
+        rebuild,
+    )
+
+
 _SCHEMA_VERSION = re.compile(r"(?im)^\W*schema version:\s*(\S+)\s*$")
 _REGENERATE = re.compile(r"(?im)^\W*regenerate with:\s*(.+?)\s*$")
 
@@ -765,6 +819,7 @@ CheckFunction = Callable[..., CheckResult]
 CHECKS: dict[str, CheckFunction] = {
     "cargo-dep": check_cargo_dep,
     "python-dep": check_python_dep,
+    "lock-dep": check_lock_dep,
     "generated-file": check_generated_file,
     "contract-guard": check_contract_guard,
     "vendored-file": check_vendored_file,
@@ -786,6 +841,10 @@ KIND_SUMMARY: dict[str, str] = {
         "reads every PEP 440 specifier the cited manifest declares for the "
         "distribution and answers whether each admits the new version; relock "
         "if all do, widen the one that does not first"
+    ),
+    "lock-dep": (
+        "reads the version the cited lock resolves and hands back the rebuild; "
+        "the range that bounds it is another member's"
     ),
     "generated-file": (
         "reads the generated header for its schema version and hands back the "
