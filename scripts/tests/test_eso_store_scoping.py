@@ -232,22 +232,16 @@ def test_kafka_cluster_mode_renders_no_single_tier_store() -> None:
 def test_the_kafka_ca_store_serves_only_the_app_namespace_and_reads_only_the_ca() -> (
     None
 ):
-    """Strimzi's cluster CA on the scale tier, the single tier's CA-only copy below it."""
-    tiers = (
-        ("cluster", "dfe-kafka-cluster-ca-cert", ("kafka.provider=strimzi",)),
-        (
-            "single",
-            "dfe-kafka-tls-ca",
-            ("kafka.tls.bootstrapServers=dfe-kafka.strimzi.svc.cluster.local:9093",),
-        ),
-    )
-    for mode, source, sets in tiers:
+    """Every in-cluster tier copies the CA-only Secret kafka-tls.yaml writes."""
+    source = "dfe-kafka-tls-ca"
+    for mode in ("cluster", "single"):
         docs = render(
             "kafka",
             f"kafka.mode={mode}",
+            "kafka.provider=strimzi",
             "kafka.tls.caSecretName=dfe-kafka-ca",
+            "kafka.tls.bootstrapServers=dfe-kafka.strimzi.svc.cluster.local:9093",
             "appNamespace=dfe",
-            *sets,
             namespace="strimzi",
         )
         (store,) = [
@@ -274,16 +268,16 @@ def test_the_kafka_ca_store_serves_only_the_app_namespace_and_reads_only_the_ca(
             role == {source},
             f"got {sorted(role)}",
         )
-    keypair = role_secrets(docs, "dfe-kafka-tls-reader")
-    expect(
-        "kafka single: the keypair is read by its own namespace's store alone",
-        keypair == {"dfe-kafka-tls"}
-        and all(
-            s["metadata"]["name"] != "dfe-kafka-tls-reader"
-            for s in every(docs, "ClusterSecretStore")
-        ),
-        f"got {sorted(keypair)}",
-    )
+        keypair = role_secrets(docs, "dfe-kafka-tls-reader")
+        expect(
+            f"kafka {mode}: the keypair is read by its own namespace's store alone",
+            keypair == {"dfe-kafka-tls"}
+            and all(
+                s["metadata"]["name"] != "dfe-kafka-tls-reader"
+                for s in every(docs, "ClusterSecretStore")
+            ),
+            f"got {sorted(keypair)}",
+        )
 
 
 # --- documentdb -------------------------------------------------------------

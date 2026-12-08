@@ -31,7 +31,7 @@ secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
 
-# Optional: the kafka chart copies Strimzi's cluster CA in only where kafka.tls names the TLS listener.
+# Optional: the kafka chart copies the broker's CA in only where kafka.tls names the TLS listener.
 extraVolumes:
   - name: dfe-kafka-ca
     secret:

@@ -46,7 +46,7 @@ The cluster has no external Service, so its listeners answer inside the cluster 
 
 ## How it differs from Strimzi
 
-Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a CA on both profiles: the internal CA, or Strimzi's own cluster CA on `scale`. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
+Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a P-384 certificate the internal CA signs, on both profiles. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
 
 | | Strimzi | Redpanda |
 |---|---|---|

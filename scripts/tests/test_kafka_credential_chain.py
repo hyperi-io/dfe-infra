@@ -59,6 +59,7 @@ Needs `helm` on PATH. No test runner, matching the other checks here.
 import copy
 import importlib.machinery
 import importlib.util
+import itertools
 import re
 import subprocess
 import sys
@@ -639,15 +640,12 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
             continue
         spec = copy_["spec"]["externalSecretSpec"]
         expect(
-            f"scale/{cloud}: from Strimzi's cluster-ca-cert, key ca.crt",
+            f"scale/{cloud}: from the CA-only Secret, key ca.crt",
             spec["data"]
             == [
                 {
                     "secretKey": "ca.crt",
-                    "remoteRef": {
-                        "key": "dfe-kafka-cluster-ca-cert",
-                        "property": "ca.crt",
-                    },
+                    "remoteRef": {"key": "dfe-kafka-tls-ca", "property": "ca.crt"},
                 }
             ],
             f"got {spec['data']}",
@@ -669,36 +667,24 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
             if d.get("kind") == "Role"
             for rule in d["rules"]
             for name in rule.get("resourceNames", [])
-            if "cluster-ca" in name
+            if "-ca" in name
         }
         expect(
-            f"scale/{cloud}: no Role names the CA key's Secret",
-            readable == {"dfe-kafka-cluster-ca-cert"},
+            f"scale/{cloud}: no Role names a CA key's Secret",
+            readable == {"dfe-kafka-tls-ca"},
             f"got {readable}",
         )
-    for cloud in CLOUDS:
-        single = layer2_data(KAFKA, "single", cloud)
-        copy_ = next(
+    for profile, cloud in itertools.product(("scale", "single"), CLOUDS):
+        certificate = next(
             (
                 d
-                for d in single
-                if d.get("kind") == "ClusterExternalSecret"
-                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+                for d in layer2_data(KAFKA, profile, cloud)
+                if d.get("kind") == "Certificate"
             ),
-            None,
-        )
-        source = (copy_ or {}).get("spec", {}).get("externalSecretSpec", {})
-        expect(
-            f"single/{cloud}: the internal CA is copied from the CA-only Secret",
-            [r["remoteRef"]["key"] for r in source.get("data", [])]
-            == ["dfe-kafka-tls-ca"],
-            f"got {source.get('data')}",
-        )
-        certificate = next(
-            (d for d in single if d.get("kind") == "Certificate"), {}
+            {},
         ).get("spec", {})
         expect(
-            f"single/{cloud}: the broker's keypair is P-384 in PKCS8 from the internal CA",
+            f"{profile}/{cloud}: the broker's keypair is P-384 in PKCS8 from the internal CA",
             (certificate.get("privateKey") or {}).get("size") == 384
             and (certificate.get("privateKey") or {}).get("encoding") == "PKCS8"
             and (certificate.get("issuerRef") or {}).get("name") == "dfe-internal-ca",

@@ -56,9 +56,10 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | dfe-hyperdx -> its DocumentDB store | TLS on 10260, verified against the store's cert-manager CA, SCRAM-SHA-256. The gateway serves no plaintext |
 | OTel collector -> ClickHouse | Native TLS 9440, verified, under the same CA rule as the apps |
 | Smoke tests and `scripts/` -> ClickHouse | HTTP 8123, plaintext |
-| Receiver, loader, fetcher, archiver, the three transforms, dfe-engine, the OTel collector's `kafka_metrics` scrape -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), verified against Strimzi's cluster CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces` |
+| Receiver, loader, fetcher, archiver, the three transforms, dfe-engine, the OTel collector's `kafka_metrics` scrape -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces` |
 | The same clients -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA |
-| KEDA's broker autoscaler -> Strimzi Kafka | SASL_SSL on 9093, verified against the cluster CA |
+| KEDA's broker autoscaler -> Strimzi Kafka | SASL_SSL on 9093, verified against the internal CA |
+| Strimzi broker -> broker | mTLS on 9091, RSA from Strimzi's CA ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)) |
 | Kafbat -> in-cluster Kafka | The cluster its deploy-repo overlay names. The staging example dials 9093 with `caSecretName` as a PEM truststore |
 | The same clients -> a Redpanda cluster (scale tier) | SASL_SSL on 9093, the headless Service's Kafka listener, verified against the internal CA the kafka chart copies into the app namespace |
 | Anything still dialling 9092 | SCRAM-SHA-512 over SASL_PLAINTEXT. Strimzi and the single tier keep 9092 open, and the Redpanda cluster's listeners are TLS only |

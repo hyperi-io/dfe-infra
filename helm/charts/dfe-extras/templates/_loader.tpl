@@ -84,7 +84,7 @@ ClickHouse TLS setup the loader cannot dial.
             {{- end }}
             {{- $tlsListener := dig "tls" "bootstrapServers" "" .Values.kafka }}
             {{- if and $tlsListener (eq $listener.bootstrapServers $tlsListener) }}
-            # Strimzi's cluster CA, trusted alone, through the figment cascade's nested names.
+            # The broker's CA, trusted alone, through the figment cascade's nested names.
             - name: DFE_LOADER_KAFKA__TLS__TRUST
               value: "bundle"
             - name: DFE_LOADER_KAFKA__TLS__CA_PATHS
