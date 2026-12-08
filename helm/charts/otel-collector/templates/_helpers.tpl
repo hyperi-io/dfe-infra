@@ -43,30 +43,25 @@ TLS port when the in-cluster server serves it, else clickhouse.nativePort.
 {{/*
 otel-collector.clickhouseSecure -- "true" when the collector dials ClickHouse over
 TLS: an in-cluster server serving it, or an external one clickhouse.tls.enabled
-says speaks it.
+says speaks it. The server certificate is always verified, so a clickhouse.tls.verify
+key fails the render: a private CA goes in clickhouse.tls.ca.
 */}}
 {{- define "otel-collector.clickhouseSecure" -}}
 {{- $ch := .Values.clickhouse | default dict -}}
+{{- if hasKey (dig "tls" dict $ch) "verify" -}}
+{{- fail "clickhouse.tls.verify is removed: the ClickHouse server certificate is always verified. Delete the key and set clickhouse.tls.ca to the CA that signed the server certificate" -}}
+{{- end -}}
 {{- $external := eq (toString (dig "mode" "" $ch)) "external" -}}
 {{- if or (include "otel-collector.clickhouseInClusterTLS" .) (and $external (eq (toString (dig "tls" "enabled" false $ch)) "true")) -}}true{{- end -}}
 {{- end -}}
 
 {{/*
-otel-collector.clickhouseVerify -- "" when clickhouse.tls.verify is false, for a
-server whose certificate cannot be verified; "true" otherwise.
-*/}}
-{{- define "otel-collector.clickhouseVerify" -}}
-{{- if ne (toString (dig "tls" "verify" true (.Values.clickhouse | default dict))) "false" -}}true{{- end -}}
-{{- end -}}
-
-{{/*
 otel-collector.clickhouseQuery -- the query string the exporter and the sql_query
-receiver append to the native address: secure=true when the server speaks TLS
-(skip_verify=true as well when verification is off).
+receiver append to the native address: secure=true when the server speaks TLS.
 */}}
 {{- define "otel-collector.clickhouseQuery" -}}
 {{- if include "otel-collector.clickhouseSecure" . -}}
-?secure=true{{ if not (include "otel-collector.clickhouseVerify" .) }}&skip_verify=true{{ end }}
+?secure=true
 {{- end -}}
 {{- end -}}
 
@@ -86,10 +81,8 @@ external server, "" when the system roots are enough.
 */}}
 {{- define "otel-collector.clickhouseCAKind" -}}
 {{- $ca := dig "tls" "ca" dict (.Values.clickhouse | default dict) -}}
-{{- if include "otel-collector.clickhouseVerify" . -}}
 {{- if and (include "otel-collector.clickhouseInClusterTLS" .) $ca.secretName -}}secret
 {{- else if and (include "otel-collector.clickhouseSecure" .) $ca.configMapName -}}configmap
-{{- end -}}
 {{- end -}}
 {{- end -}}
 

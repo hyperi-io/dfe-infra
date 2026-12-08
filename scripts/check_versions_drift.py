@@ -28,9 +28,9 @@ value for that key at all, so auditing it there is NOTED rather than failed --
 see PENDING_MIRRORS. A stack that does carry the key is compared strictly,
 like any other pin.
 
-One pair of literals has no versions.yaml key at all: the HELM_VERSION that
-helm-lint.yml and release.yml each install. The check holds them equal to each
-other, so the release gate resolves charts with the Helm the PR check used.
+CI installs Helm only through .github/actions/helm, which reads toolbox.helm at
+run time, so the check fails a literal Helm version there and a workflow that
+installs Helm any other way.
 
 No third-party deps required: versions.yaml and the structured files are parsed
 with a tiny purpose-built reader (the values we check are all simple
@@ -1166,39 +1166,60 @@ UNCONSUMED: dict[str, str] = {
 }
 
 
-# The release gate must resolve charts with the Helm the PR check installs, and
-# toolbox.helm is the toolbox image's own, separate pin.
+# CI installs Helm only through this action, which reads toolbox.helm, so CI
+# renders charts with the Helm a deploy uses.
+HELM_ACTION = Path(".github/actions/helm/action.yml")
+HELM_ACTION_USE = "uses: ./.github/actions/helm\n"
+# A runner image ships its own Helm, so a dropped install step would go unnoticed.
 HELM_WORKFLOWS = (
     Path(".github/workflows/helm-lint.yml"),
     Path(".github/workflows/release.yml"),
 )
-HELM_VERSION_PATTERN = r'(?m)^\s*HELM_VERSION:\s*"([^"]+)"'
+HELM_INSTALL_PATTERN = (
+    r"uses: azure/setup-helm@[^\n]*\n\s*with:\n\s*version:[ \t]*([^\n]*)"
+)
 
 
-def helm_version_problems(texts: dict[Path, str]) -> list[str]:
-    """Problems with the HELM_VERSION literal across the given workflow texts.
+def helm_install_problems(action: str, workflows: dict[Path, str]) -> list[str]:
+    """Problems with the Helm CI installs.
 
     Args:
-        texts: Workflow file text, keyed by its repo-relative path.
+        action: The text of HELM_ACTION.
+        workflows: Every workflow's text, keyed by its repo-relative path.
 
     Returns:
-        One line per file that does not carry exactly one literal, plus one
-        line when the literals found disagree; empty when they all match.
+        One line for each way the action misses toolbox.helm, each workflow
+        that runs azure/setup-helm itself and each HELM_WORKFLOWS file that
+        skips the action; empty when every install is the pin.
     """
     problems: list[str] = []
-    found: dict[Path, str] = {}
-    for path, text in texts.items():
-        pins = re.findall(HELM_VERSION_PATTERN, text)
-        if len(pins) != 1:
+    versions = re.findall(HELM_INSTALL_PATTERN, action)
+    if not versions:
+        problems.append(f"  [missing] {HELM_ACTION}: no azure/setup-helm version")
+    literals = [v.strip() for v in versions if not v.strip().startswith("${{")]
+    if literals:
+        problems.append(
+            f"  [DRIFT]  {HELM_ACTION}: Helm {', '.join(literals)} is a literal, "
+            "not versions.yaml toolbox.helm"
+        )
+    if '"toolbox.helm"' not in action:
+        problems.append(f"  [missing] {HELM_ACTION}: never reads toolbox.helm")
+    for path, text in sorted(workflows.items()):
+        if "azure/setup-helm" in text:
             problems.append(
-                f"  [missing] {path}: expected one HELM_VERSION literal, found {len(pins)}"
+                f"  [DRIFT]  {path}: runs azure/setup-helm itself, not {HELM_ACTION}"
             )
-            continue
-        found[path] = pins[0]
-    if len(set(found.values())) > 1:
-        detail = ", ".join(f"{path} has '{value}'" for path, value in found.items())
-        problems.append(f"  [DRIFT]  HELM_VERSION differs between workflows: {detail}")
+        if path in HELM_WORKFLOWS and HELM_ACTION_USE not in text:
+            problems.append(f"  [missing] {path}: never installs {HELM_ACTION}")
     return problems
+
+
+def workflow_texts() -> dict[Path, str]:
+    """Every workflow's text, keyed by its repo-relative path."""
+    return {
+        path.relative_to(REPO_ROOT): path.read_text(encoding="utf-8")
+        for path in sorted((REPO_ROOT / ".github/workflows").glob("*.yml"))
+    }
 
 
 def unconsumed_reason(key: str) -> str | None:
@@ -1752,9 +1773,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     failures.extend(dead_guards(versions, stack))
-    failures.extend(
-        helm_version_problems({path: read_source(path) for path in HELM_WORKFLOWS})
-    )
+    failures.extend(helm_install_problems(read_source(HELM_ACTION), workflow_texts()))
     failures.extend(
         chart_pin_problems(
             versions, {path: read_source(path) for path in CHART_PIN_APPSETS}

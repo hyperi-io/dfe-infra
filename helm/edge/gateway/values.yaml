@@ -27,6 +27,9 @@ envoyGateway:
   # services.envoy-gateway-proxy pin in versions.yaml.
   proxy:
     image: "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0"
+  # The controller's extensionApis.enableEnvoyPatchPolicy, on in argocd/bootstrap/envoy-gateway-app.yaml.
+  # False for a controller installed without it, and jwtAuthn is then refused.
+  patchPolicy: true
   # Per listener, per proxy replica (ClientTrafficPolicy connection.connectionLimit).
   connectionLimit:
     enabled: true
@@ -84,6 +87,13 @@ tls:
     # derives it from the edge issuer: off for an unpersisted internal root, on for
     # any other (docs/deployment/edge.md#response-hardening). true or false wins.
     hsts: ""
+
+  # Key exchange groups the edge and mesh proxies offer when they dial a backend
+  # over TLS. Envoy's default (X25519, P-256) shares nothing with a cnsa2 backend.
+  backend:
+    ecdhCurves:
+      - MLKEM1024
+      - P-384
 
   # Internal mesh CA: a self-signed root mints the ECDSA P-384 CA behind the
   # `dfe-internal-ca` ClusterIssuer, which backing-service certs (ClickHouse,

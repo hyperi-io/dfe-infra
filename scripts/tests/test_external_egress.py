@@ -455,14 +455,40 @@ def test_internet_egress_is_unchanged() -> None:
         and d["metadata"]["name"].startswith("allow-internet-egress-")
     ]
     expect(
-        "internetEgress names the fetcher, archiver and hunt runner",
-        apps_of(internet) == {"dfe-fetcher", "dfe-archiver", "dfe-hunt-runner"},
+        "internetEgress names the fetcher, archiver, hunt runner and the engine",
+        apps_of(internet)
+        == {"dfe-fetcher", "dfe-archiver", "dfe-hunt-runner", "dfe-engine"},
         f"got {sorted(apps_of(internet))}",
     )
     expect(
         "internetEgress still grants 443 and 80",
         ports_of(internet) == {443, 80},
         f"got {sorted(ports_of(internet))}",
+    )
+
+
+def test_the_engine_has_https_egress_and_nothing_else_has_less() -> None:
+    """The engine makes every app's release check, which is HTTPS, and takes no plain-HTTP port."""
+    docs = render()
+    internet = [
+        d
+        for d in docs
+        if d.get("kind") == "NetworkPolicy"
+        and d["metadata"]["name"].startswith("allow-internet-egress-")
+    ]
+    by_app = {
+        app: ports_of([p for p in internet if app_of(p) == app])
+        for app in apps_of(internet)
+    }
+    expect(
+        "the engine is granted 443 only",
+        by_app["dfe-engine"] == {443},
+        f"got {sorted(by_app['dfe-engine'])}",
+    )
+    expect(
+        "every other app keeps 443 and 80",
+        all(ports == {443, 80} for app, ports in by_app.items() if app != "dfe-engine"),
+        f"got {by_app}",
     )
 
 
@@ -554,6 +580,7 @@ def main() -> int:
         test_the_network_model_is_declared_once()
         test_a_deployment_can_move_the_ranges()
         test_internet_egress_is_unchanged()
+        test_the_engine_has_https_egress_and_nothing_else_has_less()
         test_every_app_policy_has_a_twin_selecting_its_instances()
         test_an_empty_app_label_renders_the_name_policies_alone()
         return summary()

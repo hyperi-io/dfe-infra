@@ -174,6 +174,8 @@ spec:
         - --config
         - /etc/dfe-transform-vector/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
           value: SASL_PLAINTEXT
         - name: DFE_TRANSFORM_VECTOR_SINK_BROKERS
@@ -198,6 +200,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-vector
+        - name: DFE_TRANSFORM_VECTOR_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: DFE_TRANSFORM_VECTOR_SOURCE_SASL_USERNAME
           valueFrom:
             secretKeyRef:

@@ -180,6 +180,9 @@ runtime_kinds:
 
 # ---------------------------------------------------------------------------
 # NODES
+#
+# `cloud_paths`: globs of the files only the cloud test cycle exercises, read
+# by `dfe-stack cloud-delta`. A leading `!` excludes.
 # ---------------------------------------------------------------------------
 nodes:
 
@@ -203,6 +206,37 @@ nodes:
       - kind: oci-manifest
         registry: ghcr
         public: false
+    # The tofu roots, every chart (the provider-log receivers included), the
+    # per-cloud values, the sizing that renders the cloud tfvars, and the
+    # cloud cycle's own driver modules and backend overlays.
+    cloud_paths:
+      - "terraform/**"
+      - "helm/**"
+      - "argocd/values/**/aws.yaml"
+      - "argocd/values/**/gcp.yaml"
+      - "argocd/values/**/azure.yaml"
+      - "argocd/values/edge-*.yaml"
+      - "bootstrap/templates/*-aws.*"
+      - "bootstrap/templates/*-gcp.*"
+      - "bootstrap/templates/*-azure.*"
+      - "shapes/**"
+      - "sizing/**"
+      - "scripts/node_images.py"
+      - "scripts/render_dial.py"
+      - "scripts/resolve_sizing.py"
+      - "scripts/tests/fixtures/sizing/**"
+      - "scripts/dfe_ops_cloud_guard.py"
+      - "scripts/cloud_run.py"
+      - "scripts/cloud_sweep.py"
+      - "scripts/cloud_reaper.py"
+      - "scripts/aws_cli.py"
+      - "scripts/cycle_backend.py"
+      - "scripts/cycle-backends/**"
+      - "!argocd/values/edge-onprem.yaml"
+      - "!sizing/targets/onprem.yaml"
+      - "!terraform/**/tests/**"
+      - "!helm/**/tests/**"
+      - "!**/*.md"
     # Owns versions.yaml, apps.yaml and every helm chart. It is both the FIRST
     # mover in a pass (the app catalogue goes out) and the LAST (it consumes
     # the new app versions), which is why lanes are declared, not derived.
@@ -241,6 +275,12 @@ nodes:
       - kind: git-tag
         registry: github
         public: false
+    # The deploy repo's own infra, sizing and values overlays.
+    cloud_paths:
+      - "infra/**"
+      - "sizing/**"
+      - "values/**"
+      - "!**/*.md"
     # The template for the customer-owned deploy repo. It pins dfe-infra by
     # reference and vendors nothing. It carries no dfe-schemas pin: the wheel
     # rides inside the dfe-engine image, so the engine pin selects it.
@@ -312,6 +352,9 @@ nodes:
     default_in_pass: true
     # Links unixODBC (libodbc); db-odbc and full turn it on and are left out with it.
     local_gate_exclude_features: [dfe-fetcher-db/odbc]
+    # Cloud auth: SigV4 and the GCE metadata server.
+    cloud_paths:
+      - "crates/rest/src/auth.rs"
     artefacts:
       - kind: container
         registry: ghcr
@@ -332,6 +375,9 @@ nodes:
       - kind: container
         registry: ghcr
         public: false
+    # The S3, GCS and Azure object-store writers.
+    cloud_paths:
+      - "crates/io/src/storage.rs"
     # Cargo workspace of three crates; the scalo range is declared once at
     # the workspace root and inherited.
 

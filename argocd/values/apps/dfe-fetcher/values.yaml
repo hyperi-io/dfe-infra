@@ -1,5 +1,9 @@
 # dfe-fetcher's wiring over its thin chart. See docs/deployment/values-tiers-apps.md#per-app-notes.
 
+# The engine makes this app's release check, so the app's own stays off.
+versionCheck:
+  enabled: false
+
 # One pod per fetcher config: N replicas of one config poll the same source N times.
 replicaCount: 1
 keda:
@@ -26,6 +30,17 @@ extraEnvFrom:
 secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
+
+# Optional: the kafka chart copies Strimzi's cluster CA in only where kafka.tls names the TLS listener.
+extraVolumes:
+  - name: dfe-kafka-ca
+    secret:
+      secretName: '{{ dig "tls" "caSecretName" "dfe-kafka-ca" (.Values.kafka | default dict) }}'
+      optional: true
+extraVolumeMounts:
+  - name: dfe-kafka-ca
+    mountPath: /etc/dfe-kafka-ca
+    readOnly: true
 
 initContainers:
   # BEGIN fragment wait-for-engine -- rendered by `python3 scripts/composition.py --write-fragments`

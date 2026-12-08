@@ -157,6 +157,8 @@ spec:
         - --config
         - /etc/dfe-transform-vector/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_VECTOR_TRANSFORMS_DIR
           value: ''
         - name: DFE_TRANSFORM_VECTOR_VECTOR_DATA_DIR
@@ -169,6 +171,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-vector
+        - name: DFE_TRANSFORM_VECTOR_VERSION_CHECK__ENABLED
+          value: 'false'
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:

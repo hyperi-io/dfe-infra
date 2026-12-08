@@ -479,7 +479,7 @@ def test_the_engine_dials_the_external_server_over_verified_tls() -> None:
     assert env["DFE_ENGINE_CLICKHOUSE_HOST"] == HOST
     assert env["DFE_ENGINE_CLICKHOUSE_PORT"] == "8443"
     assert env["DFE_ENGINE_CLICKHOUSE_SECURE"] == "true"
-    assert env["DFE_ENGINE_CLICKHOUSE_VERIFY"] == "true"
+    assert "DFE_ENGINE_CLICKHOUSE_VERIFY" not in env
     assert env["DFE_ENGINE_CLICKHOUSE_USERNAME"] == "default"
     # ClickHouse Cloud's certificate chains to a public root, so no CA is mounted.
     assert "DFE_ENGINE_CLICKHOUSE_CA_CERT" not in env

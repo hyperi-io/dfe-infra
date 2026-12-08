@@ -20,6 +20,13 @@ spec:
     repoURL: registry-1.docker.io/envoyproxy
     chart: gateway-helm
     targetRevision: "v1.9.2"
+    helm:
+      valuesObject:
+        config:
+          envoyGateway:
+            # The edge chart's jwtAuthn header strip is an EnvoyPatchPolicy, which the controller ignores without this.
+            extensionApis:
+              enableEnvoyPatchPolicy: true
   destination:
     server: https://kubernetes.default.svc
     namespace: envoy-gateway-system

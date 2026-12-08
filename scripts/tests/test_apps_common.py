@@ -232,8 +232,9 @@ def _render(
     service: str,
     cloud: str = "local",
     namespace: str = "dfe",
+    env: str = "dev",
 ) -> list[dict]:
-    target = w.Target(service, "slim", cloud, namespace=namespace)
+    target = w.Target(service, "slim", cloud, namespace=namespace, env=env)
     inputs = w.Inputs(
         appset=appset(), chart=chart, deploy_repo=deploy, extras=False, helm=helm()
     )
@@ -452,6 +453,50 @@ def test_every_app_is_labelled_part_of_dfe_with_its_env_and_cloud(
     assert wanted.items() <= deployment["metadata"]["labels"].items()
     assert wanted.items() <= pod_labels.items()
     assert deployment["metadata"]["annotations"]["reloader.stakater.com/auto"] == "true"
+
+
+@SERVICE
+@pytest.mark.parametrize("env", ["dev", "production"])
+def test_every_app_exports_app_env(
+    service: str,
+    env: str,
+    thin_charts: dict[str, Path],
+    deploy_for: Callable[[dict], Path],
+) -> None:
+    """With no APP_ENV, scalo defaults to development and skips its production refusals."""
+    docs = _render(
+        thin_charts[service], deploy_for(_overlay("hyperdx", False)), service, env=env
+    )
+    assert _env_values(docs, "APP_ENV") == [env]
+
+
+@pytest.mark.parametrize(
+    ("env", "wanted"),
+    [
+        ("dev", "dev"),
+        ("development", "development"),
+        ("local", "local"),
+        ("test", "test"),
+        ("ci", "ci"),
+        (" Dev ", "dev"),
+        ("production", "production"),
+        ("prod", "production"),
+        ("staging", "production"),
+        ("", "production"),
+    ],
+)
+def test_app_env_maps_the_posture_as_the_engine_does(
+    env: str, wanted: str, stand_in: Path, deploy_for: Callable[[dict], Path]
+) -> None:
+    """Only the engine's dev postures pass through. Anything else, unset included, is production."""
+    docs = _render(
+        stand_in / "dfe-receiver",
+        deploy_for(_overlay("hyperdx", False)),
+        "dfe-receiver",
+        env=env,
+    )
+    data = next(d for d in docs if d["kind"] == "ConfigMap")["data"]
+    assert data["APP_ENV"] == wanted
 
 
 @SERVICE

@@ -200,7 +200,7 @@ The engine serves authored files an app ships: the reference transform pipelines
 
 Every DFE service boots with a release check you can turn off. It's one POST of `{product, current_version, os, arch, instance_id}` to the HyperI releases endpoint, and it logs whether a newer version exists. The id is a one-way UUIDv5 derived from the platform. Deployment names are never sent. Any failure costs one WARN line and nothing else.
 
-The `versionCheck` values key overrides it. The `dfe-common.versionCheckEnv` helper renders it into every app. Set it in your deploy repo's `infra/common.yaml`, or per app in its overlay. `argocd/values/common.yaml` is the pinned default, not a file to edit:
+On Kubernetes the apps have no internet egress, so their own check is off and the engine makes it for each app its deploy repo deploys. The `versionCheck` values key overrides it. Set it in your deploy repo's `infra/common.yaml`. `argocd/values/common.yaml` is the pinned default, not a file to edit:
 
 ```yaml
 versionCheck:

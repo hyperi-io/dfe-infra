@@ -16,13 +16,14 @@ while its condition holds.
             - name: DFE_RECEIVER_MAX_BODY_SIZE
               value: {{ $door | quote }}
 {{- if (include "dfe-common.transportIsBus" .) }}
+{{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
             # A bare KAFKA_BOOTSTRAP_SERVERS is read by nothing; DFE_RECEIVER is the app's prefix.
             - name: DFE_RECEIVER_KAFKA_BROKERS
-              value: {{ .Values.kafka.bootstrapServers | quote }}
-            {{- if contains "SSL" (upper (toString .Values.kafka.securityProtocol)) }}
+              value: {{ $listener.bootstrapServers | quote }}
+            {{- if contains "SSL" (upper (toString $listener.securityProtocol)) }}
             # TLS listeners only: the app sets kafka.tls.enabled from this, so a plaintext value would turn TLS off.
             - name: DFE_RECEIVER_KAFKA_SECURITY_PROTOCOL
-              value: {{ .Values.kafka.securityProtocol | quote }}
+              value: {{ $listener.securityProtocol | quote }}
             {{- end }}
             {{- with .Values.kafka.messageMaxBytes }}
             {{- if lt (int64 .) 8388608 }}

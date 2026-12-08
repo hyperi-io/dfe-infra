@@ -1,0 +1,18 @@
+{{- with include "dfe-clickhouse.tlsGroups" . }}
+# Read through OPENSSL_CONF. system_default applies to the server's listeners and its outbound TLS alike.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Values.clickhouse.name }}-openssl
+  labels:
+    {{- include "dfe-common.labels" $ | nindent 4 }}
+data:
+  openssl.cnf: |
+    openssl_conf = openssl_init
+    [openssl_init]
+    ssl_conf = ssl_sect
+    [ssl_sect]
+    system_default = system_default_sect
+    [system_default_sect]
+    Groups = {{ . }}
+{{- end }}

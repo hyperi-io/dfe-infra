@@ -1,4 +1,7 @@
 {{- if .Values.jwtAuthn.enabled }}
+{{- if not .Values.envoyGateway.patchPolicy }}
+{{- fail "jwtAuthn.enabled needs envoyGateway.patchPolicy: the controller ignores an EnvoyPatchPolicy without extensionApis.enableEnvoyPatchPolicy, so identity headers would pass through unstripped" }}
+{{- end }}
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyPatchPolicy
 metadata:

@@ -33,6 +33,7 @@ The thin-chart cases need the scalo-service library (_weave.library).
 
 import copy
 import importlib
+import json
 import re
 import subprocess
 import sys
@@ -748,6 +749,19 @@ def test_the_e2e_posture_reaches_the_engine_env() -> None:
     assert (env["DFE_ENGINE_ENV"], env["DFE_ENGINE_E2E_SERVER"]) == ("test", "true")
 
 
+@pytest.mark.parametrize(("profile", "cloud"), [("slim", "local"), ("scale", "aws")])
+def test_the_engine_is_told_every_apps_version(profile: str, cloud: str) -> None:
+    """The apps run no release check of their own on Kubernetes, so the engine makes it from these."""
+    env = keyed(render("dfe-engine", profile, cloud))[("ConfigMap", "dfe-engine-env")][
+        "data"
+    ]
+    values = yaml.safe_load((EXTRAS / "values.yaml").read_text(encoding="utf-8"))
+    assert (
+        json.loads(env["DFE_ENGINE_STACK_APP_VERSIONS"])
+        == values["extras"]["appVersions"]
+    )
+
+
 def test_a_managed_broker_on_a_bus_profile_renders() -> None:
     """kafka.mode moved by the deployer to another bus keeps the profile's transport."""
     broker = {"mode": "external", "bootstrapServers": "broker.example.com:9092"}
@@ -1057,11 +1071,12 @@ def test_an_openvpn_profile_protocol_renders() -> None:
 @pytest.mark.parametrize(
     ("clickhouse", "message"),
     [
-        ({"tls": {"verify": False}}, "dfe-loader always verifies"),
+        ({"tls": {"verify": False}}, "clickhouse.tls.verify is removed"),
+        ({"tls": {"verify": True}}, "clickhouse.tls.verify is removed"),
         ({"tls": {"ca": {"configMapName": "example-ca-bundle"}}}, "not both"),
         ({"tls": {"port": 8123}}, "turns TLS on only for 8443, 9440"),
     ],
-    ids=["no-verify", "two-ca-sources", "plaintext-port"],
+    ids=["verify-false", "verify-true", "two-ca-sources", "plaintext-port"],
 )
 def test_a_clickhouse_tls_setup_the_loader_cannot_dial_is_refused(
     clickhouse: dict, message: str

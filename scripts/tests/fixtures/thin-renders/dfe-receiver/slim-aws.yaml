@@ -129,6 +129,8 @@ spec:
         - --config
         - /etc/dfe-receiver/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
@@ -137,6 +139,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-receiver
+        - name: DFE_RECEIVER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/spool/dfe/dlq=1Gi
         - name: OPENSSL_CONF
@@ -201,6 +205,9 @@ spec:
           name: writable-tmp
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
         - mountPath: /var/run/secrets/dfe/ingest-bearer-tokens
           name: ingest-bearer-tokens
@@ -272,6 +279,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-receiver-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject

@@ -66,6 +66,16 @@ DATA_NS = "clickhouse"
 PRESENT = "clickhouse.tls.internalCA.present"
 EDGE_OFF = ("--set", f"{PRESENT}=false")
 BYO_ISSUER = ("--set", "clickhouse.tls.issuerRef.name=estate-pki")
+OBJECT_STORE = (
+    "--set",
+    "clickhouse.storageModel=cached-object",
+    "--set",
+    "clickhouse.objectStore.endpoint=https://b.s3.ap-southeast-2.amazonaws.com/ch/",
+    "--set",
+    "clickhouse.objectStore.usePodIdentity=true",
+    "--set",
+    "clickhouse.objectStore.cacheSize=10Gi",
+)
 EXTERNAL = (
     "--set",
     "clickhouse.mode=external",
@@ -370,6 +380,53 @@ def test_keeper_serves_its_secure_port_from_its_own_certificate() -> None:
         )
 
 
+def test_the_profile_sets_the_servers_key_exchange_groups() -> None:
+    cases = (
+        ("standard", (), None),
+        ("cnsa2", (), "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
+        ("cnsa2", OBJECT_STORE, "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
+        ("cnsa2-strict", (), "MLKEM1024"),
+    )
+    for tier in ("single", "scale"):
+        for profile, extra, groups in cases:
+            docs = server(tier, "--set", f"inClusterTls.profile={profile}", *extra)
+            cm = one(docs, "ConfigMap", "dfe-clickhouse-openssl")
+            cnf = (cm or {}).get("data", {}).get("openssl.cnf", "")
+            got = next(
+                (
+                    line.split("=", 1)[1].strip()
+                    for line in cnf.splitlines()
+                    if line.startswith("Groups")
+                ),
+                None,
+            )
+            expect(
+                f"{tier} {profile}{' object' if extra else ''} groups are {groups}",
+                got == groups,
+                f"got {got!r}",
+            )
+            if tier == "scale":
+                spec = (one(docs, "ClickHouseCluster") or {}).get("spec", {})
+                env = spec.get("containerTemplate", {}).get("env") or []
+                volumes = spec.get("podTemplate", {}).get("volumes") or []
+            else:
+                pod = pods(docs).get("dfe-clickhouse") or {}
+                env = (pod.get("containers") or [{}])[0].get("env") or []
+                volumes = pod.get("volumes") or []
+            conf = next((e["value"] for e in env if e["name"] == "OPENSSL_CONF"), None)
+            mounted = any(
+                v.get("configMap", {}).get("name") == "dfe-clickhouse-openssl"
+                for v in volumes
+            )
+            expect(
+                f"{tier} {profile} OpenSSL reads the groups file",
+                (conf == "/etc/dfe-openssl/openssl.cnf" and mounted)
+                if groups
+                else (conf is None and not mounted),
+                f"OPENSSL_CONF={conf!r} mounted={mounted}",
+            )
+
+
 def test_single_mode_serves_https_from_the_certificate() -> None:
     for tier in ("slim", "single"):
         docs = server(tier)
@@ -620,8 +677,8 @@ def test_every_engine_pod_dials_tls_and_verifies_with_the_ca() -> None:
                     f"{env.get('DFE_ENGINE_CLICKHOUSE_PORT')!r}",
                 )
                 expect(
-                    f"{where} {name} verifies",
-                    env.get("DFE_ENGINE_CLICKHOUSE_VERIFY") == "true",
+                    f"{where} {name} sets no removed verify variable",
+                    "DFE_ENGINE_CLICKHOUSE_VERIFY" not in env,
                     f"got {env.get('DFE_ENGINE_CLICKHOUSE_VERIFY')!r}",
                 )
                 ca = str(env.get("DFE_ENGINE_CLICKHOUSE_CA_CERT", ""))
@@ -1115,6 +1172,18 @@ def test_required_acts_only_where_tls_is_on() -> None:
 
 
 def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
+    err = refusal(
+        "clickhouse-cluster",
+        *cascade("scale"),
+        "--set",
+        "inClusterTls.profile=cnsa2-strict",
+        *OBJECT_STORE,
+    )
+    expect(
+        "clickhouse-cluster cnsa2-strict with object storage is refused",
+        "inClusterTls.profile cnsa2-strict" in err,
+        f"stderr={err[-300:]!r}",
+    )
     client_cases = (
         (
             "dfe-loader",
@@ -1127,9 +1196,19 @@ def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
             "clickhouse.tls.port",
         ),
         (
+            "dfe-loader",
+            {"overlay": {"clickhouse": {"tls": {"verify": True}}}},
+            "clickhouse.tls.verify",
+        ),
+        (
             "dfe-engine",
             {"overlay": {"clickhouse": {"secure": True}}},
             "clickhouse.tls.enabled",
+        ),
+        (
+            "dfe-engine",
+            {"infra": {"clickhouse": {"tls": {"verify": False}}}},
+            "clickhouse.tls.verify",
         ),
         (
             "dfe-engine",

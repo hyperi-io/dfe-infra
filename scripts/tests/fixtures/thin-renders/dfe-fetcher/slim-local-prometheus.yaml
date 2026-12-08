@@ -111,6 +111,8 @@ spec:
         - --config
         - /etc/dfe/fetcher.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_FETCHER_DLQ_ENABLED
           value: 'false'
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -121,6 +123,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-fetcher
+        - name: DFE_FETCHER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         envFrom:
@@ -180,6 +184,9 @@ spec:
           name: writable-tmp
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
       enableServiceLinks: false
       initContainers:
@@ -242,3 +249,7 @@ spec:
               - fieldRef:
                   fieldPath: metadata.namespace
                 path: namespace
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca

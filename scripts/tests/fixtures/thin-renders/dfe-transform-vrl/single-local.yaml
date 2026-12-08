@@ -96,6 +96,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vrl-kafka-tls
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
@@ -152,14 +153,16 @@ spec:
         - --config
         - /etc/dfe-transform-vrl/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
-          value: SASL_PLAINTEXT
+          value: SASL_SSL
         - name: DFE_TRANSFORM_VRL_SINK_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_TRANSFORM_VRL_SINK_TOPIC
           value: ''
         - name: DFE_TRANSFORM_VRL_SOURCE_BROKERS
-          value: dfe-kafka.strimzi.svc.cluster.local:9092
+          value: dfe-kafka.strimzi.svc.cluster.local:9093
         - name: DFE_TRANSFORM_VRL_SOURCE_GROUP_ID
           value: dfe-transform-vrl
         - name: DFE_TRANSFORM_VRL_SOURCE_TOPICS
@@ -174,6 +177,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-vrl
+        - name: DFE_TRANSFORM_VRL_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         - name: DFE_TRANSFORM_VRL_SOURCE_SASL_USERNAME
@@ -201,6 +206,10 @@ spec:
             secretKeyRef:
               key: sasl.mechanism
               name: dfe-kafka-user
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-vrl-kafka-tls
+            optional: true
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -258,6 +267,9 @@ spec:
           readOnly: true
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
         - mountPath: /etc/dfe-tls
           name: dfe-tls
@@ -331,6 +343,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-transform-vrl-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
@@ -374,3 +390,21 @@ spec:
       valueLocation: value
     metricType: Value
     type: metrics-api
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_VRL_SINK__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_TRANSFORM_VRL_SINK__TLS__TRUST: bundle
+  DFE_TRANSFORM_VRL_SOURCE__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_TRANSFORM_VRL_SOURCE__TLS__TRUST: bundle
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vrl
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vrl-kafka-tls

@@ -1,3 +1,7 @@
+# The engine makes this app's release check, so the app's own stays off.
+versionCheck:
+  enabled: false
+
 secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'

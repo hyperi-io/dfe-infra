@@ -73,6 +73,21 @@ its value, which is how Helm coalesces a chart's values.yaml under a layer.
 {{- end -}}
 
 {{/*
+dfe-extras.kafkaListener -- the broker listener this component dials, as JSON {bootstrapServers, securityProtocol}:
+kafka.tls's TLS listener where the profile names one for its in-cluster broker, else kafka.bootstrapServers and
+kafka.securityProtocol, which a managed broker (kafka.mode external) always takes.
+*/}}
+{{- define "dfe-extras.kafkaListener" -}}
+{{- $kafka := .Values.kafka | default dict -}}
+{{- $tls := $kafka.tls | default dict -}}
+{{- if and $tls.bootstrapServers (ne (toString $kafka.mode) "external") -}}
+{{- dict "bootstrapServers" $tls.bootstrapServers "securityProtocol" ($tls.securityProtocol | default "SASL_SSL") | toJson -}}
+{{- else -}}
+{{- dict "bootstrapServers" ($kafka.bootstrapServers | default "") "securityProtocol" ($kafka.securityProtocol | default "") | toJson -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 dfe-extras.otelEndpoint -- the OTLP endpoint a DFE-only workload exports to, the
 one its component's thin chart exports to: otel.endpoint as written, else
 apps/_common.yaml's telemetry.otlpEndpointTemplate. Empty means export nothing.

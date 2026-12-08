@@ -120,6 +120,8 @@ spec:
         - --config
         - /etc/dfe/loader.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_LOADER_KAFKA_SASL_MECHANISM
           valueFrom:
             secretKeyRef:
@@ -134,6 +136,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-loader
+        - name: DFE_LOADER_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         - name: DFE_LOADER__KAFKA__SASL__USERNAME
@@ -205,6 +209,9 @@ spec:
           name: writable-tmp
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
           readOnly: true
         - mountPath: /etc/dfe-trust
           name: ca-bundle
@@ -310,6 +317,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-loader-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
@@ -362,7 +373,10 @@ data:
   DFE_LOADER_CLICKHOUSE__PROTOCOL: http
   DFE_LOADER_DLQ_MODE: kafka_only
   DFE_LOADER_DLQ_TOPIC: dfe_loader_dlq
-  DFE_LOADER_KAFKA_BROKERS: dfe-kafka.strimzi.svc.cluster.local:9092
+  DFE_LOADER_KAFKA_BROKERS: dfe-kafka.strimzi.svc.cluster.local:9093
+  DFE_LOADER_KAFKA_SECURITY_PROTOCOL: SASL_SSL
+  DFE_LOADER_KAFKA__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_LOADER_KAFKA__TLS__TRUST: bundle
   SSL_CERT_FILE: /etc/dfe-trust/ca-bundle.pem
 kind: ConfigMap
 metadata:

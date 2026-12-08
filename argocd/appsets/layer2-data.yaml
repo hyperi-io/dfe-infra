@@ -116,7 +116,9 @@ spec:
               {{- $kafkaProvider := index .metadata.annotations "dfe.hyperi.io/kafka_provider" }}
               {{- $credentialRef := index .metadata.annotations "dfe.hyperi.io/kafka_credential_ref" | default "" }}
               {{- $managed := and $kafkaMode (eq $kafkaMode "external") }}
-              {{- if or $kafkaMode $bootstrapIam }}
+              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
+              {{- $plainSingle := and $edgeOff (eq (index .metadata.annotations "dfe.hyperi.io/profile" | default "") "single") }}
+              {{- if or $kafkaMode $bootstrapIam $plainSingle }}
               # kafka.mode, the broker endpoint and the MSK bootstrap Job's own
               # IAM endpoint -- rendered ONLY when bootstrap.sh set the
               # annotation (a managed broker), so a strimzi/redpanda deploy's
@@ -129,6 +131,11 @@ spec:
               kafka:
                 {{- if $kafkaMode }}
                 mode: {{ $kafkaMode | quote }}
+                {{- end }}
+                {{- if $plainSingle }}
+                # With the edge module off no CA signs the single tier's 9093, so the broker opens none.
+                tls:
+                  bootstrapServers: ""
                 {{- end }}
                 {{- if and $managed $kafkaBootstrap }}
                 # The profile overlay's bootstrapServers names an in-cluster

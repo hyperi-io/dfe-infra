@@ -20,15 +20,31 @@ spec:
       limits:
         cpu: {{ .Values.clickhouse.resources.limits.cpu }}
         memory: {{ .Values.clickhouse.resources.limits.memory }}
-    {{- if and (eq (include "dfe-clickhouse.storageBulk" .) "object") (not .Values.clickhouse.objectStore.usePodIdentity) }}
+    {{- $objectEnv := and (eq (include "dfe-clickhouse.storageBulk" .) "object") (not .Values.clickhouse.objectStore.usePodIdentity) }}
+    {{- $groups := include "dfe-clickhouse.tlsGroups" . }}
+    {{- if or $objectEnv $groups }}
     env:
+      {{- if $objectEnv }}
       {{- include "dfe-clickhouse.objectStoreEnv" . | nindent 6 }}
+      {{- end }}
+      {{- if $groups }}
+      - name: OPENSSL_CONF
+        value: {{ include "dfe-clickhouse.opensslMountPath" . }}/openssl.cnf
+      {{- end }}
     {{- end }}
-    {{- if eq (include "dfe-clickhouse.cacheVolume" .) "instance-store" }}
-    # Outside the data PVC. dfe-clickhouse.instanceStoreCacheMount says why.
+    {{- $cacheMount := eq (include "dfe-clickhouse.cacheVolume" .) "instance-store" }}
+    {{- if or $cacheMount $groups }}
     volumeMounts:
+      {{- if $cacheMount }}
+      # Outside the data PVC. dfe-clickhouse.instanceStoreCacheMount says why.
       - name: object-cache
         mountPath: {{ include "dfe-clickhouse.instanceStoreCacheMount" . }}
+      {{- end }}
+      {{- if $groups }}
+      - name: openssl
+        mountPath: {{ include "dfe-clickhouse.opensslMountPath" . }}
+        readOnly: true
+      {{- end }}
     {{- end }}
   # Durable in every model: the hot tier's only copy of its parts, or the map from paths to object blobs.
   dataVolumeClaimSpec:
@@ -98,7 +114,8 @@ spec:
         name: {{ .Values.clickhouse.users.admin.secretName }}
         key: password
   {{- $cacheOnInstanceStore := eq (include "dfe-clickhouse.cacheVolume" .) "instance-store" }}
-  {{- if or .Values.nodeScheduling .Values.clickhouse.podSpread.enabled $cacheOnInstanceStore .Values.clickhouse.serviceAccount.name }}
+  {{- $groups := include "dfe-clickhouse.tlsGroups" . }}
+  {{- if or .Values.nodeScheduling .Values.clickhouse.podSpread.enabled $cacheOnInstanceStore .Values.clickhouse.serviceAccount.name $groups }}
   podTemplate:
     {{- with .Values.clickhouse.serviceAccount.name }}
     serviceAccountName: {{ . }}
@@ -125,12 +142,19 @@ spec:
         matchLabelKeys:
           - clickhouse.com/shard-id
     {{- end }}
-    {{- if $cacheOnInstanceStore }}
+    {{- if or $cacheOnInstanceStore $groups }}
     volumes:
+      {{- if $cacheOnInstanceStore }}
       # The cache disk's backing store. Its max_size is a fraction of this limit (templates/_storage.tpl).
       - name: object-cache
         emptyDir:
           sizeLimit: {{ .Values.clickhouse.objectStore.cacheSize | quote }}
+      {{- end }}
+      {{- if $groups }}
+      - name: openssl
+        configMap:
+          name: {{ .Values.clickhouse.name }}-openssl
+      {{- end }}
     {{- end }}
   {{- end }}
 {{- end }}

@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-# One Helm for every job here, so the bats renders are the charts the lint job lints.
-env:
-  HELM_VERSION: "4.3.0"
-
 jobs:
   changes:
     name: changed paths (helm lint)
@@ -240,10 +236,8 @@ jobs:
       - name: Tester IdP renders a dex that emits groups, with no secret in the values
         run: python3 scripts/tests/test_tester_idp.py
 
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # Versions are the stack's own pins (versions.yaml). Each download is checked against its release's checksum.
       # gh downloads with the job token: an anonymous release-asset download from a shared runner can get a 403.
@@ -397,10 +391,8 @@ jobs:
           path: .bats-core
           persist-credentials: false
 
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # The bootstrap templates render through bootstrap/render_env.py, so a missing python3 fails here by name.
       - name: Run bootstrap/tests
@@ -437,10 +429,8 @@ jobs:
           python3 -c 'import pathlib, sys; want = pathlib.Path(".python-version").read_text().strip(); have = "%d.%d" % sys.version_info[:2]; sys.exit(None if have == want else f"python3 is {have}, .python-version says {want}")'
 
       # --resolve-charts reads each chart's appVersion with helm.
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # A digest-pinned image cannot change, so its verdict from an earlier run is not read
       # again. Each run saves under its own key and restores the newest one for the same pins.
@@ -493,10 +483,8 @@ jobs:
           uv pip install --require-hashes -r scripts/tests/requirements-ci.txt
           python3 -c 'import pathlib, sys; want = pathlib.Path(".python-version").read_text().strip(); have = "%d.%d" % sys.version_info[:2]; sys.exit(None if have == want else f"python3 is {have}, .python-version says {want}")'
 
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # SHORTCUT: a push to main reports a difference without failing while main pins
       # charts that differ from their goldens. Drop continue-on-error once a push passes.
@@ -554,10 +542,8 @@ jobs:
 
       # The drift check above sees a key, not the keys beside it. This renders the thin path with each action applied and
       # fails on a pod left reading a Secret the action stopped minting.
-      - name: Install Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       - name: Governance actions render without an orphaned Secret
         env:

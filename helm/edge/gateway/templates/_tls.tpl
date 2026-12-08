@@ -35,3 +35,14 @@ true
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+envoy-gateway-config.backendTlsSettings -- an EnvoyProxy spec's backendTLS block, from tls.backend. Empty curves render nothing.
+*/}}
+{{- define "envoy-gateway-config.backendTlsSettings" -}}
+{{- with dig "backend" "ecdhCurves" list .Values.tls -}}
+backendTLS:
+  ecdhCurves:
+    {{- toYaml . | nindent 4 }}
+{{- end }}
+{{- end }}

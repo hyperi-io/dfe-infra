@@ -92,6 +92,10 @@ spec:
             {{- if and (eq (include "dfe-clickhouse.storageBulk" .) "object") (not .Values.clickhouse.objectStore.usePodIdentity) }}
             {{- include "dfe-clickhouse.objectStoreEnv" . | nindent 12 }}
             {{- end }}
+            {{- if include "dfe-clickhouse.tlsGroups" . }}
+            - name: OPENSSL_CONF
+              value: {{ include "dfe-clickhouse.opensslMountPath" . }}/openssl.cnf
+            {{- end }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/clickhouse
@@ -135,6 +139,11 @@ spec:
               mountPath: /etc/clickhouse-server/tls
               readOnly: true
             {{- end }}
+            {{- if include "dfe-clickhouse.tlsGroups" . }}
+            - name: openssl
+              mountPath: {{ include "dfe-clickhouse.opensslMountPath" . }}
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.clickhouse.resources | nindent 12 }}
           # The kubelet skips certificate verification on an HTTPS probe.
@@ -166,6 +175,11 @@ spec:
                 path: tls.crt
               - key: tls.key
                 path: tls.key
+        {{- end }}
+        {{- if include "dfe-clickhouse.tlsGroups" . }}
+        - name: openssl
+          configMap:
+            name: {{ .Values.clickhouse.name }}-openssl
         {{- end }}
   volumeClaimTemplates:
     # The HOT tier under tiered-block.

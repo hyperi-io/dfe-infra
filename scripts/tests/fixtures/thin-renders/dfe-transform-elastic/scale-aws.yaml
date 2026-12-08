@@ -141,6 +141,8 @@ spec:
         - --config
         - /etc/dfe-transform-elastic/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS
           value: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092
         - name: KAFKA_BOOTSTRAP_SERVERS
@@ -163,6 +165,8 @@ spec:
               fieldPath: metadata.namespace
         - name: OTEL_SERVICE_NAME
           value: dfe-transform-elastic
+        - name: DFE_TRANSFORM_ELASTIC_VERSION_CHECK__ENABLED
+          value: 'false'
         - name: SCALO_WRITABLE_PATH_LIMITS
           value: /var/lib/dfe/geoip=512Mi,/var/spool/scalo/dlq=1Gi
         - name: OPENSSL_CONF

@@ -57,7 +57,9 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | OTel collector -> ClickHouse | Native TLS 9440, verified, under the same CA rule as the apps |
 | `dfe-ops acceptance` -> ClickHouse | HTTPS 8443 through its port-forward, verified against the CA copy in the app namespace |
 | Smoke tests and `scripts/` run inside a ClickHouse pod | Loopback in single mode, the operator's management port in cluster mode |
-| Apps -> in-cluster Kafka | SCRAM-SHA-512 over a plaintext listener (`kafka.securityProtocol: SASL_PLAINTEXT`) |
+| Receiver, loader, fetcher, archiver, transform-vrl -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), verified against Strimzi's cluster CA, which the kafka chart copies into the app namespace |
+| The same five -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA. With the edge module off they stay on 9092 |
+| Every other client, and every app on a Redpanda cluster -> in-cluster Kafka | SCRAM-SHA-512 over SASL_PLAINTEXT on 9092, which both tiers keep open. The Redpanda operator's cluster serves no TLS listener |
 | Sender -> Push listener (loader, archiver, transforms, receiver `pushgrpc`), direct transport | Plaintext gRPC. `inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. Off by default: dfe-engine compiles every sender's endpoint as `http://` |
 | Edge gateway -> engine, dfe-ui, dfe-hyperdx, Argo CD, receiver | Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default |
 | dfe-hyperdx -> engine JWKS, engine -> dfe-hyperdx API | Plain HTTP. `https://` under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS |
