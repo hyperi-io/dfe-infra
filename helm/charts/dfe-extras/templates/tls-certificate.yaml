@@ -9,6 +9,12 @@
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
+{{- define "dfe-extras.tls.ui" -}}
+{{- /* dfe-ui serves nothing over TLS: the cert's ca.crt is what it trusts the engine's https API with. */ -}}
+{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine") -}}
+{{- include "dfe-extras.tlsCertificate" . -}}
+{{- end -}}
+{{- end -}}
 {{- define "dfe-extras.tls.hyperdx" -}}
 {{- if include "hyperdx.inClusterCa" . -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
@@ -24,3 +30,4 @@
 )) }}
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.engine" "charts" (list "dfe-engine")) }}
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.hyperdx" "charts" (list "dfe-hyperdx")) }}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.ui" "charts" (list "dfe-ui")) }}

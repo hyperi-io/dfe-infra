@@ -554,7 +554,8 @@ echo "=== CORE 0: schema control (dfe-engine reports its bootstrap converged) ==
 # /readyz that is true only when the last pass converged. Everything below reads
 # what that pass made, so it is asserted first.
 #
-# /readyz on the API port, not the engine Service: the Service drops a NotReady
+# /readyz on the observability port, plain HTTP whatever the API serves, not the
+# engine Service: the Service drops a NotReady
 # pod from its endpoints, so a failed apply would read as "no engine" rather than
 # as a failed apply. `checks.schema` by NAME, not the overall status -- the
 # ClickHouse ping is the other half and the two fail for different reasons.
@@ -565,7 +566,7 @@ ENGINE_WAIT_INTERVAL="${DFE_ENGINE_WAIT_INTERVAL:-5}"
 # The thin chart names the main container after the chart.
 engine_readyz() {
   kubectl -n "$NS_APP" exec deploy/dfe-engine -c dfe-engine -- \
-    curl -fsS --max-time 5 http://localhost:8000/readyz 2>/dev/null
+    curl -fsS --max-time 5 http://localhost:9090/readyz 2>/dev/null
 }
 engine_schema_converged() {
   printf '%s' "$(engine_readyz)" | grep -q '"schema": *true'

@@ -107,8 +107,15 @@ check_default_credentials() {
     [ "$DFE_ENV" = "$posture" ] && dev=1
   done
   answer="$(kubectl -n "$DFE_NS" exec "$ENGINE_TARGET" -- python3 -c \
-    'import json,urllib.request
-with urllib.request.urlopen("http://localhost:8000/api/v1/auth/setup-status", timeout=10) as r:
+    'import json,os,ssl,urllib.request
+cert = os.environ.get("DFE_ENGINE_API_TLS_CERT_FILE")
+ctx = None
+if cert:
+    # The cert names the Service, not localhost: the chain is still verified.
+    ctx = ssl.create_default_context(cafile=os.path.join(os.path.dirname(cert), "ca.crt"))
+    ctx.check_hostname = False
+url = ("https" if cert else "http") + "://localhost:8000/api/v1/auth/setup-status"
+with urllib.request.urlopen(url, timeout=10, context=ctx) as r:
     print(json.load(r).get("default_credentials", "unknown"))' 2>/dev/null)"
   rc=$?
   # Strip surrounding whitespace before comparing, the way the engine does.

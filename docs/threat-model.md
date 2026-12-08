@@ -62,7 +62,7 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | Every other client, and every app on a Redpanda cluster -> in-cluster Kafka | SCRAM-SHA-512 over SASL_PLAINTEXT on 9092, which both tiers keep open. The Redpanda operator's cluster serves no TLS listener |
 | Sender -> Push listener (loader, archiver, transforms, receiver `pushgrpc`), direct transport | Plaintext gRPC. `inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. Off by default: dfe-engine compiles every sender's endpoint as `http://` |
 | Edge gateway -> engine, dfe-ui, dfe-hyperdx, Argo CD, receiver | Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default |
-| dfe-hyperdx -> engine JWKS, engine -> dfe-hyperdx API | Plain HTTP. `https://` under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS |
+| dfe-ui -> engine API, dfe-hyperdx -> engine JWKS, engine -> dfe-hyperdx API | Plain HTTP. `https://` under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS. The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trusts the CA beside its own |
 | Apps and DaemonSet -> OTel collector | OTLP, plaintext, until scalo-rs adds `metrics.otel.tls` and `otel_tracing.tls` |
 | ClickHouse -> Keeper, cluster mode | TLS 2281, verified against the server certificate's CA. Keeper's raft port 9234 stays plaintext, which the operator offers no TLS for |
 

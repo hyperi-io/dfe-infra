@@ -208,6 +208,8 @@ extras:
         nextauthSecretName: dfe-ui-nextauth
         # A ClusterSecretStore seeded with <project>/<env>/ui/nextauth. Empty generates the secret in-cluster.
         secretStoreName: ""
+        # Empty is dfe-engine in this namespace, https once inClusterTls.engine is on.
+        internalApiUrl: ""
     dfe-hyperdx:
       project: dfe
       component: hyperdx
@@ -476,7 +478,7 @@ extras:
         enabled: true
         service: dfe-engine
         namespace: ""
-        port: 8000
+        port: 9090  # the engine's /readyz on its observability port, plain HTTP when the API serves TLS
         timeoutSeconds: 600
         intervalSeconds: 5
         resources:

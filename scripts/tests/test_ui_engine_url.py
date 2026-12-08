@@ -16,6 +16,7 @@ The deployed dfe-ui Application takes its namespace and posture from the cluster
 secret, and a deployer names an engine elsewhere in its instance values, through
 config.internalApiUrl or the env itself. HYPERDX_URL, the embedded HyperDX the
 console frames, follows config.hyperdxUrl and config.hyperdxHostname the same way.
+With inClusterTls.engine on, the URL is https and Node trusts the in-cluster CA.
 
     python3 -m pytest scripts/tests/test_ui_engine_url.py -q
 
@@ -57,6 +58,28 @@ def test_config_internal_api_url_names_an_engine_elsewhere() -> None:
     assert (
         _internal_api_url("dfe-local", "test", overlay) == "http://engine.example:8000"
     )
+
+
+ENGINE_TLS = {"inClusterTls": {"engine": True, "issuerRef": {"name": "example-ca"}}}
+
+
+def test_the_engine_hop_turns_the_url_https_and_trusts_the_in_cluster_ca() -> None:
+    docs = render_app(
+        "dfe-ui", "slim", "local", namespace="dfe-local", overlay=ENGINE_TLS
+    )
+    env = effective_env(docs, "Deployment/dfe-ui")
+    assert (
+        env["INTERNAL_API_URL"] == "https://dfe-engine.dfe-local.svc.cluster.local:8000"
+    )
+    assert env["NODE_EXTRA_CA_CERTS"] == "/etc/dfe-tls/ca.crt"
+    cert = next(d for d in docs if d["kind"] == "Certificate")
+    assert cert["spec"]["secretName"] == "dfe-ui-tls"
+
+
+def test_without_the_engine_hop_no_ca_is_named_and_no_cert_is_issued() -> None:
+    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local")
+    assert "NODE_EXTRA_CA_CERTS" not in effective_env(docs, "Deployment/dfe-ui")
+    assert not [d for d in docs if d["kind"] == "Certificate"]
 
 
 def _hyperdx_url(domain: str, config: dict | None = None) -> object:

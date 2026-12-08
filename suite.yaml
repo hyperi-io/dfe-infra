@@ -126,6 +126,11 @@ edge_kinds:
     check: "Does every range the cited pyproject.toml declares for the distribution admit the new version? If yes, `uv lock --upgrade-package <name>` and run the suite. If no, widen the one that does not first."
     gates: [pytest, hyperi-ci-check]
 
+  lock-dep:
+    means: "The consumer's lock file resolves the producer's package through another member's range. No manifest of its own declares it."
+    check: "Which version does the cited lock resolve? `cargo update -p <crate>` or `uv lock --upgrade-package <name>` moves it inside the range the other member declares, then rebuild. A version outside that range waits for that member's release."
+    gates: [cargo-build, cargo-test, hyperi-ci-check]
+
   generated-file:
     means: "A file committed in the consumer is written by the producer's generator; the header names the generator and the schema version it emitted."
     check: "Did the producer release change the generator or its schema version? If yes, regenerate with the command in the file's own header and commit the diff. If no, nothing moves."
@@ -639,6 +644,29 @@ nodes:
     # it directly, and dfe-fetcher as an optional dependency behind its db
     # crate's clickhouse feature.
 
+  grippo-rs:
+    repo: hyperi-io/grippo-rs
+    package: grippo
+    role: library
+    language: rust
+    audience: general
+    maturity: beta
+    support: standard
+    licence: Apache-2.0
+    classification: oss
+    classification_source: in-repo
+    default_in_pass: false
+    artefacts:
+      - kind: crate
+        registry: crates.io
+        public: true
+      - kind: package
+        registry: pypi
+        public: true
+    # Text matching, parsing and scrubbing, as a crate and a Python wheel built
+    # from grippo-py/ in the same repo. The apps reach it through scalo-rs
+    # features, so scalo-rs and scalo-py are its only direct consumers.
+
 # ---------------------------------------------------------------------------
 # NON-MEMBERS -- names this repo carries a chart or a versions.yaml app pin for
 # that are deliberately NOT members. Without them the drift check raises an
@@ -671,6 +699,56 @@ pin_waivers: []
 # the producer's copy as `source`.
 # ---------------------------------------------------------------------------
 edges:
+
+  # --- grippo-rs -----------------------------------------------------------
+
+  - from: grippo-rs
+    to: scalo-rs
+    kind: cargo-dep
+    type: potential
+    evidence: "scalo-rs/Cargo.toml"
+    note: "Optional, behind scalo-rs's grippo features, which is how every Rust app takes it."
+  - from: grippo-rs
+    to: scalo-py
+    kind: python-dep
+    type: potential
+    evidence: "scalo-py/pyproject.toml"
+    note: "A required dependency. The range stops below 0.3, so the GA release needs a deliberate bump here."
+  - from: grippo-rs
+    to: dfe-archiver
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-archiver/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-fetcher
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-fetcher/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-loader
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-loader/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-receiver
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-receiver/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-transform-elastic
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-transform-elastic/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-transform-vector
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-transform-vector/Cargo.lock"
+  - from: grippo-rs
+    to: dfe-transform-vrl
+    kind: lock-dep
+    type: potential
+    evidence: "dfe-transform-vrl/Cargo.lock"
 
   # --- scalo-rs: the crate range -------------------------------------------
 
@@ -783,6 +861,18 @@ edges:
     type: potential
     evidence: "vector-vrl/build/pyproject.toml"
     note: "Build system only, not the published wheel. The range has no upper bound."
+  - from: scalo-py
+    to: logreducer
+    kind: python-dep
+    type: potential
+    evidence: "logreducer/pyproject.toml"
+    note: "A dev dependency for the tests, not in the published wheel."
+  - from: scalo-py
+    to: dfe-schemas
+    kind: python-dep
+    type: potential
+    evidence: "dfe-schemas/pyproject.toml"
+    note: "A dev dependency: the profiles compile under scalo's rule engine in the tests, not in the published wheel."
 
   # --- dfe-schemas ---------------------------------------------------------
 
@@ -831,7 +921,7 @@ edges:
     kind: vendored-file
     type: potential
     evidence: "dfe-ui/packages/dfe-engine-types/specs/openapi.json"
-    source: "dfe-engine/openapi-spec/openapi.json"
+    source: "dfe-engine/openapi/openapi.json"
     note: "A committed copy of the engine's own spec, plus the e2e spec beside it; both byte-identical to the engine when checked. dfe-engine's Sync dfe-engine-types workflow re-vendors it by PR on a push to main (dfe-engine/docs/control-plane/type-safety-sync.md)."
   - from: dfe-engine
     to: dfe-ui
@@ -864,7 +954,7 @@ edges:
     to: dfe-deploy
     kind: version-pin
     type: potential
-    evidence: "dfe-deploy/pins.yaml:12"
+    evidence: "dfe-deploy/pins.yaml:4"
     note: "One pin selects the whole certified stack. The usage comment in pins.yaml also invokes dfe-infra's scripts/dfe-stack by path."
   - from: dfe-infra
     to: dfe-docker
@@ -993,7 +1083,7 @@ lanes:
     why: "They pin the shared toolchain and the app catalogue. The catalogue edge into dfe-engine runs here, before any library moves."
 
   - name: libraries
-    members: [scalo-rs, factbook-rs, scalo-py, dfe-schemas, logreducer, vector-vrl, dfe-clickhouse-rs]
+    members: [grippo-rs, scalo-rs, factbook-rs, scalo-py, dfe-schemas, logreducer, vector-vrl, dfe-clickhouse-rs]
     why: "A consumer cannot resolve a version that does not exist yet, so the libraries release first."
 
   - name: consumers
