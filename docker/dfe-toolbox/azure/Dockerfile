@@ -8,7 +8,7 @@ ARG BASE_TAG="v1.0.8"
 
 FROM ghcr.io/hyperi-io/dfe-toolbox-base:${BASE_TAG}
 
-ARG AZ_CLI_VERSION="2.93.0"
+ARG AZ_CLI_VERSION="2.94.1"
 
 USER 0
 

@@ -8,7 +8,7 @@ ARG BASE_TAG="v1.0.8"
 
 FROM ghcr.io/hyperi-io/dfe-toolbox-base:${BASE_TAG}
 
-ARG GCLOUD_VERSION="587.0.0"
+ARG GCLOUD_VERSION="595.0.0"
 
 USER 0
 

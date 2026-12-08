@@ -14,7 +14,7 @@ image:
   repository: code.forgejo.org/forgejo/forgejo
   tag: ""
   # == versions.yaml services-digests.forgejo (drift-checked); it pins the appVersion tag.
-  digest: "sha256:91a5310c86934339e16bd06b6078aada836e3d8935b2d70f6598108cbfaed5d1"
+  digest: "sha256:9a95f97ccfdf374472c96d958f6e3788d54076e0349fdce7af56ba8541d066b2"
   pullPolicy: IfNotPresent
 
 replicaCount: 1

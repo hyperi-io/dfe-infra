@@ -12,15 +12,12 @@ cloud: local
 kafbat:
   enabled: true
 
-# Kafbat UI (maintained Kafka UI fork). v1.5.0 (2026-04-20, clears the 7-day
-# cooldown; no LTS line; still latest stable as of 2026-07-12 per `gh api
-# repos/kafbat/kafka-ui/releases/latest`). Image on GHCR (public), SHA-pinned
-# per the dfe-engine dependency rules -- digest verified via
-# `gh api /orgs/kafbat/packages/container/kafka-ui/versions` (multi-arch
-# manifest list tagged v1.5.0+latest, published 2026-04-20T18:17:18Z).
+# Kafbat UI (maintained Kafka UI fork). v1.5.1 (2026-11-20, fixes 3 GHSAs; no LTS
+# line). Image on GHCR (public), pinned to its multi-arch index digest, which
+# equals versions.yaml services-digests.kafbat.
 image:
   repository: ghcr.io/kafbat/kafka-ui
-  tag: "v1.5.0@sha256:7cda86a33344160309fdb65146332e4da65db81a945614f2fe32e210803f6fd1"
+  tag: "v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1"
   pullPolicy: IfNotPresent
   # Public GHCR image: suppress the fleet-wide imagePullSecrets from the
   # deployment overlay. Kafbat runs in the kafka namespace where bootstrap
