@@ -524,6 +524,7 @@ def _run_release_gate(
     repo_file=_no_repo_files,
     builders=_native_builders,
     require_ga_gate: bool = False,
+    cloud_baseline: str | None = None,
 ) -> tuple[int, str]:
     """release-gate over one throwaway stack block, its registry and repository reads answered here."""
     import argparse
@@ -543,6 +544,7 @@ def _run_release_gate(
                 registry="registry.example/org",
                 org="hyperi-io",
                 require_ga_gate=require_ga_gate,
+                cloud_baseline=cloud_baseline,
             )
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 rc = _with_platforms(
@@ -4166,6 +4168,418 @@ def test_a_hotfix_cut_refuses_what_is_not_a_hotfix_release() -> None:
             f"{label}: refused", refusal is not None and says in refusal, f"{refusal}"
         )
         expect(f"{label}: and nothing written", "9.9.2:" not in text, text)
+
+
+def test_the_declared_cloud_paths_hold_what_only_the_cloud_cycle_runs() -> None:
+    nodes = stack.cloud_nodes()
+    for node, path, want in (
+        ("dfe-infra", "terraform/environments/aws/main.tf", True),
+        (
+            "dfe-infra",
+            "helm/charts/otel-collector/templates/provider-logs-configmap.yaml",
+            True,
+        ),
+        ("dfe-infra", "argocd/values/aws.yaml", True),
+        ("dfe-infra", "argocd/values/apps/dfe-receiver/gcp.yaml", True),
+        ("dfe-infra", "bootstrap/templates/storageclass-aws.yaml.tpl", True),
+        ("dfe-infra", "sizing/targets/azure.yaml", True),
+        ("dfe-infra", "scripts/render_dial.py", True),
+        ("dfe-infra", "helm/library/dfe-common/tests/lint-test/values.yaml", False),
+        ("dfe-infra", "terraform/modules/edge/tests/edge.tftest.hcl", False),
+        ("dfe-infra", "terraform/README.md", False),
+        ("dfe-infra", "argocd/values/edge-onprem.yaml", False),
+        ("dfe-infra", "argocd/values/common.yaml", False),
+        ("dfe-infra", "sizing/targets/onprem.yaml", False),
+        ("dfe-infra", "scripts/dfe-stack", False),
+        ("dfe-archiver", "crates/io/src/storage.rs", True),
+        ("dfe-archiver", "crates/io/src/kafka.rs", False),
+        ("dfe-fetcher", "crates/rest/src/auth.rs", True),
+        ("dfe-fetcher", "crates/rest/src/page.rs", False),
+        ("dfe-deploy", "infra/main.tf", True),
+        ("dfe-deploy", "pins.yaml", False),
+    ):
+        verdict = node in nodes and stack.on_cloud_path(path, nodes[node][1])
+        expect(
+            f"{node} {path}: cloud path {want}", verdict == want, f"{nodes.get(node)}"
+        )
+    expect(
+        "each node names its own repository",
+        all(repo.endswith(f"/{node}") for node, (repo, _) in nodes.items()),
+        f"{nodes}",
+    )
+
+
+def _cloud_root(
+    name: str = "9.9.1", app: str = "v1.1.0", ami: str = "v1", charts: str = ""
+) -> dict:
+    """Two stacks: 9.9.0, and `name` with its app tag, node image and extra charts."""
+
+    def block(stack_name: str, tag: str, image: str, digest: str) -> str:
+        return (
+            f"  {stack_name}:\n    maturity: rc\n"
+            f'    apps:\n      an-app: "{tag}"\n'
+            f'    operators:\n      node-ami: "{image}"\n'
+            f'    chart-digests:\n      an-app: "{digest}"\n'
+        )
+
+    text = (
+        'schema: 2\ncurrent: "9.9.0"\nstacks:\n'
+        + block("9.9.0", "v1.0.0", "v1", "sha256:old")
+        + block(name, app, ami, "sha256:new")
+        + charts
+    )
+    return stack.parse_simple_yaml(text)
+
+
+_DEPLOYING = {
+    "resources": {"limits": {"memory": "256Mi"}},
+    "openssl_conf": None,
+    "base_image": "debian",
+}
+
+
+def _with_cloud_reads(call, infra=None, app=None, contract=None):
+    """Run `call` with two cloud nodes and every cloud read answered here.
+
+    An Exception as an answer is raised instead, as a failed read would.
+    """
+    answers = {
+        "infra_changed": ["docs/a.md"] if infra is None else infra,
+        "repo_changed": ["src/main.rs"] if app is None else app,
+    }
+    contracts = {"sha256:old": _DEPLOYING, "sha256:new": contract or _DEPLOYING}
+
+    def reader(name: str):
+        def read(*_args):
+            if isinstance(answers[name], Exception):
+                raise answers[name]
+            return answers[name]
+
+        return read
+
+    def chart_contract(_registry: str, _chart: str, digest: str) -> dict:
+        got = contracts[digest]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    swapped = {
+        "cloud_nodes": lambda: {
+            "dfe-infra": (
+                "org/dfe-infra",
+                ["terraform/**", "!**/tests/**", "!**/*.md"],
+            ),
+            "an-app": ("org/an-app", ["src/cloud.rs"]),
+        },
+        "infra_changed": reader("infra_changed"),
+        "repo_changed": reader("repo_changed"),
+        "chart_contract": chart_contract,
+    }
+    original = {name: getattr(stack, name) for name in swapped}
+    try:
+        for name, fake in swapped.items():
+            setattr(stack, name, fake)
+        return call()
+    finally:
+        for name, fake in original.items():
+            setattr(stack, name, fake)
+
+
+def test_cloud_delta_names_each_cloud_input_that_moved() -> None:
+    unread = stack.CloudDeltaError
+    moved = {**_DEPLOYING, "resources": {"limits": {"memory": "512Mi"}}}
+    image_only = {**_DEPLOYING, "base_image": "ubuntu", "openssl_conf": ""}
+    for label, shape, reads, want in (
+        (
+            "only app code, docs, test fixtures and the image",
+            {},
+            {
+                "infra": ["docs/a.md", "terraform/k/tests/k.tftest.hcl"],
+                "contract": image_only,
+            },
+            None,
+        ),
+        ("a node image pin", {"ami": "v2"}, {}, "operators.node-ami v1 -> v2"),
+        (
+            "a dfe-infra cloud path",
+            {},
+            {"infra": ["terraform/main.tf"]},
+            "dfe-infra terraform/main.tf (9.9.0...9.9.1)",
+        ),
+        (
+            "a cloud-only app path",
+            {},
+            {"app": ["src/main.rs", "src/cloud.rs"]},
+            "an-app src/cloud.rs (v1.0.0...v1.1.0)",
+        ),
+        ("a new minor", {"name": "9.10.0"}, {}, "9.10.0 is a new minor since 9.9.0"),
+        ("a deployment key", {}, {"contract": moved}, "contract an-app: resources"),
+        (
+            "a new chart",
+            {"charts": '      other-app: "sha256:ccc"\n'},
+            {},
+            "chart    other-app absent -> sha256:ccc",
+        ),
+        ("an app pinned in one stack", {"app": ""}, {}, "pinned in one stack"),
+        (
+            "an app repository that cannot be read",
+            {},
+            {"app": unread("compare org/an-app: HTTP 404")},
+            "unread   an-app: compare org/an-app: HTTP 404",
+        ),
+        (
+            "a contract that cannot be read",
+            {},
+            {"contract": unread("charts/an-app@sha256:new: not in the registry")},
+            "unread   charts/an-app@sha256:new",
+        ),
+    ):
+        reasons, evidence = _with_cloud_reads(
+            lambda shape=shape: stack.cloud_delta(
+                _cloud_root(**shape), "9.9.0", shape.get("name", "9.9.1"), "r/org"
+            ),
+            **reads,
+        )
+        if want is None:
+            expect(f"{label}: no delta", reasons == [], f"{reasons}")
+            expect(
+                f"{label}: and the evidence names what it compared",
+                any("an-app v1.0.0...v1.1.0: 1 file(s)" in e for e in evidence)
+                and any("contract same an-app" in " ".join(e.split()) for e in evidence)
+                and any("same operators" in e for e in evidence),
+                f"{evidence}",
+            )
+            continue
+        expect(
+            f"{label}: is the one reason",
+            len(reasons) == 1 and want in reasons[0],
+            f"{reasons}",
+        )
+
+
+def test_cloud_delta_exits_on_the_verdict_in_text_and_json() -> None:
+    import argparse
+    import json
+
+    for label, shape, as_json, want_rc, says in (
+        ("no delta", {}, False, 0, "no delta, so the cloud test cycle can be skipped"),
+        ("a delta", {"ami": "v2"}, False, 1, "1 reason(s) to run the cloud test cycle"),
+        ("a delta as JSON", {"ami": "v2"}, True, 1, '"delta": true'),
+    ):
+        args = argparse.Namespace(
+            baseline="9.9.0", candidate="9.9.1", registry="r/org", json=as_json
+        )
+        rc, out = _with_root(
+            _cloud_root(**shape),
+            lambda args=args: _with_cloud_reads(lambda: stack.cmd_cloud_delta(args)),
+        )
+        expect(f"{label}: exits {want_rc}", rc == want_rc, f"exit {rc}\n{out}")
+        expect(f"{label}: says so", says in out, out)
+        if as_json:
+            expect(
+                f"{label}: prints one JSON record",
+                json.loads(out)["reasons"] == ["pin      operators.node-ami v1 -> v2"],
+                out,
+            )
+
+
+def test_infra_changed_reads_tags_then_the_working_tree() -> None:
+    import subprocess
+    import tempfile
+
+    def git(root: Path, *args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        git(root, "init", "-q")
+        (root / "terraform").mkdir()
+        (root / "terraform" / "old.tf").write_text("a\n", encoding="utf-8")
+        (root / "README.md").write_text("a\n", encoding="utf-8")
+        git(root, "add", ".")
+        git(root, "commit", "-q", "-m", "a")
+        git(root, "tag", "9.9.0")
+        git(root, "mv", "terraform/old.tf", "moved.tf")
+        git(root, "commit", "-q", "-m", "b")
+        git(root, "tag", "9.9.1")
+        (root / "README.md").write_text("b\n", encoding="utf-8")
+        (root / "new.tf").write_text("c\n", encoding="utf-8")
+        original = stack.REPO_ROOT
+        stack.REPO_ROOT = root
+        try:
+            tagged = sorted(stack.infra_changed("9.9.0", "9.9.1"))
+            working = sorted(stack.infra_changed("9.9.0", "9.9.2"))
+            try:
+                missing = f"no error, listed {stack.infra_changed('9.8.0', '9.9.1')}"
+            except stack.CloudDeltaError as exc:
+                missing = str(exc)
+        finally:
+            stack.REPO_ROOT = original
+    expect(
+        "between two tags, a move is listed at both ends",
+        tagged == ["moved.tf", "terraform/old.tf"],
+        f"{tagged}",
+    )
+    expect(
+        "an untagged candidate is read from the working tree, untracked files too",
+        working == ["README.md", "moved.tf", "new.tf", "terraform/old.tf"],
+        f"{working}",
+    )
+    expect(
+        "a baseline with no tag is an error, not an empty diff",
+        missing.startswith("git diff") and "9.8.0" in missing,
+        missing,
+    )
+
+
+def _chart_layer(members: dict[str, bytes]) -> bytes:
+    """A gzipped chart tarball holding `members` under the an-app/ directory."""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, body in members.items():
+            info = tarfile.TarInfo(f"an-app/{name}")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+def test_a_chart_contract_is_read_from_the_chart_layer_or_refused() -> None:
+    contract = b'{"app_name": "an-app", "resources": {}}'
+    for label, members, published, want in (
+        (
+            "a published chart",
+            {"files/contract.json": contract},
+            True,
+            {"app_name": "an-app", "resources": {}},
+        ),
+        (
+            "a chart with no contract",
+            {"Chart.yaml": b"name: an-app\n"},
+            True,
+            "not found",
+        ),
+        (
+            "a contract that is a list",
+            {"files/contract.json": b"[]"},
+            True,
+            "not a JSON",
+        ),
+        (
+            "a contract that is not JSON",
+            {"files/contract.json": b"{"},
+            True,
+            "Expecting",
+        ),
+        ("a digest the registry lacks", {}, False, "not in the registry"),
+    ):
+        layer = _chart_layer(members)
+        opened: list[tuple[str, str]] = []
+
+        class Repository:
+            def __init__(
+                self, host: str, name: str, published=published, opened=opened
+            ) -> None:
+                opened.append((host, name))
+                self.published = published
+
+            def manifest(self, digest: str):
+                layers = [{"mediaType": stack.HELM_CHART_LAYER, "digest": "sha256:l"}]
+                return (digest, {"layers": layers}) if self.published else None
+
+            def blob(self, _digest: str, layer=layer) -> bytes:
+                return layer
+
+        original = stack.oci_registry.Repository
+        stack.oci_registry.Repository = Repository
+        try:
+            got = stack.chart_contract("registry.example/org", "an-app", "sha256:new")
+        except stack.CloudDeltaError as exc:
+            got = str(exc)
+        finally:
+            stack.oci_registry.Repository = original
+        if isinstance(want, dict):
+            expect(f"{label}: is read", got == want, f"{got}")
+        else:
+            expect(
+                f"{label}: is refused, naming the chart",
+                isinstance(got, str) and want in got and "an-app@sha256:new" in got,
+                f"{got}",
+            )
+        expect(
+            f"{label}: under the registry's charts path",
+            opened == [("registry.example", "org/charts/an-app")],
+            f"{opened}",
+        )
+
+
+def test_release_gate_reads_the_cloud_delta_when_given_a_baseline() -> None:
+    reason = "pin      operators.node-ami v1 -> v2"
+    for label, maturity, reasons, want_rc, says in (
+        (
+            "a release with a delta",
+            "release",
+            [reason],
+            1,
+            "FAIL: 9.9.9 cloud delta since 9.9.0: pin operators.node-ami v1 -> v2",
+        ),
+        (
+            "an rc with a delta",
+            "rc",
+            [reason],
+            0,
+            "WARN: 9.9.9 cloud delta since 9.9.0",
+        ),
+        ("a release with no delta", "release", [], 0, "no cloud delta since 9.9.0"),
+    ):
+        calls: list[tuple[str, str]] = []
+
+        def delta(_root, base, cand, _registry, found=reasons, calls=calls):
+            calls.append((base, cand))
+            return found, []
+
+        original = stack.cloud_delta
+        stack.cloud_delta = delta
+        try:
+            rc, out = _run_release_gate(
+                f"    maturity: {maturity}\n", _BOTH_ARCHES, cloud_baseline="9.9.0"
+            )
+        finally:
+            stack.cloud_delta = original
+        expect(f"{label}: exits {want_rc}", rc == want_rc, f"exit {rc}\n{out}")
+        expect(f"{label}: says so", says in out, out)
+        expect(
+            f"{label}: compares the baseline with the stack",
+            calls == [("9.9.0", "9.9.9")],
+            f"{calls}",
+        )
+    rc, out = _run_release_gate("    maturity: release\n", _BOTH_ARCHES)
+    expect(
+        "without a baseline nothing is compared",
+        rc == 0 and "cloud" not in out,
+        f"exit {rc}\n{out}",
+    )
 
 
 def main() -> int:
