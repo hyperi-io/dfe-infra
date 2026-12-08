@@ -66,6 +66,16 @@ DATA_NS = "clickhouse"
 PRESENT = "clickhouse.tls.internalCA.present"
 EDGE_OFF = ("--set", f"{PRESENT}=false")
 BYO_ISSUER = ("--set", "clickhouse.tls.issuerRef.name=estate-pki")
+OBJECT_STORE = (
+    "--set",
+    "clickhouse.storageModel=cached-object",
+    "--set",
+    "clickhouse.objectStore.endpoint=https://b.s3.ap-southeast-2.amazonaws.com/ch/",
+    "--set",
+    "clickhouse.objectStore.usePodIdentity=true",
+    "--set",
+    "clickhouse.objectStore.cacheSize=10Gi",
+)
 EXTERNAL = (
     "--set",
     "clickhouse.mode=external",
@@ -313,6 +323,53 @@ def test_cluster_mode_hands_the_certificate_to_the_operator() -> None:
                 f"{tier} operator reads the Secret the certificate writes",
                 tls["serverCertSecret"]["name"] == cert["spec"]["secretName"],
                 f"got {tls!r}",
+            )
+
+
+def test_the_profile_sets_the_servers_key_exchange_groups() -> None:
+    cases = (
+        ("standard", (), None),
+        ("cnsa2", (), "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
+        ("cnsa2", OBJECT_STORE, "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
+        ("cnsa2-strict", (), "MLKEM1024"),
+    )
+    for tier in ("single", "scale"):
+        for profile, extra, groups in cases:
+            docs = server(tier, "--set", f"inClusterTls.profile={profile}", *extra)
+            cm = one(docs, "ConfigMap", "dfe-clickhouse-openssl")
+            cnf = (cm or {}).get("data", {}).get("openssl.cnf", "")
+            got = next(
+                (
+                    line.split("=", 1)[1].strip()
+                    for line in cnf.splitlines()
+                    if line.startswith("Groups")
+                ),
+                None,
+            )
+            expect(
+                f"{tier} {profile}{' object' if extra else ''} groups are {groups}",
+                got == groups,
+                f"got {got!r}",
+            )
+            if tier == "scale":
+                spec = (one(docs, "ClickHouseCluster") or {}).get("spec", {})
+                env = spec.get("containerTemplate", {}).get("env") or []
+                volumes = spec.get("podTemplate", {}).get("volumes") or []
+            else:
+                pod = pods(docs).get("dfe-clickhouse") or {}
+                env = (pod.get("containers") or [{}])[0].get("env") or []
+                volumes = pod.get("volumes") or []
+            conf = next((e["value"] for e in env if e["name"] == "OPENSSL_CONF"), None)
+            mounted = any(
+                v.get("configMap", {}).get("name") == "dfe-clickhouse-openssl"
+                for v in volumes
+            )
+            expect(
+                f"{tier} {profile} OpenSSL reads the groups file",
+                (conf == "/etc/dfe-openssl/openssl.cnf" and mounted)
+                if groups
+                else (conf is None and not mounted),
+                f"OPENSSL_CONF={conf!r} mounted={mounted}",
             )
 
 
@@ -1003,6 +1060,15 @@ def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
         (
             (*cascade("slim"), "--set", "clickhouse.tls.required=true"),
             "clickhouse.tls.required",
+        ),
+        (
+            (
+                *cascade("scale"),
+                "--set",
+                "inClusterTls.profile=cnsa2-strict",
+                *OBJECT_STORE,
+            ),
+            "inClusterTls.profile cnsa2-strict",
         ),
     )
     for args, key in server_cases:
