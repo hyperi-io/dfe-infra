@@ -1803,6 +1803,8 @@ class LocalClickHouse:
             [
                 CLICKHOUSE,
                 "local",
+                # A directory of its own: the default path is shared, and a second run holding it refuses the query.
+                "--tmp",
                 "--table",
                 self.table,
                 "--structure",
