@@ -200,7 +200,7 @@ def table_ref(name: str) -> str:
 
 @dataclass
 class Datastore:
-    """ClickHouse over its HTTP interface, or over HTTPS verified against the system roots."""
+    """ClickHouse over its HTTP interface, or over HTTPS verified against ca_file, else the system roots."""
 
     host: str
     port: int
@@ -208,17 +208,20 @@ class Datastore:
     password: str = field(default="", repr=False)
     database: str = "dfe"
     secure: bool = False
+    ca_file: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Self:
         """The datastore `dfe-ops acceptance` names in a suite's DFE_E2E_CH_* variables."""
+        secure = env.get("DFE_E2E_CH_SECURE", "") == "true"
         return cls(
             host=env.get("DFE_E2E_CH_HOST", ""),
-            port=int(env.get("DFE_E2E_CH_PORT", "8123")),
+            port=int(env.get("DFE_E2E_CH_PORT", "8443" if secure else "8123")),
             user=env.get("DFE_E2E_CH_USER", "default"),
             password=env.get("DFE_E2E_CH_PASSWORD", ""),
             database=env.get("DFE_E2E_CH_DB", "dfe"),
-            secure=env.get("DFE_E2E_CH_SECURE", "") == "true",
+            secure=secure,
+            ca_file=env.get("DFE_E2E_CH_CA_FILE", ""),
         )
 
     def query(self, sql: str) -> list[list]:
@@ -232,8 +235,15 @@ class Datastore:
             method="POST",
             headers={"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password},
         )
+        context = (
+            ssl.create_default_context(cafile=self.ca_file or None)
+            if self.secure
+            else None
+        )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(
+                request, timeout=60, context=context
+            ) as response:
                 return json.loads(response.read())["data"]
         except urllib.error.HTTPError as exc:
             text = exc.read().decode(errors="replace")

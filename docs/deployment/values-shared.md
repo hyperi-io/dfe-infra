@@ -45,7 +45,7 @@ Every service boots with an opt-out release check. It is one POST of product, ve
 
 `clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the internal CA the internal-ca chart deploys on every cluster.
 
-- `required: false` keeps 8123 and 9000 open beside 8443 and 9440, for smoke tests that dial plaintext.
+- `required: true` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback, and a deployment with no CA stays on them.
 - There is no `verify` key. Every client verifies the server certificate, and a chart rendering with `clickhouse.tls.verify` or `clickhouse.verify` set fails.
 - `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME cannot. Empty signs with the internal CA.
 - `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.

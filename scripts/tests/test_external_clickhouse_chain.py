@@ -507,10 +507,20 @@ def test_the_loader_inserts_into_the_external_server_with_the_system_roots() -> 
     assert "SSL_CERT_FILE" not in env
 
 
-def test_hyperdx_refuses_webhooks_at_the_external_server() -> None:
-    docs = list(_app("dfe-hyperdx", tuple(sorted(EXTERNAL.items()))))
+@pytest.mark.parametrize(
+    ("secure", "port", "scheme"), [("true", "8443", "https"), ("false", "8123", "http")]
+)
+def test_hyperdx_refuses_webhooks_at_the_external_server(
+    secure: str, port: str, scheme: str
+) -> None:
+    """The scheme is the one the deployer says the server speaks, on its own port."""
+    facts = EXTERNAL | {
+        "dfe.hyperi.io/clickhouse_secure": secure,
+        "dfe.hyperi.io/clickhouse_port": port,
+    }
+    docs = list(_app("dfe-hyperdx", tuple(sorted(facts.items()))))
     env = effective_env(docs, "Deployment/dfe-hyperdx")
-    assert env["CLICKHOUSE_HOST"] == f"http://{HOST}:8443"
+    assert env["CLICKHOUSE_HOST"] == f"{scheme}://{HOST}:{port}"
     assert "NODE_EXTRA_CA_CERTS" not in env
 
 

@@ -16,7 +16,7 @@ for every display type that plots a value. Catches the "healthy 200 but an empty
 tile" class of dashboard bug without a browser.
 
     scripts/verify-dashboard-tiles.py dfe-throughput.json dfe-kafka.json
-    CH_PASSWORD_FILE=/path/pw scripts/verify-dashboard-tiles.py --ch-url http://ch:8123 *.json
+    CH_PASSWORD_FILE=/path/pw scripts/verify-dashboard-tiles.py --ch-url https://ch:8443 --ch-ca-file ca.crt *.json
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import json
 import os
 import pathlib
 import re
+import ssl
 import sys
 import time
 import urllib.parse
@@ -144,7 +145,12 @@ def run(sql: str, now_ms: int, cfg: argparse.Namespace) -> dict:
         cfg.ch_url + "/?" + urllib.parse.urlencode(params),
         headers={"X-ClickHouse-User": cfg.ch_user, "X-ClickHouse-Key": cfg.ch_password},
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    context = (
+        ssl.create_default_context(cafile=cfg.ch_ca_file or None)
+        if cfg.ch_url.startswith("https://")
+        else None
+    )
+    with urllib.request.urlopen(req, timeout=60, context=context) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -171,8 +177,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("dashboards", nargs="+", help="dashboard template JSON file(s)")
     ap.add_argument(
         "--ch-url",
-        default=os.environ.get("CH_URL", "http://127.0.0.1:18123"),
-        help="ClickHouse HTTP endpoint (env CH_URL)",
+        default=os.environ.get("CH_URL", "https://localhost:18443"),
+        help="ClickHouse HTTP(S) endpoint, a forward of 8443 by default (env CH_URL)",
+    )
+    ap.add_argument(
+        "--ch-ca-file",
+        default=os.environ.get("CH_CA_FILE", ""),
+        help="CA the server certificate chains to, the dfe-clickhouse-ca Secret's ca.crt; "
+        "empty uses the system roots (env CH_CA_FILE)",
     )
     ap.add_argument(
         "--ch-user",
