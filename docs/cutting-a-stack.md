@@ -121,6 +121,9 @@ Before the stack can be tagged, the minimum gate runs against a deployment of it
 | `hotfix-minimum` | the hotfix apps | `release-gate`, on any stack with a `hotfix:` block |
 | `ga-full` | every pinned DFE image digest | `release-gate --require-ga-gate`, at `release` maturity |
 | `upgrade` | every pinned DFE image digest, for one `--from` edge in `stack.previous` | `release-gate` warns on each untested edge at `release` maturity, and fails once `REFUSE_UNTESTED_EDGES` is on |
+| `cloud` | every pinned DFE image digest | `release-gate --cloud-baseline` with no stack named, which takes the newest stack at or below the candidate whose passing `cloud` entry still matches its digests, and fails when no stack has one |
+
+`--cloud-baseline 2.2.5` names the baseline by hand and needs no `cloud` entry. With no value, `release-gate` finds the baseline itself, then runs the same `cloud-delta` against it.
 
 An `upgrade` gate runs before the tag too. Run the upgrade from the cut PR's branch with `dfe-ops upgrade apply --to <stack> --target-revision <the PR's head commit>`, because Argo can't resolve a stack tag that doesn't exist yet. Record the result on the branch, then merge:
 
