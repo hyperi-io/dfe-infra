@@ -207,7 +207,8 @@ nodes:
         registry: ghcr
         public: false
     # The tofu roots, every chart (the provider-log receivers included), the
-    # per-cloud values and the sizing that renders the cloud tfvars.
+    # per-cloud values, the sizing that renders the cloud tfvars, and the
+    # cloud cycle's own driver modules and backend overlays.
     cloud_paths:
       - "terraform/**"
       - "helm/**"
@@ -223,9 +224,18 @@ nodes:
       - "scripts/node_images.py"
       - "scripts/render_dial.py"
       - "scripts/resolve_sizing.py"
+      - "scripts/tests/fixtures/sizing/**"
+      - "scripts/dfe_ops_cloud_guard.py"
+      - "scripts/cloud_run.py"
+      - "scripts/cloud_sweep.py"
+      - "scripts/cloud_reaper.py"
+      - "scripts/aws_cli.py"
+      - "scripts/cycle_backend.py"
+      - "scripts/cycle-backends/**"
       - "!argocd/values/edge-onprem.yaml"
       - "!sizing/targets/onprem.yaml"
-      - "!**/tests/**"
+      - "!terraform/**/tests/**"
+      - "!helm/**/tests/**"
       - "!**/*.md"
     # Owns versions.yaml, apps.yaml and every helm chart. It is both the FIRST
     # mover in a pass (the app catalogue goes out) and the LAST (it consumes
