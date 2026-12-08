@@ -2,6 +2,8 @@ apiVersion: v2
 name: dfe-common
 description: Shared Helm template helpers for all DFE charts. Provides commonLabels and fullname macros per spec Section 9.4.
 type: library
+# 0.16.0: add dfe-common.clickhouseTls (_clickhouse.tpl), the one ClickHouse TLS
+#        rule clickhouse-cluster serves by and every client dials by.
 # 0.15.0: add dfe-common.terminationGrace (45 s unless a chart sets
 #        terminationGracePeriodSeconds, so a stage releasing held source acks
 #        finishes its drain before SIGKILL), dfe-common.podNamespaceEnv
@@ -81,4 +83,4 @@ type: library
 # committed charts/dfe-common-<version>.tgz, so an edit does NOTHING until the
 # dependent chart re-runs `helm dependency update`. Bump this version, point the
 # chart's Chart.yaml at it, then re-vendor -- otherwise you get a silent no-op.
-version: 0.15.0
+version: 0.16.0
