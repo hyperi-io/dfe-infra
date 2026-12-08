@@ -77,6 +77,8 @@ spec:
       automountServiceAccountToken: false
       containers:
       - env:
+        - name: APP_ENV
+          value: dev
         - name: MONGO_PASSWORD
           valueFrom:
             secretKeyRef:

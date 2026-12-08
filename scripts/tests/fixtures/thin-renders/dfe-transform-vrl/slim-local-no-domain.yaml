@@ -157,6 +157,8 @@ spec:
         - --config
         - /etc/dfe-transform-vrl/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_VRL_TRANSFORMS_DIR
           value: ''
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
