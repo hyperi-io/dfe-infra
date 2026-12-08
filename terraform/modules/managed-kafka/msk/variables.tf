@@ -111,6 +111,22 @@ variable "kafka_version" {
   }
 }
 
+variable "tls_security_policy" {
+  description = "MSK's TLS security policy, from the dial's kafka.msk.tls_security_policy, or null to render none and keep MSK's TLS 1.2 default. Null by default: AWS lists no tls.security.policy among the settings an Express broker takes, and this module builds Express brokers alone. MSK-TLSv1.3-Only-2026 is the newest policy that offers TLS 1.3, which cnsa2 needs. A new cluster takes it directly. An existing one moves a policy at a time through MSK-TLSv1.3-2026, by hand, since configuration_info is ignored after create. Every policy needs Kafka 3.6 or later."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.tls_security_policy == null || contains(["MSK-TLS1.2-Default-2026", "MSK-TLSv1.3-2026", "MSK-TLSv1.3-Only-2026"], coalesce(var.tls_security_policy, "-"))
+    error_message = "tls_security_policy must be MSK-TLS1.2-Default-2026, MSK-TLSv1.3-2026 or MSK-TLSv1.3-Only-2026, spelled as MSK spells them, or null."
+  }
+
+  validation {
+    condition     = var.tls_security_policy == null || try(tonumber(split(".", var.kafka_version)[0]) * 1000 + tonumber(split(".", var.kafka_version)[1]) >= 3006, false)
+    error_message = "MSK refuses tls.security.policy below Kafka 3.6, so a set tls_security_policy needs kafka_version 3.6 or later."
+  }
+}
+
 variable "client_cidrs" {
   description = "Address ranges allowed to reach the brokers. Empty means the whole VPC the cluster module built, which is the private network the DFE pods and the bootstrap Job already sit on."
   type        = list(string)

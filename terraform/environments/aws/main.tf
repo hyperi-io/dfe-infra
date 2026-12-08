@@ -254,6 +254,8 @@ module "kafka" {
   broker_count  = coalesce(try(var.resolved_shapes[var.kafka.msk.shape_ref].count, null), var.kafka.msk.broker_count)
   kafka_version = var.kafka.msk.broker_version
 
+  tls_security_policy = var.kafka.msk.tls_security_policy
+
   num_partitions    = var.kafka.msk.num_partitions
   log_retention_ms  = var.kafka.msk.log_retention_ms
   message_max_bytes = var.kafka.msk.message_max_bytes

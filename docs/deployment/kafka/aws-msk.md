@@ -40,6 +40,16 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 
 Locked: MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
 
+### TLS version
+
+MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says otherwise, and AWS doesn't list that setting for Express brokers. The aws root builds Express brokers, so its MSK hop runs TLS 1.2, and under cnsa2 that's a named exception on DFE's Kafka clients. It moves to TLS 1.3 when AWS offers the policy on Express: set `kafka.msk.tls_security_policy` and the root renders it.
+
+- `MSK-TLSv1.3-Only-2026` is the policy cnsa2 needs. A new cluster takes it directly.
+- An existing cluster moves one policy at a time, through `MSK-TLSv1.3-2026` first. The root ignores `configuration_info` after create, so you make that move with `aws kafka update-cluster-configuration`.
+- Every policy needs Kafka 3.6 or later. The root refuses a set policy below that.
+
+A cluster you build yourself on Standard brokers can take the policy today (the commented line in the template below).
+
 
 ## OpenTofu: MSK Provisioned (SASL/SCRAM-512)
 
@@ -69,6 +79,7 @@ resource "aws_msk_configuration" "dfe" {
     message.max.bytes=16777216
     replica.fetch.max.bytes=16777216
     replica.lag.time.max.ms=30000
+    # tls.security.policy=MSK-TLSv1.3-Only-2026  # TLS 1.3 alone, Standard brokers on Kafka 3.6+
   PROPERTIES
 }
 
@@ -161,6 +172,7 @@ NOT verified:
 
 - The bootstrap Job on any release after 2.2.1, the one DFE ran on MSK. It has the same jar pin as that run.
 - The broker type (`broker_shape_ref`) and count the resolver picks, against your throughput.
+- That an Express broker refuses `tls.security.policy`. AWS doesn't list it for Express, and DFE hasn't tried it.
 - That every `server.properties` key above is permitted on the Kafka version you pick. The allowed set varies by version, so check the AWS "Custom MSK configurations" page.
 
 Treat the snippets as templates. Run `tofu validate` and plan against your account before you apply.

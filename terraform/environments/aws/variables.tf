@@ -252,17 +252,18 @@ variable "lambda_runtimes" {
 }
 
 variable "kafka" {
-  description = "Who runs the brokers. strimzi and redpanda run inside the cluster and this root creates nothing for them; msk, confluent-cloud and redpanda-cloud are the managed bodies it does create. No body creates a topic: dfe-engine creates every one at startup. The msk block is read only when provider is msk and carries the broker shape, count, version, tuning, SCRAM user and bootstrap Job, none of which the module defaults for a deployment that arrives through the renderer. confluent-cloud and redpanda-cloud take no such block: both size, version and tune the cluster themselves. The top-level message_max_bytes and log_retention_ms are read for either of them: the DFE_KAFKA_MESSAGE_MAX_BYTES and DFE_KAFKA_RETENTION_MS outputs hand them to dfe-engine, and confluent-cloud checks the size against its tier's ceiling. Beyond name, env and network, each takes connectivity (private unless the dial asks for public), confluent-cloud its tier, the deployment's region, an optional standing environment and the REST endpoint wait, and redpanda-cloud its tier and an optional standing resource group. Both tiers are pinned in tfvars, since neither vendor publishes a newer generation to resolve. A message_max_bytes above 8388608 is refused on a Confluent basic or standard tier, because Confluent refuses the topics dfe-engine creates, after the cluster exists."
+  description = "Who runs the brokers. strimzi and redpanda run inside the cluster and this root creates nothing for them; msk, confluent-cloud and redpanda-cloud are the managed bodies it does create. No body creates a topic: dfe-engine creates every one at startup. The msk block is read only when provider is msk and carries the broker shape, count, version, tuning, SCRAM user and bootstrap Job, none of which the module defaults for a deployment that arrives through the renderer. Its tls_security_policy is the one optional field: unset keeps MSK's TLS 1.2 default, because AWS lists no TLS policy among the settings an Express broker takes. confluent-cloud and redpanda-cloud take no such block: both size, version and tune the cluster themselves. The top-level message_max_bytes and log_retention_ms are read for either of them: the DFE_KAFKA_MESSAGE_MAX_BYTES and DFE_KAFKA_RETENTION_MS outputs hand them to dfe-engine, and confluent-cloud checks the size against its tier's ceiling. Beyond name, env and network, each takes connectivity (private unless the dial asks for public), confluent-cloud its tier, the deployment's region, an optional standing environment and the REST endpoint wait, and redpanda-cloud its tier and an optional standing resource group. Both tiers are pinned in tfvars, since neither vendor publishes a newer generation to resolve. A message_max_bytes above 8388608 is refused on a Confluent basic or standard tier, because Confluent refuses the topics dfe-engine creates, after the cluster exists."
   type = object({
     provider = string
     msk = optional(object({
-      shape_ref         = string
-      broker_count      = number
-      broker_version    = string
-      num_partitions    = number
-      log_retention_ms  = number
-      message_max_bytes = number
-      scram_username    = string
+      shape_ref           = string
+      broker_count        = number
+      broker_version      = string
+      tls_security_policy = optional(string)
+      num_partitions      = number
+      log_retention_ms    = number
+      message_max_bytes   = number
+      scram_username      = string
       bootstrap_job = object({
         namespace       = string
         service_account = string

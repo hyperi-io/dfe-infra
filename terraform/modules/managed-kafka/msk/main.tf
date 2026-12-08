@@ -81,13 +81,17 @@ resource "aws_msk_configuration" "this" {
   description = "DFE broker profile for ${var.name} (${var.env}) -- the Express-applicable subset"
 
   // auto.create.topics.enable stays false: dfe-engine creates the landing topics, and dfe-loader treats a missing one as fatal.
-  server_properties = <<-PROPERTIES
-    num.partitions=${var.num_partitions}
-    log.retention.ms=${var.log_retention_ms}
-    auto.create.topics.enable=false
-    message.max.bytes=${var.message_max_bytes}
-    replica.fetch.max.bytes=${var.message_max_bytes}
-  PROPERTIES
+  // A null tls_security_policy drops its line and keeps MSK's TLS 1.2 default.
+  server_properties = join("", [
+    for line in [
+      "num.partitions=${var.num_partitions}",
+      "log.retention.ms=${var.log_retention_ms}",
+      "auto.create.topics.enable=false",
+      "message.max.bytes=${var.message_max_bytes}",
+      "replica.fetch.max.bytes=${var.message_max_bytes}",
+      var.tls_security_policy == null ? null : "tls.security.policy=${var.tls_security_policy}",
+    ] : "${line}\n" if line != null
+  ])
 }
 
 // cloudwatch sink only. Not KMS-encrypted: a service principal cannot use a key policy that delegates to IAM.

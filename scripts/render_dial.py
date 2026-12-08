@@ -1814,6 +1814,7 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
             "shape_ref": _required(dial, (*at, "shape_ref")),
             "broker_count": _number(dial, (*at, "broker_count")),
             "broker_version": _required(dial, (*at, "broker_version")),
+            "tls_security_policy": _scalar(dial, (*at, "tls_security_policy")),
             "num_partitions": _number(dial, (*at, "num_partitions")),
             "log_retention_ms": log_retention_ms,
             "message_max_bytes": message_max_bytes,

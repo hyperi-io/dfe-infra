@@ -322,6 +322,70 @@ run "msk_configuration_contents" {
   }
 }
 
+// Unset keeps MSK's TLS 1.2 default: Express brokers take no tls.security.policy.
+run "msk_no_tls_policy_renders_none" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = !strcontains(aws_msk_configuration.this.server_properties, "tls.security.policy")
+    error_message = "an unset tls_security_policy must render no tls.security.policy line"
+  }
+}
+
+run "msk_a_set_tls_policy_renders_its_line" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    tls_security_policy = "MSK-TLSv1.3-Only-2026"
+  }
+
+  assert {
+    condition     = strcontains(aws_msk_configuration.this.server_properties, "\ntls.security.policy=MSK-TLSv1.3-Only-2026\n")
+    error_message = "a set tls_security_policy must render as its own tls.security.policy line"
+  }
+}
+
+run "msk_rejects_a_tls_policy_msk_does_not_name" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    tls_security_policy = "MSK-TLSv1.3-only-2026"
+  }
+
+  expect_failures = [
+    var.tls_security_policy,
+  ]
+}
+
+run "msk_rejects_a_tls_policy_below_kafka_3_6" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    kafka_version       = "3.5.x.kraft"
+    tls_security_policy = "MSK-TLSv1.3-2026"
+  }
+
+  expect_failures = [
+    var.tls_security_policy,
+  ]
+}
+
 // MSK refuses a SCRAM secret whose name does not start with AmazonMSK_, and
 // refuses one on the default aws/secretsmanager key.
 run "msk_scram_secret_shape" {

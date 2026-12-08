@@ -339,6 +339,7 @@ def test_an_absent_secrets_ref_renders_empty() -> None:
 def test_the_managed_broker_renders_what_the_module_refuses_to_default() -> None:
     msk = render()["kafka"]["msk"]
     assert msk["broker_version"] == "4.2.x.kraft"
+    assert msk["tls_security_policy"] is None
     assert msk["broker_count"] == 3
     assert msk["bootstrap_job"] == {
         "namespace": "strimzi",
@@ -729,6 +730,16 @@ def test_no_seed_carries_a_value() -> None:
 def test_a_missing_broker_field_is_named() -> None:
     with pytest.raises(render_dial.DialError, match=r"kafka\.msk\.broker_version"):
         render(drop="broker_version: 4.2.x.kraft")
+
+
+def test_a_set_tls_policy_reaches_the_module() -> None:
+    msk = render(
+        replace=(
+            "broker_version: 4.2.x.kraft",
+            "broker_version: 4.2.x.kraft\n    tls_security_policy: MSK-TLSv1.3-Only-2026",
+        )
+    )["kafka"]["msk"]
+    assert msk["tls_security_policy"] == "MSK-TLSv1.3-Only-2026"
 
 
 def test_the_dial_supplies_the_telemetry_sink_and_retention() -> None:
