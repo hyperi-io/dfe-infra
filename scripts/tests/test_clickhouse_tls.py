@@ -873,21 +873,26 @@ def test_the_hyperdx_ca_gate_passes_only_once_the_file_is_there() -> None:
 
 def test_hyperdx_names_the_clickhouse_host_as_a_url() -> None:
     """HyperDX refuses a webhook aimed at CLICKHOUSE_HOST's host:port only when the
-    value parses as a URL. A bare host name registers no refusal at all."""
-    port = COMMON["clickhouse"]["port"]
+    value parses as a URL. A bare host name registers no refusal at all, and a
+    closed port refuses nothing, so the URL names the port the server serves."""
+    cases = (
+        (None, "https", COMMON["clickhouse"]["tls"]["port"]),
+        ("edge-off", "http", COMMON["clickhouse"]["port"]),
+    )
     for tier in TIERS:
-        docs = client("dfe-hyperdx", tier)
-        if pods(docs).get("dfe-hyperdx") is None:
-            expect(f"{tier} renders hyperdx", False, "")
-            continue
-        value = str(workload_env(docs, "dfe-hyperdx").get("CLICKHOUSE_HOST", ""))
-        url = urllib.parse.urlsplit(value)
-        host = dialled_host(tier)
-        expect(
-            f"{tier} hyperdx CLICKHOUSE_HOST is http://{host}:{port}",
-            url.scheme == "http" and url.hostname == host and url.port == port,
-            f"got {value!r}",
-        )
+        for shape, scheme, port in cases:
+            docs = client("dfe-hyperdx", tier, shape)
+            if pods(docs).get("dfe-hyperdx") is None:
+                expect(f"{tier} renders hyperdx", False, "")
+                continue
+            value = str(workload_env(docs, "dfe-hyperdx").get("CLICKHOUSE_HOST", ""))
+            url = urllib.parse.urlsplit(value)
+            host = dialled_host(tier)
+            expect(
+                f"{tier} {shape or 'default'} hyperdx CLICKHOUSE_HOST is {scheme}://{host}:{port}",
+                url.scheme == scheme and url.hostname == host and url.port == port,
+                f"got {value!r}",
+            )
 
 
 def test_app_egress_reaches_the_tls_ports() -> None:
