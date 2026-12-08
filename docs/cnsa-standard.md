@@ -89,14 +89,13 @@ CNSA 2.0's asymmetric end-state is ML-KEM-1024 (FIPS 203) for key establishment 
 - Key establishment (live). DFE offers ML-KEM-1024 and the hybrid X25519MLKEM768 group at the edge. It ships in mainstream TLS stacks (Chrome, Firefox, OpenSSL 3.5, Go 1.24, BoringSSL/aws-lc-rs) and gives harvest-now-decrypt-later protection with no custom code. Two caveats. Its post-quantum strength is ML-KEM-768 (NIST level 3), below CNSA 2.0's ML-KEM-1024. And its classical half is X25519, not a NIST curve. The CNSA-pure hybrid is SecP384r1MLKEM1024 (P-384 + ML-KEM-1024), which is specified but has far thinner deployment. X25519MLKEM768 is enabled because it interoperates widely, and SecP384r1MLKEM1024 becomes the preferred group once BoringSSL and Envoy support it. The key-exchange group is a config value, so that's a one-line change. The group name Envoy accepts depends on the build (older builds used `X25519Kyber768Draft00`), so recheck it when the proxy image moves.
 - Signatures (roadmap). ES384 is in use across the chain. ML-DSA-87 replaces it once its JOSE binding standardises and the verifiers (Envoy, server and browser libraries) support it. With `kid`-tagged keys and a config-driven `alg`, the change is a key rotation.
 
-Four upstream limits hold hops below `cnsa2` or `cnsa2-strict` until those projects move:
+Five upstream limits hold hops below `cnsa2` or `cnsa2-strict` until those projects move:
 
 - OpenTelemetry collector. `curve_preferences` can't name ML-KEM-1024 or SecP384r1MLKEM1024 ([opentelemetry-collector#14335](https://github.com/open-telemetry/opentelemetry-collector/issues/14335)), so DFE leaves it unset. Go 1.26 then offers SecP384r1MLKEM1024 by default, which a `cnsa2` client accepts. A `cnsa2-strict` client, ML-KEM-1024 alone, gets no common group.
 - Redpanda. Its TLS settings cover the minimum version and the cipher suites, with no key-exchange group setting, so the broker offers its build's defaults.
+- Strimzi. Its Kafka 4.3.1 image runs OpenJDK 21, which has no ML-KEM group, so a `cnsa2` client gets P-384 on 9093. A `cnsa2-strict` client, ML-KEM-1024 alone, gets no common group.
 - cert-manager. It can't issue ML-DSA certificates. v1.22.0-alpha.0 adds a design for ML-DSA keys ([cert-manager#9436](https://github.com/cert-manager/cert-manager/pull/9436)), not the support. Until it ships, no in-cluster server can present the ML-DSA-87 certificate `cnsa2-strict` needs.
 - GnuTLS syslog shippers. GnuTLS offers SecP384r1MLKEM1024 from 3.8.9, and only when built with leancrypto or liboqs. Ubuntu 26.04's 3.8.12 build has neither, so rsyslog over GnuTLS is classical there, and the receiver's syslog ingest default stays `standard`.
-
-The state of commercial and open-source crypto is reviewed periodically against the full CNSA 2.0 target, and the floors, groups and algorithms on this page move up as the libraries, verifiers and managed services mature.
 
 No CI policy gate checks this standard yet. The floors, curves and cipher list are chart values, so a reviewer checks them in the gateway and cert-manager values a deployment sets.
 

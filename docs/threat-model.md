@@ -57,7 +57,7 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | OTel collector -> ClickHouse | Native TLS 9440, verified, under the same CA rule as the apps |
 | `dfe-ops acceptance` -> ClickHouse | HTTPS 8443 through its port-forward, verified against the CA copy in the app namespace |
 | Smoke tests and `scripts/` run inside a ClickHouse pod | Loopback in single mode, the operator's management port in cluster mode |
-| Receiver, loader, fetcher, archiver, the three transforms, dfe-engine, the OTel collector's `kafka_metrics` scrape -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces` |
+| Receiver, loader, fetcher, archiver, the three transforms, dfe-engine, the OTel collector's `kafka_metrics` scrape -> Strimzi Kafka (scale tier) | SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), P-384 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces` |
 | The same clients -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA |
 | KEDA's broker autoscaler -> Strimzi Kafka | SASL_SSL on 9093, verified against the internal CA |
 | Strimzi broker -> broker | mTLS on 9091, RSA from Strimzi's CA ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)) |
