@@ -30,7 +30,7 @@ With `tls.internalCA.persist.enabled` on, the root persists across a rebuild, so
 
 ### The store
 
-The root is two entries, `<project>/<env>/pki/internal-ca-crt` (property `tls_crt`) and `<project>/<env>/pki/internal-ca-key` (property `tls_key`), because ESO checks `IfNotExists` per entry and the AWS provider checks the entry, not the property. The restore also reads `<project>/<env>/pki/internal-ca`, the single entry older releases wrote, and writes a complete pair from either layout or nothing. Properties are underscored because the Vault provider reads a property as a gjson path.
+The root is one entry, `<project>/<env>/pki/internal-ca-tls`, holding the whole cert-manager Secret (`tls.crt`, `tls.key`, `ca.crt`). ESO checks `IfNotExists` once per entry and writes an entry in one call, so the cert and key land together or not at all. The restore reads that entry alone and writes nothing unless it holds both the cert and the key.
 
 On AWS Secrets Manager the external-secrets role can create, write, tag and describe secrets under `<project>/<env>/pki/` and nowhere else (`terraform/modules/secrets/aws-sm`). ESO creates the root under the account's `aws/secretsmanager` key, not the deployment key, so it outlives the key a teardown schedules for deletion. The CA secrets have the cloud root's governance tag set, run tags included (`DFE_RESOURCE_TAGS`). Surviving a teardown holds for a persistent deployment. A tagged test run's root has that run's tags, so the run's sweep deletes it and the next run mints a fresh one.
 
