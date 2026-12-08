@@ -69,6 +69,13 @@
 #                            creates its own topics with it. Empty on an
 #                            in-cluster broker, where the broker's setting
 #                            applies.
+#   DFE_KAFKA_TLS_POLICY     the MSK cluster's tls.security.policy, from the
+#                            aws root's output, or the operator's for an MSK
+#                            cluster built elsewhere: empty,
+#                            MSK-TLS1.2-Default-2026, MSK-TLSv1.3-2026 or
+#                            MSK-TLSv1.3-Only-2026. msk only. Empty or the
+#                            TLS 1.2 default gives every Kafka client a TLS 1.2
+#                            exception (DFE_KAFKA_TLS12).
 #   DFE_CLICKHOUSE_MODE      in_cluster | external, from the aws root's output.
 #                            external points every chart at DFE_CLICKHOUSE_HOST
 #                            and deploys no ClickHouse; empty or in_cluster
@@ -544,6 +551,28 @@ if [[ "${DFE_KAFKA_MODE}" == "external" ]]; then
   DFE_KAFKA_SECURITY_PROTOCOL="SASL_SSL"
 fi
 export DFE_KAFKA_SECURITY_PROTOCOL
+# An MSK cluster on no policy or the TLS 1.2 default serves no TLS 1.3, which
+# cnsa2 needs, so the apps turn scalo's TLS 1.3 floor off and every Kafka
+# client takes a TLS 1.2 exception. Empty everywhere else.
+export DFE_KAFKA_TLS_POLICY="${DFE_KAFKA_TLS_POLICY:-}"
+case "${DFE_KAFKA_TLS_POLICY}" in
+  ""|MSK-TLS1.2-Default-2026|MSK-TLSv1.3-2026|MSK-TLSv1.3-Only-2026) ;;
+  *)
+    echo "ERROR: DFE_KAFKA_TLS_POLICY must be empty, MSK-TLS1.2-Default-2026, MSK-TLSv1.3-2026 or MSK-TLSv1.3-Only-2026 (got '${DFE_KAFKA_TLS_POLICY}')" >&2
+    exit 1
+    ;;
+esac
+if [[ -n "${DFE_KAFKA_TLS_POLICY}" && "${DFE_KAFKA_PROVIDER}" != "msk" ]]; then
+  echo "ERROR: DFE_KAFKA_TLS_POLICY is an MSK setting, and DFE_KAFKA_PROVIDER is '${DFE_KAFKA_PROVIDER}'" >&2
+  exit 1
+fi
+DFE_KAFKA_TLS12=""
+if [[ "${DFE_KAFKA_PROVIDER}" == "msk" ]]; then
+  case "${DFE_KAFKA_TLS_POLICY}" in
+    ""|MSK-TLS1.2-Default-2026) DFE_KAFKA_TLS12="true" ;;
+  esac
+fi
+export DFE_KAFKA_TLS12
 # Wave 4 renders before the engine writes the deploy repo, so where ClickHouse runs
 # reaches the appsets on the cluster secret, empty from a root that emits none.
 export DFE_CLICKHOUSE_MODE="${DFE_CLICKHOUSE_MODE:-}"

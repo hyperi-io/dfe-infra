@@ -124,6 +124,10 @@ metadata:
     # SASL_SSL on a managed broker, which serves TLS only, and blank otherwise
     # so the charts keep common.yaml's kafka.securityProtocol.
     dfe.hyperi.io/kafka_security_protocol: "${DFE_KAFKA_SECURITY_PROTOCOL}"
+    # "true" on an msk broker with no TLS 1.3 policy: layer2-apps.yaml then
+    # turns scalo's TLS 1.3 floor off and gives every Kafka client a TLS 1.2
+    # exception. Blank otherwise.
+    dfe.hyperi.io/kafka_tls12: "${DFE_KAFKA_TLS12}"
     # The infra provider's own logs, read by the otel collector's provider-logs
     # workload into the otel database: the flavour (aws, azure, gcp, rancher,
     # blank for none) and, on aws, the two CloudWatch log groups. Blank on a

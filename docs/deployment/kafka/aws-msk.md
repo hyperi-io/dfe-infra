@@ -56,6 +56,11 @@ MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says oth
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
 - Changing `broker_type` changes the resolver's provider, which it locks: re-run it with `--migrate`.
 
+Under cnsa2, DFE's Kafka clients name an exception for MSK (scalo's per-connection `tls.exception`), which the layer 2 appset writes into each app's config file:
+
+- `signatures: public_pki` on every cluster, because MSK's ACM certificate chain is RSA. The cnsa2 groups and TLS 1.3 suites stay.
+- `versions: tls12` as well, when the policy is unset or `MSK-TLS1.2-Default-2026`. The appset also sets the app's `OPENSSL_CONF` empty, which turns scalo's TLS 1.3 floor off for every Kafka client in it. Under a TLS 1.3 policy the floor stays on.
+
 
 ## OpenTofu: MSK Provisioned (SASL/SCRAM-512)
 
@@ -164,6 +169,7 @@ Point DFE at the `bootstrap_brokers_sasl_scram` endpoint with provider `msk` (se
 - `kafka.securityProtocol=SASL_SSL`. The SCRAM listener on 9096 is TLS alone, and every app chart and dfe-engine read their protocol from this one dial. On the aws root you set none of this by hand. `DFE_KAFKA_PROVIDER=msk` reaches bootstrap, which puts the mode, the endpoint and `SASL_SSL` on the Argo cluster secret for the layer 2 appsets to hand on.
 - `kafka.external.provider` is the identity the chart derives the SASL mechanism from. `msk` gives `SASL_SSL` and `SCRAM-SHA-512`, and credentials come from the external secret in the deployment's secrets store, Secrets Manager on AWS (`kafka.external.auth.type=scram`).
 - Client config: `dfe kafka client-config --provider msk` prints the derived settings from the canonical provider table.
+- TLS policy: the aws root hands bootstrap `DFE_KAFKA_TLS_POLICY`, the cluster's policy name or empty. For an MSK cluster built elsewhere, set it yourself before bootstrap runs, or leave it empty for TLS 1.2. Bootstrap refuses a name MSK doesn't publish, and refuses one on any other provider.
 
 ## Verification: what is and isn't confirmed
 
@@ -180,6 +186,7 @@ NOT verified:
 - The bootstrap Job on any release after 2.2.1, the one DFE ran on MSK. It has the same jar pin as that run.
 - The broker type (`broker_shape_ref`) and count the resolver picks, against your throughput.
 - That an Express broker refuses `tls.security.policy`. AWS doesn't list it for Express, and DFE hasn't tried it.
+- A Kafka client handshake with either exception against MSK. The exceptions need the DFE apps on a scalo release that takes `tls.exception` on Kafka.
 - Any Standard broker cluster. DFE tested MSK on Express alone, and the Standard sizing takes strimzi's figures from AWS's right-sizing benchmark rather than an MSK run.
 - That every `server.properties` key above is permitted on the Kafka version you pick. The allowed set varies by version, so check the AWS "Custom MSK configurations" page.
 

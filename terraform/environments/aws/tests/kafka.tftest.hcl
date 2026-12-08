@@ -395,6 +395,11 @@ run "confluent_basic_public_reaches_the_body" {
     error_message = "the dial's retention is the retention the engine creates the topics with"
   }
 
+  assert {
+    condition     = output.DFE_KAFKA_TLS_POLICY == ""
+    error_message = "a TLS policy is MSK's alone"
+  }
+
   // The body refuses any cloud token but AWS, so a clean plan is proof the
   // offering's token reached it.
   assert {
@@ -638,6 +643,11 @@ run "msk_keeps_one_copy_of_the_credential" {
     error_message = "msk hands the engine the retention its brokers were built with"
   }
 
+  assert {
+    condition     = output.DFE_KAFKA_TLS_POLICY == "MSK-TLSv1.3-Only-2026"
+    error_message = "msk hands bootstrap the TLS policy its brokers were built with"
+  }
+
 }
 
 // The resolver sizes each broker for the count it chose, so that count is what
@@ -695,6 +705,11 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
   assert {
     condition     = module.kafka[0].broker_count == 6
     error_message = "MSK builds the broker count the resolver sized the shape for, not the dial's fallback"
+  }
+
+  assert {
+    condition     = output.DFE_KAFKA_TLS_POLICY == ""
+    error_message = "Express brokers take no TLS policy, so bootstrap gets none and the clients take TLS 1.2"
   }
 
   assert {
