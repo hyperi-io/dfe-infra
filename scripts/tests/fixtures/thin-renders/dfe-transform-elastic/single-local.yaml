@@ -119,6 +119,8 @@ spec:
         - --config
         - /etc/dfe-transform-elastic/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS
           value: dfe-kafka.strimzi.svc.cluster.local:9092
         - name: KAFKA_BOOTSTRAP_SERVERS

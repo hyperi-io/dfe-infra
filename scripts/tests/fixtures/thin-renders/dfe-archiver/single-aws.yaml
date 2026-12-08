@@ -120,6 +120,8 @@ spec:
         - --config
         - /etc/dfe/archiver.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_ARCHIVER_DESTINATION
           value: ''
         - name: DFE_ARCHIVER_DLQ_MODE

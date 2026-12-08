@@ -142,6 +142,8 @@ spec:
         - --config
         - /etc/dfe/loader.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_LOADER_KAFKA_SASL_MECHANISM
           valueFrom:
             secretKeyRef:

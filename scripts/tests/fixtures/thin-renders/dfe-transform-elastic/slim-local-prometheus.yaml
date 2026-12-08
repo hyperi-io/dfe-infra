@@ -124,6 +124,8 @@ spec:
         - --config
         - /etc/dfe-transform-elastic/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: ''
         - name: POD_NAMESPACE

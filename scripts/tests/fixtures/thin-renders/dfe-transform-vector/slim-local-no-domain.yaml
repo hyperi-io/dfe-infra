@@ -157,6 +157,8 @@ spec:
         - --config
         - /etc/dfe-transform-vector/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_TRANSFORM_VECTOR_TRANSFORMS_DIR
           value: ''
         - name: DFE_TRANSFORM_VECTOR_VECTOR_DATA_DIR

@@ -151,6 +151,8 @@ spec:
         - --config
         - /etc/dfe-receiver/config.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE

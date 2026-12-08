@@ -111,6 +111,8 @@ spec:
         - --config
         - /etc/dfe/fetcher.yaml
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_FETCHER_DLQ_ENABLED
           value: 'false'
         - name: OTEL_EXPORTER_OTLP_ENDPOINT

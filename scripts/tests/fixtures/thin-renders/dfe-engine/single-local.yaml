@@ -115,6 +115,8 @@ spec:
       - args:
         - run
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_ENGINE_ADMIN_LINKS
           valueFrom:
             configMapKeyRef:

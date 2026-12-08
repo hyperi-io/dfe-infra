@@ -146,6 +146,8 @@ spec:
       automountServiceAccountToken: false
       containers:
       - env:
+        - name: APP_ENV
+          value: dev
         - name: CULVERT_METRICS_ENABLED
           value: 'true'
         - name: CULVERT_OTEL_ENABLED

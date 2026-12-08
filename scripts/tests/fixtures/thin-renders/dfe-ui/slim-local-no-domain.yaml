@@ -88,6 +88,8 @@ spec:
       automountServiceAccountToken: false
       containers:
       - env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_COOKIE_DOMAIN
           value: ''
         - name: HYPERDX_URL
