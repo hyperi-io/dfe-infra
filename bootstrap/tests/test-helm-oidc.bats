@@ -86,6 +86,17 @@ engine_env() {
     echo "$output" | grep -A3 'http_filters/1' | grep -q jwt_authn
 }
 
+@test "jwt_authn is refused on a controller without EnvoyPatchPolicy" {
+    run helm template test "${REPO_ROOT}/helm/edge/gateway/" \
+        -f "${REPO_ROOT}/argocd/values/common.yaml" \
+        --set domain=example.com \
+        --set jwtAuthn.enabled=true \
+        --set jwtAuthn.issuer=https://accounts.google.com \
+        --set envoyGateway.patchPolicy=false
+    [ "$status" -ne 0 ]
+    [[ "$output" =~ "jwtAuthn.enabled needs envoyGateway.patchPolicy" ]]
+}
+
 @test "the engine does not trust identity headers just because OIDC is on" {
     # oidc.enabled is Envoy's OIDC REDIRECT; it does not inject verified headers.
     # Trusting them off that switch is how a forged header becomes an identity.
