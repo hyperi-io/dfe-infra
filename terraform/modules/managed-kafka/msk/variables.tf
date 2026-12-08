@@ -53,6 +53,16 @@ variable "network" {
   }
 }
 
+variable "broker_type" {
+  description = "standard or express, from the dial's kafka.msk.broker_type. No default here: dfe-ops init and deployment.example.yaml write standard, because only a Standard broker takes tls.security.policy and so reaches TLS 1.3. express is the opt-in, on TLS 1.2."
+  type        = string
+
+  validation {
+    condition     = contains(["standard", "express"], var.broker_type)
+    error_message = "broker_type must be standard or express."
+  }
+}
+
 variable "broker_shape_ref" {
   description = "Indexes resolved_shapes, exactly as a node pool does. MSK's broker namespace is its own and runs generations behind EC2, so the resolver answers it from MSK's compute-family names, under the generation policy shapes/compute-shapes.yaml's msk-broker entry sets."
   type        = string
@@ -76,13 +86,13 @@ variable "resolved_shapes" {
   }
 
   validation {
-    condition     = startswith(try(var.resolved_shapes[var.broker_shape_ref].instance_types[0], ""), "express.")
-    error_message = "The broker shape must resolve to an MSK Express instance type (express.*). A kafka.* type builds a Standard cluster, which cannot be switched to Express later."
+    condition     = startswith(try(var.resolved_shapes[var.broker_shape_ref].instance_types[0], ""), var.broker_type == "express" ? "express." : "kafka.")
+    error_message = "The broker shape must resolve to the broker_type's own namespace: kafka.* for standard, express.* for express. Re-run scripts/resolve_sizing.py after changing kafka.msk.broker_type."
   }
 
   validation {
     condition     = try(var.resolved_shapes[var.broker_shape_ref].arch, "") == "arm64"
-    error_message = "MSK Express brokers are ARM only. An x86 shape here means the resolver was asked for the wrong thing."
+    error_message = "DFE runs MSK brokers on Graviton (arm64). An x86 shape here means the resolver was asked for the wrong thing."
   }
 }
 
@@ -101,6 +111,28 @@ variable "broker_count" {
   }
 }
 
+variable "broker_storage_gib" {
+  description = "EBS storage per Standard broker, in GiB. Auto-sized by scripts/resolve_sizing.py from retention and ingest (resolved_shapes[shape_ref].data_volume), else the dial's kafka.msk.broker_storage_gib. Null on express, which manages its own storage. MSK grows a volume but never shrinks one."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.broker_type == "express" ? var.broker_storage_gib == null : try(var.broker_storage_gib >= 1 && var.broker_storage_gib <= 16384, false)
+    error_message = "A standard broker needs broker_storage_gib between 1 and 16384, MSK's per-broker range. An express broker takes none."
+  }
+}
+
+variable "broker_storage_throughput_mib_s" {
+  description = "Provisioned EBS throughput per Standard broker, in MiB/s, from the dial's kafka.msk.broker_storage_throughput_mib_s, or null for the volume's baseline. MSK offers it on kafka.m7g.2xlarge and up."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.broker_storage_throughput_mib_s == null || (var.broker_type == "standard" && try(var.broker_storage_throughput_mib_s >= 250 && var.broker_storage_throughput_mib_s <= 1000, false))
+    error_message = "broker_storage_throughput_mib_s is a standard broker setting, between 250 and 1000 MiB/s, or null."
+  }
+}
+
 variable "kafka_version" {
   description = "MSK's own spelling of the broker version, e.g. 4.2.x.kraft, pinned in tfvars (the dial's kafka.msk.broker_version) because nothing resolves it: `aws kafka list-kafka-versions` prints the ACTIVE ones and the newest is the one to take. No default, because a default here would rot silently into a deprecated line."
   type        = string
@@ -112,7 +144,7 @@ variable "kafka_version" {
 }
 
 variable "tls_security_policy" {
-  description = "MSK's TLS security policy, from the dial's kafka.msk.tls_security_policy, or null to render none and keep MSK's TLS 1.2 default. Null by default: AWS lists no tls.security.policy among the settings an Express broker takes, and this module builds Express brokers alone. MSK-TLSv1.3-Only-2026 is the newest policy that offers TLS 1.3, which cnsa2 needs. A new cluster takes it directly. An existing one moves a policy at a time through MSK-TLSv1.3-2026, by hand, since configuration_info is ignored after create. Every policy needs Kafka 3.6 or later."
+  description = "MSK's TLS security policy, from the dial's kafka.msk.tls_security_policy, or null to render none and keep MSK's TLS 1.2 default. dfe-ops init and deployment.example.yaml write MSK-TLSv1.3-Only-2026 on a standard broker, the newest policy that offers TLS 1.3, which cnsa2 needs. An express broker takes none: AWS lists no tls.security.policy among its settings. A new cluster takes a policy directly. An existing one moves a policy at a time through MSK-TLSv1.3-2026, by hand, since configuration_info is ignored after create. Every policy needs Kafka 3.6 or later."
   type        = string
   default     = null
 
@@ -124,6 +156,11 @@ variable "tls_security_policy" {
   validation {
     condition     = var.tls_security_policy == null || try(tonumber(split(".", var.kafka_version)[0]) * 1000 + tonumber(split(".", var.kafka_version)[1]) >= 3006, false)
     error_message = "MSK refuses tls.security.policy below Kafka 3.6, so a set tls_security_policy needs kafka_version 3.6 or later."
+  }
+
+  validation {
+    condition     = var.tls_security_policy == null || var.broker_type == "standard"
+    error_message = "An express broker takes no tls_security_policy: AWS lists no tls.security.policy among its settings. Use broker_type standard for TLS 1.3."
   }
 }
 
@@ -159,7 +196,7 @@ variable "log_retention_ms" {
 
   validation {
     condition     = var.log_retention_ms > 0
-    error_message = "log_retention_ms must be positive -- MSK Express manages storage, so there is no size-based retention to fall back on."
+    error_message = "log_retention_ms must be positive -- no size-based retention is set to fall back on."
   }
 }
 
@@ -222,7 +259,7 @@ variable "telemetry" {
 }
 
 variable "rebalancing_status" {
-  description = "MSK's intelligent rebalancing, which spreads partitions onto brokers added later. ACTIVE by default on a new Express cluster, and asserted here so the state is declared rather than inherited; enabling it forecloses Cruise Control on the same cluster."
+  description = "MSK's intelligent rebalancing, which spreads partitions onto brokers added later. Express only, so a standard cluster sends none. ACTIVE by default on a new Express cluster, and asserted here so the state is declared rather than inherited; enabling it forecloses Cruise Control on the same cluster."
   type        = string
   default     = "ACTIVE"
 
@@ -283,8 +320,11 @@ variable "autoscaling" {
     kafka.msk.autoscaling). AWS gives MSK Express no native equivalent --
     UpdateBrokerCount is a manual API with no scaling policy -- so this is a
     Lambda EventBridge runs every period_seconds, reading the current brokers'
-    BytesInPerSec and calling it. enabled defaults true. Every other field is
-    the caller's, because none of them has a value that is safe to guess:
+    BytesInPerSec and calling it. enabled defaults true on express and false
+    on standard, and true on standard is refused: a broker added to a Standard
+    cluster takes no partition, because intelligent rebalancing is Express
+    only. Every other field is the caller's, because none of them has a value
+    that is safe to guess:
       - max_brokers: the ceiling. Must be >= broker_count and a multiple of
         the client subnet count, exactly like broker_count itself.
       - step: brokers added per scale-out. Defaults to the client subnet
@@ -303,7 +343,7 @@ variable "autoscaling" {
   DESCRIPTION
 
   type = object({
-    enabled                  = optional(bool, true)
+    enabled                  = optional(bool)
     max_brokers              = number
     step                     = optional(number)
     per_broker_capacity_mb_s = number
@@ -311,6 +351,11 @@ variable "autoscaling" {
     period_seconds           = number
     evaluation_periods       = number
   })
+
+  validation {
+    condition     = var.broker_type == "express" || var.autoscaling.enabled != true
+    error_message = "autoscaling.enabled is express only: a broker added to a standard cluster takes no partition, because MSK's intelligent rebalancing is Express only. Leave it unset or false."
+  }
 
   validation {
     condition     = var.autoscaling.max_brokers >= var.broker_count

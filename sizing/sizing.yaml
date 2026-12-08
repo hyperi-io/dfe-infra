@@ -181,6 +181,67 @@ kafka:
       confidence: rule-of-thumb
       spot_test: Retain a known rate for a known window and compare volume usage to the formula.
 
+## Standard brokers run Apache Kafka on EBS, the hardware the right-sizing blog benchmarked, so throughput and disk take strimzi's figures.
+  msk-standard:
+    mb_s_per_vcpu:
+      value: 8.3
+      unit: mb-per-second-per-vcpu
+      applies_to: msk-standard
+      source: https://aws.amazon.com/blogs/big-data/best-practices-for-right-sizing-your-apache-kafka-clusters-to-optimize-performance-and-cost/
+      read: 2026-09-13
+      confidence: benchmark-named-hardware
+      spot_test: Drive a 3-broker kafka.m7g.large cluster to 60% CPU and read BytesInPerSec per vCPU.
+    disk_bound_above_vcpu:
+      value: 16
+      unit: vcpu
+      applies_to: msk-standard
+      source: https://aws.amazon.com/blogs/big-data/best-practices-for-right-sizing-your-apache-kafka-clusters-to-optimize-performance-and-cost/
+      read: 2026-09-13
+      confidence: benchmark-named-hardware
+      spot_test: Sweep the broker size on one volume and find where the rate stops tracking cores.
+    ram_formula:
+      value: provider-managed
+      unit: formula
+      applies_to: msk-standard
+      source: https://docs.aws.amazon.com/msk/latest/developerguide/broker-instance-types.html
+      read: 2026-12-08
+      confidence: vendor-documented
+      spot_test: None -- MSK sets the broker heap from the instance type.
+    replication_disk_factor:
+      value: 3
+      unit: copies
+      applies_to: msk-standard
+      source: https://docs.aws.amazon.com/msk/latest/developerguide/bestpractices.html
+      read: 2026-12-08
+      confidence: vendor-documented
+      spot_test: Read KafkaDataLogsDiskUsed against bytes produced on a 3-broker cluster.
+## At RF3 a leader sends each byte to two followers, so the NIC carries produce traffic twice.
+    replication_network_factor:
+      value: 2
+      unit: multiplier
+      applies_to: msk-standard
+      source: https://docs.redpanda.com/current/deploy/redpanda/manual/sizing-use-cases/
+      read: 2026-09-13
+      confidence: vendor-documented
+      spot_test: Compare broker NetworkTxPackets against NetworkRxPackets with no consumers attached.
+## MSK's own disk alarm sits at 85% of KafkaDataLogsDiskUsed, so 75% leaves room to react.
+    disk_headroom:
+      value: 0.75
+      unit: fraction
+      applies_to: msk-standard
+      source: https://docs.aws.amazon.com/msk/latest/developerguide/bestpractices.html
+      read: 2026-12-08
+      confidence: vendor-documented
+      spot_test: Fill a broker volume to the alarm line and confirm retention enforcement keeps up.
+    disk_formula:
+      value: retention_h * avg_mb_s * (1 + transformed_share * event.enrichment_growth_factor) * 3600 * replication_disk_factor / brokers / disk_headroom
+      unit: formula
+      applies_to: msk-standard
+      source: https://docs.aws.amazon.com/msk/latest/developerguide/bestpractices.html
+      read: 2026-12-08
+      confidence: rule-of-thumb
+      spot_test: Retain a known rate for a known window and compare KafkaDataLogsDiskUsed to the formula.
+
   msk-express:
 ## 15.6 MB/s sustained on 2 vCPU (express.m7g.large), and the same rate per vCPU at every size.
     mb_s_per_vcpu:

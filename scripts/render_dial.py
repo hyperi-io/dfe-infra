@@ -1246,6 +1246,9 @@ def _kubernetes_version(dial: dict[str, object], cloud: str) -> str:
 
 MANAGED_KAFKA_PROVIDERS = ("msk", "confluent-cloud", "redpanda-cloud")
 
+# The msk module's broker_type. Only standard takes a TLS security policy.
+MSK_BROKER_TYPES = ("standard", "express")
+
 # A SaaS body's reach (terraform/modules/managed-kafka/*/variables.tf connectivity).
 KAFKA_CONNECTIVITY = ("private", "public")
 
@@ -1476,6 +1479,13 @@ def _msk_autoscaling(dial: dict[str, object]) -> dict[str, object]:
                 f"kafka.msk.autoscaling.headroom must be a number, got {headroom!r}"
             ) from err
     return out
+
+
+def _number_or_none(dial: dict[str, object], path: tuple[str, ...]) -> int | None:
+    """Read a whole-number dial field, or None when absent or blank."""
+    if _scalar(dial, path) is None:
+        return None
+    return _number(dial, path)
 
 
 def _optional_number(
@@ -1808,11 +1818,22 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
             **_saas_kafka_settings(dial, provider, message_max_bytes),
         }
 
+    broker_type = _required(dial, (*at, "broker_type"))
+    if broker_type not in MSK_BROKER_TYPES:
+        raise DialError(
+            f"kafka.msk.broker_type must be {' or '.join(MSK_BROKER_TYPES)}, got {broker_type!r}"
+        )
+
     return {
         "provider": provider,
         "msk": {
+            "broker_type": broker_type,
             "shape_ref": _required(dial, (*at, "shape_ref")),
             "broker_count": _number(dial, (*at, "broker_count")),
+            "broker_storage_gib": _number_or_none(dial, (*at, "broker_storage_gib")),
+            "broker_storage_throughput_mib_s": _number_or_none(
+                dial, (*at, "broker_storage_throughput_mib_s")
+            ),
             "broker_version": _required(dial, (*at, "broker_version")),
             "tls_security_policy": _scalar(dial, (*at, "tls_security_policy")),
             "num_partitions": _number(dial, (*at, "num_partitions")),

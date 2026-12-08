@@ -71,7 +71,7 @@ use_cases:
   clickhouse: "ClickHouse servers, with the object-store cache on local NVMe."
   keeper: "ClickHouse Keeper -- an IOPS workload with almost no capacity need."
   ci-burst: "Retryable build and test work, the one place spot belongs."
-  msk-broker: "MSK Express brokers, named in MSK's own compute-family namespace."
+  msk-broker: "MSK brokers, Standard (kafka.*) or Express (express.*), named in MSK's own compute-family namespace."
   toolbox: "The on-demand troubleshooting instance, running only while someone is debugging."
 
 clouds:

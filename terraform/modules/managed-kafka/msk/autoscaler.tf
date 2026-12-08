@@ -13,7 +13,8 @@ locals {
     * var.autoscaling.headroom
   )
 
-  autoscaling_enabled = var.autoscaling.enabled
+  // Unset is on for express and off for standard, where an added broker takes no partition.
+  autoscaling_enabled = coalesce(var.autoscaling.enabled, var.broker_type == "express")
 
   // rate() counts whole minutes, and variables.tf enforces them.
   seconds_per_minute         = 60

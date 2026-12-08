@@ -687,6 +687,10 @@ kafka:
   #   interval_seconds: 5     # between attempts
   #   timeout_seconds: 900    # the apply fails naming the host after this
   msk:
+    ## standard or express. Only standard takes a TLS policy, so only standard
+    ## reaches the TLS 1.3 cnsa2 needs. express runs TLS 1.2, manages its own
+    ## storage and rebalances itself. Re-run scripts/resolve_sizing.py after a change.
+    broker_type: standard
     shape_ref: msk-broker     # indexes shapes/resolved/<cloud>-<region>.json
     broker_count: 3           # >= 3, a multiple of the zone count, and only used when the resolved shape carries no count:
                               # scripts/resolve_sizing.py sizes the broker for its own count and that count wins
@@ -695,10 +699,14 @@ kafka:
     ## the newest ACTIVE one `aws kafka list-kafka-versions` prints. (`version:`
     ## above is the DFE stack pin -- a different thing entirely.)
     broker_version: 4.2.x.kraft
-    ## MSK's TLS policy, named the way MSK names it. Unset keeps TLS 1.2: AWS
-    ## lists no TLS policy among the settings an Express broker takes. Once it
-    ## does, MSK-TLSv1.3-Only-2026 is the one cnsa2's TLS 1.3 needs.
-    # tls_security_policy: MSK-TLSv1.3-Only-2026
+    ## MSK's TLS policy, named the way MSK names it, standard only. Unset keeps
+    ## TLS 1.2. MSK-TLSv1.3-Only-2026 is the one cnsa2's TLS 1.3 needs. Express
+    ## takes none: AWS lists no TLS policy among its settings.
+    tls_security_policy: MSK-TLSv1.3-Only-2026
+    ## Standard only. EBS per broker, used when the resolver sizes none, and
+    ## provisioned throughput (250-1000 MiB/s, kafka.m7g.2xlarge and up).
+    # broker_storage_gib: 100
+    # broker_storage_throughput_mib_s: 250
     num_partitions: 12            # NOT yet wired to the chart's own partition count at these defaults (kafka.external.numPartitions) -- see helm/charts/kafka/values.yaml
     log_retention_ms: 259200000   # three days in front of the archiver
     message_max_bytes: 16777216   # 16 MiB, the one size the whole chain carries
@@ -714,14 +722,15 @@ kafka:
     bootstrap_job:
       namespace: strimzi
       service_account: dfe-kafka-bootstrap
-    ## The broker-count scaler: a Lambda run on a schedule that reads the current
+    ## The broker-count scaler, express only: a Lambda run on a schedule that reads the current
     ## brokers' BytesInPerSec and raises the broker count (MSK Express has no native
     ## equivalent -- UpdateBrokerCount is a manual API with no scaling policy of
-    ## its own). Every field is optional: a value left blank takes the one
+    ## its own). A standard broker added later takes no partition, so the scaler
+    ## is off there and enabled: "true" is refused. Every field is optional: a value left blank takes the one
     ## render_dial.py documents here, and step left blank takes the zone count,
     ## so an operator only ever states what they want to CHANGE.
     autoscaling:
-      enabled: "true"          # the off switch, never an on switch
+      enabled: ""              # blank: on for express, off for standard
       max_brokers: 6           # the ceiling; must be >= broker_count and a multiple of the zone count
       step: ""                 # brokers added per scale-out; empty takes the zone count
       per_broker_capacity_mb_s: 50  # the resolved broker shape's published network throughput

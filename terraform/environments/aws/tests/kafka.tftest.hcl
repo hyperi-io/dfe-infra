@@ -588,22 +588,26 @@ run "msk_keeps_one_copy_of_the_credential" {
         root_volume    = { type = "gp3", size_gib = 20 }
       }
       msk-broker = {
-        instance_types = ["express.m7g.large"]
+        instance_types = ["kafka.m7g.large"]
         arch           = "arm64"
+        data_volume    = { size_gib = 120 }
       }
     }
 
     kafka = {
       provider = "msk"
       msk = {
-        shape_ref         = "msk-broker"
-        broker_count      = 3
-        broker_version    = "4.2.x.kraft"
-        num_partitions    = 12
-        log_retention_ms  = 259200000
-        message_max_bytes = 16777216
-        scram_username    = "dfe-kafka-user"
-        bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+        broker_type         = "standard"
+        broker_storage_gib  = 50
+        tls_security_policy = "MSK-TLSv1.3-Only-2026"
+        shape_ref           = "msk-broker"
+        broker_count        = 3
+        broker_version      = "4.2.x.kraft"
+        num_partitions      = 12
+        log_retention_ms    = 259200000
+        message_max_bytes   = 16777216
+        scram_username      = "dfe-kafka-user"
+        bootstrap_job       = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
         autoscaling = {
           max_brokers              = 6
           per_broker_capacity_mb_s = 50
@@ -633,6 +637,7 @@ run "msk_keeps_one_copy_of_the_credential" {
     condition     = output.DFE_KAFKA_RETENTION_MS == "259200000"
     error_message = "msk hands the engine the retention its brokers were built with"
   }
+
 }
 
 // The resolver sizes each broker for the count it chose, so that count is what
@@ -663,6 +668,7 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
     kafka = {
       provider = "msk"
       msk = {
+        broker_type       = "express"
         shape_ref         = "msk-broker"
         broker_count      = 3
         broker_version    = "4.2.x.kraft"
@@ -689,6 +695,70 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
   assert {
     condition     = module.kafka[0].broker_count == 6
     error_message = "MSK builds the broker count the resolver sized the shape for, not the dial's fallback"
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_gib == null
+    error_message = "an express broker takes no EBS storage"
+  }
+}
+
+// A standard broker sizes its EBS volume from the resolver, as it does its count.
+run "msk_standard_takes_the_resolvers_storage" {
+  command = plan
+
+  variables {
+    resolved_shapes = {
+      eks-system = {
+        instance_types = ["m7g.large"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 40 }
+      }
+      toolbox = {
+        instance_types = ["t4g.small"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 20 }
+      }
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+        count          = 6
+        data_volume    = { size_gib = 120 }
+      }
+    }
+
+    kafka = {
+      provider = "msk"
+      msk = {
+        broker_type        = "standard"
+        broker_storage_gib = 50
+        shape_ref          = "msk-broker"
+        broker_count       = 3
+        broker_version     = "4.2.x.kraft"
+        num_partitions     = 12
+        log_retention_ms   = 259200000
+        message_max_bytes  = 16777216
+        scram_username     = "dfe-kafka-user"
+        bootstrap_job      = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+        autoscaling = {
+          enabled                  = false
+          max_brokers              = 9
+          per_broker_capacity_mb_s = 50
+          headroom                 = 1.3
+          period_seconds           = 300
+          evaluation_periods       = 3
+        }
+      }
+    }
+
+    seeds = {
+      "ui/nextauth" = { secret = "" }
+    }
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_gib == 120
+    error_message = "a standard broker takes the resolver's data_volume over the dial's broker_storage_gib"
   }
 }
 

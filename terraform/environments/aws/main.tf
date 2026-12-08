@@ -248,11 +248,16 @@ module "kafka" {
   eks_cluster_name = module.cluster.cluster_name
   kms_key_arn      = module.cluster.kms_key_arn
 
+  broker_type      = var.kafka.msk.broker_type
   broker_shape_ref = var.kafka.msk.shape_ref
   resolved_shapes  = var.resolved_shapes
   // The resolver's count wins. broker_count serves a hand-written shape with none.
   broker_count  = coalesce(try(var.resolved_shapes[var.kafka.msk.shape_ref].count, null), var.kafka.msk.broker_count)
   kafka_version = var.kafka.msk.broker_version
+
+  // The resolver's data_volume wins, as its count does. Express has neither, so both are null.
+  broker_storage_gib              = try(coalesce(try(var.resolved_shapes[var.kafka.msk.shape_ref].data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
+  broker_storage_throughput_mib_s = var.kafka.msk.broker_storage_throughput_mib_s
 
   tls_security_policy = var.kafka.msk.tls_security_policy
 

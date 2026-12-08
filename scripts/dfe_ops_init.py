@@ -791,9 +791,11 @@ def _kafka_block(a: Answers) -> str:
             "kafka:\n"
             f"  provider: msk\n"
             "  msk:\n"
+            "    broker_type: standard\n"
             "    shape_ref: msk-broker\n"
             f"    broker_count: {a.msk_broker_count}\n"
             "    broker_version: 4.2.x.kraft\n"
+            "    tls_security_policy: MSK-TLSv1.3-Only-2026\n"
             "    num_partitions: 12\n"
             "    log_retention_ms: 259200000\n"
             "    message_max_bytes: 16777216\n"
@@ -802,7 +804,7 @@ def _kafka_block(a: Answers) -> str:
             "      namespace: strimzi\n"
             "      service_account: dfe-kafka-bootstrap\n"
             "    autoscaling:\n"
-            '      enabled: "true"\n'
+            '      enabled: ""\n'
             "      max_brokers: 6\n"
             '      step: ""\n'
             "      per_broker_capacity_mb_s: 50\n"
