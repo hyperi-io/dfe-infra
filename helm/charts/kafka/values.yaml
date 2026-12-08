@@ -16,11 +16,11 @@ kafka:
   # strimzi (Apache-2.0) or redpanda (BSL, needs redpanda.acceptLicense: docs/deployment/kafka/redpanda-limitations.md).
   provider: strimzi
   name: dfe-kafka
-  version: "4.3.1"
+  version: "4.3.2"
   # Digest of apache/kafka at the version above, for single mode. == versions.yaml services-digests.kafka-version
-  imageDigest: "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837"
+  imageDigest: "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
   # The Kafka CLI image for the MSK bootstrap Job, the smoke test and dfe-ops client pods. Its -kafka- suffix must equal version.
-  cliImage: "quay.io/strimzi/kafka:1.3.0-kafka-4.3.1@sha256:1f189b1f0f32684302d8b018b1d21b411e2469a9c465fbdc18fa3599cb5bbdad"
+  cliImage: "quay.io/strimzi/kafka:1.3.1-kafka-4.3.2@sha256:bc23e15a057a5e26e19b10eaa5be4d727b2483a1fe63f9645dcbeca4116d1013"
   # Strimzi cluster mode only; empty lets Strimzi raise it, one way, as soon as a version roll finishes (docs/deployment/upgrades.md).
   metadataVersion: ""
   # Brokers at mode=cluster. Single mode forces 1.
@@ -42,9 +42,9 @@ kafka:
     image:
       repository: docker.redpanda.com/redpandadata/redpanda
       # == versions.yaml services.redpanda-version
-      tag: "v26.2.6"
+      tag: "v26.2.7"
       # Single mode only, because the operator's chart refuses a tag that is not bare semver. == versions.yaml services-digests.redpanda-version
-      digest: "sha256:8b1076e0d61bfceb66594dc01536427ce0b529f8ead35fdab9763ab6085891ce"
+      digest: "sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649"
     auth:
       # The bootstrap superuser the operator creates and manages, and whose password Secret it generates.
       superuserName: "admin"
@@ -109,7 +109,7 @@ kafka:
   # tiered-object is cluster mode with strimzi only, because tieredStorage is a Strimzi Kafka CR field.
   storageModel: local
   # Strimzi operator version, must match versions.yaml strimzi-kafka-operator. Below 0.38.0 the render fails, since tieredStorage did not exist.
-  operatorVersion: "1.2.0"
+  operatorVersion: "1.3.1"
   # Strimzi supports type=custom only and ships no RemoteStorageManager, so the broker image must carry a plugin on classPath.
   tieredObject:
     className: ""

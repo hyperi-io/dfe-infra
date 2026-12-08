@@ -4,11 +4,11 @@
 #
 # ARG default mirrors versions.yaml's toolbox.az-cli pin (drift-checked); the
 # workflow overrides it at build time from the same source.
-ARG BASE_TAG="v1.0.8"
+ARG BASE_TAG="v1.0.9"
 
 FROM ghcr.io/hyperi-io/dfe-toolbox-base:${BASE_TAG}
 
-ARG AZ_CLI_VERSION="2.93.0"
+ARG AZ_CLI_VERSION="2.94.1"
 
 USER 0
 
