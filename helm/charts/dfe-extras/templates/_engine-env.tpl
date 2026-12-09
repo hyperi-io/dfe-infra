@@ -108,7 +108,7 @@ thin chart's env.
             - name: DFE_ENGINE_API_TLS_KEY_FILE
               value: {{ printf "%s/tls.key" (include "dfe-extras.tlsMountPath" .) | quote }}
             - name: DFE_ENGINE_API_TLS_PROFILE
-              value: {{ .Values.inClusterTls.profile | default "standard" | quote }}
+              value: {{ include "dfe-extras.tlsProfile" . | quote }}
             {{- end }}
             {{- with .Values.stackVersion }}
             # From the cluster secret's stack_version annotation. GET /api/v1/system/version prefers the deploy repo's pins.yaml
