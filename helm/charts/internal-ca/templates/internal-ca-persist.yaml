@@ -6,7 +6,7 @@
 {{- $tags := omit ($p.tags | default dict) "managed-by" -}}
 {{- /* A complete pair, else no write at all. */ -}}
 {{- $pick := `{{ if and (index . "tls.crt") (index . "tls.key") }}{{ index . "%s" }}{{ else }}{{ fail "the store holds no complete internal CA root" }}{{ end }}` -}}
-{{- if include "envoy-gateway-config.internalRootPersisted" (dict "ctx" .) }}
+{{- if include "internal-ca.persisted" . }}
 # Root persistence for the self-signed internal CA (docs/deploy-tls-trust.md). The
 # ExternalSecret RESTORES the root and the PushSecret SAVES it. bootstrap.sh
 # applies this same file ahead of Argo, so the restore is ordered before the

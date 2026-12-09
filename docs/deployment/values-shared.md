@@ -35,20 +35,20 @@ Every service boots with an opt-out release check. It is one POST of product, ve
 ## Kafka and ClickHouse endpoints
 
 - `kafka.bootstrapServers` defaults to the single tier's broker Service. The cluster tier's broker is operator-owned and named differently, so `profile-scale.yaml` overrides it.
-- `kafka.securityProtocol` is `SASL_PLAINTEXT` because the shipped broker authenticates with SCRAM over its plain listener. A TLS listener moves it to `SASL_SSL` with `bootstrapServers`. Five apps dial `kafka.tls`: Strimzi's 9093 and its CA on the scale tier, the broker's 9093 and the internal CA on the single tier. With the edge module off, or Redpanda on scale, the apps appset blanks `kafka.tls`, so those apps stay on 9092 even where the deploy repo names its own issuer. The SASL mechanism derives from `kafka.provider` (`dfe-common.kafkaSaslMechanism`), so there is no `sasl:` block.
-- `user.password.extraAppNamespaces` is read by the kafka chart, which projects the SCRAM credential into those namespaces. The collector's `kafka_metrics` receiver authenticates as the same user, so `otel` belongs there, or the gateway pod cannot resolve `dfe-kafka-user` and never starts.
+- `kafka.securityProtocol` is `SASL_PLAINTEXT` because the shipped broker authenticates with SCRAM over its plain listener. A TLS listener moves it to `SASL_SSL` with `bootstrapServers`. Every app, dfe-engine and the collector's `kafka_metrics` scrape dial `kafka.tls`: the broker's 9093, verified against the internal CA, on every in-cluster tier. Redpanda on scale dials its headless Service's 9093. The SASL mechanism derives from `kafka.provider` (`dfe-common.kafkaSaslMechanism`), so there is no `sasl:` block.
+- `user.password.extraAppNamespaces` is read by the kafka chart, which projects the SCRAM credential into those namespaces, and `kafka.tls.caSecretName` with it where the TLS listener is on. The collector's `kafka_metrics` receiver authenticates as the same user, so `otel` belongs there, or the gateway pod cannot resolve `dfe-kafka-user` and never starts. Kafbat's namespace belongs there too once its overlay names a cluster.
 - `clickhouse.host` defaults to the single-mode Service. Cluster mode names the operator's headless Service, and external mode takes the supplied endpoint. `nativePort` serves clients on the native protocol, which dfe-loader defaults to.
 - `clickhouse.user: default` is the admin account dfe-engine uses to create every other user, and the one credential the deploy layer owns. It is `default` because that is the one account the ClickHouse operator can password from a Secret, and what docker and single mode start with. The name and Secret match clickhouse-cluster's `users.admin`.
 - `clickhouse.serviceUsers` are each app's user. dfe-extras mints the password into a Secret beside the engine, the engine creates the user, and the app connects with it ([clickhouse-identity.md](../clickhouse-identity.md)).
 
 ## ClickHouse TLS
 
-`clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the edge module's internal CA. No CA means HTTP, so a cluster with the edge module off and no `issuerRef` never waits on a Certificate.
+`clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the internal CA the internal-ca chart deploys on every cluster.
 
 - `required: true` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback, and a deployment with no CA stays on them.
 - There is no `verify` key. Every client verifies the server certificate, and a chart rendering with `clickhouse.tls.verify` or `clickhouse.verify` set fails.
-- `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It turns TLS on with or without the edge module and must sign for in-cluster Service names, which public ACME cannot. Empty signs with the internal CA.
-- `internalCA.present` comes from the appsets, off the cluster's `dfe.hyperi.io/edge` label, which decides whether the gateway deploys. The `true` in the file is bootstrap's default of edge on, for a render outside Argo.
+- `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME cannot. Empty signs with the internal CA.
+- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
 
 ## Engine TLS exceptions

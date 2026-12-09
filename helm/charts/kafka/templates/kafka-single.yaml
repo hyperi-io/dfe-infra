@@ -1,9 +1,9 @@
 {{- if eq .Values.kafka.mode "single" }}
 {{- $name := .Values.kafka.name }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name .Release.Namespace }}
-{{- $tls := include "dfe-kafka.singleTls" . }}
+{{- $tls := include "dfe-kafka.ownTls" . }}
 # The single tier: a plain StatefulSet with no operator, and the same SASL/SCRAM-SHA-512 user as the cluster tier (kafka-single-user.yaml).
-# With kafka.tls set it also serves SASL_SSL on 9093 from the keypair kafka-single-tls.yaml issues.
+# With kafka.tls set it also serves SASL_SSL on 9093 from the keypair kafka-tls.yaml issues.
 apiVersion: v1
 kind: Service
 metadata:

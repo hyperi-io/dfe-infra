@@ -59,6 +59,7 @@ Needs `helm` on PATH. No test runner, matching the other checks here.
 import copy
 import importlib.machinery
 import importlib.util
+import itertools
 import re
 import subprocess
 import sys
@@ -486,19 +487,96 @@ def test_an_unknown_provider_refuses_to_render() -> None:
     )
 
 
+def kafbat_clusters(docs: list[dict]) -> list[dict]:
+    """The cluster list in kafbat's rendered application config."""
+    config = next(
+        d
+        for d in docs
+        if d.get("kind") == "ConfigMap"
+        and d["metadata"]["name"].endswith("kafbat-config")
+    )
+    app = yaml.safe_load(config["data"]["application-local.yml"])
+    return app["kafka"]["clusters"] or []
+
+
+def test_kafbat_dials_the_tiers_broker_with_no_deployer_overlay() -> None:
+    """kafbat shipped on single and scale with an empty cluster list, so it showed no broker."""
+    for profile in ("single", "scale"):
+        for cloud in CLOUDS:
+            at = f"{profile}/{cloud}"
+            docs = layer2_data(KAFBAT, profile, cloud)
+            clusters = kafbat_clusters(docs)
+            want = bootstrap_servers(profile, cloud)
+            expect(
+                f"{at}: one cluster, on the broker the tier's apps dial",
+                [c["bootstrapServers"] for c in clusters] == [want],
+                f"got {clusters}, apps dial {want}",
+            )
+            expect(
+                f"{at}: signed in with the projected credential",
+                secret_key_refs(docs, "dfe-kafka-user") == {"username", "password"},
+                f"got {secret_key_refs(docs, 'dfe-kafka-user')}",
+            )
+    infra = kafbat_infra("scale", "local")
+    infra["kafka"]["clusters"][0]["name"] = "deployer"
+    named = [
+        c["name"] for c in kafbat_clusters(layer2_data(KAFBAT, "scale", "local", infra))
+    ]
+    expect("a deployer's own list replaces it", named == ["deployer"], f"got {named}")
+    with tempfile.TemporaryDirectory() as deploy:
+        edge_off = render_data(
+            "kafbat",
+            "single",
+            "local",
+            Path(deploy),
+            labels={"dfe.hyperi.io/edge": "false"},
+        )
+    clusters = kafbat_clusters(edge_off)
+    expect(
+        "with the edge module off it still takes the TLS listener, because the internal CA deploys anyway",
+        [c["bootstrapServers"] for c in clusters]
+        == [bootstrap_servers("single", "local")]
+        and [c["bootstrapServers"].rsplit(":", 1)[-1] for c in clusters] == ["9093"],
+        f"got {clusters}",
+    )
+    for profile, cloud in (("scale", "local"), ("single", "local")):
+        reached = {
+            frozenset(namespaces(d))
+            for d in layer2_data(KAFKA, profile, cloud)
+            if d.get("kind") == "ClusterExternalSecret"
+        }
+        expect(
+            f"{profile}: the credential and the CA both reach kafbat's namespace",
+            bool(reached) and all("kafka" in ns for ns in reached),
+            f"got {reached}",
+        )
+
+
 def test_kafbat_matches_the_broker_in_its_own_render() -> None:
     """The defect: one tier carried both the wrong protocol and the right one."""
     for profile in ("single", "scale"):
         for cloud in CLOUDS:
             at = f"{profile}/{cloud}"
+            docs = layer2_data(KAFBAT, profile, cloud)
             config = [
                 d
-                for d in layer2_data(
-                    KAFBAT, profile, cloud, kafbat_infra(profile, cloud)
-                )
+                for d in docs
                 if d.get("kind") == "ConfigMap"
                 and d["metadata"]["name"].endswith("kafbat-config")
             ]
+            mounted = set()
+            for deployment in (d for d in docs if d.get("kind") == "Deployment"):
+                volumes = deployment["spec"]["template"]["spec"]["volumes"]
+                mounted |= {
+                    v["secret"]["secretName"]
+                    for v in volumes
+                    if v["name"] == "kafka-ca-0"
+                }
+            expect(
+                f"{at}: kafbat mounts the CA its cluster names",
+                mounted == {"dfe-kafka-ca"},
+                f"got {mounted}",
+            )
             expect(
                 f"{at}: kafbat renders a config", len(config) == 1, f"got {len(config)}"
             )
@@ -508,26 +586,32 @@ def test_kafbat_matches_the_broker_in_its_own_render() -> None:
                 "kafka"
             ]
             cluster = clusters["clusters"][0]
+            properties = cluster["properties"]
             expect(
-                f"{at}: kafbat speaks SASL_PLAINTEXT to a DFE-owned broker",
-                cluster["properties"]["security.protocol"] == "SASL_PLAINTEXT",
-                f"got {cluster['properties']['security.protocol']}",
+                f"{at}: kafbat speaks SASL_SSL to the DFE-owned broker's 9093",
+                properties["security.protocol"] == "SASL_SSL",
+                f"got {properties['security.protocol']}",
             )
             expect(
                 f"{at}: on the mechanism the broker serves",
-                cluster["properties"]["sasl.mechanism"] == "SCRAM-SHA-512",
-                f"got {cluster['properties']['sasl.mechanism']}",
+                properties["sasl.mechanism"] == "SCRAM-SHA-512",
+                f"got {properties['sasl.mechanism']}",
             )
-            # dfe-transform-vector stays on the plain listener. The apps profile-scale's
-            # kafka.tls reaches dial 9093 over SASL_SSL.
+            expect(
+                f"{at}: and verifies it against the mounted CA as a PEM truststore",
+                properties.get("ssl.truststore.type") == "PEM"
+                and properties.get("ssl.truststore.location")
+                == "/etc/kafbat-kafka-ca/0/ca.crt",
+                f"got {properties!r}",
+            )
             env = effective_env(
                 golden("dfe-transform-vector", profile, cloud),
                 "Deployment/dfe-transform-vector",
             )
             protocol = env.get("DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL")
             expect(
-                f"{at}: the same protocol the tier's plain-listener apps dial",
-                cluster["properties"]["security.protocol"] == protocol,
+                f"{at}: the same protocol the tier's apps dial",
+                properties["security.protocol"] == protocol,
                 f"apps dial {protocol!r}",
             )
 
@@ -556,23 +640,26 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
             continue
         spec = copy_["spec"]["externalSecretSpec"]
         expect(
-            f"scale/{cloud}: from Strimzi's cluster-ca-cert, key ca.crt",
+            f"scale/{cloud}: from the CA-only Secret, key ca.crt",
             spec["data"]
             == [
                 {
                     "secretKey": "ca.crt",
-                    "remoteRef": {
-                        "key": "dfe-kafka-cluster-ca-cert",
-                        "property": "ca.crt",
-                    },
+                    "remoteRef": {"key": "dfe-kafka-tls-ca", "property": "ca.crt"},
                 }
             ],
             f"got {spec['data']}",
         )
+        credential = next(
+            d
+            for d in docs
+            if d.get("kind") == "ClusterExternalSecret"
+            and d["spec"]["externalSecretName"] == "dfe-kafka-user"
+        )
         expect(
-            f"scale/{cloud}: into the app namespace alone",
-            namespaces(copy_) == {"dfe"},
-            f"got {namespaces(copy_)}",
+            f"scale/{cloud}: into the namespaces the credential reaches, otel's collector included",
+            namespaces(copy_) == namespaces(credential) and "otel" in namespaces(copy_),
+            f"got {namespaces(copy_)}, credential {namespaces(credential)}",
         )
         readable = {
             name
@@ -580,36 +667,24 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
             if d.get("kind") == "Role"
             for rule in d["rules"]
             for name in rule.get("resourceNames", [])
-            if "cluster-ca" in name
+            if "-ca" in name
         }
         expect(
-            f"scale/{cloud}: no Role names the CA key's Secret",
-            readable == {"dfe-kafka-cluster-ca-cert"},
+            f"scale/{cloud}: no Role names a CA key's Secret",
+            readable == {"dfe-kafka-tls-ca"},
             f"got {readable}",
         )
-    for cloud in CLOUDS:
-        single = layer2_data(KAFKA, "single", cloud)
-        copy_ = next(
+    for profile, cloud in itertools.product(("scale", "single"), CLOUDS):
+        certificate = next(
             (
                 d
-                for d in single
-                if d.get("kind") == "ClusterExternalSecret"
-                and d["spec"]["externalSecretName"] == tls["caSecretName"]
+                for d in layer2_data(KAFKA, profile, cloud)
+                if d.get("kind") == "Certificate"
             ),
-            None,
-        )
-        source = (copy_ or {}).get("spec", {}).get("externalSecretSpec", {})
-        expect(
-            f"single/{cloud}: the internal CA is copied from the CA-only Secret",
-            [r["remoteRef"]["key"] for r in source.get("data", [])]
-            == ["dfe-kafka-tls-ca"],
-            f"got {source.get('data')}",
-        )
-        certificate = next(
-            (d for d in single if d.get("kind") == "Certificate"), {}
+            {},
         ).get("spec", {})
         expect(
-            f"single/{cloud}: the broker's keypair is P-384 in PKCS8 from the internal CA",
+            f"{profile}/{cloud}: the broker's keypair is P-384 in PKCS8 from the internal CA",
             (certificate.get("privateKey") or {}).get("size") == 384
             and (certificate.get("privateKey") or {}).get("encoding") == "PKCS8"
             and (certificate.get("issuerRef") or {}).get("name") == "dfe-internal-ca",
@@ -617,10 +692,10 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
         )
 
 
-def test_the_single_tier_opens_no_tls_listener_with_the_edge_module_off() -> None:
-    """No internal CA signs 9093, so layer2-data blanks kafka.tls and the broker keeps 9092 alone."""
+def test_the_single_tier_opens_its_tls_listener_whatever_the_edge_label() -> None:
+    """The internal CA runs on every cluster, so 9093 and its certificate render with the edge module off."""
     with tempfile.TemporaryDirectory() as deploy:
-        for labels, want in (({}, True), ({"dfe.hyperi.io/edge": "false"}, False)):
+        for labels, want in (({}, True), ({"dfe.hyperi.io/edge": "false"}, True)):
             docs = render_data(
                 "kafka", "single", "local", Path(deploy), labels=labels or None
             )
@@ -769,9 +844,13 @@ MANAGED = ("msk", "confluent-cloud", "redpanda-cloud")
 # AmazonMSK_ secret is the one copy (test_msk_reads_the_one_copy_msk_holds).
 SEEDED = ("confluent-cloud", "redpanda-cloud")
 
-# Where apps read dfe-kafka-user: the app namespace, plus otel for the
-# collector's kafka_metrics receiver (common.yaml's extraAppNamespaces).
-APP_NAMESPACES = {"dfe-aws", "otel"}
+# Where apps read dfe-kafka-user: the app namespace, plus common.yaml's extraAppNamespaces.
+APP_NAMESPACES = {
+    "dfe-aws",
+    *yaml.safe_load((ARGO_VALUES / "common.yaml").read_text(encoding="utf-8"))["user"][
+        "password"
+    ]["extraAppNamespaces"],
+}
 
 
 def appset_values(broker: str) -> dict:
@@ -873,6 +952,24 @@ def store_reads(docs: list[dict]) -> set[tuple[str, str]]:
     return reads
 
 
+def backend_docs(docs: list[dict]) -> list[dict]:
+    """The docs minus ExternalSecrets that copy an in-cluster Secret through the chart's own stores."""
+    copies = {
+        d["metadata"]["name"]
+        for d in docs
+        if d.get("kind") in ("ClusterSecretStore", "SecretStore")
+        and "kubernetes" in (d["spec"].get("provider") or {})
+    }
+    kept = []
+    for doc in docs:
+        spec = doc.get("spec") or {}
+        if doc.get("kind") == "ClusterExternalSecret":
+            spec = spec.get("externalSecretSpec") or {}
+        if (spec.get("secretStoreRef") or {}).get("name") not in copies:
+            kept.append(doc)
+    return kept
+
+
 def test_the_appset_names_a_managed_provider_to_the_chart() -> None:
     """The fact was on the cluster secret; nothing handed it to kafka.external."""
     for broker in MANAGED:
@@ -901,7 +998,7 @@ def test_a_managed_broker_projects_its_credential_into_the_app_namespaces() -> N
             "none rendered",
         )
         expect(
-            f"{broker}: into the app namespace and otel",
+            f"{broker}: into the app namespace, otel and kafka",
             namespaces(doc) == APP_NAMESPACES,
             f"got {sorted(namespaces(doc))}",
         )
@@ -1081,6 +1178,7 @@ def test_the_in_cluster_credential_is_unchanged() -> None:
         "namespaceSelectors": [
             {"matchLabels": {"kubernetes.io/metadata.name": "dfe-aws"}},
             {"matchLabels": {"kubernetes.io/metadata.name": "otel"}},
+            {"matchLabels": {"kubernetes.io/metadata.name": "kafka"}},
         ],
         "externalSecretSpec": {
             "refreshInterval": "1h",
@@ -1145,13 +1243,13 @@ def test_in_cluster_redpanda_projects_the_strimzi_credential() -> None:
         bool(want) and app_credential(docs).get("spec") == want,
         f"want the Strimzi spec reading dfe/test/{seed}",
     )
-    keys = {key for key, _ in store_reads(docs)}
+    keys = {key for key, _ in store_reads(backend_docs(docs))}
     expect(
         f"redpanda: the chart reads dfe/test/{seed} and nothing else",
         keys == {f"dfe/test/{seed}"},
         f"got {sorted(keys)}",
     )
-    reads = {prop for _, prop in store_reads(docs)}
+    reads = {prop for _, prop in store_reads(backend_docs(docs))}
     expect(
         f"redpanda: {seed} holds every property the chart reads",
         bool(reads) and reads <= set(render_dial._seeds("redpanda")[seed]),

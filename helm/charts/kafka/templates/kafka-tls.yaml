@@ -1,10 +1,15 @@
-{{- if include "dfe-kafka.singleTls" . }}
+{{- if include "dfe-kafka.ownTls" . }}
 {{- $name := .Values.kafka.name }}
 {{- $ns := .Release.Namespace }}
 {{- $keypair := printf "%s-tls" $name }}
 {{- $reader := printf "%s-reader" $keypair }}
 {{- $issuer := dig "tls" "issuerRef" dict .Values.kafka }}
-# The single-tier broker's keypair for 9093, ECDSA P-384 from the in-cluster issuer. PKCS8 because Kafka's PEM keystore reads no other encoding.
+{{- /* Strimzi names its bootstrap Service and the headless Service its broker pods sit under. */}}
+{{- $strimzi := include "dfe-kafka.strimziCluster" . }}
+{{- $bootstrap := ternary (printf "%s-kafka-bootstrap" $name) $name (eq $strimzi "true") }}
+{{- $brokers := ternary (printf "%s-kafka-brokers" $name) $name (eq $strimzi "true") }}
+# The broker keypair for 9093, ECDSA P-384 from the in-cluster issuer. PKCS8 because Kafka's PEM keystore reads no other encoding.
+# The wildcards name each broker pod, which is the address a broker advertises.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -22,11 +27,12 @@ spec:
     - digital signature
     - server auth
   dnsNames:
-    - {{ $name }}
-    - {{ $name }}.{{ $ns }}
-    - {{ $name }}.{{ $ns }}.svc
-    - {{ $name }}.{{ $ns }}.svc.cluster.local
-    - {{ $name }}-0.{{ $name }}.{{ $ns }}.svc.cluster.local
+    - {{ $bootstrap }}
+    - {{ $bootstrap }}.{{ $ns }}
+    - {{ $bootstrap }}.{{ $ns }}.svc
+    - {{ $bootstrap }}.{{ $ns }}.svc.cluster.local
+    - "*.{{ $brokers }}.{{ $ns }}.svc"
+    - "*.{{ $brokers }}.{{ $ns }}.svc.cluster.local"
   issuerRef:
     name: {{ $issuer.name | default (dig "tls" "internalCA" "issuerName" "dfe-internal-ca" (.Values.clickhouse | default dict)) }}
     kind: {{ $issuer.kind | default "ClusterIssuer" }}

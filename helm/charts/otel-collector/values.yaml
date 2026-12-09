@@ -128,7 +128,7 @@ clusterTelemetry:
     collectionInterval: 30s
     protocolVersion: "3.6.0"
     scrapers: [brokers, topics, consumers]
-    # Dial TLS (system trust store). A managed broker always does.
+    # Dial TLS (system trust store). A managed broker always does, and kafka.tls's in-cluster listener trusts its own CA.
     tls:
       enabled: false
     sasl:
@@ -258,6 +258,10 @@ clickhouse:
 kafka:
   # Comma separated for a multi-broker bootstrap list.
   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9092"
+  # The in-cluster broker's TLS listener, which kafka_metrics dials in place of bootstrapServers. Empty dials bootstrapServers.
+  tls:
+    bootstrapServers: ""
+    caSecretName: dfe-kafka-ca
   # Set from the cluster-secret annotations by argocd/appsets/layer2-data.yaml.
   mode: ""
   external:

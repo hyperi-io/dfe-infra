@@ -1203,7 +1203,7 @@ fi
 echo "==> [4a/7] Internal CA root: restore from the secret store before cert-manager mints"
 # A rebuild that mints a new root costs every client a re-trust, and the HyperDX
 # iframe fails outright because it cannot show the interstitial (#238).
-# Rendered from the gateway chart's ONE definition, ahead of Argo, so the restore
+# Rendered from the internal-ca chart's ONE definition, ahead of Argo, so the restore
 # lands before cert-manager sees the Certificate rather than racing it.
 # cert-manager then adopts a root that already satisfies the spec.
 # Without a secret store nothing can hold the root between rebuilds.
@@ -1217,11 +1217,6 @@ if [[ -z "${DFE_CA_PERSIST:-}" ]]; then
     DFE_CA_PERSIST="false"
   fi
 fi
-# The edge tier table layer2-edge.yaml layers for this cloud.
-case "${DFE_CLOUD}" in
-  local|local-dfe|rancher) ca_edge_flavour="onprem" ;;
-  *) ca_edge_flavour="${DFE_CLOUD}" ;;
-esac
 if [[ -n "${DFE_CERTMANAGER_SECRET_ID:-}" ]]; then
   echo "  Vault/OpenBao issuer mode seeded -- the estate PKI owns the root, nothing to persist"
 elif [[ "${DFE_CA_PERSIST}" != "true" ]]; then
@@ -1234,32 +1229,30 @@ elif [[ "${DFE_CA_PERSIST}" != "true" ]]; then
     echo "  DFE_CA_PERSIST=true to force it."
   fi
 elif [[ "${DFE_DRY_RUN:-false}" == "true" ]]; then
-  echo "[DRY-RUN] helm template envoy-gateway-config -f common.yaml -f ${DFE_CLOUD}.yaml -f edge-${ca_edge_flavour}.yaml -f profile-${DFE_PROFILE}.yaml --set domain=${DFE_DOMAIN} --set tls.internalCA.persist.enabled=true -s templates/internal-ca-persist.yaml | kubectl apply -f -"
+  echo "[DRY-RUN] helm template internal-ca -f common.yaml -f ${DFE_CLOUD}.yaml -f profile-${DFE_PROFILE}.yaml --set tls.internalCA.persist.enabled=true -s templates/internal-ca-persist.yaml | kubectl apply -f -"
 else
   kubectl create namespace cert-manager --dry-run=client -o yaml | kubectl apply -f -
   # --show-only still renders EVERY template before filtering to the one named,
   # and the chart's render guards fail() on values a real deploy never carries.
-  # Layer the same value files Argo does (argocd/appsets/layer2-edge.yaml), in
+  # Layer the same value files Argo does (argocd/appsets/layer2-platform.yaml), in
   # the same order, so this render sees what a real deploy would.
   ca_value_files=()
   for ca_values_file in \
     "${REPO_ROOT}/argocd/values/common.yaml" \
     "${REPO_ROOT}/argocd/values/${DFE_CLOUD}.yaml" \
-    "${REPO_ROOT}/argocd/values/edge-${ca_edge_flavour}.yaml" \
     "${REPO_ROOT}/argocd/values/profile-${DFE_PROFILE}.yaml"; do
     [[ -f "${ca_values_file}" ]] && ca_value_files+=(-f "${ca_values_file}")
   done
   # An account guardrail can refuse a CreateSecret that lacks the root's tags, and default_tags never reaches what ESO creates.
   ca_tag_args=()
   [[ -n "${DFE_RESOURCE_TAGS}" ]] && ca_tag_args=(--set-json "tls.internalCA.persist.tags=${DFE_RESOURCE_TAGS}")
-  helm template dfe-internal-ca "${REPO_ROOT}/helm/edge/gateway" \
+  helm template dfe-internal-ca "${REPO_ROOT}/helm/charts/internal-ca" \
     --namespace cert-manager \
     --show-only templates/internal-ca-persist.yaml \
     "${ca_value_files[@]}" \
     "${ca_tag_args[@]}" \
     --set "env=${DFE_ENV}" \
     --set "cloud=${DFE_CLOUD}" \
-    --set "domain=${DFE_DOMAIN}" \
     --set "tls.internalCA.persist.secretStoreName=${DFE_CA_SECRET_STORE:-dfe-secret-store}" \
     --set "tls.internalCA.persist.enabled=true" \
     | kubectl apply -f -

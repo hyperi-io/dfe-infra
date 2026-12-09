@@ -261,6 +261,9 @@ spec:
         - mountPath: /etc/dfe-tls
           name: dfe-tls
           readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
+          readOnly: true
         - mountPath: /etc/dfe-engine/catalogue
           name: app-catalogue
           readOnly: true
@@ -453,6 +456,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-engine-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: v1
 automountServiceAccountToken: false
@@ -513,6 +520,8 @@ apiVersion: v1
 data:
   DFE_CONFIG_DIR: /config
   DFE_ENGINE_API_FORWARDED_ALLOW_IPS: 198.18.0.0/16
+  DFE_ENGINE_API_KAFKA__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_ENGINE_API_KAFKA__TLS__TRUST: bundle
   DFE_ENGINE_APP_CATALOGUE_FILE: /etc/dfe-engine/catalogue/apps.yaml
   DFE_ENGINE_APP_CONTRACT_DIR: /etc/dfe-engine/content/contract
   DFE_ENGINE_AUTH_DIR: /config/auth
@@ -537,9 +546,9 @@ data:
   DFE_ENGINE_HUNTS_RULES_DIR: /config/rules
   DFE_ENGINE_HYPERDX_BASE_URL: http://dfe-hyperdx.dfe.svc.cluster.local:8000
   DFE_ENGINE_HYPERDX_ENABLED: 'true'
-  DFE_ENGINE_KAFKA_BOOTSTRAP_SERVERS: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092
+  DFE_ENGINE_KAFKA_BOOTSTRAP_SERVERS: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093
   DFE_ENGINE_KAFKA_ENSURE_TOPICS: 'true'
-  DFE_ENGINE_KAFKA_SECURITY_PROTOCOL: SASL_PLAINTEXT
+  DFE_ENGINE_KAFKA_SECURITY_PROTOCOL: SASL_SSL
   DFE_ENGINE_KAFKA_TOPIC_REPLICATION_FACTOR: '3'
   DFE_ENGINE_LIBRARY_SEED_DIR: /etc/dfe-engine/content/library
   DFE_ENGINE_MESH_ENABLED: 'false'

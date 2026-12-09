@@ -105,9 +105,6 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/eks_audit_log_group" | default "" }}'
               - name: clusterTelemetry.providerLogs.aws.cloudTrailLogGroup
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/cloudtrail_log_group" | default "" }}'
-              # Whether dfe-internal-ca exists. Without it clickhouse-cluster serves HTTP unless an issuerRef is named. Same parameter as layer2-apps.
-              - name: clickhouse.tls.internalCA.present
-                value: '{{ ne (index .metadata.labels "dfe.hyperi.io/edge" | default "true") "false" }}'
             # A string: the template is parsed as YAML before Go templating, so a conditional cannot be structured.
             values: |
               {{- $kafkaMode := index .metadata.annotations "dfe.hyperi.io/kafka_mode" }}
@@ -116,9 +113,9 @@ spec:
               {{- $kafkaProvider := index .metadata.annotations "dfe.hyperi.io/kafka_provider" }}
               {{- $credentialRef := index .metadata.annotations "dfe.hyperi.io/kafka_credential_ref" | default "" }}
               {{- $managed := and $kafkaMode (eq $kafkaMode "external") }}
-              {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
-              {{- $plainSingle := and $edgeOff (eq (index .metadata.annotations "dfe.hyperi.io/profile" | default "") "single") }}
-              {{- if or $kafkaMode $bootstrapIam $plainSingle }}
+              {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
+              {{- $redpandaCluster := and (eq ($kafkaProvider | default "") "redpanda") (eq $profile "scale") (not $managed) }}
+              {{- if or $kafkaMode $bootstrapIam $redpandaCluster }}
               # kafka.mode, the broker endpoint and the MSK bootstrap Job's own
               # IAM endpoint -- rendered ONLY when bootstrap.sh set the
               # annotation (a managed broker), so a strimzi/redpanda deploy's
@@ -132,10 +129,12 @@ spec:
                 {{- if $kafkaMode }}
                 mode: {{ $kafkaMode | quote }}
                 {{- end }}
-                {{- if $plainSingle }}
-                # With the edge module off no CA signs the single tier's 9093, so the broker opens none.
+                {{- if $redpandaCluster }}
+                # The Redpanda operator's cluster has no bootstrap Service. Its headless Service fronts every broker's 9093, which
+                # serves TLS from the kafka chart's keypair, so both names point there.
+                bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 tls:
-                  bootstrapServers: ""
+                  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 {{- end }}
                 {{- if and $managed $kafkaBootstrap }}
                 # The profile overlay's bootstrapServers names an in-cluster

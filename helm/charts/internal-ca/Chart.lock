@@ -1,0 +1,6 @@
+dependencies:
+- name: dfe-common
+  repository: file://../../library/dfe-common
+  version: 0.16.0
+digest: sha256:d74e1e8c07e349460966a87aeb1d750d398c65fa818fefd4c846ce16903b510a
+generated: "2026-12-09T00:55:54.307430183+11:00"

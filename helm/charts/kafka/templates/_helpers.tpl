@@ -106,18 +106,19 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* "true" when the single-tier broker opens SASL_SSL on 9093: kafka.tls names the listener, which the appsets blank where no CA signs it. */}}
-{{- define "dfe-kafka.singleTls" -}}
-{{- if and (eq .Values.kafka.mode "single") (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
+{{/* "true" when the broker serves SASL_SSL on 9093 from the keypair kafka-tls.yaml issues: every in-cluster broker, once kafka.tls names the listener. */}}
+{{- define "dfe-kafka.ownTls" -}}
+{{- if and (has .Values.kafka.mode (list "single" "cluster")) (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
 {{- end }}
 
-{{/* The Secret holding only the CA that signs the TLS listener: Strimzi's cluster CA in cluster mode, else the copy kafka-single-tls.yaml writes. */}}
+{{/* "true" for Strimzi's cluster mode, whose operator names its Services and broker pods. */}}
+{{- define "dfe-kafka.strimziCluster" -}}
+{{- if and (eq .Values.kafka.mode "cluster") (eq .Values.kafka.provider "strimzi") -}}true{{- end -}}
+{{- end }}
+
+{{/* The Secret holding only the CA that signs the TLS listener, which kafka-tls.yaml writes. */}}
 {{- define "dfe-kafka.caSource" -}}
-{{- if eq .Values.kafka.mode "cluster" -}}
-{{- printf "%s-cluster-ca-cert" .Values.kafka.name -}}
-{{- else -}}
 {{- printf "%s-tls-ca" .Values.kafka.name -}}
-{{- end -}}
 {{- end }}
 
 {{/* Strimzi's in-namespace bootstrap Service for the plain SASL/SCRAM listener, port 9092. */}}

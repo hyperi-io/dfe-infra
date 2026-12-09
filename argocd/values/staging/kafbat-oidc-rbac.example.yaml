@@ -71,11 +71,14 @@ breakGlass:
   secretName: dfe-kafbat-breakglass
   generate: true             # ESO-generated on a bare cluster
 
-# Manage the deployed DFE Kafka. -no-tls because both DFE-owned brokers serve
-# SASL on a TLS-off listener; a supplied broker over TLS takes the bare key.
+# Manage the deployed DFE Kafka on its 9093 TLS listener. The kafka chart copies
+# dfe-kafka-user and dfe-kafka-ca into this namespace once it is listed in
+# user.password.extraAppNamespaces. Redpanda on scale and an edge-off single tier
+# serve 9092 only: there take strimzi-no-tls or redpanda-no-tls and no caSecretName.
 kafka:
   clusters:
     - name: dfe
-      provider: strimzi-no-tls
-      bootstrapServers: dfe-kafka-bootstrap.kafka.svc:9092
+      provider: strimzi
+      bootstrapServers: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093
       credentialsSecretName: dfe-kafka-user
+      caSecretName: dfe-kafka-ca

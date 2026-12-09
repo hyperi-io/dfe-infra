@@ -1,12 +1,23 @@
 # Flat env outranks the config file. An empty value reads as unset.
 extraEnv:
-  DFE_TRANSFORM_VECTOR_SOURCE_BROKERS: '{{ .Values.kafka.bootstrapServers }}'
-  DFE_TRANSFORM_VECTOR_SINK_BROKERS: '{{ .Values.kafka.bootstrapServers }}'
+  # kafka.tls's 9093 listener for the in-cluster broker, else bootstrapServers (dfe-extras.kafkaListener's rule).
+  DFE_TRANSFORM_VECTOR_SOURCE_BROKERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
+  DFE_TRANSFORM_VECTOR_SINK_BROKERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
   DFE_TRANSFORM_VECTOR_SOURCE_TOPICS: '{{ .Values.kafka.sourceTopic }}'
   DFE_TRANSFORM_VECTOR_SINK_TOPIC: '{{ .Values.kafka.destTopic }}'
   DFE_TRANSFORM_VECTOR_SOURCE_GROUP_ID: '{{ .Values.kafka.consumerGroup | default (.Values.fullnameOverride | default .Chart.Name) }}'
   # A protocol naming SSL turns TLS on for source and sink.
-  DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL: '{{ .Values.kafka.securityProtocol }}'
+  DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.securityProtocol }}{{ else }}{{ .Values.kafka.securityProtocol }}{{ end }}'
+
+# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
+      optional: true
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-transform-vector-kafka-tls
 
 configOverrides:
   source:

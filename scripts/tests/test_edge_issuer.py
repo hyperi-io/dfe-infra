@@ -1,7 +1,7 @@
 #  Project:      dfe-infra
 #  File:         scripts/tests/test_edge_issuer.py
 #  Purpose:      Prove every edge flavour's cascade names a wildcard issuer the
-#                gateway chart itself renders, so the https listener can come up.
+#                gateway or internal-ca chart renders, so the https listener can come up.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -29,6 +29,7 @@ from _charts import chart_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 GATEWAY = chart_dir("envoy-gateway-config")
+INTERNAL_CA = chart_dir("internal-ca")
 VALUES = REPO_ROOT / "argocd" / "values"
 
 # Flavour file -> the cloud overlay layer2-edge.yaml layers before it.
@@ -87,14 +88,40 @@ def rendered_issuers(docs: list[dict]) -> set[str]:
     return {d["metadata"]["name"] for d in docs if d.get("kind") == "ClusterIssuer"}
 
 
+def internal_ca_issuers(flavour: str) -> set[str]:
+    """The ClusterIssuers the internal-ca chart, on every cluster, renders for a flavour's cloud."""
+    out = subprocess.run(
+        [
+            "helm",
+            "template",
+            "internal-ca",
+            str(INTERNAL_CA),
+            "-f",
+            str(VALUES / "common.yaml"),
+            "-f",
+            str(VALUES / f"{FLAVOURS[flavour]}.yaml"),
+            "-f",
+            str(VALUES / "profile-scale.yaml"),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return rendered_issuers([d for d in yaml.safe_load_all(out.stdout) if d])
+
+
 @pytest.mark.parametrize("flavour", sorted(FLAVOURS))
 def test_every_flavour_names_a_wildcard_issuer_the_chart_renders(flavour: str) -> None:
     docs = render(flavour)
     issuer = wildcard_issuer(docs)
+    available = rendered_issuers(docs) | internal_ca_issuers(flavour)
     assert issuer, f"edge-{flavour}: nothing requests dfe-wildcard-tls"
-    assert issuer in rendered_issuers(docs), (
-        f"edge-{flavour}: dfe-wildcard-tls is requested from ClusterIssuer {issuer}, which this render "
-        f"does not create (it creates {sorted(rendered_issuers(docs))})"
+    assert issuer in available, (
+        f"edge-{flavour}: dfe-wildcard-tls is requested from ClusterIssuer {issuer}, which neither "
+        f"chart creates (they create {sorted(available)})"
     )
 
 

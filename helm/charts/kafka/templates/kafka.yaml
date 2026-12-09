@@ -37,6 +37,14 @@ spec:
         tls: true
         authentication:
           type: scram-sha-512
+        {{- if include "dfe-kafka.ownTls" . }}
+        # P-384 from kafka-tls.yaml, because Strimzi's own leaves are RSA and a cnsa2 client accepts only ECDSA P-384 or ML-DSA-87.
+        configuration:
+          brokerCertChainAndKey:
+            secretName: {{ .Values.kafka.name }}-tls
+            certificate: tls.crt
+            key: tls.key
+        {{- end }}
     config:
       offsets.topic.replication.factor: {{ $rf }}
       transaction.state.log.replication.factor: {{ $rf }}

@@ -501,8 +501,8 @@ def test_the_appset_turns_the_annotations_into_the_chart_values_that_render_the_
     kafka_source = doc["spec"]["template"]["spec"]["sources"][0]
     values_block = kafka_source["helm"]["values"]
     expect(
-        "the block is gated on a managed broker's own annotations, or a single tier with no CA",
-        "{{- if or $kafkaMode $bootstrapIam $plainSingle }}" in values_block,
+        "the block is gated on a managed broker's own annotations, or a Redpanda cluster",
+        "{{- if or $kafkaMode $bootstrapIam $redpandaCluster }}" in values_block,
         values_block,
     )
     expect(

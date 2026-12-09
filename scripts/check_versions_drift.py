@@ -1378,6 +1378,11 @@ SWEEP_WAIVERS: tuple[tuple[str, str, str], ...] = (
         "appVersion",
         "policy-only chart with no upstream to track",
     ),
+    (
+        "helm/charts/internal-ca/Chart.yaml",
+        "appVersion",
+        "cert-manager objects only, installs no image",
+    ),
 )
 
 

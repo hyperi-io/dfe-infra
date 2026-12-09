@@ -13,7 +13,7 @@ default_tags reaches what tofu creates and nothing ESO creates, and an account
 guardrail can refuse a CreateSecret without the tags it requires. The aws root
 emits DFE_RESOURCE_TAGS (its local.tags), bootstrap.sh hands it to its own
 pre-Argo render of the CA pair and writes it onto the cluster secret, and
-layer2-edge.yaml hands the annotation to the gateway chart. The chart puts the
+layer2-platform.yaml hands the annotation to the internal-ca chart. The chart puts the
 map on each PushSecret entry as the AWS provider's PushSecretMetadata tags.
 
 The appset's values block is rendered by helm, which runs the same Go template
@@ -35,7 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BOOTSTRAP = REPO_ROOT / "bootstrap" / "bootstrap.sh"
 RENDER_ENV = REPO_ROOT / "bootstrap" / "render_env.py"
 CLUSTER_SECRET = REPO_ROOT / "bootstrap" / "templates" / "cluster-secret.yaml.tpl"
-APPSET = REPO_ROOT / "argocd" / "appsets" / "layer2-edge.yaml"
+APPSET = REPO_ROOT / "argocd" / "appsets" / "layer2-platform.yaml"
 AWS_OUTPUTS = REPO_ROOT / "terraform" / "environments" / "aws" / "outputs.tf"
 COMMON_VALUES = REPO_ROOT / "argocd" / "values" / "common.yaml"
 
@@ -85,16 +85,14 @@ def _ca_tag_args_block() -> str:
     return "\n".join(lines[start : start + 2])
 
 
-def _gateway(*sets: str, set_json: tuple[str, ...] = ()) -> list[dict]:
+def _internal_ca(*sets: str, set_json: tuple[str, ...] = ()) -> list[dict]:
     cmd = [
         "helm",
         "template",
         "gw",
-        str(chart_dir("envoy-gateway-config")),
+        str(chart_dir("internal-ca")),
         "-f",
         str(COMMON_VALUES),
-        "--set",
-        "domain=dfe.example.com",
         "--set",
         "env=local",
         "--set",
@@ -181,7 +179,7 @@ def test_bootstrap_hands_the_tags_to_its_own_ca_render() -> None:
     args = tuple(done.stdout.splitlines())
     assert args == ("--set-json", f"tls.internalCA.persist.tags={TAGS_JSON}")
     assert '"${ca_tag_args[@]}"' in BOOTSTRAP.read_text(encoding="utf-8")
-    for entry in _push_entries(_gateway(set_json=args)):
+    for entry in _push_entries(_internal_ca(set_json=args)):
         assert entry["metadata"]["spec"]["tags"] == TAGS, entry
 
 
@@ -194,13 +192,13 @@ def test_bootstrap_adds_no_argument_without_tags() -> None:
     assert done.stdout.strip() == "0"
 
 
-# --- layer2-edge.yaml ---------------------------------------------------------------
+# --- layer2-platform.yaml ---------------------------------------------------------------
 
 
 def _render_values_block(tmp_path: Path, annotations: dict[str, str]) -> dict:
-    """The gateway Application's values block for a cluster carrying these annotations."""
-    gateway = next(yaml.safe_load_all(APPSET.read_text(encoding="utf-8")))
-    block = gateway["spec"]["template"]["spec"]["sources"][0]["helm"]["values"]
+    """The internal-ca Application's values block for a cluster carrying these annotations."""
+    platform = next(yaml.safe_load_all(APPSET.read_text(encoding="utf-8")))
+    block = platform["spec"]["template"]["spec"]["sources"][0]["helm"]["values"]
     chart = tmp_path / "appset-values"
     (chart / "templates").mkdir(parents=True)
     (chart / "Chart.yaml").write_text(
@@ -211,7 +209,14 @@ def _render_values_block(tmp_path: Path, annotations: dict[str, str]) -> dict:
     )
     cluster = tmp_path / "cluster.yaml"
     cluster.write_text(
-        yaml.safe_dump({"cluster": {"metadata": {"annotations": annotations}}}),
+        yaml.safe_dump(
+            {
+                "cluster": {
+                    "app": "internal-ca",
+                    "metadata": {"annotations": annotations},
+                }
+            }
+        ),
         encoding="utf-8",
     )
     out = subprocess.run(
@@ -226,7 +231,7 @@ def _render_values_block(tmp_path: Path, annotations: dict[str, str]) -> dict:
     return yaml.safe_load(out.stdout) or {}
 
 
-def test_the_appset_hands_the_gateway_the_tags(tmp_path: Path) -> None:
+def test_the_appset_hands_the_internal_ca_the_tags(tmp_path: Path) -> None:
     values = _render_values_block(tmp_path, {KEY: TAGS_JSON})
     assert values["tls"] == {"internalCA": {"persist": {"tags": TAGS}}}
 
@@ -236,12 +241,14 @@ def test_a_cluster_without_the_annotation_gets_no_tls_key(tmp_path: Path) -> Non
     assert "tls" not in _render_values_block(tmp_path, {})
 
 
-# --- the gateway chart --------------------------------------------------------------
+# --- the internal-ca chart --------------------------------------------------------------
 
 
 def test_the_push_puts_the_tags_on_its_store_entry() -> None:
     entries = _push_entries(
-        _gateway(set_json=("--set-json", f"tls.internalCA.persist.tags={TAGS_JSON}"))
+        _internal_ca(
+            set_json=("--set-json", f"tls.internalCA.persist.tags={TAGS_JSON}")
+        )
     )
     assert len(entries) == 1
     for entry in entries:
@@ -253,7 +260,7 @@ def test_the_push_puts_the_tags_on_its_store_entry() -> None:
 
 def test_no_tags_render_no_metadata_block() -> None:
     """A deployment without tags renders entries with no metadata, as it did before tags existed."""
-    for entry in _push_entries(_gateway()):
+    for entry in _push_entries(_internal_ca()):
         assert "metadata" not in entry, entry
 
 
@@ -261,7 +268,7 @@ def test_a_managed_by_tag_is_dropped_rather_than_failing_the_push() -> None:
     """ESO's AWS provider sets managed-by itself and fails a push whose tags already name it."""
     tags = {**TAGS, "managed-by": "opentofu"}
     for entry in _push_entries(
-        _gateway(
+        _internal_ca(
             set_json=("--set-json", f"tls.internalCA.persist.tags={json.dumps(tags)}")
         )
     ):
@@ -272,7 +279,7 @@ def test_a_managed_by_tag_is_dropped_rather_than_failing_the_push() -> None:
 def test_a_number_in_the_tags_reaches_the_provider_as_a_string() -> None:
     """The provider reads tags as map[string]string, and a YAML number fails that parse."""
     entries = _push_entries(
-        _gateway(
+        _internal_ca(
             set_json=("--set-json", 'tls.internalCA.persist.tags={"cost-center":1234}')
         )
     )
