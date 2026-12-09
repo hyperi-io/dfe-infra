@@ -133,11 +133,12 @@ mesh:
       baseEjectionTime: 30s
       maxEjectionPercent: 50
 
-# The kafka chart projects the SCRAM credential into these namespaces. otel is needed or the gateway pod never starts.
+# The kafka chart projects the SCRAM credential, and the TLS listener's CA, into these namespaces. The otel gateway and Kafbat pods wait on both.
 user:
   password:
     extraAppNamespaces:
       - otel
+      - kafka
 
 # DFE's single-mode service. profile-scale.yaml and profile-mesh.yaml name the operator's headless Service.
 clickhouse:

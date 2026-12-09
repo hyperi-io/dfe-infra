@@ -1,14 +1,25 @@
 extraEnv:
-  KAFKA_BOOTSTRAP_SERVERS: '{{ .Values.kafka.bootstrapServers }}'
+  # kafka.tls's 9093 listener for the in-cluster broker, else bootstrapServers (dfe-extras.kafkaListener's rule).
+  KAFKA_BOOTSTRAP_SERVERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
   KAFKA_CONSUMER_PROTOCOL: '{{ .Values.kafka.consumerProtocol }}'
-  KAFKA_SECURITY_PROTOCOL: '{{ .Values.kafka.securityProtocol }}'
+  KAFKA_SECURITY_PROTOCOL: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.securityProtocol }}{{ else }}{{ .Values.kafka.securityProtocol }}{{ end }}'
   KAFKA_SASL_MECHANISM:
     valueFrom:
       '{{ if eq (toString (dig "kafka" "enabled" true .Values.secrets)) "false" }}configMapKeyRef{{ else }}secretKeyRef{{ end }}':
         name: '{{ if eq (toString (dig "kafka" "enabled" true .Values.secrets)) "false" }}{{ include "scalo-service.fullname" . }}-config{{ else }}{{ .Values.kafka.saslSecretName }}{{ end }}'
         key: sasl.mechanism
         optional: true
-  DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS: '{{ .Values.kafka.bootstrapServers }}'
+  DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
+
+# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
+      optional: true
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-transform-elastic-kafka-tls
 
 # A named source block needs every required key before env applies. The engine's overlay replaces these idle defaults.
 config:

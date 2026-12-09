@@ -1,4 +1,5 @@
 {{- if .Values.kafbat.enabled }}
+{{- $clusters := include "kafbat.clusters" . | fromYamlArray }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -39,7 +40,7 @@ spec:
                   name: {{ .Values.oidc.clientSecretName }}
                   key: client-secret
             {{- end }}
-            {{- range $i, $c := .Values.kafka.clusters }}
+            {{- range $i, $c := $clusters }}
             {{- if $c.credentialsSecretName }}
             {{- $envPrefix := include "kafbat.clusterEnvPrefix" $i }}
             # Per-cluster SASL/API-key credentials -- referenced from the mounted
@@ -80,6 +81,13 @@ spec:
             # rootfs is read-only, so give it a writable /tmp.
             - name: tmp
               mountPath: /tmp
+            {{- range $i, $c := $clusters }}
+            {{- if $c.caSecretName }}
+            - name: {{ printf "kafka-ca-%d" $i }}
+              mountPath: {{ include "kafbat.clusterCADir" $i }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           livenessProbe:
@@ -100,4 +108,12 @@ spec:
             name: {{ include "dfe-common.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+        {{- range $i, $c := $clusters }}
+        {{- if $c.caSecretName }}
+        # Required, as the credential is: the pod waits for the kafka chart's copy.
+        - name: {{ printf "kafka-ca-%d" $i }}
+          secret:
+            secretName: {{ $c.caSecretName }}
+        {{- end }}
+        {{- end }}
 {{- end }}

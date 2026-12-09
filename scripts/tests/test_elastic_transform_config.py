@@ -27,6 +27,7 @@ render live through the scalo-service library (_weave.library).
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from _gate import CLOUDS, configmap_files, effective_env, golden, object_id
@@ -57,7 +58,11 @@ IDLE_SOURCE = {"name": "", "topics": [], "group_id": "", "brokers": []}
 def _render(overlay: dict | None = None, bootstrap: str | None = None) -> list[dict]:
     values = dict(overlay or {})
     if bootstrap is not None:
-        values["kafka"] = {"bootstrapServers": bootstrap}
+        # The plain listener: the appsets blank kafka.tls where the broker serves no 9093.
+        values["kafka"] = {
+            "bootstrapServers": bootstrap,
+            "tls": {"bootstrapServers": ""},
+        }
     return render_app(ELASTIC, *BUS, overlay=values)
 
 
@@ -70,9 +75,26 @@ def _env(docs: list[dict]) -> dict[str, object]:
     return effective_env(docs, f"Deployment/{ELASTIC}")
 
 
-def test_the_bus_brokers_reach_the_app() -> None:
-    docs = _render(ENGINE_OVERLAY, bootstrap="a.example.test:9092,b.example.test:9092")
-    assert _env(docs)[BROKERS_ENV] == "a.example.test:9092,b.example.test:9092"
+@pytest.mark.parametrize(
+    ("tls_listener", "dialled", "protocol"),
+    [
+        ("", "a.example.test:9092,b.example.test:9092", "SASL_PLAINTEXT"),
+        ("c.example.test:9093", "c.example.test:9093", "SASL_SSL"),
+    ],
+    ids=["plain-listener", "tls-listener"],
+)
+def test_the_bus_brokers_reach_the_app(
+    tls_listener: str, dialled: str, protocol: str
+) -> None:
+    kafka = {
+        "bootstrapServers": "a.example.test:9092,b.example.test:9092",
+        "tls": {"bootstrapServers": tls_listener},
+    }
+    docs = _render({**ENGINE_OVERLAY, "kafka": kafka})
+    env = _env(docs)
+    assert env[BROKERS_ENV] == dialled
+    assert env["KAFKA_BOOTSTRAP_SERVERS"] == dialled
+    assert env["KAFKA_SECURITY_PROTOCOL"] == protocol
     assert "brokers" in _config(docs)["source"]
 
 

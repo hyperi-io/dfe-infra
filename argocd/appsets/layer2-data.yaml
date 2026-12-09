@@ -117,8 +117,9 @@ spec:
               {{- $credentialRef := index .metadata.annotations "dfe.hyperi.io/kafka_credential_ref" | default "" }}
               {{- $managed := and $kafkaMode (eq $kafkaMode "external") }}
               {{- $edgeOff := eq (index (.metadata.labels | default dict) "dfe.hyperi.io/edge" | default "true") "false" }}
-              {{- $plainSingle := and $edgeOff (eq (index .metadata.annotations "dfe.hyperi.io/profile" | default "") "single") }}
-              {{- if or $kafkaMode $bootstrapIam $plainSingle }}
+              {{- $profile := index .metadata.annotations "dfe.hyperi.io/profile" | default "" }}
+              {{- $plainListener := or (and (eq ($kafkaProvider | default "") "redpanda") (eq $profile "scale")) (and $edgeOff (eq $profile "single")) }}
+              {{- if or $kafkaMode $bootstrapIam $plainListener }}
               # kafka.mode, the broker endpoint and the MSK bootstrap Job's own
               # IAM endpoint -- rendered ONLY when bootstrap.sh set the
               # annotation (a managed broker), so a strimzi/redpanda deploy's
@@ -132,8 +133,9 @@ spec:
                 {{- if $kafkaMode }}
                 mode: {{ $kafkaMode | quote }}
                 {{- end }}
-                {{- if $plainSingle }}
-                # With the edge module off no CA signs the single tier's 9093, so the broker opens none.
+                {{- if $plainListener }}
+                # The Redpanda operator's cluster serves no TLS listener, and with the edge module off no CA signs the
+                # single tier's 9093, so the broker opens none and the collector dials kafka.bootstrapServers.
                 tls:
                   bootstrapServers: ""
                 {{- end }}

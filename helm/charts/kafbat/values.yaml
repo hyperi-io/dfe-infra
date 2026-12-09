@@ -38,9 +38,8 @@ service:
   type: ClusterIP
   port: 8080
 
-# Kafka cluster(s) Kafbat manages. The engine/overlay (or later, the dfe CLI)
-# points this at the deployed Kafka target(s) -- one entry per cluster. Empty
-# by default (no cluster configured until an overlay supplies one).
+# Kafka cluster(s) Kafbat manages. Empty means one `dfe` cluster for a broker the
+# stack deploys, and none for an external one (templates/_helpers.tpl kafbat.clusters).
 #
 # `provider` is a provider identity from the shared table in
 # helm/library/dfe-common/templates/_kafka.tpl (plaintext | strimzi-no-tls |
@@ -51,9 +50,8 @@ service:
 # msk_iam is NOT supported by this chart yet (OAUTHBEARER has no JAAS module --
 # see templates/_helpers.tpl kafbat.jaasModule).
 #
-# A broker this repo deploys is `strimzi-no-tls` or `redpanda-no-tls`: both CRs
-# serve SASL on a TLS-off listener, so the bare `strimzi`/`redpanda` keys name a
-# TLS endpoint we do not stand up and kafbat cannot connect (dfe-infra#191).
+# A broker this repo deploys takes `strimzi-no-tls` or `redpanda-no-tls` on 9092, and
+# `strimzi` on 9093 with `caSecretName` (a Secret holding `ca.crt`) as a PEM truststore.
 #
 # `credentialsSecretName` names a K8s Secret with keys `username`/`password`
 # (the SASL user or the Confluent Cloud API key/secret pair). Omit for
@@ -74,9 +72,10 @@ kafka:
   # Example (filled in per deployment via the ArgoCD overlay):
   # clusters:
   #   - name: dfe
-  #     provider: strimzi-no-tls
-  #     bootstrapServers: dfe-kafka-bootstrap.kafka.svc:9092
+  #     provider: strimzi
+  #     bootstrapServers: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093
   #     credentialsSecretName: dfe-kafka-user
+  #     caSecretName: dfe-kafka-ca
   #     schemaRegistryUrl: ""
   #     properties: {}
 

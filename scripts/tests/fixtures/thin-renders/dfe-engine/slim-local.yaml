@@ -246,6 +246,9 @@ spec:
         - mountPath: /etc/dfe-tls
           name: dfe-tls
           readOnly: true
+        - mountPath: /etc/dfe-kafka-ca
+          name: dfe-kafka-ca
+          readOnly: true
         - mountPath: /etc/dfe-engine/catalogue
           name: app-catalogue
           readOnly: true
@@ -445,6 +448,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-engine-tls
+      - name: dfe-kafka-ca
+        secret:
+          optional: true
+          secretName: dfe-kafka-ca
 ---
 apiVersion: v1
 automountServiceAccountToken: false

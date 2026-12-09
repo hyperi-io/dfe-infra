@@ -43,9 +43,18 @@ thin chart's env.
             - name: DFE_ENGINE_TRANSPORT_BUS_PRESENT
               value: {{ ternary "true" "false" (eq (include "dfe-common.transport" .) "bus") | quote }}
             {{- if (include "dfe-common.transportIsBus" .) }}
+            {{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
+            {{- $kafkaTls := dig "tls" dict (.Values.kafka | default dict) }}
             # On the bus the engine creates each source's _land/_load topics, so it dials the broker as the data plane's SASL user.
             - name: DFE_ENGINE_KAFKA_BOOTSTRAP_SERVERS
-              value: {{ .Values.kafka.bootstrapServers | quote }}
+              value: {{ $listener.bootstrapServers | quote }}
+            {{- if and $kafkaTls.bootstrapServers (eq $listener.bootstrapServers $kafkaTls.bootstrapServers) }}
+            # scalo's kafka.tls section under the API prefix: trust the CA that signs 9093 and nothing else.
+            - name: DFE_ENGINE_API_KAFKA__TLS__TRUST
+              value: "bundle"
+            - name: DFE_ENGINE_API_KAFKA__TLS__CA_PATHS
+              value: "/etc/dfe-kafka-ca/ca.crt"
+            {{- end }}
             # The boot pass that recreates every deployed source's topics runs only when this is true.
             - name: DFE_ENGINE_KAFKA_ENSURE_TOPICS
               value: "true"
@@ -68,9 +77,9 @@ thin chart's env.
               value: {{ . | quote }}
             {{- end }}
             {{- if .Values.kafka.saslSecretName }}
-            # The kafka.securityProtocol dial every data-plane chart reads, defaulting to the in-cluster plain listener.
+            # The listener's protocol, defaulting to the in-cluster plain listener.
             - name: DFE_ENGINE_KAFKA_SECURITY_PROTOCOL
-              value: {{ .Values.kafka.securityProtocol | default "SASL_PLAINTEXT" | quote }}
+              value: {{ $listener.securityProtocol | default "SASL_PLAINTEXT" | quote }}
             - name: DFE_ENGINE_KAFKA_SASL_MECHANISM
               valueFrom:
                 secretKeyRef:

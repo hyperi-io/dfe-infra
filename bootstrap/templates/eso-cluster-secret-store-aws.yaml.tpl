@@ -62,6 +62,7 @@ spec:
     - namespaces:
         - "${DFE_NAMESPACE}"
         - otel
+        - kafka
   provider:
     aws:
       service: SecretsManager
