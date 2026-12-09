@@ -312,3 +312,20 @@ a layer sets it false.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+dfe-extras.archiverEndpointGuard -- fail the render on a plain http:// s3.endpoint off loopback.
+
+dfe-archiver refuses one in production (archive.allow_insecure_transport), so the render names it
+first. archive.allowInsecureTransport passes the opt-out through.
+*/}}
+{{- define "dfe-extras.archiverEndpointGuard" -}}
+{{- $endpoint := lower (toString (dig "endpoint" "" (.Values.s3 | default dict))) -}}
+{{- $allowed := eq (toString (dig "allowInsecureTransport" false (.Values.archive | default dict))) "true" -}}
+{{- if and (hasPrefix "http://" $endpoint) (not $allowed) -}}
+{{- $host := get (urlParse $endpoint) "hostname" -}}
+{{- if not (or (eq $host "localhost") (eq $host "::1") (hasPrefix "127." $host)) -}}
+{{- fail (printf "s3.endpoint %q is plain http off loopback, which dfe-archiver refuses in production -- use https, or set archive.allowInsecureTransport true" $endpoint) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

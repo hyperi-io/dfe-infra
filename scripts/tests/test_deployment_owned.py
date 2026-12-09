@@ -59,7 +59,6 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the OTel SDK's exporter",
         "APP_ENV": "scalo's environment detection, which gates production-only refusals",
     },
-    "dfe-loader": {"SSL_CERT_FILE": "the TLS stack's trust store"},
     "dfe-transform-elastic": {
         name: "scalo's KafkaConfig::from_env, outside the config file"
         for name in (

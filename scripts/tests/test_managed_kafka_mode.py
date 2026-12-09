@@ -170,6 +170,11 @@ def test_the_managed_overlay_renders_the_msk_bootstrap_job() -> None:
     )
 
 
+def kafka_tls(env: dict) -> list[str]:
+    """The env names that set Kafka TLS: the loader's ClickHouse TLS has its own."""
+    return sorted(k for k in env if "__TLS__" in k and "CLICKHOUSE" not in k)
+
+
 def test_the_managed_overlay_points_the_apps_at_the_broker() -> None:
     """The profile's bootstrapServers names a Service a managed deploy never creates."""
     rendered = yaml.safe_load(
@@ -191,8 +196,8 @@ def test_the_managed_overlay_points_the_apps_at_the_broker() -> None:
     )
     expect(
         "and trusts the OS store for it, never the in-cluster cluster CA",
-        not any("__TLS__" in k for k in env),
-        f"got {sorted(k for k in env if '__TLS__' in k)}",
+        not kafka_tls(env),
+        f"got {kafka_tls(env)}",
     )
     in_cluster = effective_env(golden("dfe-loader", *APP_CELL), "Deployment/dfe-loader")
     expect(
