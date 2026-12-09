@@ -26,6 +26,16 @@ thin chart's env.
                   name: dfe-admin-links
                   key: admin_links.json
                   optional: true
+            {{- with (include "dfe-engine.tlsExceptions" .) }}
+            # Operator peers whose chain the engine's TLS profile rejects, each named with its reason (common.yaml engineTls).
+            - name: DFE_ENGINE_TLS_EXCEPTIONS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with (.Values.engineTls | default dict).secretsException }}
+            {{- include "dfe-engine.tlsException" (dict "key" "engineTls.secretsException" "entry" .) }}
+            - name: DFE_ENGINE_SECRETS_TLS_EXCEPTION
+              value: {{ toJson . | quote }}
+            {{- end }}
             # From the deployment-wide kafka.mode. Unset, the engine defaults to bus and accepts sources on a transport the
             # brokerless profiles do not run.
             - name: DFE_ENGINE_TRANSPORT_DEFAULT

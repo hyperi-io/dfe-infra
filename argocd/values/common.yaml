@@ -196,6 +196,13 @@ inClusterTls:
   engine: false
   hyperdx: false
 
+# Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.
+engineTls:
+  # Keyed oidc, kubernetes, forge, hyperdx, registry, synthetic-stream, admin-links or storage.
+  exceptions: {}
+  # OpenBao, the same entry shape.
+  secretsException: {}
+
 # Set derives the engine's egress to the secret backend.
 vault:
   address: ""
