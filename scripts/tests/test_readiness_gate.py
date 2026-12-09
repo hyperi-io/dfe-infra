@@ -47,14 +47,14 @@ DESTROY = REPO_ROOT / "bootstrap" / "destroy.sh"
 # Answers kubectl's four read shapes off FAKE_KUBECTL_FIXTURE; an absent key is
 # an empty result, which is what a cluster with none of that kind returns. The
 # admin-links ConfigMap and the otel HTTPRoute are the exceptions: absent, each
-# is NotFound, as kubectl says. The dfe-cluster secret is fixture["cluster_secret"].
+# is NotFound, as kubectl says. The dfe-cluster secret is fixture["cluster_meta"].
 FAKE_KUBECTL = """#!/usr/bin/env python3
 import json, os, sys
 
 args = sys.argv[1:]
 if "secret" in args and "dfe-cluster" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
-    print(json.dumps(fixture.get("cluster_secret", {})))
+    print(json.dumps(fixture.get("cluster_meta", {})))
     sys.exit(0)
 if "httproute" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
@@ -119,7 +119,7 @@ for line in fixture.get(key) or []:
 """
 
 
-def _cluster_secret(env: str) -> dict:
+def _cluster_meta(env: str) -> dict:
     """The dfe-cluster secret as kubectl -o json returns it, carrying only the env annotation."""
     return {"metadata": {"annotations": {"dfe.hyperi.io/env": env}}}
 
@@ -141,7 +141,7 @@ def run_gate(
         kubectl.chmod(0o755)
         fixture_file = bindir / "fixture.json"
         # A dev posture unless the test names one, so the APP_ENV check judges no fixture that did not ask.
-        fixture = {"cluster_secret": _cluster_secret("local"), **fixture}
+        fixture = {"cluster_meta": _cluster_meta("local"), **fixture}
         fixture_file.write_text(json.dumps(fixture), encoding="utf-8", newline="\n")
         log_file = bindir / "annotate.log"
         log_file.touch()
@@ -692,7 +692,7 @@ def test_every_app_container_runs_the_posture_the_deployment_names() -> None:
             {
                 **HEALTHY,
                 "setup_status": "False",
-                "cluster_secret": _cluster_secret(env),
+                "cluster_meta": _cluster_meta(env),
                 "json": {"pods": [_app_pod(*containers)]},
             },
             DFE_NS="dfe-local",
@@ -738,7 +738,7 @@ def test_app_env_is_read_through_the_charts_env_configmap() -> None:
             {
                 **HEALTHY,
                 "setup_status": "False",
-                "cluster_secret": _cluster_secret("prod"),
+                "cluster_meta": _cluster_meta("prod"),
                 "json": {
                     "pods": [pod],
                     "configmaps": [
@@ -760,7 +760,7 @@ def test_app_env_is_read_through_the_charts_env_configmap() -> None:
 def test_a_cluster_secret_with_no_env_fails_the_app_env_check() -> None:
     """Without the env annotation there is no posture to hold the pods to, which is not a pass."""
     out = run_gate(
-        {**HEALTHY, "setup_status": "False", "cluster_secret": {}},
+        {**HEALTHY, "setup_status": "False", "cluster_meta": {}},
         DFE_NS="dfe-local",
         DFE_ENV="local",
     )
