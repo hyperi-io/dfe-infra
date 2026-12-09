@@ -26,9 +26,9 @@ spec:
     - parameter: password
       name: {{ .Values.user.name }}
       key: password
-    # The cluster CA, as cruise-control-ui.yaml uses, so KEDA verifies the broker certificate.
+    # The CA that signs 9093, so KEDA verifies the broker certificate.
     - parameter: ca
-      name: {{ .Values.kafka.name }}-cluster-ca-cert
+      name: {{ include "dfe-kafka.caSource" . }}
       key: ca.crt
   configMapTargetRef:
     - parameter: username
@@ -67,7 +67,7 @@ spec:
     - type: kafka
       metricType: Value
       metadata:
-        # The tls listener (9093) verified against the cluster CA, not dfe-kafka.bootstrapServers (plain, 9092), because KEDA sends the password on its own connection.
+        # The tls listener (9093) verified against its CA, not dfe-kafka.bootstrapServers (plain, 9092), because KEDA sends the password on its own connection.
         bootstrapServers: {{ printf "%s-kafka-bootstrap:9093" $.Values.kafka.name | quote }}
         topic: {{ printf "%s%s" $s.name $.Values.kafka.landingTopics.suffix | quote }}
         consumerGroup: {{ printf "dfe-transform-%s-%s" $kind $s.name | quote }}

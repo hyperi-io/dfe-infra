@@ -52,7 +52,7 @@ Protocol versions, groups, suites and signature schemes live in the profile, not
 - Edge. The single Envoy front layer terminates TLS 1.3 only (`tls.edge.minVersion` and `ui.tls.min_version` are `"1.3"` in `helm/edge/gateway`). Envoy's BoringSSL fixes the TLS 1.3 suite set, so `TLS_AES_128_GCM_SHA256` and ChaCha20 are offered beside `TLS_AES_256_GCM_SHA384`. The key-exchange groups are ML-KEM-1024, X25519MLKEM768 and P-384, in that order (`tls.edge.ecdhCurves`). X25519MLKEM768 is a recorded exception, below. A classical client falls back to P-384.
 - Edge and mesh to backends. Dialling a backend over TLS, the edge and mesh proxies offer ML-KEM-1024 and P-384 (`tls.backend.ecdhCurves`). Envoy's own default, X25519 and P-256, shares no group with a `cnsa2` backend. BoringSSL has no P-384 hybrid, so a `cnsa2` backend gets ML-KEM-1024 from Envoy, never SecP384r1MLKEM1024.
 - Backing services, target. Every backing service speaks TLS with certificates from the internal certificate authority, and broker authentication is SCRAM-SHA-512 over TLS.
-- Backing services as built. ClickHouse speaks TLS where the deployment has a CA (the edge module on, or `clickhouse.tls.issuerRef`), with 8123 and 9000 still open beside it (`clickhouse.tls.required: false`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 over a plaintext listener (`kafka.securityProtocol: SASL_PLAINTEXT`), and Keeper has no TLS. Managed brokers are SASL over TLS.
+- Backing services as built. ClickHouse speaks TLS on 8443 and 9440 from the internal CA or `clickhouse.tls.issuerRef`, and `clickhouse.tls.required` closes 8123 and 9000 to other pods. Keeper serves TLS on 2281, and its raft port 9234 stays plaintext. Clients reach the brokers DFE deploys with SCRAM-SHA-512 over TLS on 9093, with plaintext 9092 still bound beside it. Managed brokers are SASL over TLS.
 - ClickHouse key exchange. ClickHouse ignores its own `ecdhCurve` setting ([ClickHouse#136771](https://github.com/ClickHouse/ClickHouse/issues/136771)), so with TLS on the chart sets the `cnsa2` groups through `OPENSSL_CONF`: ML-KEM-1024, SecP384r1MLKEM1024 and P-384 on both TLS ports. Its outbound TLS gets the same groups. S3 and Azure Blob answer on P-384 and Google Cloud Storage on ML-KEM-1024. [threat-model.md](threat-model.md#in-cluster-transport) lists each hop.
 - Federation. Outbound connections to external OIDC identity providers use TLS and verify the provider's certificate, but negotiate whatever cipher and group the provider supports. CNSA ciphers aren't required there, so Google, Okta, Entra ID and ADFS all work.
 
@@ -61,6 +61,7 @@ Managed-service caveat: where a deployment fronts DFE with a managed load balanc
 ## Certificates and tokens
 
 - Leaf and CA certificates: ECDSA on the P-384 curve (CNSA 1.0 classical), signed with SHA-384. This applies to the front-door wildcard certificate, the internal CA, and every in-cluster service certificate.
+- Exception: Strimzi's inter-broker 9091, pod to pod in the kafka namespace. Strimzi 1.3 mints those leaves as RSA 2048 under any CA, and no DFE client dials it ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)).
 - Issuance: cert-manager issues in-cluster certificates from the P-384 internal CA. Public certificates come from the ACME issuer.
 - Lifetime and agility: certificates are short-lived and auto-rotated. Pinning is deliberately avoided, so the signature algorithm can advance (P-384 first, ML-DSA-87 when deployable) without re-pinning clients. Short lifetimes are the forge-later mitigation until ML-DSA is available.
 - JWTs: signed ES384 (ECDSA P-384 + SHA-384), which Envoy `jwt_authn`, PyJWT and Node `jose` all verify. It stays classical because ML-DSA in JOSE is still draft-stage, and an ML-DSA signature is far larger than a header or cookie budget allows.
@@ -87,12 +88,11 @@ These hops sit below `cnsa2` until the named project or peer moves. Each one is 
 - Public edge, X25519MLKEM768. Chrome and Firefox offer no other post-quantum hybrid, and neither offers ML-KEM-1024. Without it a browser reaching the console lands on classical P-384. Its post-quantum half is ML-KEM-768 (NIST level 3) and its classical half is X25519, so it's below `cnsa2` and above classical.
 - OpenTelemetry collector. `curve_preferences` can't name ML-KEM-1024 or SecP384r1MLKEM1024 ([opentelemetry-collector#14335](https://github.com/open-telemetry/opentelemetry-collector/issues/14335)), so DFE leaves it unset. Go 1.26 then offers SecP384r1MLKEM1024 by default, which a `cnsa2` client accepts.
 - Redpanda. Its TLS settings cover the minimum version and the cipher suites, with no key-exchange group setting, so the broker offers its build's defaults.
+- Strimzi. Its Kafka 4.3.2 image runs OpenJDK 21, which has no ML-KEM group, so a `cnsa2` client gets P-384 on 9093.
 - cert-manager. It can't issue ML-DSA certificates. v1.22.0-alpha.0 adds a design for ML-DSA keys ([cert-manager#9436](https://github.com/cert-manager/cert-manager/pull/9436)), not the support. Until it ships, every in-cluster certificate is ECDSA P-384.
 - GnuTLS syslog shippers. GnuTLS offers SecP384r1MLKEM1024 from 3.8.9, and only when built with leancrypto or liboqs. Ubuntu 26.04's 3.8.12 build has neither, so rsyslog over GnuTLS connects to the receiver on P-384.
 - TLS 1.2 senders. Windows Server 2016 and 2019 and RHEL 7 have no TLS 1.3, so they reach the receiver's ingest listeners only through a named TLS 1.2 exception on that listener.
 - Public certificate authorities. S3, Google Cloud Storage, the GitHub API and ClickHouse Cloud serve RSA or ECDSA P-256 chains, which `cnsa2` doesn't verify. A connection to one carries a named signature exception.
-
-The state of commercial and open-source crypto is reviewed periodically against the full CNSA 2.0 target, and the floors, groups and algorithms on this page move up as the libraries, verifiers and managed services mature.
 
 No CI policy gate checks this standard yet. The floors, curves and cipher list are chart values, so a reviewer checks them in the gateway and cert-manager values a deployment sets.
 
