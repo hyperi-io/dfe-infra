@@ -455,6 +455,54 @@ jobs:
           path: ${{ runner.temp }}/image-arch-verdicts.json
           key: image-arch-verdicts-${{ hashFiles('versions.yaml', 'helm/charts/forgejo/values.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # The release-gate Stack Release runs, so a tag moved without its digest fails before the merge. The `images` filter
+  # gates it because the gate reads the same pins and registry code as the arch check.
+  release-gate:
+    name: release-gate over the current stack
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' && needs.changes.outputs.images != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and the repo's Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/venv
+          enable-cache: false
+
+      - name: Install the pinned test dependencies, hashes required
+        run: |
+          uv pip install --require-hashes -r scripts/tests/requirements-ci.txt
+          python3 -c 'import pathlib, sys; want = pathlib.Path(".python-version").read_text().strip(); have = "%d.%d" % sys.version_info[:2]; sys.exit(None if have == want else f"python3 is {have}, .python-version says {want}")'
+
+      # release-gate reads the pinned engine's uv.lock and dfe-deploy's pins.yaml. A fork pull request is handed no
+      # secrets, so it skips with a notice and the push to main gates the same commit.
+      - name: Mint a read token for the gate's repository reads
+        id: gate-token
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: dfe-engine,dfe-deploy
+          permission-contents: read
+
+      - name: release-gate, including every pinned digest against the registry
+        if: steps.gate-token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.gate-token.outputs.token }}
+        run: python3 scripts/dfe-stack release-gate
+
+      - name: Say the gate was skipped
+        if: steps.gate-token.outputs.token == ''
+        run: echo "::notice::release-gate not run -- a fork pull request is handed no secrets, so nothing could read dfe-engine or dfe-deploy. The push to main gates the same commit."
+
   # The goldens render each thin chart on the one library _weave.py pins, so a chart published on another library still
   # passes them. This job renders the chart the registry serves, by its chart-digests pin. The pulls are anonymous:
   # _weave.py hands helm an empty registry config and Docker config.

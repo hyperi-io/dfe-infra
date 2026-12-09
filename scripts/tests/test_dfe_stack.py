@@ -526,8 +526,12 @@ def _run_release_gate(
     require_ga_gate: bool = False,
     cloud_baseline: str | None = None,
     others: str = "",
+    tag_digest=None,
 ) -> tuple[int, str]:
-    """release-gate over one throwaway stack block, plus `others` stacks, its registry and repository reads answered here."""
+    """release-gate over one throwaway stack block, plus `others` stacks, its registry and repository reads answered here.
+
+    With no `tag_digest`, every pinned digest is taken to match its tag.
+    """
     import argparse
     import contextlib
     import io
@@ -536,10 +540,19 @@ def _run_release_gate(
     pins = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n  9.9.9:\n' + block + others
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "versions.yaml").write_text(pins, encoding="utf-8", newline="\n")
-        original = stack.REPO_ROOT, stack.registry_pins.repo_file
+        original = (
+            stack.REPO_ROOT,
+            stack.registry_pins.repo_file,
+            stack.registry_failures,
+            stack.registry_pins.tag_digest,
+        )
         out = io.StringIO()
         try:
             stack.REPO_ROOT, stack.registry_pins.repo_file = Path(td), repo_file
+            if tag_digest is None:
+                stack.registry_failures = lambda v, registry: 0
+            else:
+                stack.registry_pins.tag_digest = tag_digest
             args = argparse.Namespace(
                 stack=None,
                 registry="registry.example/org",
@@ -552,7 +565,12 @@ def _run_release_gate(
                     reader, lambda: stack.cmd_release_gate(args), builders
                 )
         finally:
-            stack.REPO_ROOT, stack.registry_pins.repo_file = original
+            (
+                stack.REPO_ROOT,
+                stack.registry_pins.repo_file,
+                stack.registry_failures,
+                stack.registry_pins.tag_digest,
+            ) = original
     return rc, out.getvalue()
 
 
@@ -603,6 +621,27 @@ def test_release_gate_passes_a_release_that_carries_both() -> None:
     )
     expect("the gate passes", rc == 0, f"exit {rc}\n{out}")
     expect("and says how many images it read", "all 2 image(s)" in out, out)
+
+
+def test_release_gate_fails_an_rc_whose_tag_moved_without_its_digest() -> None:
+    block = (
+        "    maturity: rc\n"
+        '    apps:\n      an-app: "v1.0.0"\n'
+        '    content:\n      a-fork: "v0.2.7"\n'
+        '    digests:\n      an-app: "sha256:aaa"\n      a-fork: "sha256:bbb"\n'
+    )
+    for name, an_app, want, said in (
+        ("a moved tag", "sha256:ccc", 1, "DRIFT an-app"),
+        ("matching tags", "sha256:aaa", 0, "every image and chart digest matches"),
+    ):
+        served = {"an-app": an_app, "a-fork": "sha256:bbb"}
+        rc, out = _run_release_gate(
+            block,
+            _both_platforms,
+            tag_digest=lambda org, package, tag, registry="", s=served: s.get(package),
+        )
+        expect(f"{name} exits the gate {want}", rc == want, f"exit {rc}\n{out}")
+        expect(f"{name} says so", said in out, out)
 
 
 def test_release_gate_refuses_a_release_that_pins_an_app_rc() -> None:
