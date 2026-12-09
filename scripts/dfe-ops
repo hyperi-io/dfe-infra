@@ -3988,6 +3988,7 @@ def _leaf_pem(url: str, timeout: float = 10.0) -> str:
         return ""
     # Read-only: the key type is all that is taken from it, and the cluster CA may be private.
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     try:
