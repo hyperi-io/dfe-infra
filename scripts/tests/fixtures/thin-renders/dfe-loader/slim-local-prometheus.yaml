@@ -205,8 +205,8 @@ spec:
         - mountPath: /etc/dfe-kafka-ca
           name: dfe-kafka-ca
           readOnly: true
-        - mountPath: /etc/dfe-trust
-          name: ca-bundle
+        - mountPath: /etc/dfe-clickhouse-ca
+          name: clickhouse-ca
           readOnly: true
         - mountPath: /etc/dfe-tls
           name: dfe-tls
@@ -233,39 +233,6 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
-      - command:
-        - /bin/sh
-        - -c
-        - "set -eu\nif [ -n \"${SSL_CERT_FILE:-}\" ]; then\n  cat /etc/ssl/certs/ca-certificates.crt /etc/dfe-clickhouse-ca/ca.crt > /etc/dfe-trust/ca-bundle.pem\nfi\n"
-        env:
-        - name: SSL_CERT_FILE
-          valueFrom:
-            configMapKeyRef:
-              key: SSL_CERT_FILE
-              name: dfe-loader-env
-              optional: true
-        image: registry.example.com/dfe/dfe-loader:<pin:apps.dfe-loader>@<pin:digests.dfe-loader>
-        imagePullPolicy: IfNotPresent
-        name: clickhouse-ca-bundle
-        resources:
-          limits:
-            cpu: 100m
-            memory: 32Mi
-          requests:
-            cpu: 10m
-            memory: 16Mi
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop:
-            - ALL
-          readOnlyRootFilesystem: true
-        volumeMounts:
-        - mountPath: /etc/dfe-clickhouse-ca
-          name: clickhouse-ca
-          readOnly: true
-        - mountPath: /etc/dfe-trust
-          name: ca-bundle
       nodeSelector:
         dfe.hyperi.io/workload: dfe
       securityContext:
@@ -310,8 +277,6 @@ spec:
             path: ca.crt
           optional: true
           secretName: dfe-clickhouse-ca
-      - emptyDir: {}
-        name: ca-bundle
       - name: dfe-tls
         secret:
           optional: true
@@ -364,10 +329,13 @@ data:
   DFE_LOADER_CLICKHOUSE_HOSTS: dfe-clickhouse.clickhouse.svc.cluster.local:8443
   DFE_LOADER_CLICKHOUSE_USERNAME: dfe_loader
   DFE_LOADER_CLICKHOUSE__PROTOCOL: http
+  DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS: /etc/dfe-clickhouse-ca/ca.crt
+  DFE_LOADER_CLICKHOUSE__TLS__ENABLED: 'true'
+  DFE_LOADER_CLICKHOUSE__TLS__PROFILE: cnsa2
   DFE_LOADER_DLQ_MODE: disabled
+  DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT: 'true'
   DFE_LOADER_GRPC__LISTEN: 0.0.0.0:6000
   DFE_LOADER_TRANSPORT: grpc
-  SSL_CERT_FILE: /etc/dfe-trust/ca-bundle.pem
 kind: ConfigMap
 metadata:
   labels:

@@ -10,4 +10,5 @@
 {{- include "dfe-extras.render" (dict "root" . "charts" (list "culvert") "body" "dfe-extras.culvertProtocolGuard") -}}
 {{- include "dfe-extras.kafkaSecretGuard" . -}}
 {{- $_ := include "dfe-extras.tlsProfile" . -}}
+{{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-archiver") "body" "dfe-extras.archiverEndpointGuard") -}}
 {{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-engine") "body" "dfe-extras.engineContentGuard") -}}

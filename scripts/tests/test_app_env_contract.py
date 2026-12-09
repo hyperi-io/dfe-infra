@@ -370,9 +370,26 @@ APP_ROWS = (
         "DFE_LOADER_CLICKHOUSE__PROTOCOL",
         "src/config/loader.rs:148",
     ),
-    # common.yaml's clickhouse.tls mounts the ClickHouse CA; the loader's ClickHouse and
-    # release-check clients load their roots through rustls-native-certs (Cargo.lock 0.8.4).
-    ("dfe-loader", ALWAYS, "SSL_CERT_FILE", "rustls-native-certs 0.8.4 src/lib.rs:200"),
+    # common.yaml's clickhouse.tls turns TLS on with the internal CA: the clickhouse.tls
+    # section at src/config/loader.rs:194, TlsConfig at src/config/kafka.rs:394.
+    (
+        "dfe-loader",
+        ALWAYS,
+        "DFE_LOADER_CLICKHOUSE__TLS__ENABLED",
+        "src/config/kafka.rs:395",
+    ),
+    (
+        "dfe-loader",
+        ALWAYS,
+        "DFE_LOADER_CLICKHOUSE__TLS__PROFILE",
+        "scalo ClientTlsConfig, flattened at src/config/kafka.rs:399",
+    ),
+    (
+        "dfe-loader",
+        ALWAYS,
+        "DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS",
+        "scalo ClientTlsConfig, flattened at src/config/kafka.rs:399",
+    ),
     # DFE_RECEIVER_*, applied after the file at src/config/mod.rs:210. The bind
     # address is the app's own default; test_the_receiver_listens_where_its_service_sends.
     ("dfe-receiver", BUS, "DFE_RECEIVER_KAFKA_BROKERS", "src/config/mod.rs:613"),
@@ -848,6 +865,36 @@ def test_a_tls_listener_turns_tls_on_in_every_app() -> None:
     for app, name in sorted(PROTOCOL_ENV.items()):
         got = env_of(live(app, DIALLED), app).get(name)
         expect(f"{app} renders {name}=SASL_SSL", got == "SASL_SSL", f"got {got!r}")
+
+
+# The direct transport's Push listeners serve plaintext where inClusterTls.grpc is off,
+# and the archiver and transforms have no listen_tls wiring, so each opts out.
+PLAINTEXT_ON_THE_DIRECT_TRANSPORT = {
+    "dfe-archiver": {"DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-loader": {"DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-elastic": {"DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vector": {"DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT"},
+    "dfe-transform-vrl": {"DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT"},
+}
+
+
+def plaintext_flags(docs: list[dict], app: str) -> set[str]:
+    """The allow_insecure_transport names an app renders true."""
+    env = env_of(docs, app)
+    return {n for n in env if "ALLOW_INSECURE_TRANSPORT" in n and env[n] == "true"}
+
+
+def test_only_a_plaintext_hop_the_chart_renders_allows_plaintext() -> None:
+    """The direct transport's plaintext Push listeners opt out, and the bus renders no opt-out."""
+    for scenario, wanted in ((BUS, {}), (DIRECT, PLAINTEXT_ON_THE_DIRECT_TRANSPORT)):
+        for app in APPS:
+            for at, docs in renders(app, scenario):
+                got = plaintext_flags(docs, app)
+                expect(
+                    f"{app} allows plaintext on exactly its plaintext hops [{at}]",
+                    got == wanted.get(app, set()),
+                    f"got {sorted(got)}",
+                )
 
 
 def test_a_plaintext_listener_switches_no_tls_off() -> None:

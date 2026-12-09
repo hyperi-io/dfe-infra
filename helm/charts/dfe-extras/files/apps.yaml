@@ -389,6 +389,7 @@ apps:
     # dfe-loader-env and the contract's kafka and clickhouse groups, which
     # outrank the config file.
     deployment_owned:
+      config.grpc.allow_insecure_transport: DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT
       config.transport: DFE_LOADER_TRANSPORT
       config.grpc.listen: DFE_LOADER_GRPC__LISTEN
       config.kafka.brokers: DFE_LOADER_KAFKA_BROKERS
@@ -405,6 +406,9 @@ apps:
       # The pinned ClickHouse client has no TCP row fetch, so the deployment
       # holds this app to http.
       config.clickhouse.protocol: DFE_LOADER_CLICKHOUSE__PROTOCOL
+      config.clickhouse.tls.enabled: DFE_LOADER_CLICKHOUSE__TLS__ENABLED
+      config.clickhouse.tls.profile: DFE_LOADER_CLICKHOUSE__TLS__PROFILE
+      config.clickhouse.tls.ca_paths: DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS
       config.routing.dlq.topic: DFE_LOADER_DLQ_TOPIC
       config.routing.dlq.mode: DFE_LOADER_DLQ_MODE
 
@@ -449,6 +453,7 @@ apps:
     # DFE_ARCHIVER_*, this app's flat-env contract (core config.rs). Pre-prefix
     # names still work through a startup shim that warns.
     deployment_owned:
+      config.grpc.allow_insecure_transport: DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT
       config.transport: DFE_ARCHIVER_TRANSPORT
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
@@ -459,6 +464,7 @@ apps:
       config.archive.destination: DFE_ARCHIVER_DESTINATION
       config.archive.s3.endpoint: DFE_ARCHIVER_S3_ENDPOINT
       config.archive.s3.bucket: DFE_ARCHIVER_S3_BUCKET
+      config.archive.allow_insecure_transport: DFE_ARCHIVER_ARCHIVE_ALLOW_INSECURE_TRANSPORT
       config.buffer.spool_dir: DFE_ARCHIVER_SPOOL_DIR
       config.dlq.enabled: DFE_ARCHIVER_DLQ_ENABLED
       config.dlq.mode: DFE_ARCHIVER_DLQ_MODE
@@ -631,6 +637,7 @@ apps:
     # configOverrides carries the transport, and the flat DFE_TRANSFORM_VRL_* env
     # outranks the config file.
     deployment_owned:
+      config.source.allow_insecure_transport: DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
@@ -708,6 +715,7 @@ apps:
     # configOverrides carries the transport, and the flat DFE_TRANSFORM_VECTOR_* env
     # outranks the config file.
     deployment_owned:
+      config.source.allow_insecure_transport: DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
@@ -781,6 +789,7 @@ apps:
     # The source's broker list, applied after the file is read. The bare KAFKA_*
     # the bus profiles set reach scalo's KafkaConfig rather than the config file.
     deployment_owned:
+      config.source.allow_insecure_transport: DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.brokers: DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS

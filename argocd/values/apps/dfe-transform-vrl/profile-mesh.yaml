@@ -25,3 +25,7 @@ keda:
         url: 'http://{{ .Values.keda.pressure.shimAddress | default (printf "dfe-keda-shim.%s.svc.cluster.local:8080" .Release.Namespace) }}/keda/pressure?service={{ .Values.keda.pressure.service | default (.Values.fullnameOverride | default .Chart.Name) }}'
         valueLocation: value
     # END fragment pressure-trigger
+
+extraEnv:
+  # The Push listener serves plaintext: no listen_tls wiring yet. Production refuses that without this.
+  DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT: "true"

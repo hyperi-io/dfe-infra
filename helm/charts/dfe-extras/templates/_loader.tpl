@@ -16,8 +16,8 @@ true
 {{- end }}
 
 {{/*
-dfe-loader.clickhouseCaBundle -- "true" when a ClickHouse CA is merged into the
-loader's trust store, empty when the system store verifies the server alone.
+dfe-loader.clickhouseCaBundle -- "true" when the loader trusts a ClickHouse CA
+file beside the system store, empty when the system store verifies the server alone.
 */}}
 {{- define "dfe-loader.clickhouseCaBundle" -}}
 {{- if include "dfe-loader.clickhouseTls" . -}}
@@ -71,6 +71,10 @@ ClickHouse TLS setup the loader cannot dial.
               value: {{ printf "%s/tls.crt" $mount | quote }}
             - name: DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE
               value: {{ printf "%s/tls.key" $mount | quote }}
+{{- else }}
+            # Plaintext because inClusterTls.grpc is off or has no CA. Production refuses it without this.
+            - name: DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT
+              value: "true"
 {{- end }}
 {{- else }}
 {{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
@@ -105,16 +109,23 @@ ClickHouse TLS setup the loader cannot dial.
             # Its own user, whose password is the Secret the contract's clickhouse group reads.
             - name: DFE_LOADER_CLICKHOUSE_USERNAME
               value: {{ $loader.user | quote }}
+{{- if include "dfe-loader.clickhouseTls" . }}
+            # scalo's client tls section under clickhouse.tls. Production refuses plaintext off loopback without it.
+            - name: DFE_LOADER_CLICKHOUSE__TLS__ENABLED
+              value: "true"
+            - name: DFE_LOADER_CLICKHOUSE__TLS__PROFILE
+              value: {{ include "dfe-extras.tlsProfile" . | quote }}
+{{- if $caBundle }}
+            # Trusted beside the system store, which ClickHouse Cloud's public chain still needs.
+            - name: DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS
+              value: {{ printf "/etc/dfe-clickhouse-ca/%s" (.Values.clickhouse.tls.ca.dataKey | default "ca.crt") | quote }}
+{{- end }}
+{{- end }}
 {{- if (include "dfe-common.transportIsBus" .) }}
             # The per-app topic dfe-engine creates from the dfe-schemas topic set.
             - name: DFE_LOADER_DLQ_TOPIC
               value: {{ .Values.dlq.topic | quote }}
             - name: DFE_LOADER_DLQ_MODE
               value: {{ .Values.dlq.mode | quote }}
-{{- end }}
-{{- if $caBundle }}
-            # The merged store the clickhouse-ca-bundle init container writes, read in place of the system store.
-            - name: SSL_CERT_FILE
-              value: /etc/dfe-trust/ca-bundle.pem
 {{- end }}
 {{- end -}}
