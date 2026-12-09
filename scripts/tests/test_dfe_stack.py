@@ -858,9 +858,36 @@ def test_release_gate_holds_a_deploy_template_it_cannot_read_or_that_names_nothi
 
 
 def test_release_gate_passes_a_schemas_pin_the_engine_locks() -> None:
-    rc, out, _ = _schemas_gate("v0.2.13", _engine_lock("0.2.13"))
-    expect("the gate passes", rc == 0, f"exit {rc}\n{out}")
-    expect("and says what it compared", "dfe-engine v1.22.46 locks" in out, out)
+    """A pre-release tag matches the PEP 440 spelling of the same wheel in the lock."""
+    for pinned, locked in (
+        ("v0.2.13", "0.2.13"),
+        ("v0.2.34-rc.1", "0.2.34rc1"),
+        ("v0.3.0-alpha.2", "0.3.0a2"),
+        ("v0.3.0-beta.1", "0.3.0b1"),
+    ):
+        rc, out, _ = _schemas_gate(pinned, _engine_lock(locked))
+        expect(f"{pinned} vs {locked}: the gate passes", rc == 0, f"exit {rc}\n{out}")
+        expect(
+            f"{pinned}: and says what it compared",
+            "dfe-engine v1.22.46 locks" in out,
+            out,
+        )
+
+
+def test_release_gate_fails_a_schemas_pin_on_another_pre_release() -> None:
+    """The fix names the git tag, not the wheel spelling no tag carries."""
+    for pinned, locked, tag in (
+        ("v0.2.33", "0.2.34rc1", "v0.2.34-rc.1"),
+        ("v0.2.34-rc.1", "0.2.34rc2", "v0.2.34-rc.2"),
+        ("v0.2.34-rc.1", "0.2.34", "v0.2.34"),
+    ):
+        rc, out, _ = _schemas_gate(pinned, _engine_lock(locked))
+        expect(f"{pinned} vs {locked}: the gate fails", rc == 1, f"exit {rc}\n{out}")
+        expect(
+            f"{pinned}: the fix names {tag}",
+            f'set content.dfe-schemas to "{tag}"' in out,
+            out,
+        )
 
 
 def test_release_gate_fails_closed_when_the_engine_lock_cannot_be_read() -> None:

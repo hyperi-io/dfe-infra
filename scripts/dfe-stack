@@ -1887,6 +1887,29 @@ def locked_versions(lock_text: str, package: str) -> list[str]:
     return sorted(found)
 
 
+# A git tag spells a pre-release v0.2.34-rc.1, and the wheel a uv.lock names spells it 0.2.34rc1.
+_TAG_PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
+_PEP440_RE = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?")
+
+
+def _pep440(version: str) -> str:
+    """A tag or wheel version in PEP 440 form, so v0.2.34-rc.1 and 0.2.34rc1 compare equal."""
+    plain = _norm_version(version)
+    tag = re.fullmatch(r"(\d+(?:\.\d+)*)-(alpha|beta|rc)\.(\d+)", plain)
+    if tag:
+        return f"{tag.group(1)}{_TAG_PRE[tag.group(2)]}{int(tag.group(3))}"
+    return plain
+
+
+def _tag_spelling(version: str) -> str:
+    """A uv.lock version as the git tag a content pin names: 0.2.34rc1 is v0.2.34-rc.1."""
+    wheel = _PEP440_RE.fullmatch(version)
+    if wheel is None or wheel.group(2) is None:
+        return f"v{version}"
+    names = {short: name for name, short in _TAG_PRE.items()}
+    return f"v{wheel.group(1)}-{names[wheel.group(2)]}.{wheel.group(3)}"
+
+
 def schemas_lock_finding(v: dict, org: str) -> tuple[str, str]:
     """(status, detail) tying content.dfe-schemas to the release the pinned engine locks.
 
@@ -1922,12 +1945,12 @@ def schemas_lock_finding(v: dict, org: str) -> tuple[str, str]:
             "FAIL",
             f"{where} locks versions {held}, so {key} {pinned or '(unpinned)'} matches nothing",
         )
-    if _norm_version(pinned) == locked[0]:
+    if _pep440(pinned) == _pep440(locked[0]):
         return (
             "ok",
             f"{key} {pinned} is the {SCHEMAS_PACKAGE} {SCHEMAS_LOCKER} {engine} locks",
         )
-    fix = f'set {key} to "v{locked[0]}"'
+    fix = f'set {key} to "{_tag_spelling(locked[0])}"'
     if pinned:
         fix += f", or pin a {SCHEMAS_LOCKER} that locks {_norm_version(pinned)}"
     return "FAIL", (

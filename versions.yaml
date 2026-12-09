@@ -15718,9 +15718,11 @@ stacks:
 
     # Content repos, tagged with this stack.
     content:
-      dfe-schemas: "v0.2.33"
+      # Tagged 2026-12-02. dfe-engine v1.22.96-rc.5's uv.lock locks dfe-schemas 0.2.34rc1, and release-gate holds this pin to that lock.
+      dfe-schemas: "v0.2.34-rc.1"
+      # Tagged 2026-12-09, the first dfe-deploy release whose pins.yaml names base.dfe-infra 2.2.6-rc.2 on the rc channel.
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
-      dfe-deploy: "v1.0.47"
+      dfe-deploy: "v1.0.48"
       dfe-docker: "v1.0.13"
       dfe-hyperdx: "v0.3.28"
 
