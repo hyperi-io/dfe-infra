@@ -90,8 +90,9 @@ verify, refresh-digests, platforms, a release-maturity release-gate, and the
 chart-digests reads cut and bump-app make, read the registry through `docker
 buildx imagetools`. cut lists each app's published tags through the registry's
 OCI API. release-gate reads the pinned engine's uv.lock and the pinned dfe-deploy's
-pins.yaml from GitHub at every maturity. Every one of those reads is anonymous, so
-none needs a token. cloud-delta reads each thin chart's contract anonymously too, but
+pins.yaml from GitHub at every maturity, with GH_TOKEN when it is set, because a
+private repository answers only that. The registry reads are anonymous. cloud-delta
+reads each thin chart's contract anonymously too, but
 diffs app repositories through `gh api` compare, which needs a gh login or GH_TOKEN.
 """
 

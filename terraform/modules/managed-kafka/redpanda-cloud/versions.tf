@@ -7,7 +7,7 @@ terraform {
   required_providers {
     redpanda = {
       source  = "redpanda-data/redpanda"
-      version = "~> 2.3"
+      version = "~> 2.7"
     }
 
     aws = {

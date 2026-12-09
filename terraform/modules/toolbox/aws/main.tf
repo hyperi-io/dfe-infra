@@ -239,7 +239,7 @@ locals {
     opentofu      = "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80" // OpenTofu, signs the tofu rpm packages
     opentofu_repo = "F4AF70F66EAC4337EEECC97407D3DFCD4C61499F" // packages.opentofu.org, signs the tofu rpm repo metadata
     clickhouse    = "3A9EA1193A97B548BE1457D48919F6BD2B48D754" // ClickHouse Inc. Repositories Key, signs the rpm repo metadata
-    helm          = "208DD36ED5BB3745A16743A4C7C6FBB5B91C1155" // helm release key, signs the release tarballs
+    helm          = "BF888333D96A1C18E2682AAED79D67C9EC016739" // George Jenkins' helm release key, signs the pinned v4.3.3 tarballs
     aws_cli       = "FB5DB77FD5C118B80511ADA8A6310ACC4672475C" // AWS CLI Team, keys/aws-cli.asc
     ssm_plugin    = "7959637124CE093AD501D47A2C4D4AFF6F6757EE" // AWS SSM Session Manager, keys/session-manager-plugin.asc
   }

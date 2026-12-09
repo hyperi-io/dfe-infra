@@ -18,7 +18,7 @@ terraform {
     }
     redpanda = {
       source  = "redpanda-data/redpanda"
-      version = "~> 2.3"
+      version = "~> 2.7"
     }
   }
 

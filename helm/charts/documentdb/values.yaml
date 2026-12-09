@@ -25,15 +25,15 @@ storageClass: ""
 documentdb:
   # The release the images below carry. The operator's webhook reads it, because
   # a digest-pinned image reference carries no version it can parse.
-  version: "1.0.0"
+  version: "1.0.1"
   image:
     # Mounted into PostgreSQL as an image volume: Kubernetes 1.35+, or 1.34
     # with the ImageVolume feature gate on.
-    documentDB: "ghcr.io/documentdb/documentdb-kubernetes-operator/documentdb:1.0.0@sha256:6b2b014a754ca96ab0f028a1015bd735caa8eda0ec153e3e64dc5dab3ee83bf9"
-    gateway: "ghcr.io/documentdb/documentdb-kubernetes-operator/gateway:1.0.0@sha256:63e89a22501ac35927137759f2da32e28d80ced626f555c62c4a17c4cc7bfb27"
+    documentDB: "ghcr.io/documentdb/documentdb-kubernetes-operator/documentdb:1.0.1@sha256:e848b1d09d2ec14f4f6e6b87e1f97d7292e43b98a67e7b61d7755e9b4ef06a94"
+    gateway: "ghcr.io/documentdb/documentdb-kubernetes-operator/gateway:1.0.1@sha256:502b4e7bfcbb926597a9f9d4a2a6dc8174ff502fbcf72cdb9e4c1a3b2d58a41e"
     # The operator's documented base: a CNPG trixie image, which the extension's
     # glibc needs. PostgreSQL 18.6 is the DFE standard.
-    postgres: "ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie@sha256:ec2ed3404e89fff99643901b58a2a34c46a46345fe69a3d96500b82f995c327b"
+    postgres: "ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9"
   # A primary and one streaming replica. CloudNativePG promotes the replica when
   # the primary fails, and that failover takes no quorum, so 2 is enough.
   instances: 2

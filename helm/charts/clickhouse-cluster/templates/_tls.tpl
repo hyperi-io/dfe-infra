@@ -62,23 +62,15 @@ dfe-clickhouse.validateTls -- refuse a TLS setting this deployment cannot honour
 {{- if not $tls.secretName -}}
 {{- fail "clickhouse.tls.enabled needs clickhouse.tls.secretName -- the Secret cert-manager writes the server keypair to" -}}
 {{- end -}}
-{{- if and (eq (include "dfe-clickhouse.tlsGroups" .) "MLKEM1024") (eq (include "dfe-clickhouse.storageBulk" .) "object") -}}
-{{- fail "inClusterTls.profile cnsa2-strict limits ClickHouse to ML-KEM-1024 for its outbound TLS too, and S3 and Azure Blob refuse that, so object storage would fail -- use cnsa2, or a local or tiered-block storage model" -}}
-{{- end -}}
 {{- end -}}
 {{- end }}
 
 {{/*
-dfe-clickhouse.tlsGroups -- the OpenSSL key exchange groups for inClusterTls.profile, empty for standard or with TLS off.
+dfe-clickhouse.tlsGroups -- scalo cnsa2's key exchange groups as OpenSSL names, empty with TLS off.
 ClickHouse ignores its own ecdhCurve setting (ClickHouse#136771), so the groups reach OpenSSL through OPENSSL_CONF.
 */}}
 {{- define "dfe-clickhouse.tlsGroups" -}}
-{{- if include "dfe-clickhouse.tlsEnabled" . -}}
-{{- $profile := toString (dig "profile" "standard" (.Values.inClusterTls | default dict)) -}}
-{{- if eq $profile "cnsa2" -}}MLKEM1024:SecP384r1MLKEM1024:secp384r1
-{{- else if eq $profile "cnsa2-strict" -}}MLKEM1024
-{{- end -}}
-{{- end -}}
+{{- if include "dfe-clickhouse.tlsEnabled" . -}}MLKEM1024:SecP384r1MLKEM1024:secp384r1{{- end -}}
 {{- end }}
 
 {{/*

@@ -175,9 +175,8 @@ def test_keeper_and_a_pvc_cache_clickhouse_require_their_pools(
     docs = _render("clickhouse-cluster", _deploy(separate, tmp_path), _pools(separate))
     server = next(d for d in docs if d.get("kind") == "ClickHouseCluster")
     keeper = next(d for d in docs if d.get("kind") == "KeeperCluster")
-    assert "volumes" not in server["spec"]["podTemplate"], (
-        "the cache should sit on the data PVC here"
-    )
+    volumes = [v["name"] for v in server["spec"]["podTemplate"].get("volumes", [])]
+    assert "object-cache" not in volumes, "the cache should sit on the data PVC here"
     assert _selector(server) == {WORKLOAD: "clickhouse"}
     assert _selector(keeper) == {WORKLOAD: "keeper"}
 

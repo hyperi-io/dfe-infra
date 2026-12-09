@@ -21,7 +21,7 @@ spec:
                 # missingkey=error: every element carries every key. chartDigest is empty unless versions.yaml pins an OCI digest.
                 - chart: keda
                   repo: https://kedacore.github.io/charts
-                  version: "2.21.0"
+                  version: "2.21.1"
                   chartDigest: ""
                   namespace: keda
                   wave: "3"
@@ -46,7 +46,7 @@ spec:
                   chartValuesYaml: ""
                 - chart: reloader
                   repo: https://stakater.github.io/stakater-charts
-                  version: "2.2.18"
+                  version: "2.2.21"
                   chartDigest: ""
                   namespace: reloader
                   wave: "3"
@@ -55,17 +55,19 @@ spec:
                 # The operator behind HyperDX's document store. OCI only, pinned by digest. See docs/deployment/appsets.md#layer-1-addons.
                 - chart: documentdb-operator
                   repo: ghcr.io/documentdb
-                  version: "1.0.0"
-                  chartDigest: "sha256:6325eccd12db73ad2b3ffd2df294c79187c0521fb31b1f9a1c3061fa89f35114"
+                  version: "1.2.2"
+                  chartDigest: "sha256:77d3488ffe3c0e70156d9d18bdc9edbfad21bf9269be5ddf85d8c4134099b7ac"
                   namespace: documentdb-operator
                   wave: "3"
                   appProject: infra
                   chartValuesYaml: |
+                    # The chart's default, auto, falls back to an unpinned combined image where ImageVolume is off.
+                    imageMode: imageVolume
                     image:
                       documentdbk8soperator:
-                        tag: "1.0.0@sha256:9d433fd486ac49de79565318e573de08ff67e8819d2f4a955f43dee6db8a5e14"
+                        tag: "1.2.2@sha256:a6667de9e08d885803510ecac61fec1ea615531a7848c2940adbd5d25586c1ee"
                       sidecarinjector:
-                        tag: "1.0.0@sha256:53942efe095ebff72f6332c02d478476183bb5763885f870ac485a0d5e8d29e5"
+                        tag: "1.2.2@sha256:508ba7b1d2f62d735fcd224c960c55306a7b971f2afd1fca4d286c236f0845fc"
                     operator:
                       resources:
                         requests:
@@ -112,7 +114,7 @@ spec:
               elements:
                 - chart: external-dns
                   repo: https://kubernetes-sigs.github.io/external-dns/
-                  version: "1.23.0"
+                  version: "1.24.0"
                   chartDigest: ""
                   namespace: external-dns
                   wave: "2"
@@ -138,10 +140,10 @@ spec:
                 # imageTag and imageDigest are versions.yaml services.aws-load-balancer-controller-image, empty until pinned.
                 - chart: aws-load-balancer-controller
                   repo: https://aws.github.io/eks-charts
-                  version: "3.6.3"
+                  version: "3.7.1"
                   chartDigest: ""
-                  imageTag: "v3.6.3"
-                  imageDigest: "sha256:bc9bee8bc5b2b9f69fe914c06ed3ddb24ce9c94e234cf101dff1ec04693a6974"
+                  imageTag: "v3.7.1"
+                  imageDigest: "sha256:3b1fefd03bd43924976913851073826f690c80c78d9a03f2ee4b605bb6c8bcc4"
                   namespace: kube-system
                   wave: "1"
                   appProject: infra
@@ -149,8 +151,8 @@ spec:
                 # OCI, the only place Karpenter publishes. The chart's crds/ apply with the release.
                 - chart: karpenter
                   repo: public.ecr.aws/karpenter
-                  version: "1.14.3"
-                  chartDigest: "sha256:622aa6317b26c40d48237b3072ccb71a6ea09ff25ce5ee58c7c413d215a472a9"
+                  version: "1.14.5"
+                  chartDigest: "sha256:95265794071e523c7438dce4e5d68fd28ba46354ddc16709158da6ab60d0781a"
                   namespace: kube-system
                   wave: "1"
                   appProject: infra

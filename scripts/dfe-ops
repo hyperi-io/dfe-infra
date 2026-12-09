@@ -2135,6 +2135,7 @@ SOURCE_CASES = (
     "vector",
     "syslog",
     "edgestream-hub",
+    "flow",
 )
 SOURCE_RUNNER = SCRIPTS / "acceptance" / "source" / "run.py"
 # A send from an allow-listed address outside the cloud to the receiver's public
@@ -3976,6 +3977,68 @@ def _cert_field(pem: str, *openssl_args: str) -> str:
     return proc.stdout.strip()
 
 
+def _api_server_url(kube: list[str]) -> str:
+    """The API server URL the kubeconfig and context in ``kube`` aim at, or empty."""
+    _, doc, _ = _kubectl_json(kube, "config", "view", "--minify")
+    clusters = doc.get("clusters") or [{}]
+    return ((clusters[0] or {}).get("cluster") or {}).get("server", "")
+
+
+def _leaf_pem(url: str, timeout: float = 10.0) -> str:
+    """The leaf certificate an https URL serves, unverified, or empty when none is read."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return ""
+    # Read-only: the key type is all that is taken from it, and the cluster CA may be private.
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        with (
+            socket.create_connection(
+                (parsed.hostname, parsed.port or 443), timeout=timeout
+            ) as raw,
+            context.wrap_socket(raw, server_hostname=parsed.hostname) as tls,
+        ):
+            der = tls.getpeercert(binary_form=True)
+    except OSError:
+        return ""
+    return ssl.DER_cert_to_PEM_cert(der) if der else ""
+
+
+def kubernetes_tls_verdict(pem: str) -> tuple[str, str]:
+    """(level, message) on whether the engine's cnsa2 profile takes the API server's leaf.
+
+    cnsa2 takes an ECDSA P-384 leaf signed with SHA-384. Anything else needs
+    common.yaml engineTls.exceptions.kubernetes, which the message spells out.
+    """
+    text = _cert_field(pem, "-text")
+    if not text:
+        return "warn", (
+            "could not read the API server's certificate, so whether the engine needs "
+            "engineTls.exceptions.kubernetes is unknown"
+        )
+    key = re.search(r"Public Key Algorithm: (\S+)", text)
+    bits = re.search(r"Public-Key: \((\d+) bit\)", text)
+    signature = re.search(r"Signature Algorithm: (\S+)", text)
+    found = tuple(m.group(1) if m else "" for m in (key, bits, signature))
+    kinds = {"id-ecPublicKey": "ECDSA P-", "rsaEncryption": "RSA "}
+    leaf = f"{kinds.get(found[0], found[0] + ' ')}{found[1]}"
+    if found == ("id-ecPublicKey", "384", "ecdsa-with-SHA384"):
+        return "ok", f"API server leaf is {leaf} signed with SHA-384, which cnsa2 takes"
+    entry = {
+        "name": "kubernetes-api",
+        "reason": f"API server serves an {leaf} chain",
+        "signatures": "public_pki",
+    }
+    return "warn", (
+        f"API server leaf is {leaf} ({found[2]}), which the engine's cnsa2 profile rejects. "
+        f"Set engineTls.exceptions.kubernetes in the deploy repo's infra/common.yaml: "
+        f"{json.dumps(entry)}"
+    )
+
+
 def _issuer_mode(kube: list[str], issuer_name: str) -> tuple[str, str]:
     """(mode, issuer) for the edge wildcard: 'self-signed' | 'vault' | 'acme'.
 
@@ -5033,6 +5096,8 @@ def cmd_preflight(args: argparse.Namespace) -> int:
         fail(f"API server {git_version} is below the supported floor {floor_text}")
     if "+rke2" in git_version:
         ok("RKE2 distribution detected (the on-prem baseline)")
+    level, msg = kubernetes_tls_verdict(_leaf_pem(_api_server_url(base)))
+    {"ok": ok, "warn": warn}[level](msg)
     # bootstrap's ImageVolume verdict, read from the cluster `base` aims at, with the
     # override taken from the env file the way stack-deploy hands it to bootstrap.
     stack_name, stack = _current_stack_entry()

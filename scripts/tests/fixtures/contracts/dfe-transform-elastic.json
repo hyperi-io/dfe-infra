@@ -63,6 +63,7 @@
       },
       "transport": "bus",
       "listen": "0.0.0.0:6000",
+      "allow_insecure_transport": false,
       "envelope": "auto",
       "topics": [
         "raw_events"
@@ -113,6 +114,9 @@
         "naming": "stamped",
         "durable": false
       }
+    },
+    "kafka": {
+      "allow_insecure_transport": false
     }
   },
   "depends_on": [
@@ -171,6 +175,8 @@
           },
           "transport": "bus",
           "listen": "0.0.0.0:6000",
+          "listen_tls": null,
+          "allow_insecure_transport": false,
           "envelope": "auto",
           "topics": [],
           "batch_size": 20000,
@@ -189,6 +195,7 @@
           "topic": "",
           "transport": "bus",
           "endpoint": "http://dfe-loader:6000",
+          "endpoint_tls": null,
           "brokers": null,
           "max_message_bytes": 8000000
         }
@@ -238,6 +245,14 @@
             "dir_mode": null
           }
         }
+      },
+      "kafka": {
+        "description": "The Kafka client settings the file may carry. Absent, the TLS settings\ncome from the environment, as they always have.",
+        "$ref": "#/$defs/KafkaSection",
+        "default": {
+          "tls": null,
+          "allow_insecure_transport": false
+        }
       }
     },
     "$defs": {
@@ -270,9 +285,26 @@
             "default": "bus"
           },
           "listen": {
-            "description": "Address the Push listener binds on the direct transport, ignored on the\nbus. The listener speaks plaintext gRPC with no authentication of its\nown, so it belongs behind the mesh route dfe-infra provisions and never\non an interface reachable from outside the cluster.",
+            "description": "Address the Push listener binds on the direct transport, ignored on the\nbus. Without `listen_tls` the listener speaks plaintext gRPC with no\nauthentication of its own, so it belongs behind the mesh route dfe-infra\nprovisions and never on an interface reachable from outside the cluster.",
             "type": "string",
             "default": "0.0.0.0:6000"
+          },
+          "listen_tls": {
+            "description": "TLS for `listen`: scalo's server `tls` section, with its profile,\ncertificate, key, client CAs and `client_auth`. Unset, the listener\nserves plaintext.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServerTlsConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "allow_insecure_transport": {
+            "description": "Let production bind `listen` off loopback with no `listen_tls`, for\nin-cluster traffic a mesh already encrypts. Default `false`.",
+            "type": "boolean",
+            "default": false
           },
           "envelope": {
             "description": "Which producer wrapped the payload. The transform is the same for all\nof them; only the unwrapping differs.\n\nDefaults to `auto`, which reads it off each event. Naming a family\ninstead pins it, and validation then rejects one the source cannot\nactually arrive in.",
@@ -408,6 +440,233 @@
           }
         ]
       },
+      "ServerTlsConfig": {
+        "description": "The `tls:` section every TLS server reads: a profile, and where its\ncertificate, key and client CA come from.\n\nThe certificate and key each take a `*_file` path or a `*_secret` spec,\nnever both, and the client CA takes `ca_files` or `ca_secret`. A spec is\nanything `scalo::secrets::resolve` reads (`vault:`, `file:`, `aws:`,\n`env:`) and needs the `secrets` feature.\n\n```yaml\ntls:\n  profile: cnsa2\n  cert_file: /etc/tls/tls.crt       # or cert_secret: vault:kv/app/tls:cert\n  key_file: /etc/tls/tls.key        # or key_secret\n  ca_files: /etc/tls/ca.crt         # or a list, or ca_secret\n  client_auth: none                 # none | optional | required\n  reload_interval_secs: 30\n  handshake_timeout_ms: 10000\n```",
+        "type": "object",
+        "properties": {
+          "profile": {
+            "description": "`cnsa2` (default) or `cnsa2-strict`. `public-web` is for clients\nonly and fails here.",
+            "$ref": "#/$defs/CryptoProfile",
+            "default": "cnsa2"
+          },
+          "exception": {
+            "description": "What this listener adds to `cnsa2` for clients that can't meet it,\nwith the reason, as in [`TlsException`].",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TlsException"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cert_file": {
+            "description": "PEM certificate chain, leaf first.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "cert_secret": {
+            "description": "Secret spec for the PEM certificate chain.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key_file": {
+            "description": "PEM private key.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key_secret": {
+            "description": "Secret spec for the PEM private key.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "ca_files": {
+            "description": "PEM CA files client certificates must chain to. One path or a list.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "default": []
+          },
+          "ca_secret": {
+            "description": "Secret spec for the PEM CA bundle.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "client_auth": {
+            "description": "Whether clients are asked for a certificate. Default `none`.",
+            "$ref": "#/$defs/ClientAuth",
+            "default": "none"
+          },
+          "reload_interval_secs": {
+            "description": "How often the sources are re-read, in seconds. `0` turns reload off.\nDefault 30.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 30
+          },
+          "handshake_timeout_ms": {
+            "description": "How long a client has to finish its handshake, in milliseconds.\nDefault 10,000.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "CryptoProfile": {
+        "description": "The TLS profile.",
+        "oneOf": [
+          {
+            "description": "TLS 1.3 only, AES-256-GCM, ML-KEM-1024 then SecP384r1MLKEM1024 then\nP-384, ECDSA P-384 and ML-DSA-87 signatures. CNSA 2.0 post-quantum key\nexchange with a classical fallback.",
+            "type": "string",
+            "const": "cnsa2"
+          },
+          {
+            "description": "TLS 1.3 only, AES-256-GCM, ML-KEM-1024 and ML-DSA-87 alone: the IETF\nCNSA 2.0 TLS profile, draft-becker-cnsa2-tls-profile. Takes no\nexception.",
+            "type": "string",
+            "const": "cnsa2-strict"
+          },
+          {
+            "description": "Clients only: `cnsa2`, then TLS 1.2, AES-128-GCM, the ECDHE AES-GCM\nTLS 1.2 suites, X25519MLKEM768, X25519 and P-256, and the RSA and\nECDSA schemes public CAs sign with.",
+            "type": "string",
+            "const": "public-web"
+          }
+        ]
+      },
+      "TlsException": {
+        "description": "A [`TlsException`] as config writes it. Each axis takes a list, or one\nstring of comma-separated names, which is how an env var sets it.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Labels the exception's handshakes on `tls_handshakes_total`: letters,\ndigits, `.`, `_` and `-`, at most 63, and not `none`.",
+            "type": "string",
+            "default": ""
+          },
+          "reason": {
+            "description": "Why this peer can't do the profile, logged once at startup.",
+            "type": "string",
+            "default": ""
+          },
+          "versions": {
+            "description": "Versions to add, such as `tls12`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            ],
+            "default": []
+          },
+          "ciphers": {
+            "description": "Cipher suites to add.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            ],
+            "default": []
+          },
+          "groups": {
+            "description": "Key-exchange groups to add.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            ],
+            "default": []
+          },
+          "signatures": {
+            "description": "Signature schemes to add, such as `public_pki`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            ],
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientAuth": {
+        "description": "Whether a server asks clients for a certificate.",
+        "oneOf": [
+          {
+            "description": "No client certificate is asked for.",
+            "type": "string",
+            "const": "none"
+          },
+          {
+            "description": "A client certificate is checked against the CA when one is presented.",
+            "type": "string",
+            "const": "optional"
+          },
+          {
+            "description": "Every client presents a certificate that chains to the CA.",
+            "type": "string",
+            "const": "required"
+          }
+        ]
+      },
       "EnvelopeSetting": {
         "description": "What the operator said about the envelope.\n\n`auto` is the default: the family is read off each event, so a deployment\nthat changes producer needs no config change. Naming one\npins it, which is the way through for a shape that carries no marker.",
         "oneOf": [
@@ -459,9 +718,21 @@
             "default": "bus"
           },
           "endpoint": {
-            "description": "Downstream Push listener on the direct transport, ignored on the bus.\nReached in the clear, so it too stays inside the mesh.",
+            "description": "Downstream Push listener on the direct transport, ignored on the bus.\nAn `http://` endpoint is reached in the clear, so it stays inside the\nmesh. An `https://` one runs TLS.",
             "type": "string",
             "default": "http://dfe-loader:6000"
+          },
+          "endpoint_tls": {
+            "description": "Client TLS for an `https://` `endpoint`: scalo's client `tls` section.\nAn `https://` endpoint with none takes scalo's defaults, and a section\nbeside an `http://` endpoint is refused at startup.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ClientTlsConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "brokers": {
             "description": "Broker list. Defaults to the source brokers when unset.",
@@ -482,6 +753,127 @@
             "default": 8000000
           }
         }
+      },
+      "ClientTlsConfig": {
+        "description": "The `tls:` section every TLS client reads: a profile, a trust choice, CA\nfiles, an optional client certificate, key pins, the name the server's\ncertificate is checked against, and the key share sent first.\n\nA transport that cannot honour a key says so at config load: Kafka takes no\npin, server name or key share, and `platform` trust only on Windows.",
+        "type": "object",
+        "properties": {
+          "profile": {
+            "description": "`cnsa2` (default), `cnsa2-strict`, or `public-web` for an HTTP client\nreaching public sites. A Kafka connection rejects `public-web`.",
+            "$ref": "#/$defs/CryptoProfile",
+            "default": "cnsa2"
+          },
+          "exception": {
+            "description": "What this connection adds to `cnsa2` for a peer that can't meet it,\nwith the reason, as in [`TlsException`]. Kafka takes groups, signatures\nand TLS 1.2 suites, never TLS 1.3 suites.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TlsException"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "trust": {
+            "description": "`native` (default), `platform` or `bundle`, as in [`TrustChoice`].",
+            "$ref": "#/$defs/TrustChoice",
+            "default": "native"
+          },
+          "ca_paths": {
+            "description": "CA PEM files, trusted beside the OS store under `native` and\n`platform`, and alone under `bundle`. One path or a list.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "default": []
+          },
+          "client_cert_path": {
+            "description": "Client certificate PEM for mutual TLS, with `client_key_path`.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "client_key_path": {
+            "description": "Client private key PEM for mutual TLS, with `client_cert_path`. May\nname the same file when it holds both.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "pin_sha256": {
+            "description": "SHA-256 pins on the server's public key, as in [`SpkiPin`]. Once the\nchain verifies, the key must match one. Empty checks no key.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/SpkiPin"
+            },
+            "default": []
+          },
+          "server_name": {
+            "description": "The name checked against the server's certificate and sent as SNI.\nDefault the endpoint's host.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key_share": {
+            "description": "`profile` (default) sends the profile's first group, a post-quantum\none. `classical` sends a classical share first.",
+            "$ref": "#/$defs/KeyShare",
+            "default": "profile"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrustChoice": {
+        "description": "Which certificates a client accepts a server's certificate from.\n\nEvery choice trusts the CA files given beside it, and `bundle` trusts\nnothing else.",
+        "oneOf": [
+          {
+            "description": "The OS root store, read through `rustls-native-certs` and checked by\nrustls.",
+            "type": "string",
+            "const": "native"
+          },
+          {
+            "description": "The OS verifier, through `rustls-platform-verifier`, so Windows and\nmacOS apply their own policy and revocation checks.",
+            "type": "string",
+            "const": "platform"
+          },
+          {
+            "description": "Only the CA files given: an exclusive pin, with no OS root trusted.",
+            "type": "string",
+            "const": "bundle"
+          }
+        ]
+      },
+      "SpkiPin": {
+        "description": "SHA-256 of a server certificate's SubjectPublicKeyInfo, in base64 or 64 hex digits.",
+        "type": "string",
+        "pattern": "^([0-9A-Fa-f]{64}|[A-Za-z0-9+/]{43}=)$"
+      },
+      "KeyShare": {
+        "description": "Which key share a client sends first.",
+        "oneOf": [
+          {
+            "description": "The profile's order: a post-quantum group first.",
+            "type": "string",
+            "const": "profile"
+          },
+          {
+            "description": "A classical group first, with the post-quantum groups listed but not\nshared, for a receiver behind a middlebox that drops the larger\nClientHello. A server that prefers a post-quantum group asks for it in\na second round trip.",
+            "type": "string",
+            "const": "classical"
+          }
+        ]
       },
       "GeoIpConfig": {
         "description": "GeoIP database provisioning configuration.\n\n`PartialEq` is part of the contract: a consumer nests this inside its own\nconfig and compares old against new to decide whether a reload needs a\nrestart. Comparing serialised forms instead would read every credential\nchange as no change, because [`SensitiveString`] redacts in `Serialize`.",
@@ -869,6 +1261,30 @@
         "description": "Unix permission mode in octal, such as \"0600\". Ignored on Windows.",
         "type": "string",
         "pattern": "^(0o)?[0-7]{1,4}$"
+      },
+      "KafkaSection": {
+        "description": "The `kafka` section: the client TLS settings and the plaintext opt-in the\nfile may carry.\n\nThe broker list, the wire protocol and the SASL credentials stay in the\nenvironment. When `tls` is set it replaces the TLS settings the environment\ngave, whole, so the section names every setting the client needs.",
+        "type": "object",
+        "properties": {
+          "tls": {
+            "description": "scalo's client TLS section: `profile`, `trust`, `ca_paths`,\n`client_cert_path` and `client_key_path`.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ClientTlsConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "allow_insecure_transport": {
+            "description": "Let production run the Kafka clients over `plaintext` or\n`sasl_plaintext`, for in-cluster traffic a mesh already encrypts.\nDefault `false`. SASL PLAIN still needs TLS.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
       }
     }
   },

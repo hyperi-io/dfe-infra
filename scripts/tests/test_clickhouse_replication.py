@@ -112,7 +112,13 @@ def render(profile: str, cloud: str) -> tuple[dict, ...]:
 
 
 def one(docs: tuple[dict, ...], kind: str) -> dict:
-    matches = [d for d in docs if d.get("kind") == kind]
+    # The <name>-openssl ConfigMap holds the TLS groups, never the server config read here.
+    matches = [
+        d
+        for d in docs
+        if d.get("kind") == kind
+        and not (d.get("metadata") or {}).get("name", "").endswith("-openssl")
+    ]
     if len(matches) != 1:
         raise SystemExit(f"expected exactly one {kind}, got {len(matches)}")
     return matches[0]
