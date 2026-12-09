@@ -48,6 +48,7 @@ spec:
             - name: http
               containerPort: {{ .Values.kedaShim.port }}
           env:
+            {{- include "dfe-engine.appEnv" . | nindent 12 }}
             # The shared signing key, as for the engine and the hunt runner.
             - name: DFE_ENGINE_API_JWT_SECRET
               valueFrom:

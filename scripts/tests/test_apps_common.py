@@ -36,15 +36,35 @@ the layer after the app files. The appset's `cloud` parameter beats that file, s
 test passes the same cloud to the Target.
 """
 
+import functools
+import importlib.machinery
+import importlib.util
 import json
 import re
+import sys
+import types
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 
-from _weave import CONTRACTS, REPO_ROOT, appset, helm, library, weave
+from _weave import CONTRACTS, REPO_ROOT, appset, helm, library, render_extras, weave
+
+
+@functools.cache
+def _dfe_ops() -> types.ModuleType:
+    """scripts/dfe-ops, loaded by path because it carries no extension."""
+    loader = importlib.machinery.SourceFileLoader(
+        "dfeops_apps_common", str(REPO_ROOT / "scripts" / "dfe-ops")
+    )
+    module = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
 
 w = weave()
 
@@ -497,6 +517,25 @@ def test_app_env_maps_the_posture_as_the_engine_does(
     )
     data = next(d for d in docs if d["kind"] == "ConfigMap")["data"]
     assert data["APP_ENV"] == wanted
+    # The readiness gate's `dfe-ops app-env` holds pods to the same mapping.
+    assert _dfe_ops().expected_app_env(env) == wanted
+    # So do the sidecars dfe-extras runs on the engine image.
+    sidecars = {
+        d["metadata"]["name"]: d
+        for d in render_extras("dfe-engine", "scale", "local", env=env)
+        if d.get("kind") == "Deployment"
+        and d["metadata"]["name"] in ("dfe-hunt-runner", "dfe-keda-shim")
+    }
+    assert sorted(sidecars) == ["dfe-hunt-runner", "dfe-keda-shim"]
+    for deployment in sidecars.values():
+        (container,) = [
+            c
+            for c in deployment["spec"]["template"]["spec"]["containers"]
+            if c["name"] != "git-sync"
+        ]
+        assert {e["name"]: e.get("value") for e in container["env"]}[
+            "APP_ENV"
+        ] == wanted
 
 
 @SERVICE

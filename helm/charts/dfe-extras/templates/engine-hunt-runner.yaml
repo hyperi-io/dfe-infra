@@ -122,6 +122,7 @@ spec:
           command: ["dfe-hunt-runner"]
           args: ["run", "--poll", {{ .Values.huntRunner.poll | quote }}, "--cap", {{ .Values.huntRunner.cap | quote }}]
           env:
+            {{- include "dfe-engine.appEnv" . | nindent 12 }}
             # The engine mints its key into a store this pod cannot read. Without the shared Secret DFESettings rejects the dev
             # placeholder under env=production.
             - name: DFE_ENGINE_API_JWT_SECRET

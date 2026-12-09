@@ -819,6 +819,8 @@ spec:
         command:
         - dfe-hunt-runner
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_ENGINE_API_JWT_SECRET
           valueFrom:
             secretKeyRef:
@@ -1058,6 +1060,8 @@ spec:
       - command:
         - dfe-keda-shim
         env:
+        - name: APP_ENV
+          value: dev
         - name: DFE_ENGINE_API_JWT_SECRET
           valueFrom:
             secretKeyRef:
