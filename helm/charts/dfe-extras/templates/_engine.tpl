@@ -477,3 +477,32 @@ reaches the file DFE_ENGINE_CLICKHOUSE_CA_CERT names.
   readOnly: true
 {{- end -}}
 {{- end -}}
+
+{{/*
+dfe-engine.tlsExceptions -- common.yaml engineTls.exceptions as the JSON the engine
+reads, or empty when there are none. A peer the engine does not name, or an entry
+with no name or reason, fails the render; the engine checks the rest at startup.
+*/}}
+{{- define "dfe-engine.tlsExceptions" -}}
+{{- $peers := list "oidc" "kubernetes" "forge" "hyperdx" "registry" "synthetic-stream" "admin-links" "storage" -}}
+{{- $exceptions := (.Values.engineTls | default dict).exceptions | default dict -}}
+{{- range $peer, $entry := $exceptions -}}
+{{- if not (has $peer $peers) -}}
+{{- fail (printf "engineTls.exceptions.%s -- the engine takes exceptions for %s only" $peer (join ", " $peers)) -}}
+{{- end -}}
+{{- include "dfe-engine.tlsException" (dict "key" (printf "engineTls.exceptions.%s" $peer) "entry" $entry) -}}
+{{- end -}}
+{{- if $exceptions -}}
+{{ toJson $exceptions }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+dfe-engine.tlsException -- fails the render unless the entry at .key is a map with
+a name and a reason. Takes (dict "key" <values path> "entry" <entry>).
+*/}}
+{{- define "dfe-engine.tlsException" -}}
+{{- if not (and (kindIs "map" .entry) (get (.entry | default dict) "name") (get (.entry | default dict) "reason")) -}}
+{{- fail (printf "%s needs a name and a reason" .key) -}}
+{{- end -}}
+{{- end -}}

@@ -772,6 +772,31 @@ def test_a_managed_broker_on_a_bus_profile_renders() -> None:
     assert env["DFE_ENGINE_TRANSPORT_DEFAULT"] == "bus"
 
 
+_RKE2_API = {
+    "name": "rke2-api",
+    "reason": "RKE2 API server serves an ECDSA P-256 chain",
+    "signatures": "public_pki",
+}
+
+
+def test_engine_tls_exceptions_reach_the_engine_only_when_set() -> None:
+    """The product sets none, so the engine stays on cnsa2 until a deploy repo names a peer."""
+    unset = keyed(render("dfe-engine", "slim", "local"))[
+        ("ConfigMap", "dfe-engine-env")
+    ]["data"]
+    assert "DFE_ENGINE_TLS_EXCEPTIONS" not in unset
+    assert "DFE_ENGINE_SECRETS_TLS_EXCEPTION" not in unset
+    bao = {"name": "estate-bao", "reason": "RSA chain", "signatures": "public_pki"}
+    infra = {
+        "engineTls": {"exceptions": {"kubernetes": _RKE2_API}, "secretsException": bao}
+    }
+    env = keyed(render("dfe-engine", "slim", "local", infra=infra))[
+        ("ConfigMap", "dfe-engine-env")
+    ]["data"]
+    assert json.loads(env["DFE_ENGINE_TLS_EXCEPTIONS"]) == {"kubernetes": _RKE2_API}
+    assert json.loads(env["DFE_ENGINE_SECRETS_TLS_EXCEPTION"]) == bao
+
+
 # ---------------------------------------------------------------- expected fails
 
 
@@ -822,6 +847,34 @@ def test_a_kafka_mode_the_profile_was_not_built_for_fails(
         message = str(refused.value)
         assert f'kafka.mode "{mode}" runs the {runs} transport' in message, message
         assert f"the {profile} profile is built for {built}" in message, message
+
+
+@pytest.mark.parametrize(
+    ("engine_tls", "named"),
+    [
+        (
+            {"exceptions": {"vault": _RKE2_API}},
+            "engineTls.exceptions.vault -- the engine takes",
+        ),
+        (
+            {"exceptions": {"kubernetes": {"name": "rke2-api"}}},
+            "engineTls.exceptions.kubernetes needs a name and a reason",
+        ),
+        (
+            {"exceptions": {"oidc": "public_pki"}},
+            "engineTls.exceptions.oidc needs a name and a reason",
+        ),
+        (
+            {"secretsException": {"reason": "RSA chain"}},
+            "engineTls.secretsException needs a name and a reason",
+        ),
+    ],
+)
+def test_an_engine_tls_exception_the_engine_would_refuse_fails(
+    engine_tls: dict, named: str
+) -> None:
+    with pytest.raises(RenderError, match=re.escape(named)):
+        render("dfe-engine", "slim", "local", infra={"engineTls": engine_tls})
 
 
 def test_culvert_policy_switched_on_in_a_layer_fails() -> None:
