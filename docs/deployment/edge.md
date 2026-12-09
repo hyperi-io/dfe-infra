@@ -80,7 +80,7 @@ HTTPS routes send a one-year HSTS header: public listeners on `edge.product.tls.
 
 An explicit `true` or `false` wins over the table. `edge.product.tls.hsts` doesn't follow it.
 
-`bootstrap.sh` sets `tls.internalCA.persist.enabled=true` only for its own pre-apply of the root restore, and no appset sets it for Argo's gateway app. If you persist the root (`DFE_CA_PERSIST=true`), set `tls.internalCA.persist.enabled: true` and the store name in your deploy repo's gateway overlay too. Without it Argo renders the persist objects and the wildcard's HSTS off.
+`bootstrap.sh` sets `tls.internalCA.persist.enabled=true` only for its own pre-apply of the root restore, and no appset sets it for Argo. If you persist the root (`DFE_CA_PERSIST=true`), set `tls.internalCA.persist.enabled: true` and the store name in your deploy repo's `infra/common.yaml` too. The internal-ca chart and the gateway both read that file. Without it Argo renders no persist objects and the wildcard's HSTS stays off.
 
 `routes.<key>.hiddenPaths` answers a path with a 404 from the proxy. dfe-ui uses it to hide its unauthenticated `/metrics`. `/docs` and `/redoc` follow `api.docsEnabled` in `infra/common.yaml`, which the engine, the gateway and the links page all read.
 

@@ -47,7 +47,6 @@ The chart pulls under the registry annotation `global.registry` reads, so a mirr
 - `gitops.repoUrl` and `gitops.branch` come from the annotations Argo reads, so the engine's write target can't drift from them.
 - `env` comes from the cluster annotation. At the chart's `local` default every deployment would report as dev, which the engine's commit policy and default-admin-password check gate on (#233).
 - `publicService.loadBalancerIP` is the ingest door's address. Only dfe-receiver's contract marks a port public.
-- `clickhouse.tls.internalCA.present` says whether `dfe-internal-ca` exists, from the edge label. `layer2-data.yaml` passes it too, so every client dials the scheme the server serves.
 
 ## Layer 2 data
 

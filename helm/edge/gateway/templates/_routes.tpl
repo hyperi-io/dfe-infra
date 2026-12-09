@@ -35,9 +35,9 @@ engineDocs   -- does the engine serve /docs and /redoc? Takes (dict "ctx" $).
 responseHeaders -- a rule's `filters:` block for the response headers it sets,
   HSTS included when asked. Takes (dict "hsts" <bool> "set" <list of name/value>
   "indent" <n>).
-internalRootPersisted -- does the internal CA root survive a rebuild?
-  internal-ca-persist.yaml's own render guard, and edgeHsts's derived
-  default when the switch is unset. Takes (dict "ctx" $).
+internalRootPersisted -- does the internal CA root survive a rebuild? The
+  internal-ca chart's persist guard on the same keys, read for edgeHsts's
+  derived default when the switch is unset. Takes (dict "ctx" $).
 edgeHsts     -- does the wildcard listener send HSTS? tls.edge.hsts when it is a
   bool, else derived from the edge issuer. Takes (dict "ctx" $).
 hiddenRule   -- the rule answering 404 on routes.<key>.hiddenPaths, or nothing.
@@ -156,11 +156,10 @@ true
 {{- end -}}
 {{- end -}}
 
-{{- /* The one place the "root is persisted" condition is written down --
-       internal-ca-persist.yaml's render guard reuses it verbatim. */ -}}
+{{- /* The internal-ca chart's persist guard (internal-ca.persisted), on the same keys. */ -}}
 {{- define "envoy-gateway-config.internalRootPersisted" -}}
 {{- $ca := .ctx.Values.tls.internalCA -}}
-{{- if and $ca.enabled $ca.persist.enabled $ca.persist.secretStoreName (not .ctx.Values.tls.vault.server) -}}
+{{- if and $ca.enabled $ca.persist.enabled $ca.persist.secretStoreName -}}
 true
 {{- end -}}
 {{- end -}}

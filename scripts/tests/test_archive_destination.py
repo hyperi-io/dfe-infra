@@ -199,13 +199,13 @@ def test_an_unsized_spool_still_renders_a_volume() -> None:
 
 def test_the_broker_reaches_the_app() -> None:
     """The app reads DFE_ARCHIVER_KAFKA_*; BOOTSTRAP_SERVERS left it on localhost:9092."""
-    # The edge module off leaves the single tier on its plain listener, which bootstrapServers names.
+    # A broker with no TLS listener: kafka.tls.bootstrapServers blank, so bootstrapServers is dialled.
     env = env_of(
         render_app(
             ARCHIVER,
             *BUS,
             overlay={"kafka": {"bootstrapServers": "broker:9092"}},
-            labels={"dfe.hyperi.io/edge": "false"},
+            infra={"kafka": {"tls": {"bootstrapServers": ""}}},
         )
     )
     expect(

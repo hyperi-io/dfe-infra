@@ -523,20 +523,19 @@ def test_kafbat_dials_the_tiers_broker_with_no_deployer_overlay() -> None:
     ]
     expect("a deployer's own list replaces it", named == ["deployer"], f"got {named}")
     with tempfile.TemporaryDirectory() as deploy:
-        plain = render_data(
+        edge_off = render_data(
             "kafbat",
             "single",
             "local",
             Path(deploy),
             labels={"dfe.hyperi.io/edge": "false"},
         )
-    clusters = kafbat_clusters(plain)
-    properties = clusters[0]["properties"] if clusters else {}
+    clusters = kafbat_clusters(edge_off)
     expect(
-        "with the edge module off it takes the plain listener, with no CA to read",
-        [c["bootstrapServers"].rsplit(":", 1)[-1] for c in clusters] == ["9092"]
-        and properties.get("security.protocol") == "SASL_PLAINTEXT"
-        and "ssl.truststore.location" not in properties,
+        "with the edge module off it still takes the TLS listener, because the internal CA deploys anyway",
+        [c["bootstrapServers"] for c in clusters]
+        == [bootstrap_servers("single", "local")]
+        and [c["bootstrapServers"].rsplit(":", 1)[-1] for c in clusters] == ["9093"],
         f"got {clusters}",
     )
     for profile, cloud in (("scale", "local"), ("single", "local")):
@@ -707,10 +706,10 @@ def test_the_broker_ca_is_copied_where_the_tls_listener_apps_mount_it() -> None:
         )
 
 
-def test_the_single_tier_opens_no_tls_listener_with_the_edge_module_off() -> None:
-    """No internal CA signs 9093, so layer2-data blanks kafka.tls and the broker keeps 9092 alone."""
+def test_the_single_tier_opens_its_tls_listener_whatever_the_edge_label() -> None:
+    """The internal CA runs on every cluster, so 9093 and its certificate render with the edge module off."""
     with tempfile.TemporaryDirectory() as deploy:
-        for labels, want in (({}, True), ({"dfe.hyperi.io/edge": "false"}, False)):
+        for labels, want in (({}, True), ({"dfe.hyperi.io/edge": "false"}, True)):
             docs = render_data(
                 "kafka", "single", "local", Path(deploy), labels=labels or None
             )
@@ -965,6 +964,24 @@ def store_reads(docs: list[dict]) -> set[tuple[str, str]]:
             for d in spec.get("data", [])
         }
     return reads
+
+
+def backend_docs(docs: list[dict]) -> list[dict]:
+    """The docs minus ExternalSecrets that copy an in-cluster Secret through the chart's own stores."""
+    copies = {
+        d["metadata"]["name"]
+        for d in docs
+        if d.get("kind") in ("ClusterSecretStore", "SecretStore")
+        and "kubernetes" in (d["spec"].get("provider") or {})
+    }
+    kept = []
+    for doc in docs:
+        spec = doc.get("spec") or {}
+        if doc.get("kind") == "ClusterExternalSecret":
+            spec = spec.get("externalSecretSpec") or {}
+        if (spec.get("secretStoreRef") or {}).get("name") not in copies:
+            kept.append(doc)
+    return kept
 
 
 def test_the_appset_names_a_managed_provider_to_the_chart() -> None:
@@ -1240,13 +1257,13 @@ def test_in_cluster_redpanda_projects_the_strimzi_credential() -> None:
         bool(want) and app_credential(docs).get("spec") == want,
         f"want the Strimzi spec reading dfe/test/{seed}",
     )
-    keys = {key for key, _ in store_reads(docs)}
+    keys = {key for key, _ in store_reads(backend_docs(docs))}
     expect(
         f"redpanda: the chart reads dfe/test/{seed} and nothing else",
         keys == {f"dfe/test/{seed}"},
         f"got {sorted(keys)}",
     )
-    reads = {prop for _, prop in store_reads(docs)}
+    reads = {prop for _, prop in store_reads(backend_docs(docs))}
     expect(
         f"redpanda: {seed} holds every property the chart reads",
         bool(reads) and reads <= set(render_dial._seeds("redpanda")[seed]),

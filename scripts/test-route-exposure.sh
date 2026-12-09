@@ -479,9 +479,8 @@ assert_has "engine-listener" "https-public-dfe-ui" \
   "$(aws_render | awk '/^    - name: https-public-/ { print $3 }')"
 assert_absent "engine-listener" "https-public-dfe-engine" \
   "$(aws_render | awk '/^    - name: https-public-/ { print $3 }')"
-# Three, the same three as before: the internal root, the internal wildcard and
-# one publicly trusted leaf for dfe-ui's hostname.
-assert_count "engine-certificates" 3 "$(aws_names Certificate | grep -c .)"
+# The internal wildcard and one publicly trusted leaf for dfe-ui's hostname. The internal root is the internal-ca chart's.
+assert_count "engine-certificates" 2 "$(aws_names Certificate | grep -c .)"
 assert_has "engine-certificate" "dfe-public-dfe-ui-tls" "$(aws_names Certificate)"
 assert_absent "engine-certificate" "dfe-public-dfe-engine-tls" "$(aws_names Certificate)"
 assert_has "engine-route-pin" "https-public-dfe-ui" \

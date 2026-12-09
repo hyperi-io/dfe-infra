@@ -106,14 +106,15 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* "true" when the single-tier broker opens SASL_SSL on 9093: kafka.tls names the listener, which the appsets blank where no CA signs it. */}}
-{{- define "dfe-kafka.singleTls" -}}
-{{- if and (eq .Values.kafka.mode "single") (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
+{{/* "true" when the broker serves SASL_SSL on 9093 from the keypair kafka-tls.yaml issues: the single tier, or a Redpanda cluster, once kafka.tls names the listener. Strimzi's cluster mode signs its own. */}}
+{{- define "dfe-kafka.ownTls" -}}
+{{- $redpandaCluster := and (eq .Values.kafka.mode "cluster") (eq .Values.kafka.provider "redpanda") -}}
+{{- if and (or (eq .Values.kafka.mode "single") $redpandaCluster) (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
 {{- end }}
 
-{{/* The Secret holding only the CA that signs the TLS listener: Strimzi's cluster CA in cluster mode, else the copy kafka-single-tls.yaml writes. */}}
+{{/* The Secret holding only the CA that signs the TLS listener: Strimzi's cluster CA in its cluster mode, else the copy kafka-tls.yaml writes. */}}
 {{- define "dfe-kafka.caSource" -}}
-{{- if eq .Values.kafka.mode "cluster" -}}
+{{- if and (eq .Values.kafka.mode "cluster") (eq .Values.kafka.provider "strimzi") -}}
 {{- printf "%s-cluster-ca-cert" .Values.kafka.name -}}
 {{- else -}}
 {{- printf "%s-tls-ca" .Values.kafka.name -}}

@@ -74,6 +74,7 @@ BY_ELEMENT = ("layer2-platform.yaml", "layer2-edge.yaml")
 NAMES = {
     "dfe-toolbox",
     "envoy-gateway-config",
+    "internal-ca",
     "karpenter-pools",
     "network-policies",
 }
@@ -83,6 +84,7 @@ NAMES = {
 PATHS = {
     "dfe-toolbox": "helm/charts/dfe-toolbox",
     "envoy-gateway-config": "helm/edge/gateway",
+    "internal-ca": "helm/charts/internal-ca",
     "karpenter-pools": "helm/charts/node-pools",
     "network-policies": "helm/charts/network-policies",
 }
@@ -92,6 +94,7 @@ PATHS = {
 OVERLAYS = {
     "dfe-toolbox": {"$values/infra/dfe-toolbox.yaml"},
     "envoy-gateway-config": {"$values/infra/envoy-gateway-config.yaml"},
+    "internal-ca": {"$values/infra/internal-ca.yaml"},
     "karpenter-pools": {"$values/infra/node-pools.yaml"},
     "network-policies": {"$values/infra/network-policies.yaml"},
 }

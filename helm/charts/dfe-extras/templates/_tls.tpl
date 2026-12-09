@@ -1,8 +1,8 @@
 {{/*
 dfe-extras.inClusterTls -- "true" when hop (dict "ctx" . "hop" "grpc" | "engine" | "hyperdx") runs TLS, empty otherwise.
 
-On when inClusterTls.enabled, the hop's own switch, and a CA to sign with: inClusterTls.issuerRef, or the edge
-module's internal CA (the clickhouse.tls.internalCA.present fact the appsets set). docs/threat-model.md#in-cluster-transport.
+On when inClusterTls.enabled, the hop's own switch, and a CA to sign with: inClusterTls.issuerRef, or the internal
+CA (clickhouse.tls.internalCA.present, true in every DFE deploy). docs/threat-model.md#in-cluster-transport.
 */}}
 {{- define "dfe-extras.inClusterTls" -}}
 {{- $values := .ctx.Values -}}

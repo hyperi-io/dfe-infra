@@ -1,11 +1,11 @@
 {{- $caSecret := dig "tls" "caSecretName" "" .Values.kafka }}
 {{- $strimziCluster := and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") }}
-{{- if and (or $strimziCluster (include "dfe-kafka.singleTls" .)) $caSecret .Values.appNamespace }}
+{{- if and (or $strimziCluster (include "dfe-kafka.ownTls" .)) $caSecret .Values.appNamespace }}
 {{- $source := include "dfe-kafka.caSource" . }}
 {{- $reader := printf "%s-reader" $source }}
 {{- /* The namespaces the SCRAM credential reaches, so every client holding it can verify the listener. */}}
 {{- $consumers := concat (list .Values.appNamespace) (.Values.user.password.extraAppNamespaces | default list) | uniq }}
-# The CA that signs the TLS listener, copied into the credential's namespaces as kafka.tls.caSecretName: Strimzi's cluster CA, or the single tier's CA-only Secret.
+# The CA that signs the TLS listener, copied into the credential's namespaces as kafka.tls.caSecretName: Strimzi's cluster CA, or the CA-only Secret kafka-tls.yaml writes.
 # Neither Secret holds a private key, and the Role below names nothing else.
 apiVersion: v1
 kind: ServiceAccount

@@ -16,6 +16,13 @@ spec:
       kafka:
         brokers:
           - {{ .Values.kafka.name }}.{{ .Release.Namespace }}.svc.cluster.local:9093
+        {{- if include "dfe-kafka.ownTls" . }}
+        tls:
+          enabled: true
+          caCertSecretRef:
+            name: {{ .Values.kafka.name }}-tls
+            key: ca.crt
+        {{- end }}
         sasl:
           username: {{ .Values.kafka.redpanda.auth.superuserName }}
           mechanism: SCRAM-SHA-512

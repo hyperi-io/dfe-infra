@@ -319,9 +319,35 @@ def test_the_wildcard_default_follows_the_edge_issuer() -> None:
                 )
 
 
+def internal_ca_persists(*args: str) -> bool:
+    """Return whether the internal-ca chart renders its PushSecret for these values."""
+    out = subprocess.run(
+        [
+            "helm",
+            "template",
+            "internal-ca",
+            str(chart_dir("internal-ca")),
+            "-f",
+            str(VALUES / "common.yaml"),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if out.returncode != 0:
+        raise SystemExit(f"helm template internal-ca failed for {args}:\n{out.stderr}")
+    docs = [d for d in yaml.safe_load_all(out.stdout) if d]
+    return any(d.get("kind") == "PushSecret" for d in docs)
+
+
 def test_the_default_matches_the_root_persist_render() -> None:
-    """Both internal-ca-persist.yaml and edgeHsts call envoy-gateway-config.internalRootPersisted;
-    this proves the rendered manifests still agree, not just the shared expression."""
+    """edgeHsts and the internal-ca chart read the same persist keys.
+
+    This proves the two rendered charts agree, not just the two expressions.
+    """
     variants = (
         ("persist off", ()),
         ("persist on", PERSIST_ON),
@@ -337,7 +363,7 @@ def test_the_default_matches_the_root_persist_render() -> None:
     seen = set()
     for label, args in variants:
         docs = render(*EVERYTHING, *INTERNAL_CA, *args)
-        persisted = any(d.get("kind") == "PushSecret" for d in docs)
+        persisted = internal_ca_persists(*args)
         seen.add(persisted)
         sends = HSTS in set_headers(forwarding_rules(routes(docs)["dfe-ui"])[0])
         expect(
