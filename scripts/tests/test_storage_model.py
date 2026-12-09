@@ -92,6 +92,12 @@ def one(docs: list[dict], kind: str) -> dict:
     return matches[0]
 
 
+def credential_env(docs: list[dict]) -> list[dict]:
+    """The server's env bar OPENSSL_CONF, the TLS groups every TLS-on server reads."""
+    env = one(docs, "ClickHouseCluster")["spec"]["containerTemplate"].get("env", [])
+    return [e for e in env if e["name"] != "OPENSSL_CONF"]
+
+
 def kinds(docs: list[dict]) -> set[str]:
     return {d.get("kind", "") for d in docs}
 
@@ -279,7 +285,7 @@ def test_clickhouse_cached_object_keeps_credentials_out_of_git() -> None:
         not {"access_key_id", "secret_access_key"} & set(disk),
         f"got {sorted(disk)}",
     )
-    env = one(docs, "ClickHouseCluster")["spec"]["containerTemplate"]["env"]
+    env = credential_env(docs)
     expect(
         "both credential vars come from a secretKeyRef",
         all("secretKeyRef" in e["valueFrom"] for e in env),
@@ -306,7 +312,7 @@ def test_clickhouse_cached_object_pod_identity_skips_the_static_key() -> None:
         "the disk still takes credentials from the environment",
         disk.get("use_environment_credentials") is True,
     )
-    env = one(docs, "ClickHouseCluster")["spec"]["containerTemplate"].get("env", [])
+    env = credential_env(docs)
     expect("no static credential env vars are rendered", env == [], f"got {env}")
     object_store_secrets = [
         d
@@ -439,7 +445,7 @@ def test_the_aws_cascade_is_what_turns_pod_identity_on() -> None:
         "clickhouse.objectStore.endpoint=https://dfe-ch.s3.ap-southeast-2.amazonaws.com/dfe/",
         values=aws_cascade,
     )
-    env = one(docs, "ClickHouseCluster")["spec"]["containerTemplate"].get("env", [])
+    env = credential_env(docs)
     expect("the aws cascade renders no static credential env", env == [], f"got {env}")
     object_store_secrets = [
         d
@@ -628,8 +634,8 @@ def test_clickhouse_tiered_block_needs_no_object_store() -> None:
     )
     expect(
         "a block bulk store wires no credential environment",
-        "env" not in ch["spec"]["containerTemplate"],
-        f"got {ch['spec']['containerTemplate']}",
+        credential_env(docs) == [],
+        f"got {credential_env(docs)}",
     )
     storage = ch["spec"]["settings"]["extraConfig"]["storage_configuration"]
     expect(

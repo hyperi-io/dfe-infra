@@ -289,6 +289,18 @@ def cluster(docs: list[dict]) -> dict:
     return next(d for d in docs if d.get("kind") == "ClickHouseCluster")
 
 
+def storage_volumes(docs: list[dict]) -> list[dict]:
+    """The pod's volumes bar `openssl`, the TLS groups every TLS-on server mounts."""
+    volumes = cluster(docs)["spec"].get("podTemplate", {}).get("volumes", [])
+    return [v for v in volumes if v["name"] != "openssl"]
+
+
+def storage_env(docs: list[dict]) -> list[dict]:
+    """The server's env bar OPENSSL_CONF, which points at those TLS groups."""
+    env = cluster(docs)["spec"]["containerTemplate"].get("env", [])
+    return [e for e in env if e["name"] != "OPENSSL_CONF"]
+
+
 def disks(docs: list[dict]) -> dict:
     return (
         cluster(docs)["spec"]["settings"]["extraConfig"]
@@ -317,7 +329,7 @@ def test_a_fresh_aws_deploy_runs_cached_object_on_its_instance_store(
     assert found["s3_object"]["region"] == REGION
     assert 0 < _bytes(found["s3_object_cache"]["max_size"]) < _bytes(cache_size)
     pod = cluster(docs)["spec"]["podTemplate"]
-    assert pod["volumes"] == [
+    assert storage_volumes(docs) == [
         {"name": "object-cache", "emptyDir": {"sizeLimit": cache_size}}
     ]
     assert pod["nodeSelector"]["dfe.hyperi.io/workload"] == "clickhouse"
@@ -326,7 +338,7 @@ def test_a_fresh_aws_deploy_runs_cached_object_on_its_instance_store(
 def test_the_aws_bucket_is_reached_through_pod_identity(resolved: Path) -> None:
     """aws.yaml turns Pod Identity on, so no static key can shadow the role."""
     docs = clickhouse_docs("aws", aws_facts(resolved))
-    assert "env" not in cluster(docs)["spec"]["containerTemplate"]
+    assert storage_env(docs) == []
     assert not [
         d
         for d in docs
@@ -351,7 +363,7 @@ def test_a_deploy_repo_overlay_cannot_move_what_the_first_sync_fixed(
     )
     docs = clickhouse_docs("aws", aws_facts(resolved), overlay)
     assert disks(docs)["s3_object"]["endpoint"] == ENDPOINT
-    limit = cluster(docs)["spec"]["podTemplate"]["volumes"][0]["emptyDir"]["sizeLimit"]
+    limit = storage_volumes(docs)[0]["emptyDir"]["sizeLimit"]
     assert limit == json.loads(_storage(resolved))["objectStore"]["cacheSize"]
 
 
@@ -368,7 +380,7 @@ def test_the_cache_stops_short_of_the_volume_it_lives_on(resolved: Path) -> None
     """The kubelet evicts a pod whose emptyDir passes its sizeLimit, and block rounding
     and the cache's own metadata sit on top of what max_size counts."""
     docs = clickhouse_docs("aws", aws_facts(resolved))
-    limit = cluster(docs)["spec"]["podTemplate"]["volumes"][0]["emptyDir"]["sizeLimit"]
+    limit = storage_volumes(docs)[0]["emptyDir"]["sizeLimit"]
     max_size = disks(docs)["s3_object_cache"]["max_size"]
     assert _bytes(max_size) < _bytes(limit), (max_size, limit)
 
@@ -420,7 +432,7 @@ def test_the_storage_keys_land_only_beside_a_bucket(cloud: str, resolved: Path) 
     """GCP and Azure shapes resolve an NVMe cache too, and no bucket reaches their chart yet."""
     docs = clickhouse_docs(cloud, {STORAGE_KEY: _storage(resolved)})
     assert disks(docs) == {}
-    assert "volumes" not in cluster(docs)["spec"].get("podTemplate", {})
+    assert storage_volumes(docs) == []
 
 
 def test_an_on_prem_deploy_repo_endpoint_survives() -> None:

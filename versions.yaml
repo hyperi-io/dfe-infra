@@ -15612,7 +15612,7 @@ stacks:
       # renovate: datasource=docker depName=registry.k8s.io/git-sync/git-sync
       git-sync: "v4.8.1"  # 2026-11-27.
       # image: timberio/vector
-      vector: "0.61.0-alpine"
+      vector: "0.63.0-alpine"  # 2026-11-30. Moves with dfe-transform-vector's VECTOR_VERSION.
       # renovate: datasource=github-releases depName=aws/aws-msk-iam-auth
       aws-msk-iam-auth: "2.4.0"
       # renovate: datasource=github-releases depName=linkedin/cruise-control-ui
@@ -15639,15 +15639,15 @@ stacks:
     # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
-      dfe-engine: "v1.22.96-rc.1"
+      dfe-engine: "v1.22.96-rc.5"
       dfe-ui: "v1.7.48"
-      dfe-receiver: "v1.15.74-rc.1"
-      dfe-loader: "v1.18.78-rc.1"
-      dfe-archiver: "v1.7.56-rc.1"
-      dfe-fetcher: "v1.4.63-rc.1"
-      dfe-transform-vrl: "v1.1.53-rc.1"
-      dfe-transform-vector: "v1.0.70-rc.1"
-      dfe-transform-elastic: "v1.1.37-rc.1"
+      dfe-receiver: "v1.15.74-rc.3"
+      dfe-loader: "v1.18.78-rc.2"
+      dfe-archiver: "v1.7.56-rc.2"
+      dfe-fetcher: "v1.4.63-rc.2"
+      dfe-transform-vrl: "v1.1.53-rc.3"
+      dfe-transform-vector: "v1.0.70-rc.3"
+      dfe-transform-elastic: "v1.1.37-rc.2"
       # dfe-transform-wasm: "2.2.0"
       # dfe-transform-splack: "2.2.0"
       culvert: "v2.1.32"
@@ -15655,15 +15655,15 @@ stacks:
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
     digests:
-      dfe-engine: "sha256:143cf97fedecacba0e84fa1e5ce72b55eb4bba2e741cd2b76f7a6b14baf8b74e"
+      dfe-engine: "sha256:0c765ee338d4b8c97273d325b6fcd9146bc980dd996bf182500f178de7b0c877"
       dfe-ui: "sha256:25d91b4b3254e8baf5e039b68b58022eec912c36af3783f374dba4e869bacc24"
-      dfe-receiver: "sha256:f44de49b29079be18cc3a322fabc537ead6273f74b6520316f36ebb6c1d5bab1"
-      dfe-loader: "sha256:4f3bfc7e523cd753a42bf9cffe61c8c5cfb734f091ea3c42b55686eabb5f9b04"
-      dfe-archiver: "sha256:d8193c1480f50eed2a1d6dae63fcd9a93036eb1cef5b0b2043dde5cc75ce6793"
-      dfe-fetcher: "sha256:f3d6da3f51b5519ae820b412b3f16607ebcca91b6e2c1350a6fa9d6166ce153c"
-      dfe-transform-vrl: "sha256:86b1e1a0dd952669751fe8c7580eaade7dfc481586a66c9c7369673db156ba96"
-      dfe-transform-vector: "sha256:8bedd6d5acb28d9fc982325122c9a9f8a9dd5ee055358eda278694e5eac8205d"
-      dfe-transform-elastic: "sha256:b0c3ad107c5658ae822e988b33bc9dae6ea99180be69de4c7682d8f09395da88"
+      dfe-receiver: "sha256:92cc66c07a52ca734e89e5ad2b8da024b6cf168659ed06a4f686036a1cc24ac6"
+      dfe-loader: "sha256:3d89069a86236bee46b90e1d824ce1e6d737209b17d82b469cf61588ae4d804e"
+      dfe-archiver: "sha256:567f469393dd1a96b6db8ed0f9c109a5f86d198fac8312c8953c8d2b8bd2b78d"
+      dfe-fetcher: "sha256:d834be76acaa7d3fb0ce43103c9a2d578dbe4fdc703b63fa39613cbf5d13b99c"
+      dfe-transform-vrl: "sha256:cd9d46752a898e87355c357e6d3855e109e0da9961c1b342b09190b9a95325b3"
+      dfe-transform-vector: "sha256:84c03e9bbf34f5cbe6ab0ba08216e0b8b8889ffd64fbd0dfeba04f4553c99659"
+      dfe-transform-elastic: "sha256:a1d96c74562f55ff320af1f4de827a76ffbbf1dcedc13eea8ab81d6c42cd0dd7"
       dfe-hyperdx: "sha256:278327f9ab9afa24483d1d18ec43d5191a52ab6f6962134b034d6c0d604b3e23"
       culvert: "sha256:87e68c72ae85f64a82f37d1e349f46b8112260d94c04b37110f0253e592bdfa5"
       dfe-toolbox-base: "sha256:2d3940c3fe864978c46d9ce1d2d276f7f2a42694753d4a358ba088321ae9109d"
@@ -15675,15 +15675,15 @@ stacks:
     # dfe-stack cut and bump-app read each digest from the registry at that version.
     chart-digests:
       culvert: "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
-      dfe-archiver: "sha256:10346e7153da048f334439dee7022834fa1c4111790472717bec6e0715cb111e"
-      dfe-engine: "sha256:0ff509b95d403e868b3542ac06d9a8b18752177a0c2f2bf99153d6b19a9b9566"
-      dfe-fetcher: "sha256:bb3671a87d02f6e843a62b9913eafecdece0fb0cd1939eddbeec12130ba203fe"
+      dfe-archiver: "sha256:b4f356ead7242a6b446ad11b1b8de9359301e771c79d13bda00b589a32f6d904"  # 1.7.56-rc.2
+      dfe-engine: "sha256:653874dbcf77120991912d6e3e3ce89f07277350fe6f99d2a24a1d10109ba44b"  # 1.22.96-rc.5
+      dfe-fetcher: "sha256:139e5c0d6f202ab7b0f285c89a09c68de48e9cf024b3f0b563f5f6331e5a6422"  # 1.4.63-rc.2
       dfe-hyperdx: "sha256:379a02e14c19abe4abd690de502814f5b208f43c5c3c7cb62b243225e73d3c9d"
-      dfe-loader: "sha256:f43c956345de1a3182b356334379b58f578c0421488d018e691f4817db0644bd"
-      dfe-receiver: "sha256:a32deda8ed6cdda452968f8130d7a20cc4b90f5bddf8802bda024a8257d454d1"
-      dfe-transform-elastic: "sha256:cdc64c051a835af5452843efd244b81779bd63fca3d5d91fbe0382a6f17e92d8"
-      dfe-transform-vector: "sha256:30e730fd643cf8e5042a72d6295030a8dfe2452e71c3cdd5fb12ba90684e9315"
-      dfe-transform-vrl: "sha256:7c5ae606f580d495771a58f94e11a08bf8f318a46d4ecb334bc1db7ac07ca1dd"
+      dfe-loader: "sha256:d04d8e059598e38b70eb2b79da5462af68d25ad6c381237df17fec25901ced26"  # 1.18.78-rc.2
+      dfe-receiver: "sha256:3a9aa062dc1b81c4a0ef26da8be8a72eb9f7b1695402ceb6acc275841b2d6b72"  # 1.15.74-rc.3
+      dfe-transform-elastic: "sha256:249d44630d1e6297e41fdc6a4c5bb4429f6ea96180c610a0ff3c6f9d2d0eb379"  # 1.1.37-rc.2
+      dfe-transform-vector: "sha256:128c182eb96d04f1c961702dbb2c1f0ba617aa2b0913891886c4311b9fcb9bd4"  # 1.0.70-rc.3
+      dfe-transform-vrl: "sha256:8e02c17a99e98873b229b390bd48c14ab5d8597b6e5fadad47f35fbaff6edb69"  # 1.1.53-rc.3
       dfe-ui: "sha256:aecde01e14e5431a33f492a811382a1bfc50d8277d8cccf0d70dcefc1c4e5b11"
 
     # Digests for the third-party images, keyed like their version under services: or bootstrap:.
@@ -15700,7 +15700,7 @@ stacks:
       otel-collector: "sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f"
       gnmic: "sha256:b93295aed11b06ff18b1825c9fbc1772a9593b6f7494d0e1244340f09050147c"
       git-sync: "sha256:6eabb33faf08810811756f364a8e2ec9a3a2622363352e469f7bef78cc2294f5"
-      vector: "sha256:3bb7ed5152910ed51729e256937b1d8a4bf67ff624e9d565e8e5877bffd015c7"
+      vector: "sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
       busybox: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
       forgejo: "sha256:9a95f97ccfdf374472c96d958f6e3788d54076e0349fdce7af56ba8541d066b2"
       valkey: "sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66"

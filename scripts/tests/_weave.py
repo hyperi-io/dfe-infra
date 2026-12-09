@@ -81,23 +81,20 @@ LIBRARY_CHART = "oci://ghcr.io/hyperi-io/charts/scalo-service"
 LIBRARIES = {
     "2.14.15": "sha256:f7330b648692e2eca2ec0819a82944b05a1dcb4b27cf8b95afce6912ed94a823",
     "2.14.30": "sha256:5218182a56f69797bfe5e0b06177f426c3dfe759042bc13873f84d200e10f392",
-    "2.14.40": "sha256:1e04e4375bc3a33ae922b39bcc75deda0bb2e65311bf48940eace972c4648676",
-    "2.14.48": "sha256:b859a77a3eed9a11ff442c69fd01bff6b024370653856c9898eed3768a72465e",
-    "2.14.49": "sha256:ec843d3500a8bb26cdf04ab86b5cf955dfc78bfd5f661b2c96f482cdc8398c6d",
-    "2.14.54": "sha256:95deef6308384dc45e40196bd698079f6bceab8be887d33194dfb0f764449ffc",
+    "2.14.74": "sha256:47d7c4ee1f914bae452da9e28e183c4999a653c7d6a8528da540d6039244e541",
 }
 LIBRARY_VERSION = "2.14.30"
 COMPONENT_LIBRARY = {
     "culvert": "2.14.15",
-    "dfe-archiver": "2.14.48",
+    "dfe-archiver": "2.14.74",
     "dfe-engine": "2.14.15",
-    "dfe-fetcher": "2.14.49",
+    "dfe-fetcher": "2.14.74",
     "dfe-hyperdx": "2.14.15",
-    "dfe-loader": "2.14.54",
-    "dfe-receiver": "2.14.54",
-    "dfe-transform-elastic": "2.14.48",
-    "dfe-transform-vector": "2.14.48",
-    "dfe-transform-vrl": "2.14.48",
+    "dfe-loader": "2.14.74",
+    "dfe-receiver": "2.14.74",
+    "dfe-transform-elastic": "2.14.74",
+    "dfe-transform-vector": "2.14.74",
+    "dfe-transform-vrl": "2.14.74",
 }
 
 

@@ -61,7 +61,7 @@ tls:
     enabled: false
 
   # ECDSA P-384 / SHA-384 leaf, not cert-manager's RSA-2048 default:
-  # docs/cnsa-standard.md#certificates.
+  # docs/cnsa-standard.md#certificates-and-tokens.
   privateKey:
     algorithm: ECDSA        # ECDSA | RSA
     size: 384               # P-384; 3072+ if RSA
@@ -70,7 +70,7 @@ tls:
   # Edge TLS posture (ClientTrafficPolicy): docs/cnsa-standard.md#transport-tls.
   edge:
     enabled: true
-    # TLS 1.3 only (docs/cnsa-standard.md#profiles). Quote it: an unquoted 1.3
+    # TLS 1.3 only (docs/cnsa-standard.md#profile). Quote it: an unquoted 1.3
     # parses as a float and is rejected.
     minVersion: "1.3"
     maxVersion: "1.3"
