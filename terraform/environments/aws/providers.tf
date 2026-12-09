@@ -17,5 +17,8 @@ provider "confluent" {
   max_retries = local.confluent_max_retries
 }
 
-// Reads REDPANDA_CLIENT_ID and REDPANDA_CLIENT_SECRET from the environment, and fails at configure time without them.
-provider "redpanda" {}
+// Reads REDPANDA_CLIENT_ID and REDPANDA_CLIENT_SECRET from the environment. Without them it still configures, so a
+// plan on any other kafka.provider needs no Redpanda credential, and only module.redpanda's resources fail.
+provider "redpanda" {
+  skip_credentials_validation = true
+}

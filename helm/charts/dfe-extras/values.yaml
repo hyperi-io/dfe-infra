@@ -14,15 +14,15 @@ extras:
   # The version each component's objects are labelled with, and the engine image tag the hunt runner and keda shim run
   # (image.tag empty takes it). Each is versions.yaml apps.<component>, checked by scripts/check_versions_drift.py.
   appVersions:
-    dfe-engine: "v1.22.96-rc.1"
+    dfe-engine: "v1.22.96-rc.5"
     dfe-ui: "v1.7.48"
-    dfe-receiver: "v1.15.74-rc.1"
-    dfe-loader: "v1.18.78-rc.1"
-    dfe-archiver: "v1.7.56-rc.1"
-    dfe-fetcher: "v1.4.63-rc.1"
-    dfe-transform-vrl: "v1.1.53-rc.1"
-    dfe-transform-vector: "v1.0.70-rc.1"
-    dfe-transform-elastic: "v1.1.37-rc.1"
+    dfe-receiver: "v1.15.74-rc.3"
+    dfe-loader: "v1.18.78-rc.2"
+    dfe-archiver: "v1.7.56-rc.2"
+    dfe-fetcher: "v1.4.63-rc.2"
+    dfe-transform-vrl: "v1.1.53-rc.3"
+    dfe-transform-vector: "v1.0.70-rc.3"
+    dfe-transform-elastic: "v1.1.37-rc.2"
     culvert: "v2.1.32"
     dfe-hyperdx: "v0.3.28"
 
@@ -273,7 +273,7 @@ extras:
       image:
         repository: ""
         tag: ""
-        digest: "sha256:143cf97fedecacba0e84fa1e5ce72b55eb4bba2e741cd2b76f7a6b14baf8b74e"
+        digest: "sha256:0c765ee338d4b8c97273d325b6fcd9146bc980dd996bf182500f178de7b0c877"
         pullPolicy: IfNotPresent
       stackVersion: ""
       profile: ""
@@ -448,8 +448,8 @@ extras:
           enabled: true
           image:
             repository: registry.k8s.io/git-sync/git-sync
-            tag: "v4.8.0"           # == versions.yaml services.git-sync
-            digest: "sha256:a20644562fba94773e594885cb001aadb5a3172175f13ac1215e5b2033c9200e"
+            tag: "v4.8.1"           # == versions.yaml services.git-sync
+            digest: "sha256:6eabb33faf08810811756f364a8e2ec9a3a2622363352e469f7bef78cc2294f5"
             pullPolicy: IfNotPresent
           mountPath: /deploy-repo
           link: current

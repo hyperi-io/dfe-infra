@@ -53,7 +53,7 @@ You need:
    python3 scripts/render_dial.py --tofu
    ```
 
-4. Export the Kafka provider's credentials. They never go in a file. Export `CONFLUENT_CLOUD_API_KEY` and `CONFLUENT_CLOUD_API_SECRET` for Confluent Cloud. The Redpanda provider checks for `REDPANDA_CLIENT_ID` and `REDPANDA_CLIENT_SECRET` on every plan, whichever Kafka you chose.
+4. Export the Kafka provider's credentials. They never go in a file. Export `CONFLUENT_CLOUD_API_KEY` and `CONFLUENT_CLOUD_API_SECRET` for Confluent Cloud, or `REDPANDA_CLIENT_ID` and `REDPANDA_CLIENT_SECRET` for Redpanda Cloud. Any other Kafka needs neither.
 
 5. Build the cluster. `tofu init` reads the state bucket, key and region from the tfvars.
 

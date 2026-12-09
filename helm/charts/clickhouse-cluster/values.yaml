@@ -13,9 +13,9 @@ clickhouse:
   # cluster, single or external. The profile sets the default and a deployer overrides it. docs/deployment/clickhouse.md
   mode: cluster
   name: dfe-clickhouse
-  version: "26.3.42.3"
+  version: "26.3.77.6"
   # Digest of the version above. versions.yaml services-digests.clickhouse-version.
-  imageDigest: "sha256:21d572843e59539c7d100286b6f5a6053c341fe4b33c2d7b74b1ff7cb24c5399"
+  imageDigest: "sha256:87196df3ffd59b4dc2652951cca8f7e4ba11440e5a261964603bac49d6ddccdf"
   # Cluster mode only.
   replicas: 3
   shardsCount: 1
@@ -38,9 +38,9 @@ clickhouse:
     replicas: 3
     image:
       repository: docker.io/clickhouse/clickhouse-keeper
-      tag: "26.3.42.3"   # versions.yaml services.clickhouse-keeper
+      tag: "26.3.77.6"   # versions.yaml services.clickhouse-keeper
       # versions.yaml services-digests.clickhouse-keeper.
-      digest: "sha256:8361ed78996d087f3e85622566f15517c502e169a63e70b44dafe6ddca6dd3f5"
+      digest: "sha256:9332e7a3b10626f9f30b6155258682cba0428e6369c9f797ce3cc3c658fbd2d9"
     storage:
       size: 10Gi
       storageClass: ""

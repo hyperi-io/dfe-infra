@@ -174,14 +174,7 @@ be, via `providers.tf`'s credential-free `provider "confluent"` /
 Fetch the value from your own secret store and export it before `tofu plan` /
 `tofu apply`; never write either one into a `*.auto.tfvars.json`.
 
-**`REDPANDA_CLIENT_ID`/`REDPANDA_CLIENT_SECRET` must be set for every plan
-against this root, even an `msk` or `strimzi` one.** Verified against the real
-provider binary: `redpanda` validates that a credential is PRESENT at provider
-configure time, before OpenTofu knows whether `count` on `module.redpanda` is
-0 or 1, so a plan with neither set fails with `no Client ID, Client Secret, or
-Token found` regardless of `kafka.provider`. A placeholder value is enough
-when redpanda-cloud is not the chosen provider -- nothing calls the API. The
-`confluent` provider carries no equivalent requirement.
+Neither pair is needed when `kafka.provider` names another Kafka: both providers configure without credentials, and only their own body's resources need them.
 
 This root creates no Kafka topic on any provider: dfe-engine creates every one
 at startup from the dfe-schemas manifest.

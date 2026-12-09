@@ -35,9 +35,9 @@ Everything here is decoupled from any pin FILE. The public surface is:
   version_key(tag)             -> sort key for vX.Y.Z[-rc.N] tags, rc below its release
   head_commit(org, repo, ref)  -> the commit sha a branch or tag points at
   commit_summary(org, repo, sha) -> (subject line, commit date) of that commit
-  repo_file(org, repo, ref, path) -> one file of a public repository at a ref, read anonymously
+  repo_file(org, repo, ref, path) -> one file of a repository at a ref, with GH_TOKEN when set
 
-Every DFE image and chart is public, so no read here takes a credential. Tags,
+Every DFE image and chart is public, so no registry read takes a credential. Tags,
 digests and build times come from the registry's own OCI API through
 oci_registry, anonymously. tag_digest tries `docker buildx imagetools` first, which
 also reads a private mirror the docker credential store is logged in to, and the
@@ -59,6 +59,7 @@ No third-party deps -- docker + gh + stdlib only.
 
 import datetime
 import json
+import os
 import random
 import re
 import subprocess
@@ -75,6 +76,8 @@ GHCR = "ghcr.io"
 
 # Where repo_file reads a public repository's files with no credential.
 RAW_FILES = "https://raw.githubusercontent.com"
+# Where repo_file reads them with GH_TOKEN, which a private repository needs.
+GITHUB_API = "https://api.github.com"
 
 # The only two failures that mean the tag is GONE rather than unreadable.
 _ABSENT = re.compile(r"not found|manifest unknown", re.IGNORECASE)
@@ -556,22 +559,33 @@ def commit_summary(org: str, repo: str, sha: str) -> tuple[str, str]:
 
 
 def repo_file(org: str, repo: str, ref: str, path: str) -> str:
-    """The text of one file in a public GitHub repository at a tag, branch or commit.
+    """The text of one file in a GitHub repository at a tag, branch or commit.
 
-    Read with no credential, so it answers where gh has no login, as in the stack
-    release gate. A busy host is retried on the quick schedule.
+    With GH_TOKEN set the file is read through the contents API with that token, which
+    a private repository needs. Without it the read takes no credential, which a public
+    repository answers. A busy host is retried on the quick schedule.
 
     Raises:
         RegistryError: The file is absent at that ref, or the host did not answer.
     """
-    url = (
-        f"{RAW_FILES}/{org}/{repo}/{urllib.parse.quote(ref)}/{urllib.parse.quote(path)}"
-    )
+    token = os.environ.get("GH_TOKEN", "")
+    quoted = urllib.parse.quote(path)
+    if token:
+        at = urllib.parse.quote(ref, safe="")
+        url = f"{GITHUB_API}/repos/{org}/{repo}/contents/{quoted}?ref={at}"
+        request = urllib.request.Request(
+            url, headers={"Accept": "application/vnd.github.raw+json"}
+        )
+        # Unredirected, so a redirect never hands the token to another host.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    else:
+        url = f"{RAW_FILES}/{org}/{repo}/{urllib.parse.quote(ref)}/{quoted}"
+        request = urllib.request.Request(url)
     waits = list(_QUICK_WAITS)
     while True:
         try:
             with urllib.request.urlopen(
-                url, timeout=oci_registry.TIMEOUT_SECONDS
+                request, timeout=oci_registry.TIMEOUT_SECONDS
             ) as response:
                 return response.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:

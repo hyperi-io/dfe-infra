@@ -375,37 +375,37 @@ content:
       kind: emit
       role: contract
       app: dfe-receiver
-      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.1@sha256:f44de49b29079be18cc3a322fabc537ead6273f74b6520316f36ebb6c1d5bab1"
+      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.3@sha256:92cc66c07a52ca734e89e5ad2b8da024b6cf168659ed06a4f686036a1cc24ac6"
     - name: dfe-loader-contract
       kind: emit
       role: contract
       app: dfe-loader
-      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.1@sha256:4f3bfc7e523cd753a42bf9cffe61c8c5cfb734f091ea3c42b55686eabb5f9b04"
+      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.2@sha256:3d89069a86236bee46b90e1d824ce1e6d737209b17d82b469cf61588ae4d804e"
     - name: dfe-archiver-contract
       kind: emit
       role: contract
       app: dfe-archiver
-      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.1@sha256:d8193c1480f50eed2a1d6dae63fcd9a93036eb1cef5b0b2043dde5cc75ce6793"
+      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.2@sha256:567f469393dd1a96b6db8ed0f9c109a5f86d198fac8312c8953c8d2b8bd2b78d"
     - name: dfe-fetcher-contract
       kind: emit
       role: contract
       app: dfe-fetcher
-      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.1@sha256:f3d6da3f51b5519ae820b412b3f16607ebcca91b6e2c1350a6fa9d6166ce153c"
+      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.2@sha256:d834be76acaa7d3fb0ce43103c9a2d578dbe4fdc703b63fa39613cbf5d13b99c"
     - name: dfe-transform-vrl-contract
       kind: emit
       role: contract
       app: dfe-transform-vrl
-      ref: "ghcr.io/hyperi-io/dfe-transform-vrl:v1.1.53-rc.1@sha256:86b1e1a0dd952669751fe8c7580eaade7dfc481586a66c9c7369673db156ba96"
+      ref: "ghcr.io/hyperi-io/dfe-transform-vrl:v1.1.53-rc.3@sha256:cd9d46752a898e87355c357e6d3855e109e0da9961c1b342b09190b9a95325b3"
     - name: dfe-transform-vector-contract
       kind: emit
       role: contract
       app: dfe-transform-vector
-      ref: "ghcr.io/hyperi-io/dfe-transform-vector:v1.0.70-rc.1@sha256:8bedd6d5acb28d9fc982325122c9a9f8a9dd5ee055358eda278694e5eac8205d"
+      ref: "ghcr.io/hyperi-io/dfe-transform-vector:v1.0.70-rc.3@sha256:84c03e9bbf34f5cbe6ab0ba08216e0b8b8889ffd64fbd0dfeba04f4553c99659"
     - name: dfe-transform-elastic-contract
       kind: emit
       role: contract
       app: dfe-transform-elastic
-      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37-rc.1@sha256:b0c3ad107c5658ae822e988b33bc9dae6ea99180be69de4c7682d8f09395da88"
+      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37-rc.2@sha256:a1d96c74562f55ff320af1f4de827a76ffbbf1dcedc13eea8ab81d6c42cd0dd7"
 # The contract's config writable path mounts at /config.
 config:
   mountPath: /config

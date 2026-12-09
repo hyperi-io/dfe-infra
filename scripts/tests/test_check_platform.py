@@ -40,8 +40,12 @@ import importlib.util
 import io
 import json
 import os
+import socket
+import ssl
+import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -672,6 +676,102 @@ def test_bootstrap_passes_the_stack_through() -> None:
     script = (BOOTSTRAP / "bootstrap.sh").read_text(encoding="utf-8")
     expect("bootstrap.sh runs the check", "check_platform.py" in script)
     expect("and hands it DFE_STACK_VERSION", '--stack "${DFE_STACK_VERSION}"' in script)
+
+
+# (openssl req key options, digest) for each API server leaf the verdict is read against.
+_LEAVES = {
+    "p384": (["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384"], "-sha384"),
+    "p256": (["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "-sha256"),
+    "rsa": (["-newkey", "rsa:2048"], "-sha256"),
+}
+
+
+def _leaf(kind: str, folder: Path) -> tuple[Path, Path]:
+    """A self-signed (cert, key) of one _LEAVES kind, made by openssl."""
+    key_args, digest = _LEAVES[kind]
+    cert, key = folder / f"{kind}.crt", folder / f"{kind}.key"
+    subject = ["-subj", "/CN=api.example.invalid"]
+    out = ["-keyout", str(key), "-out", str(cert)]
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            *key_args,
+            digest,
+            "-nodes",
+            "-days",
+            "1",
+            *subject,
+            *out,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+def test_preflight_names_the_kubernetes_exception_a_leaf_needs() -> None:
+    dfeops = _dfeops()
+    with tempfile.TemporaryDirectory() as td:
+        pems = {
+            kind: _leaf(kind, Path(td))[0].read_text(encoding="utf-8")
+            for kind in _LEAVES
+        }
+    level, msg = dfeops.kubernetes_tls_verdict(pems["p384"])
+    expect("a P-384 leaf signed with SHA-384 needs no exception", level == "ok", msg)
+    for kind, leaf in (("p256", "ECDSA P-256"), ("rsa", "RSA 2048")):
+        level, msg = dfeops.kubernetes_tls_verdict(pems[kind])
+        entry = json.loads(msg.split("infra/common.yaml: ", 1)[1])
+        expect(f"a {leaf} leaf warns", level == "warn", msg)
+        expect(
+            f"naming a {leaf} kubernetes entry the engine loads",
+            entry
+            == {
+                "name": "kubernetes-api",
+                "reason": f"API server serves an {leaf} chain",
+                "signatures": "public_pki",
+            },
+            msg,
+        )
+    level, msg = dfeops.kubernetes_tls_verdict("")
+    expect(
+        "an unread leaf warns that the need is unknown",
+        level == "warn" and "unknown" in msg,
+        msg,
+    )
+
+
+def test_preflight_reads_the_leaf_an_api_server_serves() -> None:
+    dfeops = _dfeops()
+    with tempfile.TemporaryDirectory() as td:
+        cert, key = _leaf("p256", Path(td))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        served = cert.read_text(encoding="utf-8")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+
+        def serve_one() -> None:
+            conn, _ = listener.accept()
+            with (
+                contextlib.suppress(OSError),
+                context.wrap_socket(conn, server_side=True),
+            ):
+                pass
+
+        thread = threading.Thread(target=serve_one, daemon=True)
+        thread.start()
+        pem = dfeops._leaf_pem(f"https://127.0.0.1:{port}", timeout=5)
+        thread.join(timeout=5)
+    expect("the served leaf comes back", pem.strip() == served.strip(), pem)
+    expect(
+        "a plain http URL reads nothing", dfeops._leaf_pem("http://127.0.0.1:1") == ""
+    )
+    expect(
+        "a closed port reads nothing",
+        dfeops._leaf_pem("https://127.0.0.1:1", timeout=1) == "",
+    )
 
 
 def main() -> int:

@@ -386,16 +386,16 @@ def test_keeper_serves_its_secure_port_from_its_own_certificate() -> None:
         )
 
 
-def test_the_profile_sets_the_servers_key_exchange_groups() -> None:
+def test_the_server_offers_cnsa2s_key_exchange_groups() -> None:
+    cnsa2 = "MLKEM1024:SecP384r1MLKEM1024:secp384r1"
     cases = (
-        ("standard", (), None),
-        ("cnsa2", (), "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
-        ("cnsa2", OBJECT_STORE, "MLKEM1024:SecP384r1MLKEM1024:secp384r1"),
-        ("cnsa2-strict", (), "MLKEM1024"),
+        ("cnsa2", (), cnsa2),
+        ("cnsa2 object", OBJECT_STORE, cnsa2),
+        ("TLS off", ("--set", "clickhouse.tls.enabled=false"), None),
     )
     for tier in ("single", "scale"):
         for profile, extra, groups in cases:
-            docs = server(tier, "--set", f"inClusterTls.profile={profile}", *extra)
+            docs = server(tier, *extra)
             cm = one(docs, "ConfigMap", "dfe-clickhouse-openssl")
             cnf = (cm or {}).get("data", {}).get("openssl.cnf", "")
             got = next(
@@ -407,7 +407,7 @@ def test_the_profile_sets_the_servers_key_exchange_groups() -> None:
                 None,
             )
             expect(
-                f"{tier} {profile}{' object' if extra else ''} groups are {groups}",
+                f"{tier} {profile} groups are {groups}",
                 got == groups,
                 f"got {got!r}",
             )
@@ -1139,19 +1139,15 @@ def test_required_acts_only_where_tls_is_on() -> None:
 
 
 def test_a_setting_a_client_cannot_honour_fails_the_render() -> None:
-    err = refusal(
-        "clickhouse-cluster",
-        *cascade("scale"),
-        "--set",
-        "inClusterTls.profile=cnsa2-strict",
-        *OBJECT_STORE,
-    )
-    expect(
-        "clickhouse-cluster cnsa2-strict with object storage is refused",
-        "inClusterTls.profile cnsa2-strict" in err,
-        f"stderr={err[-300:]!r}",
-    )
     client_cases = (
+        *(
+            (
+                "dfe-engine",
+                {"infra": {"inClusterTls": {"profile": name}}},
+                "the one TLS profile is cnsa2",
+            )
+            for name in ("standard", "cnsa2-strict")
+        ),
         (
             "dfe-loader",
             {"infra": {"clickhouse": {"tls": {"verify": False}}}},

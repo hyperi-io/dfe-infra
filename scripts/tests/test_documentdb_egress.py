@@ -68,11 +68,11 @@ ACCESS = POLICY_VALUES["documentdbAccess"]
 NS_LABEL = "kubernetes.io/metadata.name"
 READER = "dfe-hyperdx"
 VERSIONS = REPO_ROOT / "versions.yaml"
-# documentdb-kubernetes-operator 1.0.0 labels every instance pod `app: <cluster>`
+# documentdb-kubernetes-operator 1.2.2 labels every instance pod `app: <cluster>`
 # (internal/cnpg/cnpg_cluster.go getInheritedMetadataLabels) and selects its gateway
 # Service on that plus the primary role (internal/utils/util.go
-# GetDocumentDBServiceDefinition).
-OPERATOR_VERSION = "1.0.0"
+# GetDocumentDBServiceDefinition -> BuildGatewayService).
+OPERATOR_VERSION = "1.2.2"
 OPERATOR_APP_LABEL = "app"
 PRIMARY_ROLE = {"cnpg.io/instanceRole": "primary"}
 # CloudNativePG's instance manager listens here, and PostgreSQL on its usual port.
