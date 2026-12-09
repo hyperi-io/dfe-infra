@@ -6,9 +6,9 @@ cloud: local
 
 image:
   repository: otel/opentelemetry-collector-contrib
-  tag: "0.165.0"  # == versions.yaml services.otel-collector (drift-checked).
+  tag: "0.166.0"  # == versions.yaml services.otel-collector (drift-checked).
   # == versions.yaml services-digests.otel-collector (drift-checked).
-  digest: "sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea"
+  digest: "sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f"
   pullPolicy: IfNotPresent
 
 # The gateway's pod securityContext. The daemonset's is daemonset.podSecurityContext.
@@ -292,8 +292,8 @@ gnmic:
   enabled: false
   image:
     repository: ghcr.io/openconfig/gnmic
-    tag: "0.49.1"
-    digest: "sha256:d148508c7ab3e5fd446759648d529409c1e37c2cc99c8b681078d120ca1a302b"
+    tag: "0.50.0"
+    digest: "sha256:b93295aed11b06ff18b1825c9fbc1772a9593b6f7494d0e1244340f09050147c"
     pullPolicy: IfNotPresent
   # Device name -> gnmic target settings: address, insecure, skip-verify, tls-ca and the rest of gnmic's target keys. Required when enabled.
   targets: {}

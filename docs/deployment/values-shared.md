@@ -51,6 +51,10 @@ Every service boots with an opt-out release check. It is one POST of product, ve
 - `internalCA.present` comes from the appsets, off the cluster's `dfe.hyperi.io/edge` label, which decides whether the gateway deploys. The `true` in the file is bootstrap's default of edge on, for a render outside Argo.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
 
+## Engine TLS exceptions
+
+The engine dials its peers on cnsa2. `engineTls.exceptions` names a peer whose chain cnsa2 rejects, with a `name`, a `reason` and any of `versions`, `ciphers`, `groups` and `signatures`. `secretsException` is the same for OpenBao. The chain is the peer owner's, so the deploy repo's `infra/common.yaml` sets these. An RKE2 or RSA API server needs `kubernetes: {name: rke2-api, reason: "...", signatures: public_pki}`.
+
 ## Network ranges
 
 `networkModel` holds the ranges the CNI and kube-proxy hand out, as the cluster was installed. A deployment on different ranges changes them here and nowhere else. network-policies carves them out of every internet allow, so a compromised pod cannot reach pod or service space, and culvert pushes the service range as the route a tunnel client may take. A cloud root that knows its ranges writes them onto the cluster secret, and `layer2-platform.yaml` lays them over these.

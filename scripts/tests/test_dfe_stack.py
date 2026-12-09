@@ -918,12 +918,15 @@ def test_locked_versions_reads_the_resolved_package_not_a_specifier() -> None:
     expect("and nothing for a package the lock has none of", none == [], f"{none}")
 
 
-def _serving_files(files: dict[str, bytes], fail: list[int]):
+def _serving_files(files: dict[str, bytes], fail: list[int], token: str = ""):
     """Serve ``files`` by path on loopback and point registry_pins.repo_file at it.
 
-    Returns a context manager yielding the (path, Authorization) of every request.
+    Both of repo_file's hosts point there, with GH_TOKEN set to ``token`` (unset when
+    empty). Returns a context manager yielding the (path, Authorization) of every
+    request.
     """
     import contextlib
+    import os
     import threading
     from http.server import ThreadingHTTPServer
 
@@ -944,20 +947,24 @@ def _serving_files(files: dict[str, bytes], fail: list[int]):
     @contextlib.contextmanager
     def serving():
         pins = stack.registry_pins
-        original = pins.RAW_FILES, pins._sleep
+        original = pins.RAW_FILES, pins.GITHUB_API, pins._sleep
         server = ThreadingHTTPServer(("127.0.0.1", 0), Files)
         thread = threading.Thread(
             target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
         )
         thread.start()
-        pins.RAW_FILES, pins._sleep = (
-            f"http://127.0.0.1:{server.server_port}",
-            lambda s: None,
-        )
+        here = f"http://127.0.0.1:{server.server_port}"
+        pins.RAW_FILES, pins.GITHUB_API, pins._sleep = here, here, lambda s: None
+        held = os.environ.pop("GH_TOKEN", None)
+        if token:
+            os.environ["GH_TOKEN"] = token
         try:
             yield seen
         finally:
-            pins.RAW_FILES, pins._sleep = original
+            os.environ.pop("GH_TOKEN", None)
+            if held is not None:
+                os.environ["GH_TOKEN"] = held
+            pins.RAW_FILES, pins.GITHUB_API, pins._sleep = original
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
@@ -980,6 +987,20 @@ def test_repo_file_reads_a_public_file_with_no_credential() -> None:
         f"{seen}",
     )
     expect("carrying no credential", all(auth == "" for _, auth in seen), f"{seen}")
+
+
+def test_repo_file_reads_a_private_file_with_gh_token() -> None:
+    contents = "/repos/hyperi-io/dfe-engine/contents/uv.lock?ref=v1.22.46"
+    with _serving_files({contents: b"version = 1\n"}, [], "t0ken") as seen:
+        body = stack.registry_pins.repo_file(
+            "hyperi-io", "dfe-engine", "v1.22.46", "uv.lock"
+        )
+    expect("the file's text comes back", body == "version = 1\n", repr(body))
+    expect(
+        "read through the contents API with the token",
+        seen == [(contents, "Bearer t0ken")],
+        f"{seen}",
+    )
 
 
 def test_repo_file_absent_is_an_error_naming_it() -> None:
@@ -3611,7 +3632,7 @@ def test_a_gateway_bump_without_its_proxy_fails_strict() -> None:
 def test_a_proxy_bump_without_its_gateway_fails_strict() -> None:
     rule = _committed_rule("envoy-gateway-proxy-pairing")
     rc, out = _compat_check_over(
-        rule, _gateway_pins("v1.9.2", "distroless-v1.39.3"), strict=True
+        rule, _gateway_pins("v1.9.4", "distroless-v1.39.3"), strict=True
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect(
@@ -3642,7 +3663,7 @@ def test_a_cert_manager_bump_rechecks_the_gateway_api_crds_it_starts_on() -> Non
 def test_a_gateway_bump_rechecks_the_crds_cert_manager_starts_on() -> None:
     rule = _committed_rule("cert-manager-gateway-api-pairing")
     rc, out = _compat_check_over(
-        rule, _cert_manager_pins("v1.21.2", "v1.10.0"), strict=True
+        rule, _cert_manager_pins("v1.21.3", "v1.10.0"), strict=True
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect("naming the gateway pin it rejects", "FAIL" in out and "v1.10.0" in out, out)
@@ -3680,7 +3701,7 @@ def test_a_clickhouse_bump_without_its_keeper_fails_strict() -> None:
 def test_a_keeper_bump_without_its_server_fails_strict() -> None:
     rule = _committed_rule("clickhouse-keeper-server-pairing")
     rc, out = _compat_check_over(
-        rule, _clickhouse_pins("26.3.42.3", "26.3.43.1"), strict=True
+        rule, _clickhouse_pins("26.3.77.6", "26.3.43.1"), strict=True
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect(

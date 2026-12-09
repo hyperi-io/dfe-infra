@@ -43,9 +43,9 @@ VALUES = REPO_ROOT / "argocd" / "values"
 VERSIONS = REPO_ROOT / "versions.yaml"
 
 # --- fixture: what Strimzi writes on the pods it builds -----------------------
-# Recorded from github.com/strimzi/strimzi-kafka-operator at tag 1.2.0, the
-# release behind the pinned strimzi-kafka-operator chart 1.2.0.
-STRIMZI_VERSION = "1.2.0"
+# Recorded from github.com/strimzi/strimzi-kafka-operator at tag 1.3.1, the
+# release behind the pinned strimzi-kafka-operator chart 1.3.1.
+STRIMZI_VERSION = "1.3.1"
 
 # Custom-resource labels Strimzi does NOT copy onto the pods it builds -- the
 # default of STRIMZI_LABELS_EXCLUSION_PATTERN, operator-common/.../Labels.java:105-106,
@@ -67,7 +67,7 @@ def pool_pod_labels(
     """Labels on a KafkaNodePool pod.
 
     cluster-operator/.../model/KafkaPool.java:101-114 builds the pool labels from
-    the KafkaNodePool's own; KafkaCluster.java:1280 adds the two role labels;
+    the KafkaNodePool's own; KafkaCluster.java:1269 adds the two role labels;
     WorkloadUtils.java:267 adds the pod name and the StrimziPodSet controller.
     """
     component = f"{cluster}-{pool}"
@@ -96,8 +96,8 @@ def component_pod_labels(
     """Labels on an entity-operator or Cruise Control pod.
 
     AbstractModel.java:113-123 calls Labels.generateDefaultLabels (Labels.java:
-    492-506) with the component names from EntityOperator.java:115 and
-    CruiseControl.java:167.
+    492-506) with the component names from EntityOperator.java:118 and
+    CruiseControl.java:174.
     """
     return {
         **copied(kafka_labels),

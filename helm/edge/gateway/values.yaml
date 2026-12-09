@@ -26,7 +26,7 @@ envoyGateway:
   # The data-plane image both EnvoyProxy resources run: the
   # services.envoy-gateway-proxy pin in versions.yaml.
   proxy:
-    image: "docker.io/envoyproxy/envoy:distroless-v1.39.5@sha256:9d84a586119a27b50437dbb01eccd4722832741539b1ed53c8e9d6da6067a6e0"
+    image: "docker.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
   # The controller's extensionApis.enableEnvoyPatchPolicy, on in argocd/bootstrap/envoy-gateway-app.yaml.
   # False for a controller installed without it, and jwtAuthn is then refused.
   patchPolicy: true
@@ -61,7 +61,7 @@ tls:
     enabled: false
 
   # ECDSA P-384 / SHA-384 leaf, not cert-manager's RSA-2048 default:
-  # docs/cnsa-standard.md#certificates.
+  # docs/cnsa-standard.md#certificates-and-tokens.
   privateKey:
     algorithm: ECDSA        # ECDSA | RSA
     size: 384               # P-384; 3072+ if RSA
@@ -70,7 +70,7 @@ tls:
   # Edge TLS posture (ClientTrafficPolicy): docs/cnsa-standard.md#transport-tls.
   edge:
     enabled: true
-    # TLS 1.3 only (docs/cnsa-standard.md#profiles). Quote it: an unquoted 1.3
+    # TLS 1.3 only (docs/cnsa-standard.md#profile). Quote it: an unquoted 1.3
     # parses as a float and is rejected.
     minVersion: "1.3"
     maxVersion: "1.3"

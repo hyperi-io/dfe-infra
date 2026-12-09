@@ -32,8 +32,8 @@
 #
 # The images are tag@sha256 (toolbox.debian, toolbox.argocd-cli-image,
 # toolbox.yq-image), declared before the first FROM so a FROM can read them.
-ARG DEBIAN_TAG="trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
-ARG ARGOCD_IMAGE="v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335"
+ARG DEBIAN_TAG="trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG ARGOCD_IMAGE="v3.6.4@sha256:49f36ec5292e8009ef43e6404bdc123d59c0d52f992f9a6c9ec85e011a735121"
 ARG YQ_IMAGE="4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2"
 
 FROM quay.io/argoproj/argocd:${ARGOCD_IMAGE} AS argocd
@@ -43,12 +43,12 @@ FROM debian:${DEBIAN_TAG}
 
 ARG TARGETARCH
 
-ARG KUBECTL_VERSION="v1.35.10"
-ARG HELM_VERSION="v4.3.2"
-ARG ARGOCD_VERSION="v3.5.6"
-ARG TOFU_VERSION="1.13.9"
+ARG KUBECTL_VERSION="v1.35.11"
+ARG HELM_VERSION="v4.3.3"
+ARG ARGOCD_VERSION="v3.6.4"
+ARG TOFU_VERSION="1.13.11"
 ARG YQ_VERSION="v4.54.3"
-ARG CLICKHOUSE_VERSION="26.3.42.3"
+ARG CLICKHOUSE_VERSION="26.3.77.6"
 
 # Debian packages: everything with no upstream release cadence worth tracking
 # as its own versions.yaml pin.
@@ -118,13 +118,15 @@ RUN mkdir -p /etc/apt/keyrings /tmp/keys \
       /etc/apt/sources.list.d/opentofu.list /etc/apt/keyrings/opentofu.gpg \
       /etc/apt/sources.list.d/clickhouse.list /etc/apt/keyrings/clickhouse.gpg
 
-# helm: release tarball signed by the helm release key
-# 208DD36ED5BB3745A16743A4C7C6FBB5B91C1155, read from KEYS at the release tag.
+# helm: release tarball signed by one of the helm release keys, read from KEYS at
+# the release tag: 208DD36ED5BB3745A16743A4C7C6FBB5B91C1155 (Scott Rigby) or
+# BF888333D96A1C18E2682AAED79D67C9EC016739 (George Jenkins, signs v4.3.3).
 RUN mkdir -p /tmp/helm \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/KEYS \
       "https://raw.githubusercontent.com/helm/helm/${HELM_VERSION}/KEYS" \
     && pinned-keyring /tmp/helm/KEYS /tmp/helm/helm.gpg \
       208DD36ED5BB3745A16743A4C7C6FBB5B91C1155 \
+      BF888333D96A1C18E2682AAED79D67C9EC016739 \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/helm.tar.gz \
       "https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/helm.tar.gz.asc \

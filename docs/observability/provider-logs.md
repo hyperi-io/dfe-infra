@@ -15,7 +15,7 @@ Every row carries `cloud.provider` and `dfe.provider_log.source`, so dfe-hyperdx
 | `azure` | Diagnostic settings through an Event Hub | `azure_event_hub` (upstream stability: beta) | Chart only. No Azure cloud root exists. |
 | `gcp` | A log sink through a Pub/Sub subscription | `googlecloudpubsub` (upstream stability: beta) | Chart only. No GCP cloud root exists. |
 
-The receivers run in a separate workload, `<project>-otel-collector-provider-logs`, with a ServiceAccount of its own. `aws_cloudwatch` makes an STS identity call and dereferences the result without checking it. A failed call exits the collector process. In a separate pod that restarts the provider-logs container and leaves the gateway alone.
+The receivers run in a separate workload, `<project>-otel-collector-provider-logs`, with a ServiceAccount of its own. Only that pod holds the role that reads the provider's log groups, and the gateway and node agents hold none.
 
 ## AWS
 
