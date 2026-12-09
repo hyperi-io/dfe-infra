@@ -918,12 +918,15 @@ def test_locked_versions_reads_the_resolved_package_not_a_specifier() -> None:
     expect("and nothing for a package the lock has none of", none == [], f"{none}")
 
 
-def _serving_files(files: dict[str, bytes], fail: list[int]):
+def _serving_files(files: dict[str, bytes], fail: list[int], token: str = ""):
     """Serve ``files`` by path on loopback and point registry_pins.repo_file at it.
 
-    Returns a context manager yielding the (path, Authorization) of every request.
+    Both of repo_file's hosts point there, with GH_TOKEN set to ``token`` (unset when
+    empty). Returns a context manager yielding the (path, Authorization) of every
+    request.
     """
     import contextlib
+    import os
     import threading
     from http.server import ThreadingHTTPServer
 
@@ -944,20 +947,24 @@ def _serving_files(files: dict[str, bytes], fail: list[int]):
     @contextlib.contextmanager
     def serving():
         pins = stack.registry_pins
-        original = pins.RAW_FILES, pins._sleep
+        original = pins.RAW_FILES, pins.GITHUB_API, pins._sleep
         server = ThreadingHTTPServer(("127.0.0.1", 0), Files)
         thread = threading.Thread(
             target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
         )
         thread.start()
-        pins.RAW_FILES, pins._sleep = (
-            f"http://127.0.0.1:{server.server_port}",
-            lambda s: None,
-        )
+        here = f"http://127.0.0.1:{server.server_port}"
+        pins.RAW_FILES, pins.GITHUB_API, pins._sleep = here, here, lambda s: None
+        held = os.environ.pop("GH_TOKEN", None)
+        if token:
+            os.environ["GH_TOKEN"] = token
         try:
             yield seen
         finally:
-            pins.RAW_FILES, pins._sleep = original
+            os.environ.pop("GH_TOKEN", None)
+            if held is not None:
+                os.environ["GH_TOKEN"] = held
+            pins.RAW_FILES, pins.GITHUB_API, pins._sleep = original
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
@@ -980,6 +987,20 @@ def test_repo_file_reads_a_public_file_with_no_credential() -> None:
         f"{seen}",
     )
     expect("carrying no credential", all(auth == "" for _, auth in seen), f"{seen}")
+
+
+def test_repo_file_reads_a_private_file_with_gh_token() -> None:
+    contents = "/repos/hyperi-io/dfe-engine/contents/uv.lock?ref=v1.22.46"
+    with _serving_files({contents: b"version = 1\n"}, [], "t0ken") as seen:
+        body = stack.registry_pins.repo_file(
+            "hyperi-io", "dfe-engine", "v1.22.46", "uv.lock"
+        )
+    expect("the file's text comes back", body == "version = 1\n", repr(body))
+    expect(
+        "read through the contents API with the token",
+        seen == [(contents, "Bearer t0ken")],
+        f"{seen}",
+    )
 
 
 def test_repo_file_absent_is_an_error_naming_it() -> None:

@@ -38,13 +38,15 @@ jobs:
           sys.path.insert(0, "scripts")
           import suite_graph
           nodes = suite_graph.load()["nodes"].values()
-          repos = sorted({n["repo"].split("/", 1)[1] for n in nodes if "cloud_paths" in n})
-          print("repos=" + ",".join(repos))
+          repos = {n["repo"].split("/", 1)[1] for n in nodes if "cloud_paths" in n}
+          # release-gate reads the pinned engine's uv.lock and dfe-deploy's pins.yaml.
+          repos |= {"dfe-engine", "dfe-deploy"}
+          print("repos=" + ",".join(sorted(repos)))
           EOF
 
-      # cloud-delta compares commits in those repos. A private one needs this App token, and once
-      # every one is public github.token reads them all.
-      - name: Mint a read token for the cloud-delta compares
+      # cloud-delta compares commits in those repos and release-gate reads files from them. A
+      # private one needs this App token, and once every one is public github.token reads them all.
+      - name: Mint a read token for the gate's private reads
         id: gate-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:

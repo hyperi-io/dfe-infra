@@ -118,13 +118,15 @@ RUN mkdir -p /etc/apt/keyrings /tmp/keys \
       /etc/apt/sources.list.d/opentofu.list /etc/apt/keyrings/opentofu.gpg \
       /etc/apt/sources.list.d/clickhouse.list /etc/apt/keyrings/clickhouse.gpg
 
-# helm: release tarball signed by the helm release key
-# 208DD36ED5BB3745A16743A4C7C6FBB5B91C1155, read from KEYS at the release tag.
+# helm: release tarball signed by one of the helm release keys, read from KEYS at
+# the release tag: 208DD36ED5BB3745A16743A4C7C6FBB5B91C1155 (Scott Rigby) or
+# BF888333D96A1C18E2682AAED79D67C9EC016739 (George Jenkins, signs v4.3.3).
 RUN mkdir -p /tmp/helm \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/KEYS \
       "https://raw.githubusercontent.com/helm/helm/${HELM_VERSION}/KEYS" \
     && pinned-keyring /tmp/helm/KEYS /tmp/helm/helm.gpg \
       208DD36ED5BB3745A16743A4C7C6FBB5B91C1155 \
+      BF888333D96A1C18E2682AAED79D67C9EC016739 \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/helm.tar.gz \
       "https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/helm/helm.tar.gz.asc \
