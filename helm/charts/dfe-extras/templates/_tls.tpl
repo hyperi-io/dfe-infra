@@ -9,12 +9,20 @@ module's internal CA (the clickhouse.tls.internalCA.present fact the appsets set
 {{- $tls := $values.inClusterTls | default dict -}}
 {{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false ($values.clickhouse | default dict))) "true") -}}
 {{- if and (eq (toString $tls.enabled) "true") (eq (toString (get $tls .hop)) "true") $ca -}}
-{{- $profile := toString ($tls.profile | default "standard") -}}
-{{- if not (has $profile (list "standard" "cnsa2" "cnsa2-strict")) -}}
-{{- fail (printf "inClusterTls.profile is %q -- scalo's profiles are standard, cnsa2 and cnsa2-strict" $profile) -}}
-{{- end -}}
 true
 {{- end -}}
+{{- end }}
+
+{{/*
+dfe-extras.tlsProfile -- inClusterTls.profile, cnsa2 when unset. cnsa2 is the one profile: scalo fails config load on
+standard, and cnsa2-strict accepts ML-DSA-87 certificates, which cert-manager can't issue (cert-manager#9436).
+*/}}
+{{- define "dfe-extras.tlsProfile" -}}
+{{- $profile := toString (dig "profile" "" (.Values.inClusterTls | default dict)) | default "cnsa2" -}}
+{{- if ne $profile "cnsa2" -}}
+{{- fail (printf "inClusterTls.profile is %q -- the one TLS profile is cnsa2" $profile) -}}
+{{- end -}}
+{{- $profile -}}
 {{- end }}
 
 {{/*

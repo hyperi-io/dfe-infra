@@ -185,8 +185,8 @@ clickhouse:
 # TLS on the in-cluster DFE hops, on certs from issuerRef or the internal CA. See docs/threat-model.md#in-cluster-transport.
 inClusterTls:
   enabled: true
-  # standard | cnsa2 | cnsa2-strict, scalo's profile table.
-  profile: standard
+  # cnsa2, the one profile. Any other name fails the render (dfe-extras.tlsProfile).
+  profile: cnsa2
   issuerRef:
     name: ""
     kind: ClusterIssuer
