@@ -65,6 +65,9 @@ Subcommands:
                otel route's hostname and state, and the Secret holding the
                bearer token every sender presents. The readiness gate and the
                access summary print it.
+  app-env      Fail when an app pod's APP_ENV is not the posture the deployment's
+               env derives, so a production deploy really runs scalo's
+               production refusals. The readiness gate runs it.
   teardown     Tear the deployment down (wraps bootstrap/destroy.sh); optionally
                also destroy terraform state, then force-delete the secrets
                dfe-engine minted in Secrets Manager outside it.
@@ -4366,6 +4369,144 @@ def cmd_otel_ingress(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- app-env subcommand (every app pod runs the posture its deployment names) ---
+# argocd/values/apps/_common.yaml passes these through to APP_ENV and makes anything else production.
+_DEV_POSTURES = ("dev", "development", "local", "test", "ci")
+_ENV_ANNOTATION = "dfe.hyperi.io/env"
+
+
+def expected_app_env(env: str) -> str:
+    """The APP_ENV argocd/values/apps/_common.yaml derives from a deployment's env."""
+    posture = env.strip().lower()
+    return posture if posture in _DEV_POSTURES else "production"
+
+
+def container_app_env(container: dict, configmaps: Mapping[str, dict]) -> str | None:
+    """The APP_ENV a container starts with, or None when nothing sets it.
+
+    Resolved the way the kubelet does: each envFrom ConfigMap in order, its
+    prefix applied, then the env list over them. A key read from a ConfigMap
+    that is absent reads as unset.
+    """
+    value = None
+    for source in container.get("envFrom") or []:
+        ref = source.get("configMapRef") or {}
+        data = configmaps.get(ref.get("name", "")) or {}
+        prefix = source.get("prefix") or ""
+        if not "APP_ENV".startswith(prefix):
+            continue
+        key = "APP_ENV"[len(prefix) :]
+        if key in data:
+            value = data[key]
+    for entry in container.get("env") or []:
+        if entry.get("name") != "APP_ENV":
+            continue
+        ref = (entry.get("valueFrom") or {}).get("configMapKeyRef")
+        if ref:
+            value = (configmaps.get(ref.get("name", "")) or {}).get(ref.get("key"))
+        else:
+            value = entry.get("value")
+    return value
+
+
+def app_env_findings(
+    env: str, pods: list[dict], configmaps: Mapping[str, dict]
+) -> tuple[list[str], list[str]]:
+    """The (failures, warnings) for every container in pods that runs a scalo app.
+
+    A container is held to APP_ENV when it sets it, or when it runs the image of
+    one that does, because a sidecar on the app's image resolves an unset
+    APP_ENV to development. An unset one fails outside a dev posture and warns
+    inside it. A wrong value fails in either.
+
+    Args:
+        env: The deployment's env, as the cluster secret's annotation holds it.
+        pods: Pod objects from ``kubectl get pods -o json``.
+        configmaps: Each ConfigMap's data by name, from the pods' namespace.
+
+    Returns:
+        One line per failing container, then one per warned container.
+    """
+    want = expected_app_env(env)
+    dev = want != "production"
+    failures: list[str] = []
+    warnings: list[str] = []
+    for pod in pods:
+        pod_name = (pod.get("metadata") or {}).get("name", "<unnamed>")
+        containers = (pod.get("spec") or {}).get("containers") or []
+        values = {}
+        for container in containers:
+            found = container_app_env(container, configmaps)
+            if found is not None:
+                values[container.get("name")] = found
+        if not values:
+            (warnings if dev else failures).append(
+                f"{pod_name}: no container sets APP_ENV, want {want}"
+            )
+            continue
+        app_images = {c.get("image") for c in containers if c.get("name") in values}
+        for container in containers:
+            name = container.get("name")
+            label = f"{pod_name}/{name}"
+            if name in values:
+                if values[name] != want:
+                    failures.append(f"{label}: APP_ENV={values[name]}, want {want}")
+            elif container.get("image") in app_images:
+                (warnings if dev else failures).append(
+                    f"{label}: APP_ENV unset on the app's image, so scalo runs it as development, want {want}"
+                )
+    return failures, warnings
+
+
+def cmd_app_env(args: argparse.Namespace) -> int:
+    """Fail when an app pod's APP_ENV is not the one the deployment's env derives."""
+    kube = ["kubectl"]
+    if args.kubeconfig:
+        kube += ["--kubeconfig", args.kubeconfig]
+    if args.context:
+        kube += ["--context", args.context]
+    rc, secret, err = _kubectl_json(
+        kube, "-n", args.argocd_namespace, "get", "secret", "dfe-cluster"
+    )
+    env = ((secret.get("metadata") or {}).get("annotations") or {}).get(
+        _ENV_ANNOTATION, ""
+    )
+    if rc != 0 or not env:
+        why = err or f"it carries no {_ENV_ANNOTATION} annotation"
+        print(
+            f"  [FAIL] APP_ENV: cannot read the deployment's env from {args.argocd_namespace}/dfe-cluster: {why}"
+        )
+        return 1
+    rc, pods, err = _kubectl_json(
+        kube, "-n", args.namespace, "get", "pods", "-l", _ENV_ANNOTATION
+    )
+    if rc != 0:
+        print(f"  [FAIL] APP_ENV: cannot list the pods in {args.namespace}: {err}")
+        return 1
+    rc, maps, err = _kubectl_json(kube, "-n", args.namespace, "get", "configmaps")
+    if rc != 0:
+        print(
+            f"  [FAIL] APP_ENV: cannot read the ConfigMaps in {args.namespace}: {err}"
+        )
+        return 1
+    configmaps = {
+        (m.get("metadata") or {}).get("name", ""): m.get("data") or {}
+        for m in maps.get("items") or []
+    }
+    items = pods.get("items") or []
+    failures, warnings = app_env_findings(env, items, configmaps)
+    for line in warnings:
+        print(f"  [warn] {line} (env={env} is a dev posture)")
+    for line in failures:
+        print(f"  [FAIL] {line}")
+    if failures:
+        return 1
+    print(
+        f"  [pass] APP_ENV={expected_app_env(env)} on {len(items)} app pod(s) in {args.namespace}, from env={env}"
+    )
+    return 0
+
+
 # --- ui subcommand (onboarding root, then the dfe-ui Playwright suite) --------
 # Playwright budgets for a deployed stack, which answers several times slower than
 # the docker stack the dfe-ui suite's own defaults were set against.
@@ -7295,6 +7436,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="the Secret holding the bearer token (otel.ingress.auth.secretName)",
     )
     oi.set_defaults(func=cmd_otel_ingress)
+
+    ae = sub.add_parser(
+        "app-env",
+        help="fail when an app pod's APP_ENV is not the posture its deployment's env derives",
+        description="Reads the env annotation on the ArgoCD cluster secret and the "
+        "APP_ENV of every pod labelled with it. The readiness gate runs it.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    ae.add_argument(
+        "--kubeconfig",
+        default=os.environ.get("KUBECONFIG"),
+        help="kubeconfig for the target cluster (default: $KUBECONFIG / current context)",
+    )
+    ae.add_argument("--context", default=None, help="kubeconfig context")
+    ae.add_argument("--namespace", required=True, help="the app namespace (DFE_NS)")
+    ae.add_argument(
+        "--argocd-namespace",
+        default="argocd",
+        help="the namespace holding the dfe-cluster secret",
+    )
+    ae.set_defaults(func=cmd_app_env)
 
     # pin -- resolve a version's registry digest and (with --write) set the
     # current stack's digests: in versions.yaml. Registered from resolve_pins.

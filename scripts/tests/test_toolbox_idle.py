@@ -916,17 +916,28 @@ def wait_for_activity(path: Path, timeout: float = 10) -> str:
 def attach(argv: list[str], env: dict[str, str], activity: Path) -> tuple[str, str]:
     """Open a shell on a terminal: the activity value at attach, then after one command."""
     activity.write_text("0", encoding="utf-8")
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execvpe(argv[0], argv, {**os.environ, **env})  # noqa: S606
+    # Popen, not pty.fork: forking a multi-threaded pytest worker is deprecated.
+    fd, terminal = pty.openpty()
+    shell = subprocess.Popen(
+        argv,
+        stdin=terminal,
+        stdout=terminal,
+        stderr=terminal,
+        env={**os.environ, **env},
+        start_new_session=True,
+    )
+    os.close(terminal)
     try:
         at_attach = wait_for_activity(activity)
         activity.write_text("0", encoding="utf-8")
         os.write(fd, b"true\n")
         after_command = wait_for_activity(activity)
         os.write(fd, b"exit\n")
+    except BaseException:
+        shell.kill()
+        raise
     finally:
-        os.waitpid(pid, 0)
+        shell.wait(timeout=10)
         os.close(fd)
     return at_attach, after_command
 

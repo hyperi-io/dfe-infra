@@ -1,4 +1,15 @@
 {{/*
+dfe-engine.appEnv -- APP_ENV from .Values.env, for the sidecars on the engine image. The thin charts take the same
+expression from argocd/values/apps/_common.yaml, and test_apps_common.py holds the two equal. scalo runs a process with
+no APP_ENV as development, which skips its production-only refusals.
+*/}}
+{{- define "dfe-engine.appEnv" -}}
+{{- $e := lower (trim (toString .Values.env)) -}}
+- name: APP_ENV
+  value: {{ ternary $e "production" (has $e (list "dev" "development" "local" "test" "ci")) | quote }}
+{{- end -}}
+
+{{/*
 dfe-engine.clickhouseAuthEnv -- the admin account the engine connects to ClickHouse as, to create every other user.
 No other workload takes it: the hunt runner and the keda shim connect as their own users (serviceClickhouseAuthEnv).
 Emits nothing when clickhouse.user is unset, which leaves the previous passwordless behaviour intact for a server

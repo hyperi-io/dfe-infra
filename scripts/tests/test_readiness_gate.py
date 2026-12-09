@@ -47,11 +47,15 @@ DESTROY = REPO_ROOT / "bootstrap" / "destroy.sh"
 # Answers kubectl's four read shapes off FAKE_KUBECTL_FIXTURE; an absent key is
 # an empty result, which is what a cluster with none of that kind returns. The
 # admin-links ConfigMap and the otel HTTPRoute are the exceptions: absent, each
-# is NotFound, as kubectl says.
+# is NotFound, as kubectl says. The dfe-cluster secret is fixture["cluster_secret"].
 FAKE_KUBECTL = """#!/usr/bin/env python3
 import json, os, sys
 
 args = sys.argv[1:]
+if "secret" in args and "dfe-cluster" in args:
+    fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
+    print(json.dumps(fixture.get("cluster_secret", {})))
+    sys.exit(0)
 if "httproute" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
     if fixture.get("otel_route") is None:
@@ -115,6 +119,11 @@ for line in fixture.get(key) or []:
 """
 
 
+def _cluster_secret(env: str) -> dict:
+    """The dfe-cluster secret as kubectl -o json returns it, carrying only the env annotation."""
+    return {"metadata": {"annotations": {"dfe.hyperi.io/env": env}}}
+
+
 def run_gate(
     fixture: dict,
     cwd: str | None = None,
@@ -131,6 +140,8 @@ def run_gate(
         kubectl.write_text(FAKE_KUBECTL, encoding="utf-8", newline="\n")
         kubectl.chmod(0o755)
         fixture_file = bindir / "fixture.json"
+        # A dev posture unless the test names one, so the APP_ENV check judges no fixture that did not ask.
+        fixture = {"cluster_secret": _cluster_secret("local"), **fixture}
         fixture_file.write_text(json.dumps(fixture), encoding="utf-8", newline="\n")
         log_file = bindir / "annotate.log"
         log_file.touch()
@@ -602,6 +613,160 @@ def test_the_credential_check_needs_the_namespace() -> None:
     expect(
         "no namespace skips the credential check",
         out.returncode == 0 and "no DFE_NS" in out.stdout,
+        f"rc={out.returncode} {out.stdout}",
+    )
+
+
+def _app_pod(*containers: tuple[str, str, str | None]) -> dict:
+    """A pod as kubectl -o json returns it, from (name, image, APP_ENV or None) per container."""
+    return {
+        "metadata": {"name": "dfe-engine-0"},
+        "spec": {
+            "containers": [
+                {
+                    "name": name,
+                    "image": image,
+                    "env": []
+                    if value is None
+                    else [{"name": "APP_ENV", "value": value}],
+                }
+                for name, image, value in containers
+            ]
+        },
+    }
+
+
+ENGINE = "registry.example/dfe-engine:v1"
+GIT_SYNC = "registry.example/git-sync:v4"
+
+
+def test_every_app_container_runs_the_posture_the_deployment_names() -> None:
+    """scalo keys its production refusals on APP_ENV, so a pod that misses it runs as development.
+
+    A sidecar on the app's image counts, and one on another image (git-sync) does not.
+    """
+    cases = [
+        # (case, env, containers, wants the gate to pass, words the output must carry)
+        (
+            "production on the app and its sidecar passes",
+            "staging",
+            [
+                ("engine", ENGINE, "production"),
+                ("shim", ENGINE, "production"),
+                ("git-sync", GIT_SYNC, None),
+            ],
+            True,
+            "APP_ENV=production on 1 app pod",
+        ),
+        (
+            "a sidecar on the app's image with no APP_ENV fails outside a dev posture",
+            "prod",
+            [("engine", ENGINE, "production"), ("shim", ENGINE, None)],
+            False,
+            "dfe-engine-0/shim: APP_ENV unset",
+        ),
+        (
+            "the same sidecar only warns in a dev posture",
+            "local",
+            [("engine", ENGINE, "local"), ("shim", ENGINE, None)],
+            True,
+            "[warn] dfe-engine-0/shim",
+        ),
+        (
+            "a wrong value fails in any posture",
+            "local",
+            [("engine", ENGINE, "production")],
+            False,
+            "APP_ENV=production, want local",
+        ),
+        (
+            "a pod where nothing sets APP_ENV fails outside a dev posture",
+            "customer-acme",
+            [("engine", ENGINE, None)],
+            False,
+            "no container sets APP_ENV, want production",
+        ),
+    ]
+    for case, env, containers, passes, said in cases:
+        out = run_gate(
+            {
+                **HEALTHY,
+                "setup_status": "False",
+                "cluster_secret": _cluster_secret(env),
+                "json": {"pods": [_app_pod(*containers)]},
+            },
+            DFE_NS="dfe-local",
+            DFE_ENV=env,
+        )
+        expect(
+            f"{case}: gate exit",
+            (out.returncode == 0) == passes,
+            f"rc={out.returncode} {out.stdout}",
+        )
+        expect(f"{case}: says so", said in out.stdout, out.stdout)
+
+
+def test_app_env_is_read_through_the_charts_env_configmap() -> None:
+    """The thin charts deliver APP_ENV through envFrom on <app>-env, which the kubelet resolves."""
+    pod = {
+        "metadata": {"name": "dfe-loader-0"},
+        "spec": {
+            "containers": [
+                {
+                    "name": "dfe-loader",
+                    "image": "registry.example/dfe-loader:v1",
+                    "envFrom": [{"configMapRef": {"name": "dfe-loader-env"}}],
+                }
+            ]
+        },
+    }
+    for case, data, passes, said in (
+        (
+            "production in the ConfigMap passes",
+            {"APP_ENV": "production"},
+            True,
+            "APP_ENV=production on 1 app pod",
+        ),
+        (
+            "a ConfigMap without APP_ENV fails",
+            {"RUST_LOG": "info"},
+            False,
+            "dfe-loader-0: no container sets APP_ENV",
+        ),
+    ):
+        out = run_gate(
+            {
+                **HEALTHY,
+                "setup_status": "False",
+                "cluster_secret": _cluster_secret("prod"),
+                "json": {
+                    "pods": [pod],
+                    "configmaps": [
+                        {"metadata": {"name": "dfe-loader-env"}, "data": data}
+                    ],
+                },
+            },
+            DFE_NS="dfe-local",
+            DFE_ENV="prod",
+        )
+        expect(
+            f"{case}: gate exit",
+            (out.returncode == 0) == passes,
+            f"rc={out.returncode} {out.stdout}",
+        )
+        expect(f"{case}: says so", said in out.stdout, out.stdout)
+
+
+def test_a_cluster_secret_with_no_env_fails_the_app_env_check() -> None:
+    """Without the env annotation there is no posture to hold the pods to, which is not a pass."""
+    out = run_gate(
+        {**HEALTHY, "setup_status": "False", "cluster_secret": {}},
+        DFE_NS="dfe-local",
+        DFE_ENV="local",
+    )
+    expect(
+        "an unreadable posture fails the gate",
+        out.returncode != 0 and "cannot read the deployment's env" in out.stdout,
         f"rc={out.returncode} {out.stdout}",
     )
 

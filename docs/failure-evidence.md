@@ -14,6 +14,10 @@ When the gate times out it runs `dfe-ops readiness-report` once, because a ready
 
 `dfe-ops creds` prints where each minted credential is fetched from, reading both Secret names off the live engine Deployment.
 
+## The readiness gate's APP_ENV check
+
+After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV the cluster secret's `dfe.hyperi.io/env` derives. The dev values pass through and anything else is `production`. scalo keys its production-only refusals on APP_ENV, so a pod without it runs as development. A wrong value FAILS everywhere. A pod that sets none, or a sidecar on the app's image without it, FAILS outside the dev values and warns inside them.
+
 ## When a stage fails
 
 The cycle runs `dfe-ops failure-evidence` once before the destroy, so the evidence outlives the cluster. It writes one file per capture into a timestamped directory under `--evidence-dir` (default `failure-evidence/` under `--acceptance-shots-dir`). The captures:

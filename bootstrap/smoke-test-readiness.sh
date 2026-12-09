@@ -175,6 +175,21 @@ check_admin_uis() {
   fi
 }
 
+# Every app pod runs the APP_ENV its deployment's env derives, so a production
+# deploy really runs scalo's production refusals. `dfe-ops app-env` owns the verdicts.
+check_app_env() {
+  local repo_root
+  if [[ -z "${DFE_NS}" ]]; then
+    echo "  [skip] APP_ENV check: no DFE_NS"
+    return 0
+  fi
+  repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+  if ! python3 "${repo_root}/scripts/dfe-ops" app-env --namespace "${DFE_NS}" 2>&1; then
+    echo "=== READINESS GATE FAILED: an app pod does not run the posture the deployment names"
+    return 1
+  fi
+}
+
 # The edge issuer mode and, in self-signed mode, whether the root was restored or
 # newly minted (#238). Informational: a fresh root is a working deploy, so it
 # never fails the gate. `dfe-ops ca --status` owns the wording.
@@ -296,6 +311,7 @@ while :; do
     # Ready is not the same as safe: a healthy stack on the shipped admin
     # password is open, so the credential verdict decides the exit code too.
     check_default_credentials || exit 1
+    check_app_env || exit 1
     check_admin_uis || exit 1
     report_issuer_mode
     report_otel_ingress
