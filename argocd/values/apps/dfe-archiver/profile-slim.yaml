@@ -1,5 +1,7 @@
 # Direct transport: no broker, so no kafka DLQ.
 extraEnv:
+  # The Push listener serves plaintext: no listen_tls wiring yet. Production refuses that without this.
+  DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT: "true"
   DFE_ARCHIVER_TRANSPORT: grpc
   DFE_ARCHIVER_GRPC_LISTEN: "0.0.0.0:6000"
   DFE_ARCHIVER_DLQ_ENABLED: "false"

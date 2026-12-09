@@ -47,6 +47,7 @@ from _gate import (
     CLOUDS,
     INSTANCE,
     PROFILES,
+    effective_env,
     golden,
     object_id,
     render_differences,
@@ -469,7 +470,12 @@ SCENARIOS = [
                 "DFE_LOADER_CLICKHOUSE_HOSTS": "dfe-clickhouse.clickhouse.svc.cluster.local:8123",
                 "DFE_LOADER_CLICKHOUSE_USERNAME": "dfe_loader",
             },
-            "unset": ["SSL_CERT_FILE", "DFE_LOADER_TRANSPORT"],
+            # A deployer's plaintext choice beside a CA keeps the app's refusal.
+            "unset": [
+                "DFE_LOADER_CLICKHOUSE__TLS__ENABLED",
+                "DFE_LOADER_CLICKHOUSE__ALLOW_INSECURE_TRANSPORT",
+                "DFE_LOADER_TRANSPORT",
+            ],
         },
         id="loader-plaintext-clickhouse",
     ),
@@ -486,7 +492,7 @@ SCENARIOS = [
             "env": {
                 "DFE_LOADER_TRANSPORT": "grpc",
                 "DFE_LOADER_CLICKHOUSE_HOSTS": "dfe-clickhouse.clickhouse.svc.cluster.local:8443",
-                "SSL_CERT_FILE": "/etc/dfe-trust/ca-bundle.pem",
+                "DFE_LOADER_CLICKHOUSE__TLS__CA_PATHS": "/etc/dfe-clickhouse-ca/ca.crt",
             },
             "unset": ["DFE_LOADER_KAFKA_BROKERS", "DFE_LOADER_DLQ_TOPIC"],
         },
@@ -1137,6 +1143,48 @@ def test_a_clickhouse_tls_setup_the_loader_cannot_dial_is_refused(
     """The loader's refusals move with dfe-loader-env."""
     with pytest.raises(RenderError, match=message):
         render("dfe-loader", "scale", "aws", overlay={"clickhouse": clickhouse})
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "allow", "refused"),
+    [
+        ("http://minio.example.internal:9000", False, True),
+        ("HTTP://minio.example.internal", False, True),
+        ("http://minio.example.internal:9000", True, False),
+        ("http://localhost:9000", False, False),
+        ("http://127.0.0.1:9000", False, False),
+        ("http://[::1]:9000", False, False),
+        ("https://minio.example.internal", False, False),
+    ],
+    ids=[
+        "http",
+        "upper-case",
+        "opted-out",
+        "localhost",
+        "ipv4-loopback",
+        "ipv6-loopback",
+        "https",
+    ],
+)
+def test_a_plain_http_object_store_off_loopback_is_refused(
+    endpoint: str, allow: bool, refused: bool
+) -> None:
+    """dfe-archiver refuses it in production, so the render names it first."""
+    overlay = {"s3": {"endpoint": endpoint, "bucket": "archive"}}
+    if allow:
+        overlay["archive"] = {"allowInsecureTransport": True}
+    if refused:
+        with pytest.raises(
+            RenderError, match=re.escape("archive.allowInsecureTransport")
+        ):
+            render("dfe-archiver", "scale", "aws", overlay=overlay)
+        return
+    env = effective_env(
+        render_app("dfe-archiver", "scale", "aws", overlay=overlay),
+        "Deployment/dfe-archiver",
+    )
+    got = env.get("DFE_ARCHIVER_ARCHIVE_ALLOW_INSECURE_TRANSPORT")
+    assert (got == "true") is allow, f"got {got!r}"
 
 
 def test_a_fullname_override_outside_the_project_fails() -> None:
