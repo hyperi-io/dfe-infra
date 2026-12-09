@@ -15666,7 +15666,7 @@ stacks:
       dfe-transform-elastic: "sha256:a1d96c74562f55ff320af1f4de827a76ffbbf1dcedc13eea8ab81d6c42cd0dd7"
       dfe-hyperdx: "sha256:278327f9ab9afa24483d1d18ec43d5191a52ab6f6962134b034d6c0d604b3e23"
       culvert: "sha256:87e68c72ae85f64a82f37d1e349f46b8112260d94c04b37110f0253e592bdfa5"
-      dfe-toolbox-base: "sha256:2d3940c3fe864978c46d9ce1d2d276f7f2a42694753d4a358ba088321ae9109d"
+      dfe-toolbox-base: "sha256:cf762f5f31115f2c91982b8b9f957df542445139c566082f38b4b36d92661288"  # The v1.0.9 index, built 2026-12-09.
 
     # Each component's thin chart, assembled from its deployment contract, by manifest digest and
     # keyed by deploy.service. The layer 2 appsets carry a literal copy (check_versions_drift.py),

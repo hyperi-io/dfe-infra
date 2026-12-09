@@ -49,7 +49,7 @@ image:
   tag: "v1.0.9"
   # stacks.<current>.digests.dfe-toolbox-base, drift-checked ("dfe-toolbox chart
   # image digest"); dfe-common.image renders tag@digest.
-  digest: "sha256:2d3940c3fe864978c46d9ce1d2d276f7f2a42694753d4a358ba088321ae9109d"
+  digest: "sha256:cf762f5f31115f2c91982b8b9f957df542445139c566082f38b4b36d92661288"
   pullPolicy: IfNotPresent
 
 # The DFE namespaces the pod may read from when kubeApiAccess is true, and
