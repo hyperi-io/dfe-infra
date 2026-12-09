@@ -84,9 +84,9 @@ The freeze test allows that `stack.previous` rewrite in a tagged block and no ot
 - `check_versions_drift.py --fix` propagates the SSoT into the pin mirrors that Renovate can't reach (appset pins, `Chart.yaml` appVersions).
 - `release-gate` fails a release-maturity stack that still has unpublished apps, a DFE-owned pin that is not a plain `vX.Y.Z`, or a DFE image whose pinned index lacks `linux/amd64` or `linux/arm64`. A deployment schedules onto arm64 (the AWS node pools) or amd64 (most on-prem nodes), and an image missing either pulls fine and dies at exec on the other. It fails an image whose `linux/arm64` SLSA provenance names a builder other than `linux/arm64`, because that half was built under QEMU emulation, and one with no provenance to show either way. It fails a dfe-transform-vector image whose `io.hyperi.vector.version` label is not `services.vector` less its image variant, because dfe-fetcher runs that Vector beside it.
 
-At every maturity `release-gate` fails when `content.dfe-schemas` differs from the dfe-schemas the pinned dfe-engine's `uv.lock` locks. Move `content.dfe-schemas` to that locked version.
+At every maturity `release-gate` fails when `content.dfe-schemas` differs from the dfe-schemas the pinned dfe-engine's `uv.lock` locks. Move `content.dfe-schemas` to that locked version. It also fails when a pinned image or chart digest differs from what its tag resolves to now, so a tag moved without its digest fails on the pull request, not at Stack Release.
 
-The architecture check reads each index from the registry by digest, through `docker buildx imagetools`, which needs no login because every DFE package is public. A registry it can't read fails the gate. Below `release` the gate never touches the registry.
+The architecture check reads each index from the registry by digest, through `docker buildx imagetools`, which needs no login because every DFE package is public. A registry it can't read fails the gate. Below `release` it reads only the digests.
 
 `dfe-stack platforms --stack <version>` prints the same per-image verdict for any stack and exits 1 on a gap:
 

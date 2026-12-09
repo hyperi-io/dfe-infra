@@ -1402,16 +1402,26 @@ def _family_image_published(name: str, org: str, tag: str, host: str) -> bool:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    """Compare every image and thin-chart digest a stack pins with what its tag resolves to now.
+    """Compare every image and thin-chart digest a stack pins with what its tag resolves to now."""
+    _, v = stack_pins(load_root(), args.stack)
+    bad = registry_failures(v, args.registry)
+    if bad:
+        print(f"\n{bad} registry check(s) failed")
+        return 1
+    print("\nall image and chart digests match the registry")
+    return 0
+
+
+def registry_failures(v: dict, registry: str) -> int:
+    """How many of a stack's image and thin-chart digests differ from what their tags resolve to.
 
     The unpinned toolbox family images have no digest to compare, so each must be
     published at the family tag for both REQUIRED_PLATFORMS instead.
     """
-    _, v = stack_pins(load_root(), args.stack)
-    host, _, org = args.registry.partition("/")
+    host, _, org = registry.partition("/")
     if not org:
         raise SystemExit(
-            f"error: --registry {args.registry!r} names no org (want <host>/<org>)"
+            f"error: --registry {registry!r} names no org (want <host>/<org>)"
         )
     bad = 0
     for name, digest in sorted(v.get("digests", {}).items()):
@@ -1449,11 +1459,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             continue
         if not _pin_matches(label, org, f"charts/{chart}", version, digest, host):
             bad += 1
-    if bad:
-        print(f"\n{bad} registry check(s) failed")
-        return 1
-    print("\nall image and chart digests match the registry")
-    return 0
+    return bad
 
 
 # ---------------------------------------------------------------------------
@@ -2304,10 +2310,10 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
     A release must pin EVERY app; render silently comments out an app with no
     digest, so without this a release could cut a manifest MISSING a component
     and auto-advance `latest` to it. It must also carry both node architectures,
-    read from the registry by digest. rc/alpha/beta may carry either gap, and
-    their gate never touches the registry.
+    read from the registry by digest. rc/alpha/beta may carry either gap.
 
-    Both pin checks run at every maturity (schemas_lock_finding, deploy_pin_finding).
+    Both pin checks run at every maturity (schemas_lock_finding, deploy_pin_finding),
+    and so does registry_failures, so a tag moved without its digest fails here.
     With --cloud-baseline, a cloud delta since that stack fails a release and warns below it.
     Given no stack, it takes cloud_baseline's. Finding none fails a release and warns below it.
     """
@@ -2328,6 +2334,15 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
     for detail in hotfix_findings(v):
         pins_failed = True
         print(f"release-gate FAIL: {name} {detail}", file=sys.stderr)
+    bad = registry_failures(v, args.registry)
+    if bad:
+        pins_failed = True
+        print(
+            f"release-gate FAIL: {name} {bad} digest(s) differ from the registry",
+            file=sys.stderr,
+        )
+    else:
+        print(f"release-gate {name}: every image and chart digest matches the registry")
     maturity = v.get("maturity", "")
     baseline = args.cloud_baseline
     if baseline == CLOUD_BASELINE_AUTO:

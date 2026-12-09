@@ -58,11 +58,11 @@ Jobs run on a named runner image (`ubuntu-26.04`), not `ubuntu-latest`, so a mov
 
 **Path filters.** `helm-lint.yml`, `tf-validate.yml` and `e2e-ui.yml` are required checks, so none has an `on.<event>.paths:` filter. A pull request a filter never starts reports no check, and a required check that never reports blocks the merge. Each starts on every pull request and push to main, and its `changes` job runs `.github/actions/changes` against the paths. The jobs behind it run unless it positively found nothing, so a failure in `changes` runs the checks and never skips them. `docs.yml` and `dockerfile-lint.yml` aren't required checks and filter with `paths:`.
 
-`helm-lint.yml` has two narrower filters, `images` and `published`, for the third-party arch check and the published-chart renders. Both read public registries, which rate-limit a shared runner, so they run only where their verdict can change. `test_helm_lint_triggers.py` holds each list to what its job reads. Every test step's module docstring says what it guards, so the workflow doesn't repeat it.
+`helm-lint.yml` has two narrower filters, `images` and `published`, for the third-party arch check, `release-gate` and the published-chart renders. Both read public registries, which rate-limit a shared runner, so they run only where their verdict can change. `test_helm_lint_triggers.py` holds each list to what its job reads. Every test step's module docstring says what it guards, so the workflow doesn't repeat it.
 
 **Stack Release (`release.yml`).** The stack version is `current` in `versions.yaml`, a curated decision and not derived from commits. On a push to main the workflow:
 
-1. Gates the stack with the drift check, `dfe-stack compat-check --strict`, `release-gate`, the third-party amd64/arm64 check and a registry digest verify. All of them read anonymously, because every pinned image is public.
+1. Gates the stack with the drift check, `dfe-stack compat-check --strict`, `release-gate` (which compares every pinned DFE image and chart digest with the registry) and the third-party amd64/arm64 check. All of them read anonymously, because every pinned image is public.
 2. Reads `current` and stops if its tag exists, so editing pins without bumping `current` re-runs the gate and nothing else.
 3. Otherwise cuts the tag, then renders, signs and publishes the manifest in the same run. A tag pushed with `GITHUB_TOKEN` doesn't start another workflow, so the publish can't live in a separate one.
 4. For a release-maturity tag, advances `latest` through a pull request that merges once main's required checks pass. The pull request is opened with the GitHub App token, because one opened with `GITHUB_TOKEN` starts its checks waiting for approval.
