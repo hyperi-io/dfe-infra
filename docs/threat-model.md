@@ -61,9 +61,9 @@ A deployment that has a CA runs its in-cluster hops over TLS with verification o
 | The same clients -> the single-tier broker | SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA |
 | KEDA's broker autoscaler -> Strimzi Kafka | SASL_SSL on 9093, verified against the internal CA |
 | Strimzi broker -> broker | mTLS on 9091, RSA from Strimzi's CA ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)) |
-| Kafbat -> in-cluster Kafka | The cluster its deploy-repo overlay names. The staging example dials 9093 with `caSecretName` as a PEM truststore |
+| Kafbat -> in-cluster Kafka | SASL_SSL on 9093, verified against the internal CA as a PEM truststore, from the shared kafka values. An external broker needs an explicit `kafka.clusters` list |
 | The same clients -> a Redpanda cluster (scale tier) | SASL_SSL on 9093, the headless Service's Kafka listener, verified against the internal CA the kafka chart copies into the app namespace |
-| Anything still dialling 9092 | SCRAM-SHA-512 over SASL_PLAINTEXT. Strimzi and the single tier keep 9092 open, and the Redpanda cluster's listeners are TLS only |
+| Kafka 9092 | No in-cluster client dials it. Strimzi and the single tier still bind SCRAM-SHA-512 over SASL_PLAINTEXT there until [#483](https://github.com/hyperi-io/dfe-infra/issues/483) closes it, and the Redpanda cluster's listeners are TLS only |
 | Sender -> Push listener (loader, archiver, transforms, receiver `pushgrpc`), direct transport | Plaintext gRPC. `inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. Off by default: dfe-engine compiles every sender's endpoint as `http://` |
 | Edge gateway -> engine, dfe-ui, dfe-hyperdx, Argo CD, receiver | Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default |
 | dfe-ui -> engine API, dfe-hyperdx -> engine JWKS, engine -> dfe-hyperdx API | Plain HTTP. `https://` under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS. The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trusts the CA beside its own |
