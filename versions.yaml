@@ -15718,7 +15718,7 @@ stacks:
 
     # Content repos, tagged with this stack.
     content:
-      dfe-schemas: "v0.2.33"
+      dfe-schemas: "v0.2.34-rc.1"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
       dfe-deploy: "v1.0.47"
       dfe-docker: "v1.0.13"
