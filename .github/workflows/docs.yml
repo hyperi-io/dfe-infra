@@ -103,14 +103,18 @@ jobs:
           git fetch --no-tags --deepen 1 origin "$GITHUB_SHA"
           git worktree add "$RUNNER_TEMP/main" HEAD^1
           # The member commits this pull request's tree was built at, so a member merging between the two clones adds nothing.
-          python3 "$RUNNER_TEMP/main/docs-site/scripts/aggregate.py" --next --next-refs docs-site/content/site.json --out "$RUNNER_TEMP/content-main"
+          # A main that can't assemble (a member ref gone, say) has no baseline, and the pull request fixing it must still pass.
+          if ! python3 "$RUNNER_TEMP/main/docs-site/scripts/aggregate.py" --next --next-refs docs-site/content/site.json --out "$RUNNER_TEMP/content-main"; then
+            echo "::warning::main's pages did not assemble, so the docs gate only reports on this pull request"
+            rm -rf "$RUNNER_TEMP/content-main"
+          fi
 
       # A pull request fails only on findings main's pages lack. Elsewhere the gate reports.
       - name: Docs gate
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] && [ -d "$RUNNER_TEMP/content-main" ]; then
             python3 docs-site/scripts/gate.py --baseline "$RUNNER_TEMP/content-main" --summary "$GITHUB_STEP_SUMMARY"
           else
             python3 docs-site/scripts/gate.py --report-only --summary "$GITHUB_STEP_SUMMARY"
