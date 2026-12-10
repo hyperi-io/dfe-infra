@@ -542,7 +542,6 @@ class WalkConcurrencyTests(unittest.TestCase):
     def test_the_default_puts_no_cap_on_concurrent_rebuilds(self) -> None:
         args = ds.build_parser().parse_args(["walk", "p", "1.0.0"])
         assert args.jobs == 0
-        assert args.runner_mode is None
 
     def test_self_hosted_consumers_take_turns_and_free_ones_do_not(self) -> None:
         # Six consumers is one more than the self-hosted slots allow at once.
@@ -588,9 +587,11 @@ class WalkConcurrencyTests(unittest.TestCase):
             mock.patch.object(
                 ds, "walk_worktree", side_effect=lambda repo, *_, **__: repo
             ),
+            mock.patch.object(ds, "repo_slug", return_value="hyperi-io/c"),
+            mock.patch.object(ds, "runner_mode", return_value=(mode, "test")),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            assert ds.main(["walk", "p", "1.0.0", "--runner-mode", mode]) == 0
+            assert ds.main(["walk", "p", "1.0.0"]) == 0
         return live[1]
 
     def test_a_failure_stops_new_rebuilds_and_names_them(self) -> None:
@@ -1163,3 +1164,25 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "mode"),
+    [
+        (0, "PUBLIC\n", "free"),
+        (0, "PRIVATE\n", "self-hosted"),
+        (0, "INTERNAL\n", "self-hosted"),
+        (1, "", "self-hosted"),
+        (0, "", "self-hosted"),
+    ],
+)
+def test_the_runner_mode_follows_visibility_alone(
+    returncode: int, stdout: str, mode: str
+) -> None:
+    from dfe_suite import runners
+
+    reply = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+    with mock.patch.object(runners, "run", return_value=reply) as run:
+        assert runners.runner_mode("hyperi-io/c")[0] == mode
+    assert run.call_count == 1
+    assert "visibility" in run.call_args.args[0]
