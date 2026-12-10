@@ -3522,12 +3522,15 @@ def wait_for_argo(
     stale_revision: str = "",
     rollout_namespace: str = "",
     reconciled_after: datetime | None = None,
+    accept_unsynced: Collection[str] = (),
     sleep=time.sleep,
     now=time.monotonic,
 ) -> tuple[bool, str]:
     """Block until check_argo_apps reports every Application Synced and
     Healthy (none on `stale_revision`, and each the change can move
     reconciled at or after `reconciled_after`), or `timeout` seconds pass.
+
+    An Application in `accept_unsynced` counts while Healthy whatever its sync.
 
     With `reconciled_after`, an Application auto-sync compared since then and
     left OutOfSync gets one sync started.
@@ -3544,6 +3547,7 @@ def wait_for_argo(
             stale_revision=stale_revision,
             reconciled_after=reconciled_after,
             start_stalled_syncs=True,
+            accept_unsynced=accept_unsynced,
         )
         if not ok or not rollout_namespace:
             return ok, detail
@@ -4677,12 +4681,14 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
 
         emit(_wait_line(args, reconciled="any change it pushes" if args.push else ""))
         if not args.dry_run:
+            # The wait after the retarget accepts nothing, so an accepted app must sync on TO.
             ok, detail = wait_for_argo(
                 args.kubeconfig,
                 argocd_namespace=args.argocd_namespace,
                 timeout=args.timeout,
                 rollout_namespace=rollout_namespace,
                 reconciled_after=pushed_at,
+                accept_unsynced=args.accept_unsynced,
             )
             print(f"  argo: {detail}", file=sys.stderr)
             if not ok:

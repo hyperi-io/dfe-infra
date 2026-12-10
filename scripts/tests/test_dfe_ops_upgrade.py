@@ -3204,6 +3204,37 @@ def test_wait_for_argo_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "still not converged" in detail
 
 
+@pytest.mark.parametrize(
+    ("accept", "ok", "fragment"),
+    [
+        (["envoy"], True, "accepted out of sync: envoy (sync Unknown)"),
+        ([], False, "still not converged"),
+    ],
+)
+def test_wait_for_argo_passes_an_accepted_healthy_app_out_of_sync(
+    monkeypatch: pytest.MonkeyPatch, accept: list[str], ok: bool, fragment: str
+) -> None:
+    unknown = _apps(
+        _reconciled_app("envoy", None, "Unknown"), _reconciled_app("ui", None)
+    )
+    _mock_run(monkeypatch, *[unknown] * 12)
+    clock = {"t": 0.0}
+
+    def fake_sleep(seconds: float) -> None:
+        clock["t"] += seconds
+
+    passed, detail = u.wait_for_argo(
+        "kc",
+        argocd_namespace="argocd",
+        timeout=15,
+        accept_unsynced=accept,
+        sleep=fake_sleep,
+        now=lambda: clock["t"],
+    )
+    assert passed is ok, detail
+    assert fragment in detail
+
+
 # ---------------------------------------------------------------------------
 # Rollouts: Argo can read every Application Synced and Healthy while a
 # Deployment it synced is still rolling, so a healthy wait reads each rollout.
