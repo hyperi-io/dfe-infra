@@ -210,7 +210,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -932,11 +932,28 @@ def check_locked_sizing(
 # --- preflight checks ----------------------------------------------------------
 
 
-def check_deploy_clean(deploy: Path) -> tuple[bool, str]:
-    result = _git(deploy, "status", "--porcelain")
+def check_deploy_clean(
+    deploy: Path, backup_marker: str | None = None
+) -> tuple[bool, str]:
+    """Check the deploy repo has no uncommitted change.
+
+    Args:
+        deploy: The deploy repo checkout.
+        backup_marker: The backup marker path, relative to deploy. Left untracked it
+            is not a change, because check_backup_marker requires it there.
+
+    Returns:
+        Whether the tree is clean, and the first change when it is not.
+    """
+    result = _git(deploy, "status", "--porcelain", "--untracked-files=all")
     if result.returncode != 0:
         return False, _last_line(result.stderr) or "git status failed"
-    dirty = [ln for ln in (result.stdout or "").splitlines() if ln.strip()]
+    marker_line = f"?? {PurePosixPath(backup_marker)}" if backup_marker else None
+    dirty = [
+        ln
+        for ln in (result.stdout or "").splitlines()
+        if ln.strip() and ln != marker_line
+    ]
     if dirty:
         extra = f" (+{len(dirty) - 1} more)" if len(dirty) > 1 else ""
         return False, f"{len(dirty)} uncommitted change(s): {dirty[0]}{extra}"
@@ -2471,7 +2488,7 @@ def run_preflight(
             ),
         )
     )
-    checks.append(("deploy repo clean", *check_deploy_clean(deploy)))
+    checks.append(("deploy repo clean", *check_deploy_clean(deploy, backup_marker)))
     checks += exposure_checks(
         deploy,
         from_stack,
