@@ -22,9 +22,9 @@ docs_refs:
     dfe-loader: "4d5a0cacc5342505e23cdb909c3cee49e66f3555"  # says record throughout, lists memory as restart-only
     dfe-receiver: "de94eb83b44ae390a165462026cda5a94c609bd9"
     dfe-schemas: "0feaee595c09b0496b582f787cd2ccfc0038e74c"
-    dfe-transform-elastic: "e8e7cdf221d3d7166858c40cbd79b30fa95fbd31"  # branch docs/2.2.2, which must stay
+    dfe-transform-elastic: "5e48e9323da4bc586d943b4a453b2003f48a2f6e"  # branch docs/2.2.2, which must stay
     dfe-transform-vector: "58bf4a371da4279c3900f491dbd9daf3d7de8e4b"
-    dfe-transform-vrl: "81352aa012aa8ff57fc3b42e9b19bf12a0480f1d"  # branch docs/2.2.2, which must stay
+    dfe-transform-vrl: "a0896b8cb3ec7a771976537857825cf1318e1dcb"  # branch docs/2.2.2, which must stay
   # 2.2.2's member docs. dfe-infra reads its own 2.2.2-fix.1 tag.
   2.2.2-fix.1:
     dfe-archiver: "c8509175dcc2842c7abae2d9bf576c9bdec565ed"
@@ -34,9 +34,9 @@ docs_refs:
     dfe-loader: "4d5a0cacc5342505e23cdb909c3cee49e66f3555"  # says record throughout, lists memory as restart-only
     dfe-receiver: "de94eb83b44ae390a165462026cda5a94c609bd9"
     dfe-schemas: "0feaee595c09b0496b582f787cd2ccfc0038e74c"
-    dfe-transform-elastic: "e8e7cdf221d3d7166858c40cbd79b30fa95fbd31"  # branch docs/2.2.2, which must stay
+    dfe-transform-elastic: "5e48e9323da4bc586d943b4a453b2003f48a2f6e"  # branch docs/2.2.2, which must stay
     dfe-transform-vector: "58bf4a371da4279c3900f491dbd9daf3d7de8e4b"
-    dfe-transform-vrl: "81352aa012aa8ff57fc3b42e9b19bf12a0480f1d"  # branch docs/2.2.2, which must stay
+    dfe-transform-vrl: "a0896b8cb3ec7a771976537857825cf1318e1dcb"  # branch docs/2.2.2, which must stay
 
 # A member whose docs mount inside another member's section rather than at the
 # top of the sidebar: member -> the member it mounts under. The parent mounts at
