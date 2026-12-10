@@ -207,7 +207,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -1090,8 +1090,12 @@ def check_argo_apps(
     stale_revision: str = "",
     reconciled_after: datetime | None = None,
     start_stalled_syncs: bool = False,
+    accept_unsynced: Collection[str] = (),
 ) -> tuple[bool, str]:
     """Every Argo Application in `namespace` is Synced and Healthy.
+
+    An Application named in `accept_unsynced` passes while Healthy whatever its sync,
+    so an upgrade can replace a manifest the previous release broke.
 
     With `start_stalled_syncs` and `reconciled_after`, an Application auto-sync
     compared since then and left OutOfSync gets one sync started first.
@@ -1125,6 +1129,7 @@ def check_argo_apps(
         return False, f"no Argo Applications found in {namespace}"
     bad = []
     unmoved: list[str] = []
+    accepted: list[str] = []
     for app in items:
         name = (app.get("metadata") or {}).get("name", "<unnamed>")
         status = app.get("status") or {}
@@ -1148,6 +1153,8 @@ def check_argo_apps(
         elif before_change:
             seen = status.get("reconciledAt") or "never"
             bad.append(f"{name} (last reconciled {seen}, before this change)")
+        elif sync != "Synced" and health == "Healthy" and name in accept_unsynced:
+            accepted.append(f"{name} (sync {sync})")
         elif sync != "Synced" or health != "Healthy":
             bad.append(f"{name} (sync {sync}, health {health})")
     if bad:
@@ -1164,6 +1171,8 @@ def check_argo_apps(
         )
     elif reconciled_after:
         since = ", each reconciled since this change"
+    if accepted:
+        since += f"; accepted out of sync: {', '.join(accepted)}"
     return True, f"{len(items)} Application(s) Synced and Healthy{since}"
 
 
@@ -2549,6 +2558,7 @@ def run_preflight(
     nodes_file: Path | None = None,
     backup_marker: str = DEFAULT_BACKUP_MARKER,
     allow_unverified_path: bool = False,
+    accept_unsynced: Collection[str] = (),
 ) -> list[tuple[str, bool, str]]:
     """Every preflight check, in report order. Does not print -- the caller
     (cmd_upgrade_preflight, or apply before it acts) owns presentation."""
@@ -2578,7 +2588,12 @@ def run_preflight(
     )
     checks.append(("cluster reachable", *check_cluster_reachable(kubeconfig)))
     checks.append(
-        ("argo apps synced and healthy", *check_argo_apps(kubeconfig, argocd_namespace))
+        (
+            "argo apps synced and healthy",
+            *check_argo_apps(
+                kubeconfig, argocd_namespace, accept_unsynced=accept_unsynced
+            ),
+        )
     )
     checks.append(
         ("no KafkaRebalance in progress", *check_no_kafka_rebalance(kubeconfig))
@@ -3975,6 +3990,7 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
         nodes_file=Path(args.nodes_file) if args.nodes_file else None,
         backup_marker=args.backup_marker,
         allow_unverified_path=args.allow_unverified_path,
+        accept_unsynced=args.accept_unsynced,
         clickhouse_external=clickhouse_external,
     )
     failed = _print_checks(checks)
@@ -4352,6 +4368,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             nodes_file=Path(args.nodes_file) if args.nodes_file else None,
             backup_marker=args.backup_marker,
             allow_unverified_path=args.allow_unverified_path,
+            accept_unsynced=args.accept_unsynced,
             clickhouse_external=clickhouse_external,
         )
         failed = _print_checks(checks)
@@ -5272,6 +5289,14 @@ def _add_preflight_args(parser: argparse.ArgumentParser) -> None:
         "--argocd-namespace",
         default=DEFAULT_ARGOCD_NAMESPACE,
         help="namespace holding Argo Applications",
+    )
+    parser.add_argument(
+        "--accept-unsynced",
+        action="append",
+        default=[],
+        metavar="<app>",
+        help="pass this Argo Application while it is Healthy but out of sync, for a manifest the "
+        "target release replaces (repeatable)",
     )
     parser.add_argument(
         "--clickhouse-namespace",

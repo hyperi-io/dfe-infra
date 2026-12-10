@@ -1321,18 +1321,27 @@ def test_quorum_parts_reads_each_part_s_block_range(value: str, parts: list) -> 
     assert u.quorum_parts(value) == parts
 
 
-def test_preflight_and_apply_take_the_clickhouse_credentials_flag() -> None:
+def test_preflight_and_apply_take_the_clickhouse_credentials_and_accept_flags() -> None:
     parser = argparse.ArgumentParser()
     u.add_upgrade_subparser(parser.add_subparsers())
+    accept = ["--accept-unsynced", "a", "--accept-unsynced", "b"]
     for verb in ("preflight", "apply"):
         args = parser.parse_args(
-            ["upgrade", verb, "--deploy", "d", "--clickhouse-credentials", "ch-admin"]
+            [
+                "upgrade",
+                verb,
+                "--deploy",
+                "d",
+                "--clickhouse-credentials",
+                "ch-admin",
+                *accept,
+            ]
         )
         assert args.clickhouse_credentials == "ch-admin"
-        assert (
-            parser.parse_args(["upgrade", verb, "--deploy", "d"]).clickhouse_credentials
-            == "clickhouse-admin-password"
-        )
+        assert args.accept_unsynced == ["a", "b"]
+        defaults = parser.parse_args(["upgrade", verb, "--deploy", "d"])
+        assert defaults.clickhouse_credentials == "clickhouse-admin-password"
+        assert defaults.accept_unsynced == []
 
 
 def test_check_clickhouse_merges_refuses_when_one_pod_of_several_is_merging(
@@ -2222,6 +2231,7 @@ def _apply_args(**overrides: object) -> _Args:
         namespace=None,
         cloud=None,
         allow_unverified_path=False,
+        accept_unsynced=[],
         skip_schema_check=False,
     )
     base.update(overrides)
@@ -5796,6 +5806,69 @@ def test_check_argo_apps_fails_a_degraded_a_stale_and_an_unsynced_app(
     assert detail.startswith(
         "2 app(s) not Synced/Healthy: vrl (sync OutOfSync, health Healthy), ui (still renders"
     )
+
+
+@pytest.mark.parametrize(
+    ("sync", "health", "accept", "ok", "fragment"),
+    [
+        (
+            "Unknown",
+            "Healthy",
+            ["envoy"],
+            True,
+            "accepted out of sync: envoy (sync Unknown)",
+        ),
+        (
+            "OutOfSync",
+            "Healthy",
+            ["envoy"],
+            True,
+            "accepted out of sync: envoy (sync OutOfSync)",
+        ),
+        (
+            "Unknown",
+            "Degraded",
+            ["envoy"],
+            False,
+            "envoy (sync Unknown, health Degraded)",
+        ),
+        (
+            "Synced",
+            "Degraded",
+            ["envoy"],
+            False,
+            "envoy (sync Synced, health Degraded)",
+        ),
+        (
+            "Unknown",
+            "Healthy",
+            ["other"],
+            False,
+            "envoy (sync Unknown, health Healthy)",
+        ),
+        ("Unknown", "Healthy", [], False, "envoy (sync Unknown, health Healthy)"),
+        ("Synced", "Healthy", ["envoy"], True, "2 Application(s) Synced and Healthy"),
+    ],
+)
+def test_check_argo_apps_accepts_only_a_named_healthy_app_out_of_sync(
+    monkeypatch: pytest.MonkeyPatch,
+    sync: str,
+    health: str,
+    accept: list[str],
+    ok: bool,
+    fragment: str,
+) -> None:
+    _mock_run(
+        monkeypatch,
+        _apps(
+            _reconciled_app("envoy", None, sync, health), _reconciled_app("ui", None)
+        ),
+    )
+    passed, detail = u.check_argo_apps("kc", accept_unsynced=accept)
+    assert passed is ok, detail
+    assert fragment in detail
+    if sync == "Synced":
+        assert "accepted" not in detail
 
 
 # ---------------------------------------------------------------------------
