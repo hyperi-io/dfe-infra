@@ -37,7 +37,8 @@ it is true, and otherwise prints that string and fails. The script handed to nod
 syntax-checked by the real node, and lands in the counts as `hyperdx_probe`.
 `documentdb_collections` adds a DocumentDB primary in cnpg whose psql counts that many
 hyperdx collections, answering only an exec naming its postgres container. `engine_schema` adds a
-dfe-engine deployment whose /readyz reports that schema verdict. Each answers only
+dfe-engine deployment whose /readyz reports that schema verdict, and `engine_readyz`
+one whose /readyz is that body verbatim. Each answers only
 an exec naming its thin-chart container (`-c dfe-hyperdx`, `-c dfe-engine`).
 `workloads` adds the ready deployments of the app namespace (name, ready and the endpoint
 they export to), and `metric_services` the ServiceNames with a fresh metric row, after
@@ -194,7 +195,9 @@ if "documentdb_collections" in fixture and namespace() == "cnpg":
             sys.exit(1)
         print(fixture["documentdb_collections"])
         sys.exit(0)
-if "engine_schema" in fixture and args[-3:] == ["get", "deploy", "dfe-engine"]:
+if ("engine_schema" in fixture or "engine_readyz" in fixture) and args[-3:] == [
+    "get", "deploy", "dfe-engine"
+]:
     sys.exit(0)
 
 def engine_python():
@@ -230,7 +233,7 @@ if "exec" in args:
         if "python3" in args:
             engine_python()
         checks = {"clickhouse": True, "schema": fixture.get("engine_schema", False)}
-        print(json.dumps({"status": "ready", "checks": checks}))
+        print(json.dumps(fixture.get("engine_readyz", {"status": "ready", "checks": checks})))
         sys.exit(0)
     if exec_target() == "deploy/dfe-receiver":
         posted = sys.stdin.read()

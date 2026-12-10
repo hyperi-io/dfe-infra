@@ -136,6 +136,22 @@ def test_an_engine_whose_schema_has_not_converged_fails() -> None:
     expect("an unconverged engine fails", f"[FAIL] {ENGINE_SCHEMA}" in stdout, stdout)
 
 
+def test_a_status_only_readyz_is_judged_on_its_status() -> None:
+    # scalo-py 2.32.16+ answers /readyz with the status alone, and says ready only
+    # when every registered check passes, the engine's schema check included.
+    cases = (
+        ({"status": "ready", "checks": {"schema": True}}, "PASS"),
+        ({"status": "ready", "checks": {"schema": False}}, "FAIL"),
+        ({"status": "ready"}, "PASS"),
+        ({"status": "not_ready"}, "FAIL"),
+    )
+    for body, verdict in cases:
+        stdout = smoke({"engine_readyz": body}, DFE_ENGINE_WAIT="0")
+        expect(
+            f"{body} gives {verdict}", f"[{verdict}] {ENGINE_SCHEMA}" in stdout, stdout
+        )
+
+
 def main() -> int:
     with standalone():
         for name, fn in sorted(globals().items()):
