@@ -79,7 +79,7 @@ After the last wait, a plan that moves the engine or its dfe-schemas pin reads t
 
 `apply` confirms before each stage unless `--yes`, and `--stop-before <stage-key>` halts before a named stage. `--finalise` asks whether the soak is over and writes `upgrades/<from>-to-<to>.finalised`, the marker `rollback` reads. `--dry-run` touches nothing.
 
-A failed push leaves its stage's commit behind. A re-run without `--from` over a later stage's commit exits 1 and prints the `--from <stack> --push` re-run, with `<stack>` read from the deploy repo's history.
+A failed push leaves its stage's commit behind. A re-run pushes a stage 1 commit at stage 1. A later stage's commit would land out of order, so `apply` exits 1 and prints the commands that keep it on a branch, drop it and resume with `--from`.
 
 `rollback --to <stack>` refuses by name a step with `rollback: none` and no `finalise`, or a `finalise`-bearing step with a marker on a move between the target and the current stack. A marker from an earlier upgrade isn't read. It refuses a Kafka rollback as well when a live `status.kafkaMetadataVersion` is above the target's Kafka line. It needs `--push` to move `target_revision` back.
 
