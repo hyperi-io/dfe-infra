@@ -557,8 +557,10 @@ echo "=== CORE 0: schema control (dfe-engine reports its bootstrap converged) ==
 # /readyz on the observability port, plain HTTP whatever the API serves, not the
 # engine Service: the Service drops a NotReady
 # pod from its endpoints, so a failed apply would read as "no engine" rather than
-# as a failed apply. `checks.schema` by NAME, not the overall status -- the
-# ClickHouse ping is the other half and the two fail for different reasons.
+# as a failed apply. A body with checks is judged on `checks.schema` by NAME, not
+# the overall status -- the ClickHouse ping is the other half and the two fail for
+# different reasons. scalo-py 2.32.16+ sends the status alone, and says ready only
+# when every registered check passes, the engine's schema check included.
 # GET /api/v1/system/schema carries the per-object detail and needs a token this
 # script does not hold, so the failure message points there instead.
 ENGINE_WAIT="${DFE_ENGINE_WAIT:-300}"
@@ -569,7 +571,11 @@ engine_readyz() {
     curl -fsS --max-time 5 http://localhost:9090/readyz 2>/dev/null
 }
 engine_schema_converged() {
-  printf '%s' "$(engine_readyz)" | grep -q '"schema": *true'
+  readyz=$(engine_readyz)
+  case "$readyz" in
+    *'"checks"'*) printf '%s' "$readyz" | grep -q '"schema": *true' ;;
+    *) printf '%s' "$readyz" | grep -q '"status": *"ready"' ;;
+  esac
 }
 if kubectl -n "$NS_APP" get deploy dfe-engine >/dev/null 2>&1; then
   engine_waited=0
@@ -579,7 +585,7 @@ if kubectl -n "$NS_APP" get deploy dfe-engine >/dev/null 2>&1; then
     engine_waited=$((engine_waited + ENGINE_WAIT_INTERVAL))
   done
   echo "  waited ${engine_waited}s of ${ENGINE_WAIT}s for the engine's schema check"
-  check "dfe-engine reports schema converged (readyz checks.schema; detail on GET /api/v1/system/schema)" \
+  check "dfe-engine reports schema converged (readyz checks.schema, or ready; detail on GET /api/v1/system/schema)" \
     engine_schema_converged
   echo "  engine /readyz: $(engine_readyz)"
 else
