@@ -90,3 +90,16 @@ def test_an_app_the_operator_removed_stays_removed(tmp_path: Path) -> None:
 
     assert rc == 0, output
     assert writes == []
+
+
+def test_an_overlay_the_marker_misses_is_recorded_not_reposted(tmp_path: Path) -> None:
+    # A service rename moves the overlay but not the marker entry, and POSTing
+    # over an existing file is a 422 that left every sync with a failed hook.
+    rc, output, writes = _run(
+        tmp_path, values=SEED_APPS, marker="dfe-receiver\nhyperdx\n"
+    )
+
+    assert rc == 0, output
+    assert [w["path"] for w in writes] == [MARKER]
+    assert writes[0]["method"] == "PUT"
+    assert writes[0]["content"].split() == sorted([*SEED_APPS, "hyperdx"])

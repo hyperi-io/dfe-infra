@@ -307,6 +307,8 @@ COMMON_OVERLAY = Path("infra") / "common.yaml"
 # Old deploy.service -> new, for each app a stack renamed. A stack whose chart-digests
 # carry the new name alone renders only it (docs/deployment/upgrades.md, "From 2.2.1").
 RENAMED_SERVICES = {"hyperdx": "dfe-hyperdx"}
+# The forgejo chart's deployRepo.seedMarker: every app the deploy repo has been offered.
+SEED_MARKER = ".seeded-apps"
 # The first stack whose receiver door is exposure.groups.ingest; below it the door is exposure.mode.
 INGEST_GROUP_STACK = "2.2.1-rc.7"
 INGEST_GROUP_PATH = ("exposure", "groups", "ingest")
@@ -479,6 +481,7 @@ STAGED_PATHS = (
     "pins.yaml",
     "sizing",
     "upgrades",
+    SEED_MARKER,
     str(KAFKA_OVERLAY),
     values_migration.OVERLAY_DIR.as_posix(),
     COMMON_OVERLAY.as_posix(),
@@ -2281,9 +2284,23 @@ def _rename_services(
         target.write_text(
             _set_deploy_service(text, service), encoding="utf-8", newline="\n"
         )
+    _rename_seed_marker(deploy, {service for _, _, service in renames})
     return True, ", ".join(
         f"{path.name} -> {target.name}" for path, target, _ in renames
     )
+
+
+def _rename_seed_marker(deploy: Path, services: set[str]) -> None:
+    """Rename each of `services` in the seed marker, so the seeder never offers it again as new."""
+    marker = deploy / SEED_MARKER
+    if not marker.is_file():
+        return
+    renamed = {old: new for old, new in RENAMED_SERVICES.items() if new in services}
+    text = marker.read_text(encoding="utf-8")
+    entries = {renamed.get(line.strip(), line.strip()) for line in text.splitlines()}
+    want = "".join(f"{entry}\n" for entry in sorted(entries - {""}))
+    if want != text:
+        marker.write_text(want, encoding="utf-8", newline="\n")
 
 
 def _set_deploy_service(text: str, service: str) -> str:
