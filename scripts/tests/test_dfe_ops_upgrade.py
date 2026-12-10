@@ -4381,14 +4381,26 @@ def test_pending_renames_names_only_an_overlay_the_to_stack_no_longer_renders(
         assert found == []
 
 
+@pytest.mark.parametrize(
+    ("marker", "want_marker"),
+    [
+        (None, None),
+        ("dfe-ui\nhyperdx\n", "dfe-hyperdx\ndfe-ui\n"),
+        # The seeder already recorded the new name beside the old one.
+        ("dfe-hyperdx\nhyperdx\n", "dfe-hyperdx\n"),
+        ("dfe-ui\n", "dfe-ui\n"),
+    ],
+)
 def test_a_rename_moves_the_overlay_and_sets_only_its_deploy_service(
-    real_git_deploy: Path,
+    real_git_deploy: Path, marker: str | None, want_marker: str | None
 ) -> None:
     values = real_git_deploy / "values"
     values.mkdir()
     (values / "hyperdx-default-values.yaml").write_text(
         HYPERDX_OVERLAY, encoding="utf-8"
     )
+    if marker is not None:
+        (real_git_deploy / u.SEED_MARKER).write_text(marker, encoding="utf-8")
     for args in (["add", "-A"], ["commit", "-q", "-m", "seed"]):
         assert u._git(real_git_deploy, *args).returncode == 0, args
 
@@ -4406,7 +4418,13 @@ def test_a_rename_moves_the_overlay_and_sets_only_its_deploy_service(
     assert moved == HYPERDX_OVERLAY.replace(
         "deploy:\n  service: hyperdx", "deploy:\n  service: dfe-hyperdx"
     )
-    assert u._git(real_git_deploy, "status", "--porcelain").stdout.startswith("R")
+    status = u._git(real_git_deploy, "status", "--porcelain").stdout.splitlines()
+    assert any(line.startswith("R") and "hyperdx" in line for line in status), status
+    marker_path = real_git_deploy / u.SEED_MARKER
+    if want_marker is None:
+        assert not marker_path.exists()
+    else:
+        assert marker_path.read_text(encoding="utf-8") == want_marker
 
 
 @pytest.mark.parametrize(

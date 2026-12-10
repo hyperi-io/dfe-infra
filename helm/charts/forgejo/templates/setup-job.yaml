@@ -117,6 +117,13 @@ spec:
                   continue
                 fi
                 file="${svc}-${SEED_INSTANCE}-values.yaml"
+                # An overlay the marker misses (a renamed service, one written by
+                # hand) is already offered: POSTing over it is a 422.
+                if curl -s -u "$AUTH" "$API/values/${file}?ref=${BRANCH}" | grep -q '"sha":'; then
+                  echo "  values/${file} already in the deploy repo -- recorded as seeded"
+                  added="${added} ${svc}"
+                  continue
+                fi
                 body=$(printf '%s\n' \
                   "# Enables ${svc} for this deployment (seeded at bootstrap)." \
                   "# Delete this file to remove the app; add chart values here to" \
