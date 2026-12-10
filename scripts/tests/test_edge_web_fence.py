@@ -1119,6 +1119,34 @@ def test_every_listener_carries_the_connection_limit() -> None:
             }, policy
 
 
+# Envoy Gateway v1.9.4's TLSSettings rule: "has(self.minVersion) && self.minVersion
+# == '1.3' ? !has(self.ciphers) : true". A policy breaking it fails admission.
+@pytest.mark.parametrize(
+    ("edge_floor", "public_floor"),
+    [("1.3", "1.3"), ("1.2", "1.2"), ("1.2", "1.3"), ("1.3", "1.2")],
+)
+def test_ciphers_render_only_below_a_tls_13_floor(
+    edge_floor: str, public_floor: str
+) -> None:
+    docs = render(
+        "aws",
+        *PUBLIC,
+        *FENCE,
+        "--set-string",
+        f"tls.edge.minVersion={edge_floor},ui.tls.min_version={public_floor}",
+    )
+    floors = {"dfe-edge-tls": edge_floor, "dfe-public-edge": public_floor}
+    tls = {
+        p["metadata"]["name"]: p["spec"]["tls"]
+        for p in of_kind(docs, "ClientTrafficPolicy")
+        if "tls" in p["spec"]
+    }
+    assert sorted(tls) == sorted(floors), sorted(tls)
+    for name, floor in floors.items():
+        assert tls[name]["minVersion"] == floor, (name, tls[name])
+        assert ("ciphers" in tls[name]) is (floor != "1.3"), (name, tls[name])
+
+
 @pytest.mark.parametrize("value", ["0", "-5", "1.5"])
 def test_expected_fail_a_connection_limit_below_one_or_fractional_is_refused(
     value: str,
