@@ -27,10 +27,12 @@ spec:
     maxVersion: {{ .Values.tls.edge.maxVersion | quote }}
     ecdhCurves:
       {{- toYaml .Values.tls.edge.ecdhCurves | nindent 6 }}
+    {{- /* TLS 1.2 only: Envoy Gateway rejects ciphers on a 1.3 floor. */}}
+    {{- if ne (toString .Values.tls.edge.minVersion) "1.3" }}
     {{- with .Values.tls.edge.ciphers }}
-    # Applied at TLS 1.2 only; ignored at 1.3 (BoringSSL fixes the suite).
     ciphers:
       {{- toYaml . | nindent 6 }}
+    {{- end }}
     {{- end }}
   {{- end }}
 {{- end }}
