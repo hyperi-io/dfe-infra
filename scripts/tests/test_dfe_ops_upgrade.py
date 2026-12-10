@@ -4173,6 +4173,74 @@ def test_apply_pushes_a_commit_an_earlier_run_left_and_waits_on_the_reconcile(
     assert f"kafka-dfe (last reconciled {OLD_RECONCILE}, before this change)" in err
 
 
+@pytest.mark.parametrize("from_stack", [None, "1.0.0"], ids=["bare", "from"])
+def test_a_rerun_over_an_unpushed_later_stage_refuses_until_it_is_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+    pushed_real_git_deploy: Path,
+    capsys: pytest.CaptureFixture,
+    from_stack: str | None,
+) -> None:
+    """Stage 1 pushed the pin and a later stage's push failed: pushing that commit at stage 1 runs it out of order."""
+    deploy = pushed_real_git_deploy
+    _two_stage(monkeypatch, deploy)
+    _argo_comparing_after_the_push(monkeypatch, stale_reads=0)
+    first = _apply_args(deploy=str(deploy), to="2.0.0", yes=True, dry_run=False)
+    assert u.cmd_upgrade_apply(first) == u.EXIT_OK
+    assert u._git(deploy, "push", "-q").returncode == 0
+    (deploy / "upgrades" / "stage-3").write_text("", encoding="utf-8")
+    for git_args in (
+        ["add", "upgrades"],
+        ["commit", "-q", "-m", "chore(upgrade): 2.0.0 stage 3 -- services.x"],
+    ):
+        assert u._git(deploy, *git_args).returncode == 0, git_args
+    monkeypatch.setattr(u, "read_stack_version", lambda *_a, **_k: "2.0.0")
+    capsys.readouterr()
+    rerun = _apply_args(
+        deploy=str(deploy),
+        to="2.0.0",
+        from_stack=from_stack,
+        yes=True,
+        dry_run=False,
+        push=True,
+    )
+
+    rc = u.cmd_upgrade_apply(rerun)
+
+    out, err = capsys.readouterr()
+    assert rc == u.EXIT_BLOCKED, err
+    assert "already matches" not in out
+    assert "chore(upgrade): 2.0.0 stage 3 -- services.x" in err
+    resume = [
+        line.strip() for line in err.splitlines() if line.startswith("    git -C ")
+    ]
+    assert resume == [
+        f"git -C {deploy} branch upgrade-2.0.0-unpushed",
+        f"git -C {deploy} reset --keep @{{upstream}}",
+    ]
+    assert (
+        f"    dfe-ops upgrade apply --deploy {deploy} --from 1.0.0 --to 2.0.0 --push"
+        in err
+    )
+    assert u._unpushed(deploy)
+
+    for line in resume:
+        assert u._git(deploy, *line.split()[3:]).returncode == 0, line
+    assert not u._unpushed(deploy)
+    assert (
+        u.cmd_upgrade_apply(
+            _apply_args(
+                deploy=str(deploy),
+                to="2.0.0",
+                from_stack="1.0.0",
+                yes=True,
+                dry_run=False,
+                push=True,
+            )
+        )
+        == u.EXIT_OK
+    ), capsys.readouterr().err
+
+
 def test_a_bare_rerun_after_an_unpushed_stage_replays_from_the_upstream_pin(
     monkeypatch: pytest.MonkeyPatch,
     pushed_real_git_deploy: Path,

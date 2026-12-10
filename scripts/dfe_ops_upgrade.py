@@ -682,6 +682,62 @@ def read_upstream_pin(deploy: Path) -> str | None:
     return str(pinned) if pinned else None
 
 
+def upgrade_start(deploy: Path, to_name: str) -> str | None:
+    """The stack pins.yaml named before the newest apply to `to_name` committed its stage 1, or None."""
+    found = _git(
+        deploy,
+        "log",
+        "-1",
+        "--format=%H",
+        "--fixed-strings",
+        f"--grep=chore(upgrade): {to_name} stage 1 --",
+    )
+    sha = found.stdout.strip()
+    if found.returncode != 0 or not sha:
+        return None
+    shown = _git(deploy, "show", f"{sha}^:pins.yaml")
+    if shown.returncode != 0:
+        return None
+    pinned = yaml_subset.at(
+        yaml_subset.parse(shown.stdout, source=f"{sha}^:pins.yaml"),
+        ("base", "dfe-infra"),
+    )
+    return str(pinned) if pinned else None
+
+
+def unpushed_later_stages(deploy: Path, to_name: str) -> list[str]:
+    """Each commit an apply to `to_name` made after stage 1 that the upstream lacks, oldest first."""
+    if not (deploy / ".git").exists():
+        return []
+    log = _git(deploy, "log", "--reverse", "--format=%h %s", "@{upstream}..HEAD")
+    if log.returncode != 0:
+        return []
+    prefix = f"chore(upgrade): {to_name} "
+    first = f"{prefix}stage 1 --"
+    return [
+        line
+        for line in log.stdout.splitlines()
+        if line.partition(" ")[2].startswith(prefix)
+        and not line.partition(" ")[2].startswith(first)
+    ]
+
+
+def _unpushed_refusal(deploy: Path, to_name: str, later: list[str]) -> str:
+    """Why apply stops over a later stage's unpushed commit, and the commands that resume it."""
+    start = upgrade_start(deploy, to_name) or "<the stack before the upgrade>"
+    commits = "\n".join(f"    {line}" for line in later)
+    return (
+        f"dfe-ops upgrade apply: REFUSED -- the deploy repo holds a later stage's commit its upstream lacks:\n"
+        f"{commits}\n"
+        "A re-run would push it at stage 1, ahead of the stages it depends on (a dropped Kafka "
+        "version hold rolls the brokers, and stage 2 rolls them back). Keep it on a branch, drop it, "
+        "and resume from where the upgrade started. The walk rebuilds it:\n"
+        f"    git -C {deploy} branch upgrade-{to_name}-unpushed\n"
+        f"    git -C {deploy} reset --keep @{{upstream}}\n"
+        f"    dfe-ops upgrade apply --deploy {deploy} --from {start} --to {to_name} --push"
+    )
+
+
 # --- the diff (plan_moves) -------------------------------------------------------
 
 
@@ -4231,6 +4287,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         return EXIT_PREFLIGHT_FAILED
     if from_note:
         print(from_note, file=sys.stderr)
+    later = unpushed_later_stages(deploy, to_name)
+    if later:
+        print(_unpushed_refusal(deploy, to_name, later), file=sys.stderr)
+        return EXIT_BLOCKED
     if not args.from_stack and _norm_ref(from_name) == _norm_ref(to_name):
         try:
             deployed = read_stack_version(args.kubeconfig, args.argocd_namespace)
