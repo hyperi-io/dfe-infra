@@ -679,6 +679,40 @@ def read_upstream_pin(deploy: Path) -> str | None:
     return str(pinned) if pinned else None
 
 
+def upgrade_start(deploy: Path, to_name: str) -> str | None:
+    """The stack pins.yaml named before the newest apply to `to_name` committed its stage 1, or None."""
+    found = _git(
+        deploy,
+        "log",
+        "-1",
+        "--format=%H",
+        "--fixed-strings",
+        f"--grep=chore(upgrade): {to_name} stage 1 --",
+    )
+    sha = found.stdout.strip()
+    if found.returncode != 0 or not sha:
+        return None
+    shown = _git(deploy, "show", f"{sha}^:pins.yaml")
+    if shown.returncode != 0:
+        return None
+    pinned = yaml_subset.at(
+        yaml_subset.parse(shown.stdout, source=f"{sha}^:pins.yaml"),
+        ("base", "dfe-infra"),
+    )
+    return str(pinned) if pinned else None
+
+
+def _unpushed_refusal(deploy: Path, to_name: str) -> str:
+    """Why apply stops when pins.yaml names TO but a stage commit never reached the upstream."""
+    start = upgrade_start(deploy, to_name) or "<the stack before the upgrade>"
+    return (
+        f"dfe-ops upgrade apply: REFUSED -- pins.yaml names {to_name}, but the deploy repo holds a "
+        "commit its upstream lacks, so an earlier apply stopped before a push and Argo CD has not "
+        "read it. Resume the walk from where the upgrade started:\n"
+        f"    dfe-ops upgrade apply --deploy {deploy} --from {start} --to {to_name} --push"
+    )
+
+
 # --- the diff (plan_moves) -------------------------------------------------------
 
 
@@ -4239,6 +4273,9 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         print(unlisted, file=sys.stderr)
     if not moves:
         if _norm_ref(from_name) == _norm_ref(to_name) and not args.target_revision:
+            if (deploy / ".git").exists() and _unpushed(deploy):
+                print(_unpushed_refusal(deploy, to_name), file=sys.stderr)
+                return EXIT_BLOCKED
             print(
                 f"dfe-ops upgrade apply: {from_name} already matches {to_name} -- nothing to apply"
             )

@@ -4173,6 +4173,38 @@ def test_apply_pushes_a_commit_an_earlier_run_left_and_waits_on_the_reconcile(
     assert f"kafka-dfe (last reconciled {OLD_RECONCILE}, before this change)" in err
 
 
+def test_a_bare_rerun_over_an_unpushed_later_stage_refuses_with_the_resume(
+    monkeypatch: pytest.MonkeyPatch,
+    pushed_real_git_deploy: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """Stage 1 pushed the pin and a later stage's push failed, so the upstream pin already names TO."""
+    deploy = pushed_real_git_deploy
+    _two_stage(monkeypatch, deploy)
+    _argo_comparing_after_the_push(monkeypatch, stale_reads=0)
+    args = _apply_args(deploy=str(deploy), to="2.0.0", yes=True, dry_run=False)
+    assert u.cmd_upgrade_apply(args) == u.EXIT_OK
+    assert u._git(deploy, "push", "-q").returncode == 0
+    (deploy / "upgrades" / "stage-3").write_text("", encoding="utf-8")
+    for git_args in (
+        ["add", "upgrades"],
+        ["commit", "-q", "-m", "chore(upgrade): 2.0.0 stage 3 -- services.x"],
+    ):
+        assert u._git(deploy, *git_args).returncode == 0, git_args
+    monkeypatch.setattr(u, "read_stack_version", lambda *_a, **_k: "2.0.0")
+    capsys.readouterr()
+
+    rc = u.cmd_upgrade_apply(args)
+
+    out, err = capsys.readouterr()
+    assert rc == u.EXIT_BLOCKED, err
+    assert "already matches" not in out
+    assert (
+        f"dfe-ops upgrade apply --deploy {deploy} --from 1.0.0 --to 2.0.0 --push" in err
+    )
+    assert u._unpushed(deploy)
+
+
 def test_a_bare_rerun_after_an_unpushed_stage_replays_from_the_upstream_pin(
     monkeypatch: pytest.MonkeyPatch,
     pushed_real_git_deploy: Path,
