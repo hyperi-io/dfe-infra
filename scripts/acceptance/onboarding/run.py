@@ -69,6 +69,8 @@ SHARED_TABLE = "Shared table"
 
 # Where the console holds an account on an issued password until it sets its own.
 CHANGE_PASSWORD_PATH = "/change-password"
+#: The link to the review a reviewed deployment opens for an account change.
+REVIEW_LINK = "Open the review"
 
 STEP_TIMEOUT_MS = 30_000
 # The organisation screen submits with "Save" on the 2.2.1 console and "Save and continue" on the 2.2.2 one.
@@ -176,6 +178,30 @@ def first_user_password(issued: str, new_admin_password: str) -> str:
     return new_admin_password or issued
 
 
+def pass_account_review(driver: Driver, user: str) -> None:
+    """Record the review a reviewed deployment opened for a password change, then go past it.
+
+    A deployment that reviews account changes keeps the console on the change form,
+    showing the review, until the admin continues. Continuing signs the admin out.
+
+    Args:
+        driver: The browser session, on the review the change opened.
+        user: The account whose password changed.
+    """
+    link = driver.page.get_by_role("link", name=REVIEW_LINK, exact=True)
+    review = link.get_attribute("href") if link.count() else ""
+    detail = (
+        f"'{user}' password change opened review {review}"
+        if review
+        else f"'{user}' password change waits on a merge the console names, with no review link"
+    )
+    driver.record("account-review", "done", detail)
+    driver.button("Continue").click(timeout=STEP_TIMEOUT_MS)
+    driver.page.wait_for_url(
+        lambda url: CHANGE_PASSWORD_PATH not in url, timeout=STEP_TIMEOUT_MS * 2
+    )
+
+
 def sign_in_as_admin(
     driver: Driver, user: str, password: str, new_password: str
 ) -> str:
@@ -222,9 +248,10 @@ def sign_in_as_admin(
     for label in ("New Password", "Confirm Password"):
         driver.textbox(label).fill(new_password)
     driver.button("Set password").click(timeout=STEP_TIMEOUT_MS)
-    driver.page.wait_for_url(
-        lambda url: CHANGE_PASSWORD_PATH not in url, timeout=STEP_TIMEOUT_MS * 2
-    )
+    # The form goes when the console moves on, or when it shows the review a reviewed deployment opened.
+    driver.button("Set password").wait_for(state="hidden", timeout=STEP_TIMEOUT_MS * 2)
+    if CHANGE_PASSWORD_PATH in driver.page.url:
+        pass_account_review(driver, user)
     driver.record("change-password", "done", f"'{user}' replaced its issued password")
     # The console signs the admin out once the password changes.
     if not _left_login(driver.page.url):

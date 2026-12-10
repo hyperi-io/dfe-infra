@@ -185,14 +185,20 @@ class _Control:
     def check(self, **_):
         self._page.checked.append(self._label)
 
+    def get_attribute(self, _name):
+        return self._page.review_url
+
 
 class _Page:
     """A console that lands each password on a scripted URL, or keeps it on the form."""
 
-    def __init__(self, ui, landings, after_change="/setup", offered=()):
+    def __init__(self, ui, landings, after_change="/setup", offered=(), review_url=""):
         self.ui, self.landings, self.url, self.filled = ui, landings, f"{ui}/login", {}
         self.after_change, self.logins = after_change, []
         self.offered, self.checked = set(offered), []
+        self.review_url = review_url
+        if review_url:
+            self.offered.add(onboarding_run.REVIEW_LINK)
 
     def goto(self, url, **_):
         self.url = url
@@ -208,6 +214,9 @@ class _Page:
             )
         elif label == "Set password":
             self.url = f"{self.ui}{self.after_change}"
+        elif label == "Continue":
+            # Continuing past the review ends the session.
+            self.url = f"{self.ui}/login"
 
     def wait_for_url(self, predicate, **_):
         if not predicate(self.url):
@@ -219,9 +228,9 @@ class _StubTimeoutError(Exception):
 
 
 class _Driver:
-    def __init__(self, landings, after_change="/setup", offered=()):
+    def __init__(self, landings, after_change="/setup", offered=(), review_url=""):
         self.ui = "https://dfe.example"
-        self.page = _Page(self.ui, landings, after_change, offered)
+        self.page = _Page(self.ui, landings, after_change, offered, review_url)
         self.records = []
 
     def textbox(self, *names):
@@ -342,6 +351,36 @@ class TestTheForcedChange:
         )
         assert driver.page.logins == ["issued", "chosen"]
         assert driver.page.url.endswith("/setup")
+
+    @pytest.mark.parametrize(
+        ("review_url", "noted"),
+        [
+            (
+                "https://forge.example/dfe-admin/deploy/pulls/7",
+                "opened review https://forge.example/dfe-admin/deploy/pulls/7",
+            ),
+            ("", "with no review link"),
+        ],
+        ids=["review-with-link", "merge-command-only"],
+    )
+    def test_a_reviewed_change_records_the_review_and_signs_back_in(
+        self, review_url, noted
+    ):
+        driver = _Driver(
+            {"issued": onboarding_run.CHANGE_PASSWORD_PATH, "chosen": "/setup"},
+            after_change=onboarding_run.CHANGE_PASSWORD_PATH,
+            review_url=review_url,
+        )
+
+        assert (
+            onboarding_run.sign_in_as_admin(driver, "admin", "issued", "chosen")
+            == "chosen"
+        )
+        assert driver.page.logins == ["issued", "chosen"]
+        assert driver.page.url.endswith("/setup")
+        steps = [row[0] for row in driver.records]
+        assert steps == ["account-review", "change-password"]
+        assert noted in driver.records[0][2]
 
     def test_an_issued_password_let_straight_in_fails_the_run(self):
         driver = _Driver({"issued": "/setup"})
