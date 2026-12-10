@@ -70,7 +70,7 @@ spec:
                 "dfe-transform-elastic" "sha256:249d44630d1e6297e41fdc6a4c5bb4429f6ea96180c610a0ff3c6f9d2d0eb379"
                 "dfe-transform-vector" "sha256:128c182eb96d04f1c961702dbb2c1f0ba617aa2b0913891886c4311b9fcb9bd4"
                 "dfe-transform-vrl" "sha256:8e02c17a99e98873b229b390bd48c14ab5d8597b6e5fadad47f35fbaff6edb69"
-                "dfe-ui" "sha256:aecde01e14e5431a33f492a811382a1bfc50d8277d8cccf0d70dcefc1c4e5b11"
+                "dfe-ui" "sha256:f0f5742bdc7dbfb3e1f75972ee90d5ae2fa3c46363c7b099f63631361c49d5e0"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
             {{- if not $pin -}}
