@@ -1797,6 +1797,50 @@ def test_a_plan_leaves_the_deploy_repo_clean_for_preflight(
     assert u.check_deploy_clean(real_git_deploy) == (True, "working tree clean")
 
 
+@pytest.mark.parametrize(
+    ("marker", "untracked", "want"),
+    [
+        (
+            u.DEFAULT_BACKUP_MARKER,
+            [u.DEFAULT_BACKUP_MARKER],
+            (True, "working tree clean"),
+        ),
+        # The marker's directory is untracked too, as in a deploy repo with no upgrades/.
+        ("backups/.backup-ok", ["backups/.backup-ok"], (True, "working tree clean")),
+        (
+            "./upgrades/.backup-ok",
+            [u.DEFAULT_BACKUP_MARKER],
+            (True, "working tree clean"),
+        ),
+        (
+            u.DEFAULT_BACKUP_MARKER,
+            [u.DEFAULT_BACKUP_MARKER, "upgrades/notes.md"],
+            (False, "1 uncommitted change(s): ?? upgrades/notes.md"),
+        ),
+        (
+            None,
+            [u.DEFAULT_BACKUP_MARKER],
+            (False, f"1 uncommitted change(s): ?? {u.DEFAULT_BACKUP_MARKER}"),
+        ),
+        (
+            "upgrades/other-marker",
+            [u.DEFAULT_BACKUP_MARKER],
+            (False, f"1 uncommitted change(s): ?? {u.DEFAULT_BACKUP_MARKER}"),
+        ),
+    ],
+)
+def test_the_backup_marker_alone_leaves_the_deploy_repo_clean(
+    real_git_deploy: Path, marker: str | None, untracked: list[str], want: tuple
+) -> None:
+    """check_backup_marker requires the file that check_deploy_clean used to refuse."""
+    for name in untracked:
+        path = real_git_deploy / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("taken\n", encoding="utf-8")
+
+    assert u.check_deploy_clean(real_git_deploy, marker) == want
+
+
 def test_plan_out_names_the_file(
     monkeypatch: pytest.MonkeyPatch,
     deploy: Path,

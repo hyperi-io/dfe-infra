@@ -51,7 +51,7 @@ That commit moves the one `base.dfe-infra` pin, so every stage reverses at once.
 
 ## Backup marker and restore points
 
-`dfe-ops upgrade preflight` (which `apply` runs first) checks a backup marker file at `--backup-marker` (default `upgrades/.backup-ok` in the deploy repo) whenever the plan carries a one-way step (`check_backup_marker` in `scripts/dfe_ops_upgrade.py`). The marker says a backup was taken and nothing more. Nothing in this repo takes it. Before creating it:
+`dfe-ops upgrade preflight` (which `apply` runs first) checks a backup marker file at `--backup-marker` (default `upgrades/.backup-ok` in the deploy repo) whenever the plan carries a one-way step (`check_backup_marker` in `scripts/dfe_ops_upgrade.py`). The marker says a backup was taken, and nothing in this repo takes it. The deploy-repo-clean check skips it while it's untracked. Before creating it:
 
 - Keeper and ClickHouse share the `services.clickhouse-version` pin, so take a Keeper snapshot and a ClickHouse backup before either scope moves. Neither is scripted here.
 - The deploy repo commit the first stage makes (`chore(upgrade): <stack> stage <n> -- <keys>`) is the config-side restore point. It has the whole pin move ([upgrades.md](upgrades.md#what-apply-does)), so `git revert` of it, or a hand edit of `pins.yaml`, returns every component to the stack pinned before the upgrade.
