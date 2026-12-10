@@ -63,7 +63,7 @@ Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operat
 
 With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two ClickHouse checks report as skipped, since an external ClickHouse runs no pods for preflight to query. `apply` takes the same flag.
 
-`--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it.
+`--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 
 ## What apply does
 
