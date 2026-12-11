@@ -1,5 +1,7 @@
 # Contributing
 
+This repository follows the [HyperI contributing guide](https://github.com/hyperi-io/.github/blob/main/.github/CONTRIBUTING.md).
+
 ## Writing docs
 
 Write docs Halliday would have hidden an easter egg in. Clear first, fun second, never corporate beige.
