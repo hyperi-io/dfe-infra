@@ -1,0 +1,15 @@
+# The operator OpenSSL config scalo needs before a Kafka client takes a tls12 exception.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dfe-kafka-openssl-tls12
+data:
+  openssl.cnf: |
+    openssl_conf = dfe
+    [dfe]
+    ssl_conf = dfe_ssl
+    [dfe_ssl]
+    system_default = dfe_tls
+    [dfe_tls]
+    MinProtocol = TLSv1.2
+    Ciphersuites = TLS_AES_256_GCM_SHA384

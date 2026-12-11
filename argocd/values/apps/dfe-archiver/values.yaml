@@ -36,9 +36,19 @@ extraVolumes:
     secret:
       secretName: '{{ dig "tls" "caSecretName" "dfe-kafka-ca" (.Values.kafka | default dict) }}'
       optional: true
+  # Optional: bootstrap.sh writes it only where Kafka runs TLS 1.2, and OPENSSL_CONF names it there.
+  - name: dfe-kafka-openssl
+    configMap:
+      name: dfe-kafka-openssl-tls12
+      optional: true
 extraVolumeMounts:
   - name: dfe-kafka-ca
     mountPath: /etc/dfe-kafka-ca
+    readOnly: true
+  # A subPath file: a ConfigMap directory is group-writable, so scalo would reject the link in it.
+  - name: dfe-kafka-openssl
+    mountPath: /etc/dfe-kafka-openssl/openssl.cnf
+    subPath: openssl.cnf
     readOnly: true
   - name: archive
     mountPath: '{{ (.Values.archive | default dict).localPath | default "/var/lib/dfe-archiver/archive" }}'

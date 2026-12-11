@@ -258,7 +258,7 @@ spec:
                 DFE_TRANSFORM_ELASTIC_SINK_MAX_MESSAGE_BYTES: {{ div (mul (int64 $kafkaMessageMaxBytes) 15) 16 | quote }}
                 {{- end }}
                 {{- if $tls12 }}
-                OPENSSL_CONF: ""
+                OPENSSL_CONF: /etc/dfe-kafka-openssl/openssl.cnf
                 {{- end }}
               {{- end }}
               {{- if $exception }}
@@ -270,10 +270,10 @@ spec:
               {{- end }}
               {{- end }}
               {{- end }}
-              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector")) }}
-              # Empty reads as unset: scalo writes no TLS 1.3 floor, which a TLS 1.2 exception needs.
+              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector" "dfe-engine")) }}
+              # The operator config bootstrap.sh writes, mounted by the app values: scalo admits a TLS 1.2 exception only under one.
               extraEnv:
-                OPENSSL_CONF: ""
+                OPENSSL_CONF: /etc/dfe-kafka-openssl/openssl.cnf
               {{- end }}
               {{- if eq (index .metadata.annotations "dfe.hyperi.io/clickhouse_mode" | default "") "external" }}
               {{- $chPort := index .metadata.annotations "dfe.hyperi.io/clickhouse_port" }}
@@ -307,6 +307,13 @@ spec:
                 public:
                   eipAllocations: {{ splitList "," $eipAllocations | toJson }}
                   subnets: {{ splitList "," $subnets | toJson }}
+              {{- end }}
+              {{- if and $exception (eq .deploy.service "dfe-engine") }}
+              # The engine's own Kafka client takes the exception the apps above do. Helm merges
+              # it beside any engineTls.exceptions peer the deploy repo sets.
+              engineTls:
+                exceptions:
+                  kafka: {{ $exception | toJson }}
               {{- end }}
         # The DFE-only objects beside the thin chart. chartName picks this component's objects.
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
@@ -447,7 +454,7 @@ spec:
                 DFE_TRANSFORM_ELASTIC_SINK_MAX_MESSAGE_BYTES: {{ div (mul (int64 $kafkaMessageMaxBytes) 15) 16 | quote }}
                 {{- end }}
                 {{- if $tls12 }}
-                OPENSSL_CONF: ""
+                OPENSSL_CONF: /etc/dfe-kafka-openssl/openssl.cnf
                 {{- end }}
               {{- end }}
               {{- if $exception }}
@@ -458,9 +465,9 @@ spec:
               {{- end }}
               {{- end }}
               {{- end }}
-              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector")) }}
+              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector" "dfe-engine")) }}
               extraEnv:
-                OPENSSL_CONF: ""
+                OPENSSL_CONF: /etc/dfe-kafka-openssl/openssl.cnf
               {{- end }}
               {{- if eq (index .metadata.annotations "dfe.hyperi.io/clickhouse_mode" | default "") "external" }}
               {{- $chPort := index .metadata.annotations "dfe.hyperi.io/clickhouse_port" }}
@@ -489,6 +496,13 @@ spec:
                 public:
                   eipAllocations: {{ splitList "," $eipAllocations | toJson }}
                   subnets: {{ splitList "," $subnets | toJson }}
+              {{- end }}
+              {{- if and $exception (eq .deploy.service "dfe-engine") }}
+              # The engine's own Kafka client takes the exception the apps above do. Helm merges
+              # it beside any engineTls.exceptions peer the deploy repo sets.
+              engineTls:
+                exceptions:
+                  kafka: {{ $exception | toJson }}
               {{- end }}
               {{- if and (index .metadata.annotations "dfe.hyperi.io/engine_secrets_prefix" | default "") (eq .deploy.service "dfe-engine") }}
               # Where the aws root fenced the engine's own role: what the engine

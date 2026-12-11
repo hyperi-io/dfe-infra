@@ -32,6 +32,7 @@ library (_weave.library), the engine's env renders from dfe-extras offline.
 Needs `helm` on PATH. No test runner, matching the other checks here.
 """
 
+import json
 import re
 import shutil
 import subprocess
@@ -734,6 +735,10 @@ def _exceptions(values: dict, service: str) -> list[object]:
     return found
 
 
+# bootstrap.sh writes the ConfigMap, and each Kafka client's values mount it here.
+OPERATOR_OPENSSL_CONF = "/etc/dfe-kafka-openssl/openssl.cnf"
+
+
 def _secret(provider: str, tls12: str = "") -> dict[str, str]:
     if provider in IN_CLUSTER_PROVIDERS:
         return {"dfe.hyperi.io/kafka_provider": provider}
@@ -747,14 +752,14 @@ def _secret(provider: str, tls12: str = "") -> dict[str, str]:
 
 def test_every_kafka_client_takes_the_managed_exception() -> None:
     """public_pki on every connection of every app that reads a config file, the
-    TLS 1.2 version and an empty OPENSSL_CONF only where the broker has no TLS 1.3,
-    and nothing on an in-cluster broker."""
+    TLS 1.2 version and the mounted operator OPENSSL_CONF only where the broker has
+    no TLS 1.3, and nothing on an in-cluster broker."""
     scenarios = [
         (
             "msk",
             "true",
             {"name": "msk", "signatures": "public_pki", "versions": "tls12"},
-            "",
+            OPERATOR_OPENSSL_CONF,
         ),
         ("msk", "", {"name": "msk", "signatures": "public_pki"}, None),
         (
@@ -799,12 +804,132 @@ def test_every_kafka_client_takes_the_managed_exception() -> None:
                     f"got {env!r}",
                 )
             engine = apps_values("dfe-engine", _secret(provider, flag), source)
+            kafka = ((engine.get("engineTls") or {}).get("exceptions") or {}).get(
+                "kafka"
+            )
+            got_kafka = (
+                {k: v for k, v in kafka.items() if k != "reason"}
+                if isinstance(kafka, dict)
+                else kafka
+            )
             expect(
-                f"source {source}: dfe-engine on {provider} gets no exception and keeps its OPENSSL_CONF",
-                "configOverrides" not in engine
-                and "OPENSSL_CONF" not in (engine.get("extraEnv") or {}),
+                f"source {source}: dfe-engine on {provider} tls12={flag!r} takes {want}",
+                got_kafka == want and (kafka is None or bool(kafka.get("reason"))),
                 f"got {engine!r}",
             )
+            engine_env = engine.get("extraEnv") or {}
+            expect(
+                f"source {source}: dfe-engine on {provider} tls12={flag!r} keeps its config file and sets OPENSSL_CONF {openssl!r}",
+                "configOverrides" not in engine
+                and engine_env.get("OPENSSL_CONF") == openssl
+                and ("OPENSSL_CONF" in engine_env) == (openssl is not None),
+                f"got {engine!r}",
+            )
+
+
+OPENSSL_TEMPLATE = REPO_ROOT / "bootstrap" / "templates" / "kafka-openssl-tls12.yaml"
+
+
+def test_bootstrap_writes_the_operator_config_only_for_tls12() -> None:
+    """The ConfigMap pins TLS 1.2 to the one CNSA suite, and bootstrap.sh applies it
+    only where the broker has no TLS 1.3."""
+    cm = yaml.safe_load(OPENSSL_TEMPLATE.read_text(encoding="utf-8"))
+    conf = cm["data"]["openssl.cnf"]
+    expect(
+        "the template is ConfigMap dfe-kafka-openssl-tls12 with the TLS 1.2 floor and the CNSA suite",
+        object_id(cm) == "ConfigMap/dfe-kafka-openssl-tls12"
+        and "MinProtocol = TLSv1.2" in conf
+        and "Ciphersuites = TLS_AES_256_GCM_SHA384" in conf,
+        f"got {cm!r}",
+    )
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+    guarded = re.search(
+        r'if \[\[ "\$\{DFE_KAFKA_TLS12\}" == "true" \]\]; then\n'
+        r'[^\n]*apply -f "\$\{TEMPLATES_DIR\}/kafka-openssl-tls12\.yaml"\n',
+        script,
+    )
+    expect(
+        "bootstrap.sh applies it under DFE_KAFKA_TLS12 alone",
+        guarded is not None and script.count("kafka-openssl-tls12.yaml") == 1,
+        "no guarded apply found",
+    )
+
+
+def test_every_kafka_client_reads_the_mounted_operator_config() -> None:
+    """Each Kafka client mounts the ConfigMap as a file in a root-owned directory, since
+    scalo rejects a config whose directory others can write, and on tls12 names it."""
+    annotations = {
+        **_secret("msk", "true"),
+        "dfe.hyperi.io/kafka_message_max_bytes": "8388608",
+    }
+    for service in [*EXCEPTION_PATHS, "dfe-engine"]:
+        docs = render_app(service, *APP_CELL, annotations=annotations)
+        workload = next(
+            d
+            for d in docs
+            if d.get("kind") in ("Deployment", "StatefulSet", "DaemonSet")
+            and d["metadata"]["name"] == service
+        )
+        pod = workload["spec"]["template"]["spec"]
+        volume = next(
+            (v for v in pod.get("volumes", []) if v["name"] == "dfe-kafka-openssl"), {}
+        )
+        mounts = [
+            m
+            for c in pod["containers"]
+            for m in c.get("volumeMounts", [])
+            if m["name"] == "dfe-kafka-openssl"
+        ]
+        expect(
+            f"{service} mounts the optional ConfigMap's openssl.cnf at {OPERATOR_OPENSSL_CONF}",
+            volume.get("configMap")
+            == {"name": "dfe-kafka-openssl-tls12", "optional": True}
+            and len(mounts) == 1
+            and mounts[0]["mountPath"] == OPERATOR_OPENSSL_CONF
+            and mounts[0].get("subPath") == "openssl.cnf",
+            f"volume {volume!r}, mounts {mounts!r}",
+        )
+        env = effective_env(docs, object_id(workload))
+        expect(
+            f"{service} on msk tls12 sets OPENSSL_CONF to it",
+            env.get("OPENSSL_CONF") == OPERATOR_OPENSSL_CONF,
+            f"got {env.get('OPENSSL_CONF')!r}",
+        )
+
+
+def test_the_engine_env_carries_the_managed_kafka_exception() -> None:
+    """The appset's entry reaches DFE_ENGINE_TLS_EXCEPTIONS through dfe-extras, and
+    an in-cluster broker leaves the engine with none."""
+    scenarios = [
+        (
+            "msk",
+            "true",
+            {"name": "msk", "signatures": "public_pki", "versions": "tls12"},
+        ),
+        (
+            "confluent-cloud",
+            "",
+            {"name": "confluent-cloud", "signatures": "public_pki"},
+        ),
+        ("strimzi", "", None),
+    ]
+    for provider, flag, want in scenarios:
+        docs = render_extras(
+            "dfe-engine", *APP_CELL, annotations=_secret(provider, flag)
+        )
+        env = next(d for d in docs if object_id(d) == "ConfigMap/dfe-engine-env")
+        raw = env["data"].get("DFE_ENGINE_TLS_EXCEPTIONS")
+        kafka = (json.loads(raw) if raw else {}).get("kafka")
+        got = (
+            {k: v for k, v in kafka.items() if k != "reason"}
+            if isinstance(kafka, dict)
+            else kafka
+        )
+        expect(
+            f"dfe-engine on {provider} tls12={flag!r} reads kafka {want}",
+            got == want and (kafka is None or bool(kafka.get("reason"))),
+            f"got DFE_ENGINE_TLS_EXCEPTIONS={raw!r}",
+        )
 
 
 def main() -> int:

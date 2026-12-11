@@ -53,7 +53,7 @@ Every service boots with an opt-out release check. It is one POST of product, ve
 
 ## Engine TLS exceptions
 
-The engine dials its peers on cnsa2. `engineTls.exceptions` names a peer whose chain cnsa2 rejects, with a `name`, a `reason` and any of `versions`, `ciphers`, `groups` and `signatures`. `secretsException` is the same for OpenBao. The chain is the peer owner's, so the deploy repo's `infra/common.yaml` sets these. An RKE2 or RSA API server needs `kubernetes: {name: rke2-api, reason: "...", signatures: public_pki}`.
+The engine dials its peers on cnsa2. `engineTls.exceptions` names a peer whose chain cnsa2 rejects, with a `name`, a `reason` and any of `versions`, `ciphers`, `groups` and `signatures`. `secretsException` is the same for OpenBao. The chain is the peer owner's, so the deploy repo's `infra/common.yaml` sets these. An RKE2 or RSA API server needs `kubernetes: {name: rke2-api, reason: "...", signatures: public_pki}`. On a managed Kafka provider the layer 2 appset sets `kafka` itself, beside any peer the deploy repo names.
 
 ## Network ranges
 

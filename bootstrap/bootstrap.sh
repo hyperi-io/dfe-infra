@@ -1322,6 +1322,10 @@ if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" ]]; then
 else
   echo "  Images pull anonymously from ${DFE_REGISTRY}"
 fi
+if [[ "${DFE_KAFKA_TLS12}" == "true" ]]; then
+  run kubectl -n "${DFE_NAMESPACE}" apply -f "${TEMPLATES_DIR}/kafka-openssl-tls12.yaml"
+  echo "  Kafka on TLS 1.2: ConfigMap dfe-kafka-openssl-tls12 in ${DFE_NAMESPACE} holds every Kafka client's OPENSSL_CONF"
+fi
 
 # [4c/7] Deploy-repo credentials -- two paths by provider mode.
 if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then

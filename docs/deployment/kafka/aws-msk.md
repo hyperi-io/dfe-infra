@@ -56,10 +56,10 @@ MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says oth
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
 - Changing `broker_type` changes the resolver's provider, which it locks: re-run it with `--migrate`.
 
-Under cnsa2, DFE's Kafka clients name an exception for MSK (scalo's per-connection `tls.exception`), which the layer 2 appset writes into each app's config file:
+Under cnsa2, DFE's Kafka clients name an exception for MSK (scalo's per-connection `tls.exception`), which the layer 2 appset writes into each app's config file and dfe-engine's `engineTls.exceptions.kafka`:
 
 - `signatures: public_pki` on every cluster, because MSK's ACM certificate chain is RSA. The cnsa2 groups and TLS 1.3 suites stay.
-- `versions: tls12` as well, when the policy is unset or `MSK-TLS1.2-Default-2026`. The appset also sets the app's `OPENSSL_CONF` empty, which turns scalo's TLS 1.3 floor off for every Kafka client in it. Under a TLS 1.3 policy the floor stays on.
+- `versions: tls12` as well, when the policy is unset or `MSK-TLS1.2-Default-2026`. scalo takes a TLS 1.2 exception only under an operator OpenSSL config, so bootstrap writes ConfigMap `dfe-kafka-openssl-tls12` (TLS 1.2 floor, `TLS_AES_256_GCM_SHA384`) and the appset points every Kafka client's `OPENSSL_CONF` at it, the engine included. Under a TLS 1.3 policy neither is set and scalo's own TLS 1.3 floor holds.
 
 
 ## OpenTofu: MSK Provisioned (SASL/SCRAM-512)
