@@ -495,7 +495,7 @@ reads, or empty when there are none. A peer the engine does not name, or an entr
 with no name or reason, fails the render; the engine checks the rest at startup.
 */}}
 {{- define "dfe-engine.tlsExceptions" -}}
-{{- $peers := list "oidc" "kubernetes" "forge" "hyperdx" "registry" "synthetic-stream" "admin-links" "storage" -}}
+{{- $peers := list "oidc" "kubernetes" "forge" "hyperdx" "registry" "synthetic-stream" "admin-links" "storage" "kafka" -}}
 {{- $exceptions := (.Values.engineTls | default dict).exceptions | default dict -}}
 {{- range $peer, $entry := $exceptions -}}
 {{- if not (has $peer $peers) -}}
