@@ -155,6 +155,7 @@ The SCRAM user is one principal for the fleet, SCRAM-SHA-512 to match the on-pre
 - `kafka.securityProtocol=SASL_SSL`, the one dial every app chart and dfe-engine read their protocol from. Redpanda Cloud serves SCRAM-SHA-512 over TLS alone. On the aws root you set none of the mode, the endpoint or this by hand. `DFE_KAFKA_PROVIDER=redpanda-cloud` reaches bootstrap, which puts all three on the Argo cluster secret for the layer 2 appsets to hand on.
 - Credentials: the `redpanda_user` name (username) and password go in the external secret in the deployment's secrets store (Secrets Manager on AWS, OpenBao elsewhere), with `kafka.external.auth.type=scram`.
 - Client config: `dfe kafka client-config --provider redpanda-cloud`.
+- TLS: under cnsa2 every DFE Kafka client takes scalo's `public_pki` exception (`tls.exception`), because Redpanda's Let's Encrypt chain is RSA. The layer 2 appset writes it into each app's config file. Redpanda Cloud offers `secp384r1`, one of cnsa2's groups, so no group exception is needed.
 
 ## Verification: what is and isn't confirmed
 

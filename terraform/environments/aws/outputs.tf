@@ -119,6 +119,11 @@ output "DFE_KAFKA_RETENTION_MS" {
   )
 }
 
+output "DFE_KAFKA_TLS_POLICY" {
+  description = "The MSK cluster's tls.security.policy, empty on Express brokers, on a Standard cluster with none set and on every other provider. Bootstrap turns it into the Argo cluster secret's dfe.hyperi.io/kafka_tls12 annotation: an empty or TLS 1.2 policy on msk gives every Kafka client a TLS 1.2 exception."
+  value       = var.kafka.provider == "msk" ? try(coalesce(var.kafka.msk.tls_security_policy), "") : ""
+}
+
 output "DFE_OTEL_ENDPOINT" {
   value = var.endpoints.otel_endpoint
 }

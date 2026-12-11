@@ -182,10 +182,19 @@ spec:
                   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 {{- end }}
               {{- end }}
-              {{- $noClusterCA := eq ($kafkaMode | default "") "external" }}
+              {{- $managed := eq ($kafkaMode | default "") "external" }}
+              {{- $noClusterCA := $managed }}
+              # A managed broker serves TLS 1.2 alone unless bootstrap.sh found a TLS 1.3 policy, and cnsa2 is TLS 1.3 only.
+              {{- $tls12 := and $managed (eq (index .metadata.annotations "dfe.hyperi.io/kafka_tls12" | default "") "true") }}
+              # scalo's per-connection exception for a managed broker: its public CA chain signs with RSA, which cnsa2 refuses.
+              {{- $exception := dict }}
+              {{- if $managed }}
+              {{- $exception = dict "name" (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "managed-kafka") "reason" (ternary "the managed broker serves a public CA chain and no TLS 1.3" "the managed broker serves a public CA chain" $tls12) "signatures" "public_pki" }}
+              {{- if $tls12 }}{{ $_ := set $exception "versions" "tls12" }}{{ end }}
+              {{- end }}
               {{- if or $kafkaMessageMaxBytes $noClusterCA }}
               {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
-              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
+              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver $exception) }}
               configOverrides:
                 kafka:
                   {{- if $kafkaMessageMaxBytes }}
@@ -197,33 +206,74 @@ spec:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
                     statistics.interval.ms: {{ ternary "0" "5000" (eq .deploy.service "dfe-receiver") | quote }}
                   {{- end }}
-                  {{- if $resetReceiver }}
-                  # A managed broker's certificate chains to the OS store, not the
-                  # in-cluster CA apps/dfe-receiver/profile-scale.yaml trusts.
+                  {{- if or $resetReceiver $exception }}
                   tls:
+                    {{- if $resetReceiver }}
+                    # A managed broker's certificate chains to the OS store, not the
+                    # in-cluster CA apps/dfe-receiver/profile-scale.yaml trusts.
                     trust: native
                     ca_paths: []
+                    {{- end }}
+                    {{- if $exception }}
+                    exception: {{ $exception | toJson }}
+                    {{- end }}
                   {{- end }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-fetcher" "dfe-archiver") }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-fetcher" "dfe-archiver") }}
               # Each lays this map over its own settings key by key, so it names the
               # size alone and the archiver keeps the statistics its lag signal reads.
               configOverrides:
                 kafka:
+                  {{- if $kafkaMessageMaxBytes }}
                   librdkafka_overrides:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-transform-vrl" "dfe-transform-vector") }}
-              # The sink producer's record ceiling, and the size dfe-transform-vector
-              # filters records off Vector's Kafka sink at.
+                  {{- end }}
+                  {{- if $exception }}
+                  tls:
+                    exception: {{ $exception | toJson }}
+                  {{- end }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-transform-vrl" "dfe-transform-vector") }}
               configOverrides:
+                {{- if $exception }}
+                source:
+                  tls:
+                    exception: {{ $exception | toJson }}
+                {{- end }}
                 sink:
+                  {{- if $kafkaMessageMaxBytes }}
+                  # The sink producer's record ceiling, and the size dfe-transform-vector
+                  # filters records off Vector's Kafka sink at.
                   librdkafka_options:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-transform-elastic") }}
-              # Its producer keeps the stack's ceiling, so its record budget sits
-              # under the broker's by the 1 MiB in 16 the app keeps for framing.
+                  {{- end }}
+                  {{- if $exception }}
+                  tls:
+                    exception: {{ $exception | toJson }}
+                  {{- end }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-transform-elastic") }}
+              {{- if or $kafkaMessageMaxBytes $tls12 }}
               extraEnv:
+                {{- if $kafkaMessageMaxBytes }}
+                # Its producer keeps the stack's ceiling, so its record budget sits
+                # under the broker's by the 1 MiB in 16 the app keeps for framing.
                 DFE_TRANSFORM_ELASTIC_SINK_MAX_MESSAGE_BYTES: {{ div (mul (int64 $kafkaMessageMaxBytes) 15) 16 | quote }}
+                {{- end }}
+                {{- if $tls12 }}
+                OPENSSL_CONF: ""
+                {{- end }}
               {{- end }}
+              {{- if $exception }}
+              # Its Kafka TLS settings come from the config file alone.
+              configOverrides:
+                kafka:
+                  tls:
+                    exception: {{ $exception | toJson }}
+              {{- end }}
+              {{- end }}
+              {{- end }}
+              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector")) }}
+              # Empty reads as unset: scalo writes no TLS 1.3 floor, which a TLS 1.2 exception needs.
+              extraEnv:
+                OPENSSL_CONF: ""
               {{- end }}
               {{- if eq (index .metadata.annotations "dfe.hyperi.io/clickhouse_mode" | default "") "external" }}
               {{- $chPort := index .metadata.annotations "dfe.hyperi.io/clickhouse_port" }}
@@ -335,10 +385,17 @@ spec:
                   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
                 {{- end }}
               {{- end }}
-              {{- $noClusterCA := eq ($kafkaMode | default "") "external" }}
+              {{- $managed := eq ($kafkaMode | default "") "external" }}
+              {{- $noClusterCA := $managed }}
+              {{- $tls12 := and $managed (eq (index .metadata.annotations "dfe.hyperi.io/kafka_tls12" | default "") "true") }}
+              {{- $exception := dict }}
+              {{- if $managed }}
+              {{- $exception = dict "name" (index .metadata.annotations "dfe.hyperi.io/kafka_provider" | default "managed-kafka") "reason" (ternary "the managed broker serves a public CA chain and no TLS 1.3" "the managed broker serves a public CA chain" $tls12) "signatures" "public_pki" }}
+              {{- if $tls12 }}{{ $_ := set $exception "versions" "tls12" }}{{ end }}
+              {{- end }}
               {{- if or $kafkaMessageMaxBytes $noClusterCA }}
               {{- $resetReceiver := and $noClusterCA (eq .deploy.service "dfe-receiver") }}
-              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver) }}
+              {{- if and (eq .deploy.service "dfe-receiver" "dfe-loader") (or $kafkaMessageMaxBytes $resetReceiver $exception) }}
               configOverrides:
                 kafka:
                   {{- if $kafkaMessageMaxBytes }}
@@ -346,25 +403,64 @@ spec:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
                     statistics.interval.ms: {{ ternary "0" "5000" (eq .deploy.service "dfe-receiver") | quote }}
                   {{- end }}
-                  {{- if $resetReceiver }}
+                  {{- if or $resetReceiver $exception }}
                   tls:
+                    {{- if $resetReceiver }}
                     trust: native
                     ca_paths: []
+                    {{- end }}
+                    {{- if $exception }}
+                    exception: {{ $exception | toJson }}
+                    {{- end }}
                   {{- end }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-fetcher" "dfe-archiver") }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-fetcher" "dfe-archiver") }}
               configOverrides:
                 kafka:
+                  {{- if $kafkaMessageMaxBytes }}
                   librdkafka_overrides:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-transform-vrl" "dfe-transform-vector") }}
+                  {{- end }}
+                  {{- if $exception }}
+                  tls:
+                    exception: {{ $exception | toJson }}
+                  {{- end }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-transform-vrl" "dfe-transform-vector") }}
               configOverrides:
+                {{- if $exception }}
+                source:
+                  tls:
+                    exception: {{ $exception | toJson }}
+                {{- end }}
                 sink:
+                  {{- if $kafkaMessageMaxBytes }}
                   librdkafka_options:
                     message.max.bytes: {{ $kafkaMessageMaxBytes | quote }}
-              {{- else if and $kafkaMessageMaxBytes (eq .deploy.service "dfe-transform-elastic") }}
+                  {{- end }}
+                  {{- if $exception }}
+                  tls:
+                    exception: {{ $exception | toJson }}
+                  {{- end }}
+              {{- else if and (or $kafkaMessageMaxBytes $exception) (eq .deploy.service "dfe-transform-elastic") }}
+              {{- if or $kafkaMessageMaxBytes $tls12 }}
               extraEnv:
+                {{- if $kafkaMessageMaxBytes }}
                 DFE_TRANSFORM_ELASTIC_SINK_MAX_MESSAGE_BYTES: {{ div (mul (int64 $kafkaMessageMaxBytes) 15) 16 | quote }}
+                {{- end }}
+                {{- if $tls12 }}
+                OPENSSL_CONF: ""
+                {{- end }}
               {{- end }}
+              {{- if $exception }}
+              configOverrides:
+                kafka:
+                  tls:
+                    exception: {{ $exception | toJson }}
+              {{- end }}
+              {{- end }}
+              {{- end }}
+              {{- if and $tls12 (has .deploy.service (list "dfe-receiver" "dfe-loader" "dfe-fetcher" "dfe-archiver" "dfe-transform-vrl" "dfe-transform-vector")) }}
+              extraEnv:
+                OPENSSL_CONF: ""
               {{- end }}
               {{- if eq (index .metadata.annotations "dfe.hyperi.io/clickhouse_mode" | default "") "external" }}
               {{- $chPort := index .metadata.annotations "dfe.hyperi.io/clickhouse_port" }}

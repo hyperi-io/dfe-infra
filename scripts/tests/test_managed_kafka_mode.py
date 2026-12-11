@@ -598,6 +598,215 @@ def test_the_managed_factor_rides_the_managed_block_alone() -> None:
         )
 
 
+TLS_POLICY_ENV = "DFE_KAFKA_TLS_POLICY"
+TLS12_ENV = "DFE_KAFKA_TLS12"
+TLS12_ANNOTATION = "dfe.hyperi.io/kafka_tls12"
+MSK_POLICIES = ("MSK-TLS1.2-Default-2026", "MSK-TLSv1.3-2026", "MSK-TLSv1.3-Only-2026")
+
+
+def tls12(provider: str, policy: str) -> str | None:
+    """bootstrap.sh's TLS 1.2 switch for one provider and policy; None when it refuses."""
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+    start = script.find(f'export {TLS_POLICY_ENV}="${{{TLS_POLICY_ENV}:-}}"')
+    end = script.find(f"export {TLS12_ENV}\n")
+    bash = shutil.which("bash")
+    if start < 0 or end < start or bash is None:
+        raise SystemExit("bootstrap.sh's TLS 1.2 switch was not found")
+    out = subprocess.run(
+        [bash, "-c", script[start:end] + f'printf "%s" "${TLS12_ENV}"\n'],
+        env={"DFE_KAFKA_PROVIDER": provider, TLS_POLICY_ENV: policy},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return out.stdout if out.returncode == 0 else None
+
+
+def test_bootstrap_turns_the_floor_off_only_for_msk_without_tls13() -> None:
+    """MSK serves TLS 1.2 alone on no policy or the TLS 1.2 default, and every other
+    provider serves TLS 1.3, so only those two take the TLS 1.2 exception."""
+    cases = [
+        ("msk", "", "true"),
+        ("msk", "MSK-TLS1.2-Default-2026", "true"),
+        ("msk", "MSK-TLSv1.3-2026", ""),
+        ("msk", "MSK-TLSv1.3-Only-2026", ""),
+        *(
+            (p, "", "")
+            for p in ("confluent-cloud", "redpanda-cloud", *IN_CLUSTER_PROVIDERS, "")
+        ),
+        ("msk", "MSK-TLSv1.3-Only", None),
+        ("confluent-cloud", "MSK-TLSv1.3-Only-2026", None),
+    ]
+    for provider, policy, want in cases:
+        got = tls12(provider, policy)
+        expect(
+            f"{provider or 'no provider'} on {policy or 'no policy'} gives {want!r}",
+            got == want,
+            f"got {got!r}",
+        )
+
+
+def test_the_policy_travels_root_to_the_cluster_secret() -> None:
+    outputs = (AWS_ROOT / "outputs.tf").read_text(encoding="utf-8")
+    block = re.search(rf'output "{TLS_POLICY_ENV}" \{{\n(.*?)\n\}}', outputs, re.S)
+    expect(
+        f"the aws root emits {TLS_POLICY_ENV} from the msk dial",
+        block is not None and "var.kafka.msk.tls_security_policy" in block.group(1),
+        block.group(1) if block else "no such output",
+    )
+    template = CLUSTER_SECRET.read_text(encoding="utf-8")
+    expect(
+        f"the cluster secret carries {TLS12_ANNOTATION}",
+        f'{TLS12_ANNOTATION}: "${{{TLS12_ENV}}}"' in template,
+    )
+
+
+def apps_values(service: str, annotations: dict[str, str], source: int) -> dict:
+    """layer2-apps' `values` block of one source, executed for one service and cluster secret."""
+    doc = yaml.safe_load((APPSETS / "layer2-apps.yaml").read_text(encoding="utf-8"))
+    block = doc["spec"]["template"]["spec"]["sources"][source]["helm"]["values"]
+    facts = {
+        "metadata": {"annotations": annotations, "labels": {}},
+        "deploy": {"service": service, "instance": "default"},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        chart = Path(tmp) / "appset"
+        (chart / "templates").mkdir(parents=True)
+        (chart / "Chart.yaml").write_text(
+            "apiVersion: v2\nname: appset\nversion: 0.0.0\n", encoding="utf-8"
+        )
+        (chart / "templates" / "_block.tpl").write_text(
+            '{{- define "block" -}}{{- with .Values }}\n'
+            + block
+            + "\n{{- end }}{{- end -}}\n",
+            encoding="utf-8",
+        )
+        (chart / "templates" / "out.yaml").write_text(
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: appset\ndata:\n"
+            '  values.yaml: |\n{{ include "block" . | trim | indent 4 }}\n',
+            encoding="utf-8",
+        )
+        (Path(tmp) / "facts.yaml").write_text(yaml.safe_dump(facts), encoding="utf-8")
+        out = subprocess.run(
+            [
+                "helm",
+                "template",
+                "appset",
+                str(chart),
+                "-f",
+                str(Path(tmp) / "facts.yaml"),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    if out.returncode != 0:
+        raise SystemExit(
+            f"layer2-apps' values block failed for {service}:\n{out.stderr}"
+        )
+    configmap = next(d for d in yaml.safe_load_all(out.stdout) if d)
+    return yaml.safe_load(configmap["data"]["values.yaml"] or "") or {}
+
+
+# Where each app's config file holds a Kafka connection's TLS settings.
+EXCEPTION_PATHS = {
+    "dfe-receiver": [("kafka", "tls")],
+    "dfe-loader": [("kafka", "tls")],
+    "dfe-fetcher": [("kafka", "tls")],
+    "dfe-archiver": [("kafka", "tls")],
+    "dfe-transform-elastic": [("kafka", "tls")],
+    "dfe-transform-vrl": [("source", "tls"), ("sink", "tls")],
+    "dfe-transform-vector": [("source", "tls"), ("sink", "tls")],
+}
+
+
+def _exceptions(values: dict, service: str) -> list[object]:
+    found = []
+    for path in EXCEPTION_PATHS[service]:
+        node: object = values.get("configOverrides") or {}
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+        found.append(node.get("exception") if isinstance(node, dict) else None)
+    return found
+
+
+def _secret(provider: str, tls12: str = "") -> dict[str, str]:
+    if provider in IN_CLUSTER_PROVIDERS:
+        return {"dfe.hyperi.io/kafka_provider": provider}
+    return {
+        **MANAGED_ANNOTATIONS,
+        "dfe.hyperi.io/kafka_provider": provider,
+        "dfe.hyperi.io/kafka_message_max_bytes": "4194304",
+        TLS12_ANNOTATION: tls12,
+    }
+
+
+def test_every_kafka_client_takes_the_managed_exception() -> None:
+    """public_pki on every connection of every app that reads a config file, the
+    TLS 1.2 version and an empty OPENSSL_CONF only where the broker has no TLS 1.3,
+    and nothing on an in-cluster broker."""
+    scenarios = [
+        (
+            "msk",
+            "true",
+            {"name": "msk", "signatures": "public_pki", "versions": "tls12"},
+            "",
+        ),
+        ("msk", "", {"name": "msk", "signatures": "public_pki"}, None),
+        (
+            "confluent-cloud",
+            "",
+            {"name": "confluent-cloud", "signatures": "public_pki"},
+            None,
+        ),
+        (
+            "redpanda-cloud",
+            "",
+            {"name": "redpanda-cloud", "signatures": "public_pki"},
+            None,
+        ),
+        ("strimzi", "", None, None),
+    ]
+    for source in (0, 1):
+        for provider, flag, want, openssl in scenarios:
+            for service in EXCEPTION_PATHS:
+                values = apps_values(service, _secret(provider, flag), source)
+                got = [
+                    {k: v for k, v in e.items() if k != "reason"}
+                    if isinstance(e, dict)
+                    else e
+                    for e in _exceptions(values, service)
+                ]
+                reasons = [
+                    e.get("reason")
+                    for e in _exceptions(values, service)
+                    if isinstance(e, dict)
+                ]
+                expect(
+                    f"source {source}: {service} on {provider} tls12={flag!r} takes {want}",
+                    got == [want] * len(got) and all(reasons),
+                    f"got {_exceptions(values, service)!r}",
+                )
+                env = values.get("extraEnv") or {}
+                expect(
+                    f"source {source}: {service} on {provider} tls12={flag!r} sets OPENSSL_CONF {openssl!r}",
+                    env.get("OPENSSL_CONF") == openssl
+                    and ("OPENSSL_CONF" in env) == (openssl is not None),
+                    f"got {env!r}",
+                )
+            engine = apps_values("dfe-engine", _secret(provider, flag), source)
+            expect(
+                f"source {source}: dfe-engine on {provider} gets no exception and keeps its OPENSSL_CONF",
+                "configOverrides" not in engine
+                and "OPENSSL_CONF" not in (engine.get("extraEnv") or {}),
+                f"got {engine!r}",
+            )
+
+
 def main() -> int:
     with standalone():
         for name, fn in sorted(globals().items()):
