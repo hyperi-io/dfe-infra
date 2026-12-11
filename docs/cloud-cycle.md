@@ -6,6 +6,12 @@ Running the [validation cycle](testing-cycle.md) against a cloud account: batchi
 
 A full cloud cycle runs once per BATCH of changes to the managed-Kafka path, never once per finding. A cycle tests a batch. Stage every test job before `tofu apply`, so no cluster time is spent authoring one. The managed cluster is the long pole, so it comes up first and goes down first, and its tests run the moment it reports ACTIVE. Tests needing the Kubernetes side alone run during its waits. A broker-count change runs one direction. Teardown starts the moment the last proof lands.
 
+## When a candidate gets a cloud cycle
+
+The cloud cycle is the GA candidate's last stage. An rc gets one earlier only to chase an issue that shows on AWS alone. `dfe-stack cloud-delta <last cloud stack> <candidate>` exits 1 when the release carries a change only AWS tests, and then the cycle before GA is mandatory.
+
+It lists those changes first: an AWS pin, a tofu module an AWS root reaches, a chart or bootstrap line under an AWS block, or an app's cloud-only source. The other cloud inputs follow, because the k8s deploy and the docker VM test them too.
+
 ## Unattended cloud runs
 
 Run an unattended cloud cycle with `dfe-ops cloud-cycle --tf-dir <root> --run-length 3h -- <cycle args>`. The cycle's mode is the dial's profile. The guard adds `--mode <profile>`, and before anything is created it rejects a `--mode` that names another profile and any argument `dfe-ops cycle`'s parser rejects.

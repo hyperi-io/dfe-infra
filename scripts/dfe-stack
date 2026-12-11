@@ -58,11 +58,14 @@ Subcommands:
                  linux/arm64. --cloud-baseline STACK adds the cloud-delta verdict,
                  and --cloud-baseline alone takes the newest stack at or below
                  this one with a passing cloud gate as STACK.
-  cloud-delta    Exit 1 when CANDIDATE changes a cloud input since BASELINE, the
+  cloud-delta    List what CANDIDATE changes in a cloud input since BASELINE, the
                  last stack the cloud test cycle passed on: a new minor, a pin
                  outside the app sections, a file on a suite.yaml node's
-                 cloud_paths, or a deployment-contract key. A read that fails
-                 counts as a change. Prints what it found unchanged as evidence.
+                 cloud_paths, or a deployment-contract key. Exit 1 when one of
+                 them only an AWS run tests (an AWS pin, a tofu module an AWS
+                 root reaches, a chart line under an AWS block), which makes the
+                 cloud cycle before GA mandatory. A read that fails counts as
+                 AWS-only.
   suite          Read suite.yaml (membership + build-cycle edges): the whole
                  graph as JSON, the build-cycle table, a --producer,
                  --consumer or --lane slice, or (re)render the Mermaid blocks
@@ -114,6 +117,7 @@ SCRIPTS = Path(__file__).resolve().parent
 
 # Sibling modules, imported by path so `python3 scripts/dfe-stack` works from any cwd.
 sys.path.insert(0, str(SCRIPTS))
+import aws_only  # noqa: E402
 import composition  # noqa: E402
 import oci_registry  # noqa: E402
 import profiles  # noqa: E402
@@ -2104,6 +2108,72 @@ def _git_files(*args: str) -> list[str]:
     return [line for line in out.stdout.splitlines() if line]
 
 
+def _candidate_ref(candidate: str) -> str | None:
+    """The candidate's tag ref, or None for the working tree when it has no tag."""
+    return (
+        f"refs/tags/{candidate}"
+        if stack_freeze.is_tagged(candidate, REPO_ROOT)
+        else None
+    )
+
+
+def _read_at(ref: str | None) -> aws_only.Reader:
+    """A reader of one path at a git ref, or in the working tree for None. A missing path reads empty."""
+
+    def read(path: str) -> str:
+        if ref is None:
+            file = REPO_ROOT / path
+            return (
+                file.read_text(encoding="utf-8", errors="replace")
+                if file.is_file()
+                else ""
+            )
+        out = _run(["git", "-C", str(REPO_ROOT), "show", f"{ref}:{path}"])
+        return out.stdout if out.returncode == 0 else ""
+
+    return read
+
+
+def infra_aws_tofu(baseline: str, candidate: str) -> tuple[set[str], set[str]]:
+    """Module directories the AWS roots reach at either stack, and the providers only they declare."""
+    dirs: set[str] = set()
+    providers: set[str] = set()
+    for ref in (f"refs/tags/{baseline}", _candidate_ref(candidate)):
+        listing = ("ls-tree", "-r", "--name-only", ref) if ref else ("ls-files",)
+        files = _git_files(*listing, "--", "terraform")
+        reached, only_aws = aws_only.aws_tofu(files, _read_at(ref))
+        dirs |= reached
+        providers |= only_aws
+    return dirs, providers
+
+
+def infra_aws(
+    baseline: str, candidate: str, paths: list[str], aws_dirs: set[str]
+) -> dict[str, str]:
+    """path -> why, for each changed dfe-infra cloud path only an AWS run tests."""
+    old, new = f"refs/tags/{baseline}", _candidate_ref(candidate)
+    out = _run(
+        [
+            *("git", "-C", str(REPO_ROOT), "diff", "-U0", "--no-color"),
+            *("--no-renames", "--no-ext-diff", old, *([new] if new else [])),
+            *("--", *paths),
+        ]
+    )
+    if out.returncode != 0:
+        raise CloudDeltaError(f"git diff {old}: {out.stderr.strip()}")
+    changed = aws_only.changed_lines(out.stdout)
+    read_old, read_new = _read_at(old), _read_at(new)
+    found: dict[str, str] = {}
+    for path in paths:
+        removed, added = changed.get(path, ([], []))
+        if path not in changed and not read_old(path):
+            added = list(range(len(read_new(path).splitlines())))
+        why = aws_only.aws_reason(path, aws_dirs, removed, added, read_old, read_new)
+        if why:
+            found[path] = why
+    return found
+
+
 def infra_changed(baseline: str, candidate: str) -> list[str]:
     """Files changed from the baseline's tag to the candidate's tag, or to the working tree when it has none.
 
@@ -2196,9 +2266,18 @@ def _reason(kind: str, detail: str) -> str:
 
 
 def _repo_delta(
-    node: str, repo: str, globs: list[str], old: dict, new: dict, names: tuple[str, str]
-) -> tuple[list[str], list[str]]:
-    """(reasons, evidence) for one suite node's cloud paths between two stacks."""
+    node: str,
+    repo: str,
+    globs: list[str],
+    old: dict,
+    new: dict,
+    names: tuple[str, str],
+    aws_dirs: set[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """(reasons, evidence, AWS-only reasons) for one suite node's cloud paths between two stacks.
+
+    Another repository's cloud path counts as AWS-only unless it names another cloud.
+    """
     base, cand = names
     try:
         if node == SELF_NODE:
@@ -2206,43 +2285,83 @@ def _repo_delta(
         else:
             a, b = image_tag(old, node), image_tag(new, node)
             if a == b:
-                return [], [_reason("path", f"{node} {a or 'unpinned'} in both")]
+                return [], [_reason("path", f"{node} {a or 'unpinned'} in both")], []
             if not a or not b:
                 pinned = f"{a or '(unset)'} -> {b or '(unset)'}"
-                return [_reason("path", f"{node} pinned in one stack: {pinned}")], []
+                return (
+                    [_reason("path", f"{node} pinned in one stack: {pinned}")],
+                    [],
+                    [],
+                )
             label, changed = f"{a}...{b}", repo_changed(repo, a, b)
+        hits = sorted({p for p in changed if on_cloud_path(p, globs)})
+        if node == SELF_NODE:
+            why = infra_aws(base, cand, hits, aws_dirs) if hits else {}
+        else:
+            why = {p: "a cloud path" for p in hits if not aws_only.names_other_cloud(p)}
     except CloudDeltaError as exc:
-        return [_reason("unread", f"{node}: {exc}")], []
-    hits = sorted({p for p in changed if on_cloud_path(p, globs)})
+        unread = _reason("unread", f"{node}: {exc}")
+        return [unread], [], [unread]
     if hits:
-        return [_reason("path", f"{node} {p} ({label})") for p in hits], []
+        reasons = [_reason("path", f"{node} {p} ({label})") for p in hits]
+        aws = [
+            _reason("path", f"{node} {p} ({label}): {why[p]}") for p in hits if p in why
+        ]
+        return reasons, [], aws
     count = len(set(changed))
-    return [], [_reason("path", f"{node} {label}: {count} file(s), none a cloud path")]
+    return (
+        [],
+        [_reason("path", f"{node} {label}: {count} file(s), none a cloud path")],
+        [],
+    )
+
+
+def _pin_is_aws(pin: str, providers: set[str]) -> bool:
+    """Whether a pin_delta line moves a pin only AWS deploys."""
+    head = pin.split()[0]
+    section, _, key = head.partition(".")
+    if section == "providers":
+        return key in providers
+    return aws_only.names_aws(head)
 
 
 def cloud_delta(
     root: dict, baseline: str, candidate: str, registry: str
-) -> tuple[list[str], list[str]]:
-    """(reasons, evidence): why the candidate needs the cloud cycle the baseline passed, and what matched.
+) -> tuple[list[str], list[str], list[str]]:
+    """(reasons, evidence, AWS-only): why the candidate needs the cloud cycle the baseline passed.
 
-    An input that cannot be read is a reason, so a failed read never skips the cycle.
+    The third list holds the reasons the k8s deploy and the docker VM cannot test, which
+    make the cloud cycle before GA mandatory. An input that cannot be read is a
+    reason in both lists, so a failed read never skips the cycle.
     """
     base, old = stack_pins(root, baseline)
     cand, new = stack_pins(root, candidate)
     reasons: list[str] = []
     evidence: list[str] = []
+    aws: list[str] = []
+    try:
+        aws_dirs, aws_providers = infra_aws_tofu(base, cand)
+    except CloudDeltaError as exc:
+        aws_dirs, aws_providers = set(), set()
+        unread = _reason("unread", f"AWS tofu roots: {exc}")
+        reasons.append(unread)
+        aws.append(unread)
     ka, kb = semver_key(base), semver_key(cand)
     if ka is None or kb is None or ka[:2] != kb[:2]:
         reasons.append(_reason("minor", f"{cand} is a new minor since {base}"))
     pins = pin_delta(old, new)
     reasons += [_reason("pin", p) for p in pins]
+    aws += [_reason("pin", p) for p in pins if _pin_is_aws(p, aws_providers)]
     if not pins:
         compared = sorted((set(old) | set(new)) - NOT_CLOUD_SECTIONS)
         evidence.append(_reason("pin", f"same {', '.join(compared)}"))
     for node, (repo, globs) in sorted(cloud_nodes().items()):
-        found, same = _repo_delta(node, repo, globs, old, new, (base, cand))
+        found, same, only_aws = _repo_delta(
+            node, repo, globs, old, new, (base, cand), aws_dirs
+        )
         reasons += found
         evidence += same
+        aws += only_aws
     was = {chart: digest for _, chart, _, digest in chart_pins(old)}
     unchanged: list[str] = []
     for _, chart, _, digest in chart_pins(new):
@@ -2250,8 +2369,12 @@ def cloud_delta(
         if before == digest:
             unchanged.append(chart)
         elif before is None or UNPUBLISHED_CHART in (before, digest):
-            moved = f"{(before or 'absent')[:19]} -> {digest[:19]}"
-            reasons.append(_reason("chart", f"{chart} {moved}"))
+            moved = _reason(
+                "chart", f"{chart} {(before or 'absent')[:19]} -> {digest[:19]}"
+            )
+            reasons.append(moved)
+            if aws_only.names_aws(chart):
+                aws.append(moved)
         else:
             try:
                 keys = contract_delta(
@@ -2259,21 +2382,33 @@ def cloud_delta(
                     chart_contract(registry, chart, digest),
                 )
             except CloudDeltaError as exc:
-                reasons.append(_reason("unread", str(exc)))
+                unread = _reason("unread", str(exc))
+                reasons.append(unread)
+                aws.append(unread)
                 continue
             if keys:
                 reasons.append(_reason("contract", f"{chart}: {', '.join(keys)}"))
             else:
                 unchanged.append(chart)
-    reasons += [_reason("chart", f"{chart} dropped in {cand}") for chart in sorted(was)]
+    dropped = [_reason("chart", f"{chart} dropped in {cand}") for chart in sorted(was)]
+    reasons += dropped
+    aws += [
+        d
+        for chart, d in zip(sorted(was), dropped, strict=True)
+        if aws_only.names_aws(chart)
+    ]
     if unchanged:
         evidence.append(_reason("contract", f"same {', '.join(sorted(unchanged))}"))
-    return reasons, evidence
+    return reasons, evidence, aws
 
 
 def cmd_cloud_delta(args: argparse.Namespace) -> int:
-    """Exit 1 when the candidate changes a cloud input since the baseline, or one could not be read."""
-    reasons, evidence = cloud_delta(
+    """Exit 1 when the candidate carries a change only an AWS run tests, or an input could not be read.
+
+    Such a change makes the cloud cycle on the GA candidate mandatory. The other
+    reasons are cloud inputs the k8s deploy or the docker VM test too.
+    """
+    reasons, evidence, aws = cloud_delta(
         load_root(), args.baseline, args.candidate, args.registry
     )
     if args.json:
@@ -2281,24 +2416,36 @@ def cmd_cloud_delta(args: argparse.Namespace) -> int:
             "baseline": args.baseline,
             "candidate": args.candidate,
             "delta": bool(reasons),
+            "aws_only": aws,
             "reasons": reasons,
             "unchanged": evidence,
         }
         print(json.dumps(record, indent=2))
-        return 1 if reasons else 0
-    verdict = (
-        f"{len(reasons)} reason(s) to run the cloud test cycle"
-        if reasons
-        else "no delta, so the cloud test cycle can be skipped"
-    )
+        return 1 if aws else 0
+    if not reasons:
+        verdict = "no delta, so the cloud test cycle can be skipped"
+    elif aws:
+        verdict = (
+            f"{len(reasons)} reason(s) to run the cloud test cycle, {len(aws)} only "
+            "AWS tests, so the cloud cycle must run before GA"
+        )
+    else:
+        verdict = (
+            f"{len(reasons)} reason(s) to run the cloud test cycle, none only AWS "
+            "tests, so the cloud cycle before GA is optional"
+        )
     print(f"cloud-delta {args.baseline} -> {args.candidate}: {verdict}")
-    for line in reasons:
-        print(f"  {line}")
-    if evidence:
-        print("unchanged:")
-    for line in evidence:
-        print(f"  {line}")
-    return 1 if reasons else 0
+    shared = [r for r in reasons if not any(a.startswith(r) for a in aws)]
+    for heading, lines in (
+        ("only AWS tests:", aws),
+        ("the k8s deploy or the docker VM test these too:", shared),
+        ("unchanged:", evidence),
+    ):
+        if lines:
+            print(heading)
+        for line in lines:
+            print(f"  {line}")
+    return 1 if aws else 0
 
 
 def cmd_release_gate(args: argparse.Namespace) -> int:
@@ -2362,7 +2509,7 @@ def cmd_release_gate(args: argparse.Namespace) -> int:
                 f"release-gate {name}: cloud baseline {baseline}, from its cloud gate"
             )
     if baseline:
-        reasons, _ = cloud_delta(root, baseline, name, args.registry)
+        reasons, _, _ = cloud_delta(root, baseline, name, args.registry)
         if not reasons:
             print(
                 f"release-gate {name}: no cloud delta since {baseline}, "

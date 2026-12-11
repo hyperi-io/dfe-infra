@@ -211,19 +211,18 @@ nodes:
       - kind: oci-manifest
         registry: ghcr
         public: false
-    # The tofu roots, every chart (the provider-log receivers included), the
-    # per-cloud values, the sizing that renders the cloud tfvars, and the
-    # cloud cycle's own driver modules and backend overlays.
+    # Everything a cloud run deploys or drives: tofu, charts, appsets,
+    # bootstrap, per-cloud values, sizing and the cycle's own modules.
     cloud_paths:
       - "terraform/**"
       - "helm/**"
+      - "argocd/appsets/**"
+      - "bootstrap/**"
+      - "docker/dfe-toolbox/aws/**"
       - "argocd/values/**/aws.yaml"
       - "argocd/values/**/gcp.yaml"
       - "argocd/values/**/azure.yaml"
       - "argocd/values/edge-*.yaml"
-      - "bootstrap/templates/*-aws.*"
-      - "bootstrap/templates/*-gcp.*"
-      - "bootstrap/templates/*-azure.*"
       - "shapes/**"
       - "sizing/**"
       - "scripts/node_images.py"
@@ -241,6 +240,8 @@ nodes:
       - "!sizing/targets/onprem.yaml"
       - "!terraform/**/tests/**"
       - "!helm/**/tests/**"
+      - "!bootstrap/tests/**"
+      - "!bootstrap/fixtures/**"
       - "!**/*.md"
     # Owns versions.yaml, apps.yaml and every helm chart. It is both the FIRST
     # mover in a pass (the app catalogue goes out) and the LAST (it consumes
