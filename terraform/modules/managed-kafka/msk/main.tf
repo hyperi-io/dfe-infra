@@ -1,4 +1,4 @@
-// MSK Provisioned on Express brokers, SCRAM for the apps and IAM for the bootstrap Job.
+// MSK Provisioned on Standard or Express brokers, SCRAM for the apps and IAM for the bootstrap Job.
 // Why: docs/deployment/kafka/aws-msk-operations.md#module-design-notes.
 
 locals {
@@ -73,21 +73,25 @@ resource "aws_vpc_security_group_egress_rule" "brokers" {
   description = "Broker egress to the AWS services MSK depends on (Secrets Manager, KMS, CloudWatch Logs), none of which sit behind a VPC interface endpoint here"
 }
 
-// Express fixes the thread pools, replication factor, segment size and unclean leader election, so only these apply.
+// Express fixes the thread pools, replication factor, segment size and unclean leader election, so both broker types take only these.
 resource "aws_msk_configuration" "this" {
   name           = var.name
   kafka_versions = [var.kafka_version]
 
-  description = "DFE broker profile for ${var.name} (${var.env}) -- the Express-applicable subset"
+  description = "DFE broker profile for ${var.name} (${var.env})"
 
   // auto.create.topics.enable stays false: dfe-engine creates the landing topics, and dfe-loader treats a missing one as fatal.
-  server_properties = <<-PROPERTIES
-    num.partitions=${var.num_partitions}
-    log.retention.ms=${var.log_retention_ms}
-    auto.create.topics.enable=false
-    message.max.bytes=${var.message_max_bytes}
-    replica.fetch.max.bytes=${var.message_max_bytes}
-  PROPERTIES
+  // A null tls_security_policy drops its line and keeps MSK's TLS 1.2 default.
+  server_properties = join("", [
+    for line in [
+      "num.partitions=${var.num_partitions}",
+      "log.retention.ms=${var.log_retention_ms}",
+      "auto.create.topics.enable=false",
+      "message.max.bytes=${var.message_max_bytes}",
+      "replica.fetch.max.bytes=${var.message_max_bytes}",
+      var.tls_security_policy == null ? null : "tls.security.policy=${var.tls_security_policy}",
+    ] : "${line}\n" if line != null
+  ])
 }
 
 // cloudwatch sink only. Not KMS-encrypted: a service principal cannot use a key policy that delegates to IAM.
@@ -164,7 +168,25 @@ resource "aws_msk_cluster" "this" {
     client_subnets  = var.network.private_subnet_ids
     security_groups = [aws_security_group.brokers.id]
 
-    // No storage_info: Express storage is MSK-managed and the provider refuses the block.
+    // Express storage is MSK-managed and the provider refuses the block.
+    dynamic "storage_info" {
+      for_each = var.broker_type == "standard" ? [1] : []
+
+      content {
+        ebs_storage_info {
+          volume_size = var.broker_storage_gib
+
+          dynamic "provisioned_throughput" {
+            for_each = var.broker_storage_throughput_mib_s == null ? [] : [1]
+
+            content {
+              enabled           = true
+              volume_throughput = var.broker_storage_throughput_mib_s
+            }
+          }
+        }
+      }
+    }
   }
 
   client_authentication {
@@ -189,9 +211,13 @@ resource "aws_msk_cluster" "this" {
     revision = aws_msk_configuration.this.latest_revision
   }
 
-  // Moves partitions onto brokers added later.
-  rebalancing {
-    status = var.rebalancing_status
+  // Moves partitions onto brokers added later. Express only.
+  dynamic "rebalancing" {
+    for_each = var.broker_type == "express" ? [1] : []
+
+    content {
+      status = var.rebalancing_status
+    }
   }
 
   logging_info {

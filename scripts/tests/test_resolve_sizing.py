@@ -86,6 +86,7 @@ def _dial(
     estimate: int | None = 10000,
     provider: str = "strimzi",
     controller_pool: str | None = None,
+    broker_type: str = "express",
     extra: str = "",
 ) -> Path:
     """Write one deployment dial and answer its path.
@@ -110,6 +111,8 @@ def _dial(
     ]
     if controller_pool is not None:
         lines.append(f"  controller_pool: {controller_pool}")
+    if provider == "msk":
+        lines += ["  msk:", f"    broker_type: {broker_type}"]
     lines += [
         "sizing:",
         f"  focus: {focus}",
@@ -1891,16 +1894,34 @@ def test_the_committed_dial_template_parses_with_no_overrides(tmp_path: Path) ->
 # ---------------------------------------------------------------------------
 
 
-def test_the_msk_path_resolves_a_broker_shape(tmp_path: Path) -> None:
-    _run(_dial(tmp_path, provider="msk", estimate=1000), tmp_path)
+@pytest.mark.parametrize(
+    ("broker_type", "namespace"),
+    [("express", "express.m7g."), ("standard", "kafka.m7g.")],
+)
+def test_the_msk_path_resolves_a_broker_shape(
+    tmp_path: Path, broker_type: str, namespace: str
+) -> None:
+    _run(
+        _dial(tmp_path, provider="msk", broker_type=broker_type, estimate=1000),
+        tmp_path,
+    )
     doc = json.loads(
         (tmp_path / "shapes" / "resolved" / "aws-us-west-2.json").read_text(
             encoding="utf-8"
         )
     )
     entry = doc["msk-broker"]
-    assert entry["instance_types"][0].startswith("express.m7g.")
+    assert entry["instance_types"][0].startswith(namespace)
     assert "price_usd_hour" not in entry
+
+
+@pytest.mark.parametrize("broker_type", ["", "serverless"])
+def test_expected_fail_an_msk_dial_without_a_broker_type_is_refused(
+    tmp_path: Path, broker_type: str, capsys
+) -> None:
+    dial = _dial(tmp_path, provider="msk", broker_type=broker_type, estimate=1000)
+    assert _run(dial, tmp_path) != 0
+    assert "kafka.msk.broker_type" in capsys.readouterr().err
 
 
 def test_an_msk_family_with_no_price_fails_the_selection(catalogue) -> None:
@@ -1968,9 +1989,13 @@ def _msk_catalogue(
 
 
 def _select_msk(
-    catalogue: resolve_sizing.Catalogue, entry: dict[str, object], vcpu: int = 2
+    catalogue: resolve_sizing.Catalogue,
+    entry: dict[str, object],
+    vcpu: int = 2,
+    *,
+    standard: bool = False,
 ) -> resolve_sizing.Choice:
-    demand = resolve_sizing.Node("msk-broker", 3, vcpu, 8, 0, 0, 0, "test")
+    demand = resolve_sizing.Node("msk-broker", 3, vcpu, 8, 640, 0, 0, "test")
     return resolve_sizing.select_msk_shape(
         "msk-broker",
         entry,
@@ -1978,7 +2003,22 @@ def _select_msk(
         catalogue,
         ROOT_VOLUME_DEMAND_MIB_S,
         ROOT_VOLUME_DEMAND_IOPS,
+        standard=standard,
     )
+
+
+def test_newest_takes_a_standard_generation_the_day_msk_prices_it(catalogue) -> None:
+    """Standard reads the unprefixed Pricing name and names it kafka.*, with the core's disk as its volume."""
+    both = _msk_catalogue(catalogue, 8, ("large", "xlarge"), express=False)
+    chosen = _select_msk(both, MSK_NEWEST, standard=True)
+    assert (chosen.instance_type, chosen.generation) == ("kafka.m8g.large", 8)
+    assert chosen.volumes["data"]["size_gib"] == 640
+
+
+def test_standard_does_not_mistake_an_express_generation_for_its_own(catalogue) -> None:
+    express_only = _msk_catalogue(catalogue, 8, ("large", "xlarge"))
+    chosen = _select_msk(express_only, MSK_NEWEST, standard=True)
+    assert chosen.instance_type == "kafka.m7g.large"
 
 
 def test_newest_resolves_the_msk_broker_to_the_generation_the_pricing_api_lists(
@@ -2126,6 +2166,7 @@ def test_the_msk_broker_count_reaches_tofu_with_its_shape(
     _run(_dial(tmp_path, provider="msk", estimate=estimate), tmp_path)
     doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
     assert doc["resolved_shapes"]["msk-broker"]["count"] == brokers
+    assert "data_volume" not in doc["resolved_shapes"]["msk-broker"]
     assert all(
         "count" not in shape
         for name, shape in doc["resolved_shapes"].items()
@@ -2133,9 +2174,43 @@ def test_the_msk_broker_count_reaches_tofu_with_its_shape(
     )
 
 
-def test_the_msk_path_sizes_no_broker_pvc_or_controller_pool(tmp_path: Path) -> None:
-    """Express manages its own storage and runs its own metadata quorum."""
-    _run(_dial(tmp_path, provider="msk", estimate=1000), tmp_path)
+@pytest.mark.parametrize(("estimate", "size_gib"), [(1000, 1242), (10000, 12418)])
+def test_a_standard_broker_volume_reaches_tofu_with_its_shape(
+    tmp_path: Path, estimate: int, size_gib: int
+) -> None:
+    """Standard sizes its EBS volume with strimzi's formula: 10,000 GB/day over 24h on
+    three brokers at RF3 and 0.75 headroom is the 12418 GiB the strimzi PVC gets."""
+    _run(
+        _dial(tmp_path, provider="msk", broker_type="standard", estimate=estimate),
+        tmp_path,
+    )
+    doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
+    assert doc["resolved_shapes"]["msk-broker"]["data_volume"] == {"size_gib": size_gib}
+
+
+def test_an_express_to_standard_change_is_locked(tmp_path: Path, capsys) -> None:
+    first = tmp_path / "first"
+    first.mkdir()
+    _run(_dial(first, provider="msk", estimate=1000), first)
+    second = tmp_path / "second"
+    second.mkdir()
+    dial = _dial(second, provider="msk", broker_type="standard", estimate=1000)
+    status = _run(dial, second, previous=first / "sizing" / "resolved.yaml")
+    assert status == resolve_sizing.EXIT_LOCKED_CHANGE
+    assert (
+        "LOCKED kafka_provider: msk-express -> msk-standard" in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("broker_type", ["express", "standard"])
+def test_the_msk_path_sizes_no_broker_pvc_or_controller_pool(
+    tmp_path: Path, broker_type: str
+) -> None:
+    """MSK runs the brokers and their metadata quorum, so the chart sizes neither."""
+    _run(
+        _dial(tmp_path, provider="msk", broker_type=broker_type, estimate=1000),
+        tmp_path,
+    )
     doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
     assert "kraft-controller" not in doc["resolved_shapes"]
     values = (tmp_path / "sizing" / "scale.values.yaml").read_text(encoding="utf-8")

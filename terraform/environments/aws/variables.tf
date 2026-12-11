@@ -66,7 +66,7 @@ variable "node_pools" {
 }
 
 variable "resolved_shapes" {
-  description = "Auto-selected by the shape resolver under each shape's generation policy in shapes/compute-shapes.yaml: the newest arm64 generation in the region, or the generation the shape pins. scripts/resolve_sizing.py reads the region's live EC2 and Pricing APIs against shapes/compute-shapes.yaml and writes this into sizing.auto.tfvars.json. Every node pool, the MSK broker, the toolbox and the tunnel forwarder take their instance type from here, and every shape with a root disk carries its root_volume type and size. One region's instance-generation availability is never another's. instance_store_policy is RAID0 on a shape whose volume profile asks for its instance store, and a managed node group of that shape assembles its NVMe the way the shape's Karpenter pool does. count is how many instances the resolver sized the shape for, set on a shape no node pool counts (msk-broker), and MSK builds that many brokers."
+  description = "Auto-selected by the shape resolver under each shape's generation policy in shapes/compute-shapes.yaml: the newest arm64 generation in the region, or the generation the shape pins. scripts/resolve_sizing.py reads the region's live EC2 and Pricing APIs against shapes/compute-shapes.yaml and writes this into sizing.auto.tfvars.json. Every node pool, the MSK broker, the toolbox and the tunnel forwarder take their instance type from here, and every shape with a root disk carries its root_volume type and size. One region's instance-generation availability is never another's. instance_store_policy is RAID0 on a shape whose volume profile asks for its instance store, and a managed node group of that shape assembles its NVMe the way the shape's Karpenter pool does. count is how many instances the resolver sized the shape for, set on a shape no node pool counts (msk-broker), and MSK builds that many brokers. data_volume is the EBS size the resolver sized for a Standard MSK broker, absent on Express."
   type = map(object({
     instance_types = list(string)
     arch           = string
@@ -76,6 +76,9 @@ variable "resolved_shapes" {
     }))
     instance_store_policy = optional(string)
     count                 = optional(number)
+    data_volume = optional(object({
+      size_gib = number
+    }))
   }))
 }
 
@@ -252,24 +255,28 @@ variable "lambda_runtimes" {
 }
 
 variable "kafka" {
-  description = "Who runs the brokers. strimzi and redpanda run inside the cluster and this root creates nothing for them; msk, confluent-cloud and redpanda-cloud are the managed bodies it does create. No body creates a topic: dfe-engine creates every one at startup. The msk block is read only when provider is msk and carries the broker shape, count, version, tuning, SCRAM user and bootstrap Job, none of which the module defaults for a deployment that arrives through the renderer. confluent-cloud and redpanda-cloud take no such block: both size, version and tune the cluster themselves. The top-level message_max_bytes and log_retention_ms are read for either of them: the DFE_KAFKA_MESSAGE_MAX_BYTES and DFE_KAFKA_RETENTION_MS outputs hand them to dfe-engine, and confluent-cloud checks the size against its tier's ceiling. Beyond name, env and network, each takes connectivity (private unless the dial asks for public), confluent-cloud its tier, the deployment's region, an optional standing environment and the REST endpoint wait, and redpanda-cloud its tier and an optional standing resource group. Both tiers are pinned in tfvars, since neither vendor publishes a newer generation to resolve. A message_max_bytes above 8388608 is refused on a Confluent basic or standard tier, because Confluent refuses the topics dfe-engine creates, after the cluster exists."
+  description = "Who runs the brokers. strimzi and redpanda run inside the cluster and this root creates nothing for them; msk, confluent-cloud and redpanda-cloud are the managed bodies it does create. No body creates a topic: dfe-engine creates every one at startup. The msk block is read only when provider is msk and carries the broker shape, count, version, tuning, SCRAM user and bootstrap Job, none of which the module defaults for a deployment that arrives through the renderer. Its broker_type is standard or express. Three fields are optional and Standard only: tls_security_policy (unset keeps MSK's TLS 1.2 default, and AWS lists no TLS policy among the settings an Express broker takes), broker_storage_gib (the resolver's data_volume wins) and broker_storage_throughput_mib_s (unset is the volume's baseline). confluent-cloud and redpanda-cloud take no such block: both size, version and tune the cluster themselves. The top-level message_max_bytes and log_retention_ms are read for either of them: the DFE_KAFKA_MESSAGE_MAX_BYTES and DFE_KAFKA_RETENTION_MS outputs hand them to dfe-engine, and confluent-cloud checks the size against its tier's ceiling. Beyond name, env and network, each takes connectivity (private unless the dial asks for public), confluent-cloud its tier, the deployment's region, an optional standing environment and the REST endpoint wait, and redpanda-cloud its tier and an optional standing resource group. Both tiers are pinned in tfvars, since neither vendor publishes a newer generation to resolve. A message_max_bytes above 8388608 is refused on a Confluent basic or standard tier, because Confluent refuses the topics dfe-engine creates, after the cluster exists."
   type = object({
     provider = string
     msk = optional(object({
-      shape_ref         = string
-      broker_count      = number
-      broker_version    = string
-      num_partitions    = number
-      log_retention_ms  = number
-      message_max_bytes = number
-      scram_username    = string
+      broker_type                     = string
+      shape_ref                       = string
+      broker_count                    = number
+      broker_storage_gib              = optional(number)
+      broker_storage_throughput_mib_s = optional(number)
+      broker_version                  = string
+      tls_security_policy             = optional(string)
+      num_partitions                  = number
+      log_retention_ms                = number
+      message_max_bytes               = number
+      scram_username                  = string
       bootstrap_job = object({
         namespace       = string
         service_account = string
       })
-      // render_dial.py always sends the five sizing fields. A null step takes the client subnet count.
+      // render_dial.py always sends the five sizing fields. A null step takes the client subnet count, a null enabled the broker type's default.
       autoscaling = object({
-        enabled                  = optional(bool, true)
+        enabled                  = optional(bool)
         max_brokers              = number
         step                     = optional(number)
         per_broker_capacity_mb_s = number

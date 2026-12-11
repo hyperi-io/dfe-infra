@@ -112,7 +112,7 @@ SIZING_SECTIONS = (
     "partitions",
     "locked",
 )
-KAFKA_PROVIDERS = ("strimzi", "redpanda", "msk-express")
+KAFKA_PROVIDERS = ("strimzi", "redpanda", "msk-standard", "msk-express")
 # Memory is sized per provider because the providers do not share a memory
 # model: Redpanda bypasses the page cache the JVM brokers live on.
 KAFKA_PER_PROVIDER = ("ram_formula", "disk_formula")

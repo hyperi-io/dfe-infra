@@ -5,7 +5,7 @@ VENDOR, not per cloud, because only one of them is cloud-bound:
 
 | Body | Status | What it is | Clouds |
 |------|--------|------------|--------|
-| `msk/` | built | Amazon MSK Provisioned, Express brokers | AWS only |
+| `msk/` | built | Amazon MSK Provisioned, Standard or Express brokers | AWS only |
 | `redpanda-cloud/` | built, AWS half | Redpanda Cloud Serverless on AWS PrivateLink | AWS; the vendor offers Serverless private connectivity nowhere else |
 | `confluent-cloud/` | built, AWS half | Confluent Cloud on Confluent's own private networking | AWS; GCP and Azure need their own second provider |
 | `strimzi/` | not built | Strimzi in the cluster we already have | any, including on-prem |
@@ -53,15 +53,18 @@ using the second.
 | `name` | `string` | Name prefix for every resource the body creates, and the cluster's own name. |
 | `env` | `string` | Deployment environment, for the names and descriptions that have to distinguish two deployments in one account. |
 | `network` | the cluster module's `network` output | `{ vpc_id, cidr, azs, private_subnet_ids, public_subnet_ids }`. Where the brokers attach, or what the private link reaches. |
-| `broker_shape_ref` | `string` | Indexes the resolver's shapes, exactly as node pools do. MSK's broker namespace is its own (`express.m7g.large`) and runs generations behind EC2, so the resolver answers it separately. |
-| `resolved_shapes` | `map(object({ instance_types, arch, root_volume }))` | Auto-selected by the shape resolver, keyed by `shape_ref`: MSK's broker type comes from MSK's own compute-family names under the generation policy `shapes/compute-shapes.yaml` sets for `msk-broker`. An instance type is never written by hand. |
+| `broker_shape_ref` | `string` | Indexes the resolver's shapes, exactly as node pools do. MSK's broker namespace is its own (`kafka.m7g.large`, `express.m7g.large`) and runs generations behind EC2, so the resolver answers it separately. |
+| `broker_type` | `string` | `msk`-only, from tfvars: `standard` or `express`, no default in the body. `dfe-ops init` writes `standard`, the one that takes a TLS security policy. |
+| `broker_storage_gib`, `broker_storage_throughput_mib_s` | `number` each | `msk`-only, Standard only: EBS size per broker from the resolver's `data_volume` (else tfvars), and provisioned throughput from tfvars or null. Express takes neither. |
+| `tls_security_policy` | `string` | `msk`-only, Standard only: MSK's TLS policy name, or null for MSK's TLS 1.2 default. |
+| `resolved_shapes` | `map(object({ instance_types, arch, root_volume, data_volume }))` | Auto-selected by the shape resolver, keyed by `shape_ref`: MSK's broker type comes from MSK's own compute-family names under the generation policy `shapes/compute-shapes.yaml` sets for `msk-broker`. An instance type is never written by hand. |
 | `broker_count` | `number` | From tfvars. Three at the floor, and a multiple of the availability-zone count. Replication factor and minimum in-sync replicas are the profile's, not this module's. |
 | `kafka_version` | `string` | The broker version, in the provider's own spelling, pinned in tfvars: nothing resolves it, so the dial names the newest the vendor lists as active. No default, because a default rots into a deprecated line silently. |
 | `client_cidrs` | `list(string)` | Who may reach the brokers. Empty means the whole VPC the cluster module built. |
 | the tuning settings | `number` each | `num_partitions`, `log_retention_ms`, `message_max_bytes`. The canonical broker profile, already reduced to what this implementation accepts -- named and validated rather than an opaque map, because a map cannot be checked against a provider's read-only list and a setting silently dropped is the failure mode this contract exists to prevent. A body APPLIES what it is given and reports what its provider refuses, and does not decide what is applicable. `msk` takes all three, as broker settings. `confluent-cloud` takes `message_max_bytes` alone, to check it against the tier's per-topic ceiling, and `redpanda-cloud` takes none. No body creates a topic: dfe-engine creates every one at startup from the dfe-schemas manifest, on every provider, and the root hands it the size and retention as `DFE_KAFKA_MESSAGE_MAX_BYTES` and `DFE_KAFKA_RETENTION_MS`. No default in any body: the root's dial states every one, so a value cannot drift between the copies silently. |
 | `kms_key_arn` | `string` | The deployment's own key, from the cluster module. Encrypts the data at rest and the credential. |
 | `eks_cluster_name`, `pod_identity`, `pod_identity_trust_policy_json` | | The workload identity the bootstrap Job runs as, for a body whose provider needs one. |
-| `autoscaling` | `object({ enabled, max_brokers, step, per_broker_capacity_mb_s, headroom, period_seconds, evaluation_periods })` | `msk`-only, from tfvars: broker-count scaling, since AWS gives Express no native equivalent. `period_seconds` is how often the scaler runs and `evaluation_periods` how many consecutive periods it judges. Ignored by both SaaS bodies, whose vendor already elastic-scales. |
+| `autoscaling` | `object({ enabled, max_brokers, step, per_broker_capacity_mb_s, headroom, period_seconds, evaluation_periods })` | `msk`-only, from tfvars: broker-count scaling, since AWS gives Express no native equivalent. On by default on Express, off on Standard, where it is refused: an added Standard broker takes no partition. `period_seconds` is how often the scaler runs and `evaluation_periods` how many consecutive periods it judges. Ignored by both SaaS bodies, whose vendor already elastic-scales. |
 | `broker_scaler_runtime` | `string` | `msk`-only, from tfvars: the Lambda runtime the broker scaler's inline handler runs on, rendered from `versions.yaml`'s `lambda-runtimes`. No default, and a value that is not a `python3.N` runtime is refused at plan. |
 | `telemetry` | `object({ sink, retention_days, forced_retention_days })` | `msk`-only, from tfvars: where the broker logs land. `otel` ships them to an S3 bucket this body creates, for DFE's own OTel feed; `cloudwatch` is the opt-in AWS-native path. `forced_retention_days` is the broker scaler's Lambda log group, CloudWatch under either sink. Neither SaaS body emits a CloudWatch-shaped broker log, so neither takes this input. |
 | `secret_recovery_window_days` | `number` | `msk`-only. Secrets Manager's deletion delay for the SCRAM credential, set by the root from `tags.lifecycle`: the vendor's own window for a persistent deployment, 0 for an ephemeral one torn down and rebuilt under the same name, where a window would fail the second create on a name that still exists. |
@@ -113,17 +116,21 @@ one would be describing a cluster we do not build.
 
 ## What `msk/` builds
 
-Express brokers, not Standard. MSK cannot convert a Standard cluster to Express
-afterwards -- it has to be rebuilt -- so choosing Standard now to move later IS
-the rebuild the choice is trying to avoid. Express is ARM only, manages its own
-storage (no `storage_info`, and nothing here sizes a volume), and holds most of
-the canonical profile read-only: the thread pools, the replication factor, the
-segment size and unclean leader election are all refused. What reaches the
-`aws_msk_configuration` is `num.partitions`, `log.retention.ms`,
+Standard brokers by default, Express as the opt-in (`broker_type`). Only a
+Standard broker takes `tls.security.policy`, so only Standard reaches the TLS
+1.3 cnsa2 needs. AWS lists no TLS policy among the settings an Express broker
+takes, so Express stays on TLS 1.2. MSK upgrades a Standard cluster to Express
+in place (docs.aws.amazon.com/msk/latest/developerguide/bestpractices.html).
+
+Standard brokers carry EBS storage the resolver sizes from retention and
+ingest. Express manages its own (no `storage_info`). Express holds most of the
+canonical profile read-only: the thread pools, the replication factor, the
+segment size and unclean leader election are all refused. So both types get
+the same `aws_msk_configuration`: `num.partitions`, `log.retention.ms`,
 `auto.create.topics.enable=false` and the 16 MiB size chain
-(`message.max.bytes` and `replica.fetch.max.bytes`), which Express permits in
-full. `log.retention.bytes` is in the Express set but has no derivation here:
-it is sized from a PVC on the Strimzi path, and Express has no volume to bound.
+(`message.max.bytes` and `replica.fetch.max.bytes`), and Standard's
+`tls.security.policy`. `log.retention.bytes` has no derivation here: time
+bounds retention, and the resolver sizes Standard's volume to hold it.
 
 Authentication is BOTH SASL/SCRAM and SASL/IAM. DFE's apps stay on SCRAM and
 need no change. IAM exists for the in-cluster bootstrap Job alone: Kafka ACLs
@@ -142,11 +149,13 @@ Three MSK-specific traps the body honours, and one that does not apply:
 - `lifecycle.ignore_changes` on `configuration_info` and `client_authentication`,
   because MSK rewrites both out of band and tofu would fight it on every plan.
   A deliberate change to either is landed by removing the ignore for that apply.
-- `ebs_storage_info` is dfe-core's third ignore and has nothing to name on
-  Express, which carries no EBS storage at all.
+- `ebs_storage_info` is dfe-core's third ignore and is not ignored here: no
+  storage autoscaling grows the volume behind tofu's back, and MSK refuses a
+  shrink at apply.
 
-Intelligent rebalancing is declared `ACTIVE` rather than left to the API
-default, so a broker added later has the existing partitions moved onto it.
+On Express, intelligent rebalancing is declared `ACTIVE` rather than left to
+the API default, so a broker added later has the existing partitions moved
+onto it. Standard has no intelligent rebalancing, so it sends no block.
 Enabling it forecloses Cruise Control on the same cluster -- one rebalancer per
 cluster, and on MSK it is MSK's.
 

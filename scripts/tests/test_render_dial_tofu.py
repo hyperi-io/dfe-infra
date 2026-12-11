@@ -79,6 +79,7 @@ telemetry:
 kafka:
   provider: msk
   msk:
+    broker_type: standard
     shape_ref: msk-broker
     broker_count: 3
     broker_version: 4.2.x.kraft
@@ -339,6 +340,10 @@ def test_an_absent_secrets_ref_renders_empty() -> None:
 def test_the_managed_broker_renders_what_the_module_refuses_to_default() -> None:
     msk = render()["kafka"]["msk"]
     assert msk["broker_version"] == "4.2.x.kraft"
+    assert msk["broker_type"] == "standard"
+    assert msk["tls_security_policy"] is None
+    assert msk["broker_storage_gib"] is None
+    assert msk["broker_storage_throughput_mib_s"] is None
     assert msk["broker_count"] == 3
     assert msk["bootstrap_job"] == {
         "namespace": "strimzi",
@@ -729,6 +734,65 @@ def test_no_seed_carries_a_value() -> None:
 def test_a_missing_broker_field_is_named() -> None:
     with pytest.raises(render_dial.DialError, match=r"kafka\.msk\.broker_version"):
         render(drop="broker_version: 4.2.x.kraft")
+
+
+@pytest.mark.parametrize(
+    ("line", "field", "value"),
+    [
+        (
+            "tls_security_policy: MSK-TLSv1.3-Only-2026",
+            "tls_security_policy",
+            "MSK-TLSv1.3-Only-2026",
+        ),
+        ("broker_storage_gib: 250", "broker_storage_gib", 250),
+        (
+            "broker_storage_throughput_mib_s: 500",
+            "broker_storage_throughput_mib_s",
+            500,
+        ),
+    ],
+)
+def test_an_optional_standard_field_reaches_the_module(
+    line: str, field: str, value: object
+) -> None:
+    msk = render(
+        replace=(
+            "broker_version: 4.2.x.kraft",
+            f"broker_version: 4.2.x.kraft\n    {line}",
+        )
+    )["kafka"]["msk"]
+    assert msk[field] == value
+
+
+def test_express_reaches_the_module() -> None:
+    msk = render(replace=("broker_type: standard", "broker_type: express"))["kafka"][
+        "msk"
+    ]
+    assert msk["broker_type"] == "express"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"drop": "broker_type: standard"}, r"sets no kafka\.msk\.broker_type"),
+        (
+            {"replace": ("broker_type: standard", "broker_type: serverless")},
+            r"broker_type must be standard or express",
+        ),
+        (
+            {
+                "replace": (
+                    "broker_version: 4.2.x.kraft",
+                    "broker_version: 4.2.x.kraft\n    broker_storage_gib: lots",
+                )
+            },
+            r"broker_storage_gib must be a whole number",
+        ),
+    ],
+)
+def test_a_bad_broker_field_is_named(kwargs: dict[str, object], match: str) -> None:
+    with pytest.raises(render_dial.DialError, match=match):
+        render(**kwargs)
 
 
 def test_the_dial_supplies_the_telemetry_sink_and_retention() -> None:

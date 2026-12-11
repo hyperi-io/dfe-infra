@@ -10,7 +10,7 @@
 
 broker_shape:
   state: managed
-  reason: "terraform/modules/managed-kafka/msk/variables.tf's broker_shape_ref and resolved_shapes select the express.* instance type from the resolver's own answer -- AWS runs the broker the module names, never one this resolver invents standalone."
+  reason: "terraform/modules/managed-kafka/msk/variables.tf's broker_shape_ref and resolved_shapes select the kafka.* or express.* instance type, by kafka.msk.broker_type, from the resolver's own answer -- AWS runs the broker the module names, never one this resolver invents standalone."
 
 broker_count:
   state: managed
@@ -21,5 +21,5 @@ kafka_version:
   reason: "kafka_version carries no default in managed-kafka/msk/variables.tf -- CONTRACT.md: the newest supported version is read from the vendor at build time, because a default would rot into a deprecated line silently."
 
 storage:
-  state: blocked
-  reason: "CONTRACT.md: MSK Express manages its own storage end to end -- no storage_info, and nothing here sizes a volume -- so there is no broker disk for sizing.kafka.msk-express.disk_formula to size or the resolver to provision."
+  state: managed
+  reason: "Standard: sizing.kafka.msk-standard.disk_formula sizes the EBS volume per broker, which the resolver hands tofu as resolved_shapes.msk-broker.data_volume. Express: MSK manages its own storage, so nothing is sized."

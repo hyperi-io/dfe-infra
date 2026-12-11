@@ -247,7 +247,7 @@ All five `kafka.provider` tokens validate on both the resolver and the OpenTofu 
 |---|---|---|---|---|
 | `strimzi` | In the cluster, the default. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. | SCRAM-SHA-512 on a plaintext listener | none | |
 | `redpanda` | In the cluster, opt-in, under the BSL | SCRAM-SHA-512 on a plaintext listener | none | |
-| `msk` | MSK Express only, because MSK can't convert a Standard cluster to Express later | SASL/SCRAM for every DFE app. SASL/IAM for the in-cluster bootstrap Job alone. | none | |
+| `msk` | MSK Standard by default (TLS 1.3), Express on `kafka.msk.broker_type: express` (TLS 1.2) | SASL/SCRAM for every DFE app. SASL/IAM for the in-cluster bootstrap Job alone. | none | |
 | `confluent-cloud` | Confluent's AWS instance. Its default tier, Freight, is a Private Network Interface, not PrivateLink. | SASL/PLAIN, with the key and secret Confluent mints | `CONFLUENT_CLOUD_API_KEY`, `CONFLUENT_CLOUD_API_SECRET` | Checked against the tier: Freight caps a topic's `max.message.bytes` at 20 MB and takes the chain's 16 MiB. Basic and Standard cap it at 8,388,608. |
 | `redpanda-cloud` | Serverless, its one creatable tier, over a PrivateLink-style endpoint | SASL/SCRAM, with the shared password | `REDPANDA_CLIENT_ID`, `REDPANDA_CLIENT_SECRET` | |
 

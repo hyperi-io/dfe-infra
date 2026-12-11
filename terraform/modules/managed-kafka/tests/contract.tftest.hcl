@@ -82,6 +82,8 @@ variables {
     public_subnet_ids  = ["subnet-00000000000000004", "subnet-00000000000000005", "subnet-00000000000000006"]
   }
 
+  // Express here, because most runs below exercise the broker scaler, which is Express only. The standard runs set their own.
+  broker_type      = "express"
   broker_shape_ref = "msk-broker"
 
   resolved_shapes = {
@@ -322,6 +324,111 @@ run "msk_configuration_contents" {
   }
 }
 
+// Unset keeps MSK's TLS 1.2 default.
+run "msk_no_tls_policy_renders_none" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = !strcontains(aws_msk_configuration.this.server_properties, "tls.security.policy")
+    error_message = "an unset tls_security_policy must render no tls.security.policy line"
+  }
+}
+
+run "msk_a_set_tls_policy_renders_its_line" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+    tls_security_policy = "MSK-TLSv1.3-Only-2026"
+  }
+
+  assert {
+    condition     = strcontains(aws_msk_configuration.this.server_properties, "\ntls.security.policy=MSK-TLSv1.3-Only-2026\n")
+    error_message = "a set tls_security_policy must render as its own tls.security.policy line"
+  }
+}
+
+run "msk_rejects_a_tls_policy_msk_does_not_name" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+    tls_security_policy = "MSK-TLSv1.3-only-2026"
+  }
+
+  expect_failures = [
+    var.tls_security_policy,
+  ]
+}
+
+run "msk_rejects_a_tls_policy_below_kafka_3_6" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+    kafka_version       = "3.5.x.kraft"
+    tls_security_policy = "MSK-TLSv1.3-2026"
+  }
+
+  expect_failures = [
+    var.tls_security_policy,
+  ]
+}
+
+// AWS lists no tls.security.policy among an Express broker's settings.
+run "msk_express_rejects_a_tls_policy" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    tls_security_policy = "MSK-TLSv1.3-Only-2026"
+  }
+
+  expect_failures = [
+    var.tls_security_policy,
+  ]
+}
+
 // MSK refuses a SCRAM secret whose name does not start with AmazonMSK_, and
 // refuses one on the default aws/secretsmanager key.
 run "msk_scram_secret_shape" {
@@ -360,9 +467,8 @@ run "msk_rejects_uneven_broker_count" {
   ]
 }
 
-// A Standard broker type cannot be converted to Express afterwards, so it has
-// to fail here rather than build the cluster we would have to rebuild.
-run "msk_rejects_standard_broker_type" {
+// The shape has to resolve in the broker type's own namespace.
+run "msk_express_rejects_a_kafka_shape" {
   command = plan
 
   module {
@@ -380,6 +486,165 @@ run "msk_rejects_standard_broker_type" {
 
   expect_failures = [
     var.resolved_shapes,
+  ]
+}
+
+run "msk_standard_rejects_an_express_shape" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+  }
+
+  expect_failures = [
+    var.resolved_shapes,
+  ]
+}
+
+// Standard: EBS storage from the resolver, no rebalancing block, the scaler off when unset.
+run "msk_standard_shape_storage_and_scaler" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.broker_node_group_info[0].instance_type == "kafka.m7g.large"
+    error_message = "the standard broker type must come from the resolved shape"
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].volume_size == 100
+    error_message = "a standard broker takes broker_storage_gib as its EBS volume size"
+  }
+
+  assert {
+    condition     = length(aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].provisioned_throughput) == 0
+    error_message = "an unset broker_storage_throughput_mib_s provisions no throughput"
+  }
+
+  assert {
+    condition     = length(aws_msk_cluster.this.rebalancing) == 0
+    error_message = "intelligent rebalancing is Express only, so a standard cluster sends no block"
+  }
+
+  assert {
+    condition     = length(aws_lambda_function.broker_scaler) == 0 && length(aws_cloudwatch_event_rule.broker_scaler) == 0
+    error_message = "an unset autoscaling.enabled is off on standard"
+  }
+}
+
+run "msk_standard_takes_provisioned_throughput" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type                     = "standard"
+    broker_storage_gib              = 1000
+    broker_storage_throughput_mib_s = 500
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.2xlarge"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].provisioned_throughput[0].volume_throughput == 500
+    error_message = "a set broker_storage_throughput_mib_s provisions that throughput"
+  }
+}
+
+run "msk_standard_needs_storage" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type = "standard"
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  expect_failures = [
+    var.broker_storage_gib,
+  ]
+}
+
+run "msk_express_rejects_storage" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_storage_gib              = 100
+    broker_storage_throughput_mib_s = 250
+  }
+
+  expect_failures = [
+    var.broker_storage_gib,
+    var.broker_storage_throughput_mib_s,
+  ]
+}
+
+// An added Standard broker takes no partition, so turning the scaler on there is refused.
+run "msk_standard_rejects_the_scaler" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+      }
+    }
+    autoscaling = {
+      enabled                  = true
+      max_brokers              = 6
+      per_broker_capacity_mb_s = 50
+      headroom                 = 1.3
+      period_seconds           = 300
+      evaluation_periods       = 3
+    }
+  }
+
+  expect_failures = [
+    var.autoscaling,
   ]
 }
 

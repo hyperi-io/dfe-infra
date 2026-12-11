@@ -83,11 +83,11 @@ Application's resource tree and holds the app layer back until it completes.
 
 ## Broker-count autoscaling
 
-MSK Express has no scaling policy (`UpdateBrokerCount` is a manual API), so `managed-kafka/msk` runs a Lambda on an EventBridge schedule, every `autoscaling.period_seconds`, behind `var.autoscaling` (`enabled`, `max_brokers`, `step`, `per_broker_capacity_mb_s`, `headroom`, `period_seconds`, `evaluation_periods`, wired from the dial's `kafka.msk.autoscaling`). Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`, and never scales in or passes `max_brokers`.
+The scaler is Express only. A broker added to a Standard cluster takes no partition, because intelligent rebalancing is Express only, so `autoscaling.enabled` is off on `broker_type: standard` and refused if set. MSK Express has no scaling policy (`UpdateBrokerCount` is a manual API), so `managed-kafka/msk` runs a Lambda on an EventBridge schedule, every `autoscaling.period_seconds`, behind `var.autoscaling` (`enabled`, `max_brokers`, `step`, `per_broker_capacity_mb_s`, `headroom`, `period_seconds`, `evaluation_periods`, wired from the dial's `kafka.msk.autoscaling`). Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`, and never scales in or passes `max_brokers`.
 
 A run acts only on an ACTIVE cluster a full window after its last operation ended, so an overlapping or repeated run never adds a step on load read before the last one landed. A schedule beats a CloudWatch alarm here, because an alarm names a fixed broker set and notifies once per transition, so it never sees an added broker and never fires a second step while load stays high.
 
-Express storage is MSK-managed, so there is no disk metric to watch. The Lambda's log group is CloudWatch under either sink, kept for `telemetry.aws.forced_retention_days`, and DFE's own monitoring stays on its OTel feed.
+Express storage is MSK-managed. A Standard broker's EBS volume is sized by the resolver, and AWS's `KafkaDataLogsDiskUsed` alarm line is 85%. The Lambda's log group is CloudWatch under either sink, kept for `telemetry.aws.forced_retention_days`, and DFE's own monitoring stays on its OTel feed.
 
 ## Telemetry
 
@@ -112,7 +112,7 @@ before picking a sink, in the buckets
 
 ## Module design notes
 
-The module builds Express brokers because MSK cannot convert a Standard cluster to Express, so starting on Standard to move later is the rebuild the choice avoids. Express manages its own storage, so nothing sizes a volume. It holds the thread pools, replication factor, segment size and unclean leader election read-only, so only `num.partitions`, `log.retention.ms`, `message.max.bytes` and `replica.fetch.max.bytes` reach the configuration. `auto.create.topics.enable` stays false because dfe-engine creates the landing topics and dfe-loader treats a missing one as fatal.
+The module builds Standard brokers by default and Express on `broker_type: express`. Only Standard takes `tls.security.policy`, so only Standard reaches TLS 1.3. MSK upgrades a Standard cluster to Express in place. Standard gets an EBS volume the resolver sizes, and Express manages its own storage. Express holds the thread pools, replication factor, segment size and unclean leader election read-only, so only `num.partitions`, `log.retention.ms`, `message.max.bytes`, `replica.fetch.max.bytes` and Standard's `tls.security.policy` reach the configuration of either type. `auto.create.topics.enable` stays false because dfe-engine creates the landing topics and dfe-loader treats a missing one as fatal.
 
 The cluster enables both SASL mechanisms. SCRAM serves the apps, and IAM serves the bootstrap Job alone, because the IAM policy is its authorisation and no Kafka ACL has to exist yet.
 

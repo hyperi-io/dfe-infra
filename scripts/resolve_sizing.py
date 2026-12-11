@@ -146,6 +146,7 @@ from aws_cli import run_aws
 from render_dial import (
     CONTROLLER_POOLS,
     MINUTES_PER_DAY,
+    MSK_BROKER_TYPES,
     TOFU_ROOTS,
     DialError,
     Disruption,
@@ -187,11 +188,13 @@ TARGETS_DIR = REPO_ROOT / "sizing" / "targets"
 # Which Kafka provider key in sizing.yaml a dial's kafka.provider selects.
 # confluent-cloud and redpanda-cloud keep their own dial spelling: neither
 # derives a shape (see SAAS_KAFKA_PROVIDERS below), so there is no sizing.yaml
-# section to alias them onto the way msk aliases onto msk-express.
-KAFKA_PROVIDERS = {
+# section to alias them onto the way msk aliases onto msk-standard or
+# msk-express. msk maps to None because kafka.msk.broker_type picks which.
+KAFKA_PROVIDERS: dict[str, str | None] = {
     "strimzi": "strimzi",
     "redpanda": "redpanda",
-    "msk": "msk-express",
+    "msk": None,
+    "msk-standard": "msk-standard",
     "msk-express": "msk-express",
     "confluent-cloud": "confluent-cloud",
     "redpanda-cloud": "redpanda-cloud",
@@ -203,6 +206,10 @@ KAFKA_PROVIDERS = {
 # is no EC2 (or equivalent) instance to select at all, unlike msk-express,
 # which still picks a broker size from MSK's own compute-family namespace.
 SAAS_KAFKA_PROVIDERS = ("confluent-cloud", "redpanda-cloud")
+
+# The two MSK broker types as sizing.yaml keys. Both take the msk-broker shape
+# and neither runs a broker pod or a controller pool of ours.
+MSK_PROVIDERS = ("msk-standard", "msk-express")
 
 # Values the charts declare and the resolver needs as INPUTS to a derivation.
 # They live in the chart because that is where they are consumed; each one is
@@ -639,6 +646,17 @@ def _transformed_share(tree: object) -> float | None:
     return share
 
 
+def _msk_provider(tree: object) -> str:
+    """msk-standard or msk-express, from the dial's kafka.msk.broker_type."""
+    broker_type = (_scalar(tree, "kafka", "msk", "broker_type") or "").lower()
+    if broker_type not in MSK_BROKER_TYPES:
+        raise ResolveError(
+            f"kafka.msk.broker_type must be {' or '.join(MSK_BROKER_TYPES)} for kafka.provider msk, "
+            f"got {broker_type or 'nothing'!r}"
+        )
+    return f"msk-{broker_type}"
+
+
 def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -> Dial:
     """Read the dial's sizing slice, with the two test overrides applied over it."""
     if not path.is_file():
@@ -657,7 +675,7 @@ def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -
         raise ResolveError(
             f"kafka.provider {provider!r} is not one of {', '.join(sorted(KAFKA_PROVIDERS))}"
         )
-    kafka_provider = KAFKA_PROVIDERS[provider]
+    kafka_provider = KAFKA_PROVIDERS[provider] or _msk_provider(tree)
     storage_model = (_scalar(tree, "sizing", "storage_model") or "auto").lower()
     if storage_model not in ("auto", "cached-object", "local"):
         raise ResolveError(
@@ -1018,7 +1036,7 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
                 "MSK Express manages broker memory and storage, so only the broker count and "
                 "size are ours to derive -- sizing.yaml records both formulas as provider-managed."
             )
-        elif provider == "strimzi":
+        elif provider in ("strimzi", "msk-standard"):
             mb_s_per_vcpu = take("kafka", provider, "mb_s_per_vcpu")
             # Above this the EBS volume binds before the CPU does and the per-vCPU
             # rate halves, so a bigger broker buys nothing: the cluster grows by
@@ -1149,10 +1167,16 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
             ),
         )
 
-    # --- KRaft controllers ---------------------------------------------------
-    if provider == "msk-express":
+    if provider == "msk-standard":
         notes.append(
-            "MSK Express runs its own metadata quorum; no controller pool is ours to size."
+            "MSK Standard runs Apache Kafka on EBS, so broker throughput and disk take strimzi's "
+            "AWS-benchmarked figures. MSK sets the broker memory, and the resolver sizes the volume."
+        )
+
+    # --- KRaft controllers ---------------------------------------------------
+    if provider in MSK_PROVIDERS:
+        notes.append(
+            "MSK runs its own metadata quorum; no controller pool is ours to size."
         )
     elif provider in SAAS_KAFKA_PROVIDERS:
         notes.append(
@@ -2084,25 +2108,29 @@ def select_shape(
     )
 
 
-# An Express broker type as the Pricing API's computeFamily spells it, express.m7g.large. The
-# `g` closing the processor is Graviton, so a name without it is not arm64 and is not read.
-# A provisioned broker type has no `express.` prefix and never matches.
+# A broker type as the Pricing API's computeFamily spells it: express.m7g.large for Express,
+# m7g.large for Standard, which MSK's API calls kafka.m7g.large. The `g` closing the
+# processor is Graviton, so a name without it is not arm64 and is not read.
 MSK_EXPRESS_TYPE = re.compile(
     r"^express\.(?P<family>[a-z]+)(?P<generation>\d+)g\.(?P<size>[a-z0-9-]+)$"
+)
+MSK_STANDARD_TYPE = re.compile(
+    r"^(?P<family>[a-z]+)(?P<generation>\d+)g\.(?P<size>[a-z0-9-]+)$"
 )
 
 
 def _msk_ladders(
-    family: str, catalogue: Catalogue
+    family: str, catalogue: Catalogue, standard: bool = False
 ) -> dict[int, list[tuple[int, str, float]]]:
-    """Each Express generation of `family` the Pricing API prices, as (vCPU, size, price) smallest first.
+    """Each MSK generation of `family` the Pricing API prices, as (vCPU, size, price) smallest first.
 
     A size counts when EC2 also describes the same-named Graviton type, which is where
-    its vCPU and memory come from: express.m7g.large is the m7g.large shape.
+    its vCPU and memory come from: express.m7g.large and kafka.m7g.large are the m7g.large shape.
     """
+    pattern = MSK_STANDARD_TYPE if standard else MSK_EXPRESS_TYPE
     ladders: dict[int, list[tuple[int, str, float]]] = {}
     for name, price in catalogue.msk_prices.items():
-        parsed = MSK_EXPRESS_TYPE.match(name)
+        parsed = pattern.match(name)
         if not parsed or parsed["family"] != family:
             continue
         generation, size = int(parsed["generation"]), parsed["size"]
@@ -2119,6 +2147,7 @@ def select_msk_shape(
     catalogue: Catalogue,
     root_volume_demand_mib_s: float,
     root_volume_demand_iops: int,
+    standard: bool = False,
 ) -> Choice:
     """Pick the MSK broker type, which lives in MSK's own compute-family namespace.
 
@@ -2131,6 +2160,10 @@ def select_msk_shape(
     carrying the demand, so a generation MSK starts selling is picked up with no
     edit, and a new generation priced for only its small sizes does not undersize
     a large demand. `pinned` stays on `generation_pin`.
+
+    `standard` picks a kafka.* Standard type instead of express.*, and gives it
+    a data volume of the broker disk the core sized, which tofu reads as the
+    EBS size per broker.
     """
     family = str(entry.get("family", "m"))
     policy = str(entry.get("generation_policy", "pinned"))
@@ -2141,13 +2174,14 @@ def select_msk_shape(
             f"{use_case}: an msk-computefamily shape takes generation_policy newest or pinned, "
             f"not {policy}"
         )
-    ladders = _msk_ladders(family, catalogue)
+    ladders = _msk_ladders(family, catalogue, standard)
+    namespace = "kafka." if standard else "express."
     if policy == "newest":
         generations = sorted(ladders, reverse=True)
-        wanted = f"express.{family}<generation>g."
+        wanted = f"{namespace}{family}<generation>g."
     else:
         generations = [int(pin)] if pin.isdigit() and int(pin) in ladders else []
-        wanted = f"express.{family}{pin}g."
+        wanted = f"{namespace}{family}{pin}g."
     if not generations:
         raise ResolveError(
             f"{use_case}: the Pricing API lists no {wanted}* compute family -- MSK's broker "
@@ -2167,9 +2201,18 @@ def select_msk_shape(
             break
     else:
         fit = ladders[chosen][-1:]
-    prefix = f"express.{family}{chosen}g."
+    prefix = f"{namespace}{family}{chosen}g."
     vcpu, size, price = fit[0]
     reference = catalogue.types[f"{family}{chosen}g.{size}"]
+    volumes = _resolve_volumes(
+        entry, demand, reference, root_volume_demand_mib_s, root_volume_demand_iops
+    )
+    if standard:
+        volumes["data"] = {
+            "type": "msk-ebs",
+            "size_gib": demand.disk_gib,
+            "source": "sizing.kafka.msk-standard.disk_formula",
+        }
     return Choice(
         use_case=use_case,
         instance_type=f"{prefix}{size}",
@@ -2182,16 +2225,14 @@ def select_msk_shape(
         price_usd_hour=price,
         physical_processor=reference.physical_processor,
         instance_store_gb=0,
-        # Express manages its own storage, so it publishes no EBS ceiling of ours
-        # to assert against and the volume half of the assertions has nothing to
-        # read.
+        # MSK owns the broker's storage path, so it publishes no EBS ceiling of
+        # ours to assert against and the volume half of the assertions has
+        # nothing to read.
         baseline_iops=0,
         baseline_throughput_mib_s=0.0,
         maximum_iops=0,
         maximum_throughput_mib_s=0.0,
-        volumes=_resolve_volumes(
-            entry, demand, reference, root_volume_demand_mib_s, root_volume_demand_iops
-        ),
+        volumes=volumes,
         count=demand.count,
     )
 
@@ -2956,6 +2997,10 @@ def build_tfvars(
         shape = _resolved_shape(choice, entry if isinstance(entry, dict) else None)
         if use_case in COUNTED_SHAPES:
             shape["count"] = choice.count
+        data = choice.volumes.get("data") or {}
+        size_gib = data.get("size_gib")
+        if data.get("type") == "msk-ebs" and isinstance(size_gib, int):
+            shape["data_volume"] = {"size_gib": size_gib}
         resolved_shapes[use_case] = shape
     return {"node_pools": pools, "resolved_shapes": resolved_shapes}
 
@@ -3426,7 +3471,7 @@ def build_values(
     keeper = core.nodes.get("keeper")
 
     kafka: dict[str, object] = {}
-    if broker and provider != "msk-express":
+    if broker and provider not in MSK_PROVIDERS:
         kafka["replicas"] = broker.count
         kafka["messageMaxBytes"] = core.message_chain_bytes
         kafka["sizing"] = {"peakMbS": round(core.peak_mb_s, 1)}
@@ -4054,7 +4099,7 @@ def run_resolve(args: argparse.Namespace) -> int:
         gp3_price = _gp3_price_per_gib_month(shapes, dial.cloud, catalogue.region)
         focus_generation, _storage_profile = _focus_policies(sizing, core.focus)
         wanted = list(CORE_USE_CASES)
-        if dial.kafka_provider == "msk-express":
+        if dial.kafka_provider in MSK_PROVIDERS:
             wanted = [
                 u for u in wanted if u not in ("kafka-broker", "kraft-controller")
             ]
@@ -4094,6 +4139,7 @@ def run_resolve(args: argparse.Namespace) -> int:
                     catalogue,
                     core.root_volume_demand_mib_s,
                     core.root_volume_demand_iops,
+                    standard=dial.kafka_provider == "msk-standard",
                 )
             elif source == "ec2":
                 choice = select_shape(

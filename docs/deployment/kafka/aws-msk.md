@@ -40,6 +40,22 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 
 Locked: MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
 
+### Broker type and TLS version
+
+MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says otherwise. Only Standard brokers take one. AWS doesn't list it among the settings an Express broker takes. So `kafka.msk.broker_type` picks the TLS version too.
+
+| `broker_type` | `tls_security_policy` | TLS on the MSK hop | Storage | Broker-count scaler |
+|---|---|---|---|---|
+| `standard` (what `dfe-ops init` writes) | `MSK-TLSv1.3-Only-2026` | 1.3 only, what cnsa2 needs | EBS, sized by the resolver | off, and refused if set |
+| `standard` | unset | 1.2 | EBS, sized by the resolver | off, and refused if set |
+| `express` | none (refused if set) | 1.2, a named exception on DFE's Kafka clients under cnsa2 | MSK-managed | on |
+
+- A new cluster takes `MSK-TLSv1.3-Only-2026` directly. An existing one moves one policy at a time, through `MSK-TLSv1.3-2026` first. The root ignores `configuration_info` after create, so you make that move with `aws kafka update-cluster-configuration`.
+- Every policy needs Kafka 3.6 or later. The root refuses a set policy below that.
+- The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. `kafka.msk.broker_storage_throughput_mib_s` provisions throughput on `kafka.m7g.2xlarge` and up.
+- Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
+- Changing `broker_type` changes the resolver's provider, which it locks: re-run it with `--migrate`.
+
 
 ## OpenTofu: MSK Provisioned (SASL/SCRAM-512)
 
@@ -69,6 +85,8 @@ resource "aws_msk_configuration" "dfe" {
     message.max.bytes=16777216
     replica.fetch.max.bytes=16777216
     replica.lag.time.max.ms=30000
+    # TLS 1.3 alone, Standard brokers on Kafka 3.6+. A properties value runs to the end of its line, so no comment after it.
+    tls.security.policy=MSK-TLSv1.3-Only-2026
   PROPERTIES
 }
 
@@ -161,6 +179,8 @@ NOT verified:
 
 - The bootstrap Job on any release after 2.2.1, the one DFE ran on MSK. It has the same jar pin as that run.
 - The broker type (`broker_shape_ref`) and count the resolver picks, against your throughput.
+- That an Express broker refuses `tls.security.policy`. AWS doesn't list it for Express, and DFE hasn't tried it.
+- Any Standard broker cluster. DFE tested MSK on Express alone, and the Standard sizing takes strimzi's figures from AWS's right-sizing benchmark rather than an MSK run.
 - That every `server.properties` key above is permitted on the Kafka version you pick. The allowed set varies by version, so check the AWS "Custom MSK configurations" page.
 
 Treat the snippets as templates. Run `tofu validate` and plan against your account before you apply.
