@@ -4284,6 +4284,10 @@ def test_the_declared_cloud_paths_hold_what_only_the_cloud_cycle_runs() -> None:
         ("dfe-infra", "argocd/values/common.yaml", False),
         ("dfe-infra", "sizing/targets/onprem.yaml", False),
         ("dfe-infra", "scripts/dfe-stack", False),
+        ("dfe-infra", "argocd/appsets/layer1-addons.yaml", True),
+        ("dfe-infra", "bootstrap/bootstrap.sh", True),
+        ("dfe-infra", "bootstrap/tests/test_render_env.py", False),
+        ("dfe-infra", "docker/dfe-toolbox/aws/Dockerfile", True),
         ("dfe-archiver", "crates/io/src/storage.rs", True),
         ("dfe-archiver", "crates/io/src/kafka.rs", False),
         ("dfe-fetcher", "crates/rest/src/auth.rs", True),
@@ -4303,15 +4307,19 @@ def test_the_declared_cloud_paths_hold_what_only_the_cloud_cycle_runs() -> None:
 
 
 def _cloud_root(
-    name: str = "9.9.1", app: str = "v1.1.0", ami: str = "v1", charts: str = ""
+    name: str = "9.9.1",
+    app: str = "v1.1.0",
+    ami: str = "v1",
+    charts: str = "",
+    operator: str = "node-ami",
 ) -> dict:
-    """Two stacks: 9.9.0, and `name` with its app tag, node image and extra charts."""
+    """Two stacks: 9.9.0, and `name` with its app tag, operator pin and extra charts."""
 
     def block(stack_name: str, tag: str, image: str, digest: str) -> str:
         return (
             f"  {stack_name}:\n    maturity: rc\n"
             f'    apps:\n      an-app: "{tag}"\n'
-            f'    operators:\n      node-ami: "{image}"\n'
+            f'    operators:\n      {operator}: "{image}"\n'
             f'    chart-digests:\n      an-app: "{digest}"\n'
         )
 
@@ -4329,6 +4337,10 @@ _DEPLOYING = {
     "openssl_conf": None,
     "base_image": "debian",
 }
+
+
+def _empty(_path: str) -> str:
+    return ""
 
 
 def _with_cloud_reads(call, infra=None, app=None, contract=None):
@@ -4367,6 +4379,12 @@ def _with_cloud_reads(call, infra=None, app=None, contract=None):
         "infra_changed": reader("infra_changed"),
         "repo_changed": reader("repo_changed"),
         "chart_contract": chart_contract,
+        "infra_aws_tofu": lambda _base, _cand: ({"terraform"}, {"hashicorp-aws"}),
+        "infra_aws": lambda _base, _cand, paths, dirs: {
+            p: why
+            for p in paths
+            if (why := stack.aws_only.aws_reason(p, dirs, [], [], _empty, _empty))
+        },
     }
     original = {name: getattr(stack, name) for name in swapped}
     try:
@@ -4382,7 +4400,8 @@ def test_cloud_delta_names_each_cloud_input_that_moved() -> None:
     unread = stack.CloudDeltaError
     moved = {**_DEPLOYING, "resources": {"limits": {"memory": "512Mi"}}}
     image_only = {**_DEPLOYING, "base_image": "ubuntu", "openssl_conf": ""}
-    for label, shape, reads, want in (
+    karpenter = {"operator": "karpenter", "ami": "v2"}
+    for label, shape, reads, want, aws in (
         (
             "only app code, docs, test fixtures and the image",
             {},
@@ -4391,50 +4410,69 @@ def test_cloud_delta_names_each_cloud_input_that_moved() -> None:
                 "contract": image_only,
             },
             None,
+            False,
         ),
-        ("a node image pin", {"ami": "v2"}, {}, "operators.node-ami v1 -> v2"),
+        ("a node image pin", {"ami": "v2"}, {}, "operators.node-ami v1 -> v2", False),
+        ("an AWS pin", karpenter, {}, "operators.karpenter v1 -> v2", True),
         (
-            "a dfe-infra cloud path",
+            "a dfe-infra tofu path an AWS root reaches",
             {},
             {"infra": ["terraform/main.tf"]},
             "dfe-infra terraform/main.tf (9.9.0...9.9.1)",
+            True,
         ),
         (
             "a cloud-only app path",
             {},
             {"app": ["src/main.rs", "src/cloud.rs"]},
             "an-app src/cloud.rs (v1.0.0...v1.1.0)",
+            True,
         ),
-        ("a new minor", {"name": "9.10.0"}, {}, "9.10.0 is a new minor since 9.9.0"),
-        ("a deployment key", {}, {"contract": moved}, "contract an-app: resources"),
+        (
+            "a new minor",
+            {"name": "9.10.0"},
+            {},
+            "9.10.0 is a new minor since 9.9.0",
+            False,
+        ),
+        (
+            "a deployment key",
+            {},
+            {"contract": moved},
+            "contract an-app: resources",
+            False,
+        ),
         (
             "a new chart",
             {"charts": '      other-app: "sha256:ccc"\n'},
             {},
             "chart    other-app absent -> sha256:ccc",
+            False,
         ),
-        ("an app pinned in one stack", {"app": ""}, {}, "pinned in one stack"),
+        ("an app pinned in one stack", {"app": ""}, {}, "pinned in one stack", False),
         (
             "an app repository that cannot be read",
             {},
             {"app": unread("compare org/an-app: HTTP 404")},
             "unread   an-app: compare org/an-app: HTTP 404",
+            True,
         ),
         (
             "a contract that cannot be read",
             {},
             {"contract": unread("charts/an-app@sha256:new: not in the registry")},
             "unread   charts/an-app@sha256:new",
+            True,
         ),
     ):
-        reasons, evidence = _with_cloud_reads(
+        reasons, evidence, only_aws = _with_cloud_reads(
             lambda shape=shape: stack.cloud_delta(
                 _cloud_root(**shape), "9.9.0", shape.get("name", "9.9.1"), "r/org"
             ),
             **reads,
         )
         if want is None:
-            expect(f"{label}: no delta", reasons == [], f"{reasons}")
+            expect(f"{label}: no delta", reasons == [] and only_aws == [], f"{reasons}")
             expect(
                 f"{label}: and the evidence names what it compared",
                 any("an-app v1.0.0...v1.1.0: 1 file(s)" in e for e in evidence)
@@ -4448,16 +4486,36 @@ def test_cloud_delta_names_each_cloud_input_that_moved() -> None:
             len(reasons) == 1 and want in reasons[0],
             f"{reasons}",
         )
+        expect(
+            f"{label}: only AWS tests it is {aws}",
+            bool(only_aws) == aws and all(want in a for a in only_aws),
+            f"{only_aws}",
+        )
 
 
 def test_cloud_delta_exits_on_the_verdict_in_text_and_json() -> None:
     import argparse
     import json
 
+    karpenter = {"operator": "karpenter", "ami": "v2"}
     for label, shape, as_json, want_rc, says in (
         ("no delta", {}, False, 0, "no delta, so the cloud test cycle can be skipped"),
-        ("a delta", {"ami": "v2"}, False, 1, "1 reason(s) to run the cloud test cycle"),
-        ("a delta as JSON", {"ami": "v2"}, True, 1, '"delta": true'),
+        (
+            "a delta the k8s deploy tests too",
+            {"ami": "v2"},
+            False,
+            0,
+            "1 reason(s) to run the cloud test cycle, none only AWS tests, so the "
+            "cloud cycle before GA is optional",
+        ),
+        (
+            "an AWS-only delta",
+            karpenter,
+            False,
+            1,
+            "1 only AWS tests, so the cloud cycle must run before GA",
+        ),
+        ("an AWS-only delta as JSON", karpenter, True, 1, '"delta": true'),
     ):
         args = argparse.Namespace(
             baseline="9.9.0", candidate="9.9.1", registry="r/org", json=as_json
@@ -4469,9 +4527,11 @@ def test_cloud_delta_exits_on_the_verdict_in_text_and_json() -> None:
         expect(f"{label}: exits {want_rc}", rc == want_rc, f"exit {rc}\n{out}")
         expect(f"{label}: says so", says in out, out)
         if as_json:
+            record = json.loads(out)
             expect(
-                f"{label}: prints one JSON record",
-                json.loads(out)["reasons"] == ["pin      operators.node-ami v1 -> v2"],
+                f"{label}: prints one JSON record with the AWS-only list",
+                record["reasons"] == ["pin      operators.karpenter v1 -> v2"]
+                and record["aws_only"] == record["reasons"],
                 out,
             )
 
@@ -4650,7 +4710,7 @@ def test_release_gate_reads_the_cloud_delta_when_given_a_baseline() -> None:
 
         def delta(_root, base, cand, _registry, found=reasons, calls=calls):
             calls.append((base, cand))
-            return found, []
+            return found, [], []
 
         original = stack.cloud_delta
         stack.cloud_delta = delta
@@ -4775,7 +4835,7 @@ def test_release_gate_finds_its_cloud_baseline_when_given_none() -> None:
 
         def delta(_root, base, cand, _registry, calls=calls):
             calls.append((base, cand))
-            return [], []
+            return [], [], []
 
         original = stack.cloud_delta
         stack.cloud_delta = delta

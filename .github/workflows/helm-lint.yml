@@ -89,6 +89,7 @@ jobs:
             scripts/check_image_arch.py
             scripts/image-arch-proven.json
             scripts/dfe-stack
+            scripts/aws_only.py
             scripts/check_suite_drift.py
             scripts/composition.py
             scripts/manifest_deps.py
