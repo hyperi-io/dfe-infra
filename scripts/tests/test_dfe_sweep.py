@@ -940,6 +940,7 @@ def test_annotations_are_one_finding_per_distinct_warning() -> None:
     assert len(annotations) == 1
     assert annotations[0].severity == "low"
     assert annotations[0].extra["jobs"] == ["test", "lint"]
+    assert annotations[0].extra["head_sha"] == HEAD
 
 
 SUITE_500 = "repos/example-org/dfe-engine/check-suites/500/"
@@ -1782,6 +1783,38 @@ def test_slack_detail_groups_come_in_order_and_empty_ones_are_left_out() -> None
         "*dfe-ui*",
         "- <https://example.com/dfe-ui/dependabot/2|dependabot #2> high: t (13d)",
     ]
+
+
+@pytest.mark.parametrize(
+    ("extra", "label"),
+    [
+        (
+            {"run": 48768756562, "head_sha": "279eff5f8cf1" + "0" * 28},
+            "ci_annotations run 48768756562 @ 279eff5f8cf1",
+        ),
+        ({"run": 48768756562}, "ci_annotations run 48768756562"),
+        ({"run": 48768756562, "head_sha": None}, "ci_annotations run 48768756562"),
+        ({}, "ci_annotations #5"),
+    ],
+    ids=["run-and-head", "state-before-head-sha", "head-sha-null", "no-run"],
+)
+def test_an_annotation_line_names_the_run_and_head_not_the_dedupe_hash(
+    extra: dict, label: str
+) -> None:
+    finding = dataclasses.replace(
+        _finding("dfe-loader", "ci_annotations", 5, "low"),
+        id="48768756562:e82c5f223a49",
+        extra=extra,
+    )
+    if not extra:
+        finding = _finding("dfe-loader", "ci_annotations", 5, "low")
+    text = "\n".join(
+        reply["text"]
+        for reply in sweep.render_slack(_slack_report([finding]))["detail"]
+    )
+    assert f"|{label}>" in text
+    if extra:
+        assert "e82c5f223a49" not in text
 
 
 def _shown(detail: list[dict]) -> int:

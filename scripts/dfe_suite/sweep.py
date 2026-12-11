@@ -1634,6 +1634,7 @@ def annotation_findings(
                     "message": message,
                     "jobs": names,
                     "run": run.get("id"),
+                    "head_sha": run.get("head_sha"),
                     "workflow": run.get("path"),
                 },
             )
@@ -2727,7 +2728,13 @@ def _dated(build: Callable[[dict], str], now: datetime) -> Callable[[dict], str]
 
 
 def _finding_line(row: dict) -> str:
-    label = f"{row['tool']} #{row['id']}"
+    extra = row.get("extra") or {}
+    if row["tool"] == "ci_annotations" and extra.get("run"):
+        # The id's hex tail is a dedupe hash, which reads as a commit SHA.
+        head = _text(extra.get("head_sha"))[:12]
+        label = f"ci_annotations run {extra['run']}" + (f" @ {head}" if head else "")
+    else:
+        label = f"{row['tool']} #{row['id']}"
     return (
         f"- {slack_link(row['url'], label)} {row['severity']}: {_title(row['title'])}"
     )
