@@ -831,8 +831,11 @@ OPENSSL_TEMPLATE = REPO_ROOT / "bootstrap" / "templates" / "kafka-openssl-tls12.
 
 
 def test_bootstrap_writes_the_operator_config_only_for_tls12() -> None:
-    """The ConfigMap pins TLS 1.2 to the one CNSA suite, and bootstrap.sh applies it
-    only where the broker has no TLS 1.3."""
+    """The ConfigMap admits TLS 1.2 and keeps TLS 1.3 to the CNSA suite scalo checks for.
+
+    bootstrap.sh applies it before the cluster secret that rolls the clients onto it,
+    only where the broker has no TLS 1.3, and deletes it otherwise.
+    """
     cm = yaml.safe_load(OPENSSL_TEMPLATE.read_text(encoding="utf-8"))
     conf = cm["data"]["openssl.cnf"]
     expect(
@@ -845,13 +848,22 @@ def test_bootstrap_writes_the_operator_config_only_for_tls12() -> None:
     script = BOOTSTRAP.read_text(encoding="utf-8")
     guarded = re.search(
         r'if \[\[ "\$\{DFE_KAFKA_TLS12\}" == "true" \]\]; then\n'
-        r'[^\n]*apply -f "\$\{TEMPLATES_DIR\}/kafka-openssl-tls12\.yaml"\n',
+        r'[^\n]*apply -f "\$\{TEMPLATES_DIR\}/kafka-openssl-tls12\.yaml"\n'
+        r"[^\n]*\n"
+        r"else\n"
+        r"[^\n]*delete configmap dfe-kafka-openssl-tls12 --ignore-not-found\n",
         script,
     )
     expect(
-        "bootstrap.sh applies it under DFE_KAFKA_TLS12 alone",
+        "bootstrap.sh applies it under DFE_KAFKA_TLS12 alone and deletes it otherwise",
         guarded is not None and script.count("kafka-openssl-tls12.yaml") == 1,
-        "no guarded apply found",
+        "no guarded apply and delete found",
+    )
+    expect(
+        "the ConfigMap lands before the cluster secret that rolls the clients",
+        guarded is not None
+        and guarded.start() < script.index("cluster-secret.yaml.tpl"),
+        "the apply comes after the cluster secret",
     )
 
 
@@ -886,7 +898,8 @@ def test_every_kafka_client_reads_the_mounted_operator_config() -> None:
             == {"name": "dfe-kafka-openssl-tls12", "optional": True}
             and len(mounts) == 1
             and mounts[0]["mountPath"] == OPERATOR_OPENSSL_CONF
-            and mounts[0].get("subPath") == "openssl.cnf",
+            and mounts[0].get("subPath") == "openssl.cnf"
+            and mounts[0].get("readOnly") is True,
             f"volume {volume!r}, mounts {mounts!r}",
         )
         env = effective_env(docs, object_id(workload))
