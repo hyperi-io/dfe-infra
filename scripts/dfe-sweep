@@ -51,7 +51,8 @@ workflow's latest completed run on the default branch with its warning and failu
 The workflows are listed once per repo and each active one's newest run is read from that
 workflow's own runs list, one call each; a disabled workflow is skipped. A tool GitHub refuses
 (403, 404), or a gh call that runs past ``gh_timeout_seconds``, is listed as not readable for
-that repo, never as zero; a workflow whose runs cannot be read is named in the reason.
+that repo, never as zero, and the reason names the call. A timeout, a 5xx or a GitHub error page
+is retried twice inside that timeout, each retry logged as a warning.
 
 WORK ITEMS, listed and summarised per member but never severity-ranked: the active issues, the
 scheduled issues, the issues to triage and the backlog. The backlog follows hyperi-ai's
@@ -266,7 +267,8 @@ class Options:
         group_replies: The most Slack thread replies one group may take.
         slack_title: The name the Slack headline opens with.
         slack_zone: The zone the Slack headline's time is shown in.
-        gh_timeout: Seconds one gh call may take before its read is reported unreadable.
+        gh_timeout: Seconds one gh call may take, retries included, before its read is
+            reported unreadable.
         config: The collection settings.
     """
 
@@ -605,7 +607,7 @@ def run(args: argparse.Namespace, load: Loader = load_settings) -> int:
     options = effective(settings, args)
     root = sweep.read_versions(options.versions_file)
     graph = load_graph(dfe_infra=options.suite_dir)
-    api = functools.partial(sweep.gh_api, timeout=options.gh_timeout)
+    api = functools.partial(sweep.gh_api, timeout=options.gh_timeout, on_retry=warning)
     stack, members, notes = sweep.resolve_members(
         root,
         graph,
@@ -624,7 +626,9 @@ def run(args: argparse.Namespace, load: Loader = load_settings) -> int:
         print(_members_report(stack, members, options.output), flush=True)
         return EXIT_OK
 
-    graphql = functools.partial(sweep.gh_graphql, timeout=options.gh_timeout)
+    graphql = functools.partial(
+        sweep.gh_graphql, timeout=options.gh_timeout, on_retry=warning
+    )
     try:
         (limit,) = api("rate_limit", RATE_LIMIT_JQ, False)
     except (sweep.GhError, ValueError) as exc:
@@ -636,7 +640,10 @@ def run(args: argparse.Namespace, load: Loader = load_settings) -> int:
     projects = None
     if "backlog" in options.config.tools:
         projects = sweep.project_index(
-            options.org, options.project_limit, timeout=options.gh_timeout
+            options.org,
+            options.project_limit,
+            timeout=options.gh_timeout,
+            on_retry=warning,
         )
         if projects.error:
             warning(

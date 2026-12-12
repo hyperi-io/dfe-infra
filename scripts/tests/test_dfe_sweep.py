@@ -919,19 +919,38 @@ def test_a_repo_github_will_not_show_is_unreadable_for_every_tool() -> None:
     assert all("repo not readable" in u.reason for u in result.unreadable)
 
 
-def test_a_refused_ci_read_is_reported_once_per_tool() -> None:
+SUITES = [
+    f"repos/example-org/dfe-engine/check-suites/{n}/check-runs" for n in (500, 501)
+]
+
+
+@pytest.mark.parametrize(
+    ("refusals", "expected"),
+    [
+        (
+            [(403, "Resource not accessible (HTTP 403)")] * 2,
+            [f"{SUITES[0]}: Resource not accessible (HTTP 403)"],
+        ),
+        (
+            [(403, ""), (502, "")],
+            [f"{SUITES[0]}: HTTP 403", f"{SUITES[1]}: HTTP 502"],
+        ),
+    ],
+    ids=["same-refusal", "different-status-no-message"],
+)
+def test_a_refused_ci_read_is_reported_once_per_refusal_by_its_first_call(
+    refusals: list[tuple[int, str]], expected: list[str]
+) -> None:
     api, _ = _answers(
         {
-            "repos/example-org/dfe-engine/check-suites/500/check-runs": sweep.GhError(
-                "x", 403, "Resource not accessible (HTTP 403)"
-            ),
-            "repos/example-org/dfe-engine/check-suites/501/check-runs": sweep.GhError(
-                "x", 403, "Resource not accessible (HTTP 403)"
-            ),
+            suite: sweep.GhError(suite, status, message)
+            for suite, (status, message) in zip(SUITES, refusals, strict=True)
         }
     )
     result = _collect(api)
-    assert [u.tool for u in result.unreadable] == ["ci_annotations"]
+    assert [(u.tool, u.reason) for u in result.unreadable] == [
+        ("ci_annotations", reason) for reason in expected
+    ]
 
 
 def test_annotations_are_one_finding_per_distinct_warning() -> None:
@@ -1150,8 +1169,8 @@ def test_a_workflow_whose_runs_cannot_be_read_is_named_and_the_rest_still_count(
     )
     result = _collect(api)
     assert [(u.tool, u.reason) for u in result.unreadable] == [
-        ("ci_runs", ".github/workflows/release.yml: gh timed out after 120s"),
-        ("ci_annotations", ".github/workflows/release.yml: gh timed out after 120s"),
+        ("ci_runs", ".github/workflows/release.yml: x: gh timed out after 120s"),
+        ("ci_annotations", ".github/workflows/release.yml: x: gh timed out after 120s"),
     ]
     assert [f.id for f in _by_tool(result)["ci_runs"]] == ["100"]
 
@@ -1224,6 +1243,11 @@ def test_a_pending_status_check_never_gates() -> None:
 @pytest.mark.parametrize(
     ("error", "retried"),
     [
+        (sweep.GhError("x", None, "gh timed out after 40s", timed_out=True), True),
+        (sweep.GhError("x", None, "gh timed out after 40s"), False),
+        (sweep.GhError("x", None, "dial tcp 192.0.2.1:443: i/o timeout"), True),
+        (sweep.GhError("x", None, "net/http: TLS handshake timeout"), True),
+        (sweep.GhError("not JSON: ", 404, "Not Found (HTTP 404)"), False),
         (
             sweep.GhError(
                 "x", None, "invalid character '<' looking for beginning of value"
@@ -1243,6 +1267,11 @@ def test_a_pending_status_check_never_gates() -> None:
         (sweep.GhError("x", 403, "Resource not accessible (HTTP 403)"), False),
     ],
     ids=[
+        "timed-out",
+        "timeout-text-without-the-timeout",
+        "network-timeout",
+        "tls-handshake-timeout",
+        "transient-text-only-in-the-endpoint",
         "error-page",
         "plain-text-page",
         "plain-text-line",
@@ -1255,11 +1284,12 @@ def test_a_pending_status_check_never_gates() -> None:
 def test_a_transient_github_error_is_retried_and_a_real_refusal_is_not(
     monkeypatch, error: sweep.GhError, retried: bool
 ) -> None:
-    calls: list[str] = []
+    calls: list[float] = []
     errors = [error]
+    notes: list[str] = []
 
     def once(argv: list[str], label: str, timeout: float) -> list:
-        calls.append(label)
+        calls.append(timeout)
         if errors:
             raise errors.pop()
         return [{"ok": True}]
@@ -1267,12 +1297,14 @@ def test_a_transient_github_error_is_retried_and_a_real_refusal_is_not(
     monkeypatch.setattr(sweep, "_run_gh_once", once)
     monkeypatch.setattr(sweep.time, "sleep", lambda seconds: None)
     if retried:
-        assert sweep._run_gh(["gh"], "q", 1.0) == [{"ok": True}]
-        assert calls == ["q", "q"]
+        assert sweep._run_gh(["gh"], "q", 90.0, notes.append) == [{"ok": True}]
+        assert calls == [30.0, 30.0]
+        assert notes == [f"retry 1 of 2 after {error.reason}"]
     else:
         with pytest.raises(sweep.GhError):
-            sweep._run_gh(["gh"], "q", 1.0)
-        assert calls == ["q"]
+            sweep._run_gh(["gh"], "q", 90.0, notes.append)
+        assert calls == [30.0]
+        assert notes == []
 
 
 def test_a_dashboard_comment_is_stripped_however_it_ends() -> None:
@@ -3319,7 +3351,7 @@ def test_an_unreadable_issue_list_is_not_also_blamed_on_the_standard() -> None:
     down = sweep.IssueLabels("release-blocker", error="down")
     result = _collect(api, config=ISSUES_ONLY, labels=down)
     assert [(u.tool, u.reason) for u in result.unreadable] == [
-        ("issues", "Forbidden (HTTP 403)")
+        ("issues", "x: Forbidden (HTTP 403)")
     ]
 
 
@@ -3696,7 +3728,7 @@ def test_gh_api_turns_a_refusal_into_its_status(tmp_path: Path, monkeypatch) -> 
     with pytest.raises(sweep.GhError) as caught:
         sweep.gh_api("repos/o/r/code-scanning/alerts", ".[] | tojson", True)
     assert caught.value.status == 404
-    assert caught.value.reason == "Not Found (HTTP 404)"
+    assert caught.value.reason == "repos/o/r/code-scanning/alerts: Not Found (HTTP 404)"
 
 
 def test_gh_graphql_pages_a_query_with_typed_variables(
@@ -3719,6 +3751,17 @@ def test_gh_graphql_pages_a_query_with_typed_variables(
     ]
 
 
+def test_a_gh_graphql_refusal_names_the_project_it_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _fake_gh(tmp_path, monkeypatch, "echo 'gh: Forbidden (HTTP 403)' >&2\nexit 1\n")
+    with pytest.raises(sweep.GhError) as caught:
+        sweep.gh_graphql(
+            sweep.BACKLOG_QUERY, {"org": "o", "number": 7}, sweep.BACKLOG_JQ
+        )
+    assert caught.value.reason == "graphql org=o number=7: Forbidden (HTTP 403)"
+
+
 def test_gh_graphql_refuses_a_mutation() -> None:
     with pytest.raises(ValueError, match="mutation"):
         sweep.gh_graphql(
@@ -3737,9 +3780,9 @@ def test_a_missing_project_scope_is_kept_as_the_reason(
     )
     index = sweep.project_index("o", 500)
     assert index.numbers == {}
-    assert (
-        index.error
-        == "your authentication token is missing required scopes [read:project]"
+    assert index.error == (
+        "projects of o: your authentication token is missing required scopes "
+        "[read:project]"
     )
 
 
@@ -3758,16 +3801,42 @@ def test_the_project_list_is_read_by_title(tmp_path: Path, monkeypatch) -> None:
     assert argv[argv.index("--limit") + 1] == "250"
 
 
-def test_a_hung_gh_is_reported_unreadable_not_waited_on(
+def test_a_hung_gh_is_retried_inside_its_timeout_then_reported_unreadable(
     tmp_path: Path, monkeypatch
 ) -> None:
     _fake_gh(tmp_path, monkeypatch, "exec sleep 5\n")
-    api = functools.partial(sweep.gh_api, timeout=0.3)
+    monkeypatch.setattr(sweep.time, "sleep", lambda seconds: None)
+    notes: list[str] = []
+    api = functools.partial(sweep.gh_api, timeout=0.3, on_retry=notes.append)
     config = dataclasses.replace(CONFIG, tools=frozenset({"dependabot"}))
     result = sweep.collect_repo(MEMBER, api, config)
     assert [(u.tool, u.reason) for u in result.unreadable] == [
-        ("dependabot", "repo not readable: gh timed out after 0.3s")
+        (
+            "dependabot",
+            "repo not readable: repos/example-org/dfe-engine: gh timed out after 0.1s",
+        )
     ]
+    assert notes == [
+        f"retry {n} of 2 after repos/example-org/dfe-engine: gh timed out after 0.1s"
+        for n in (1, 2)
+    ]
+
+
+def test_a_gh_that_stalls_once_is_read_on_the_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    stalled = tmp_path / "stalled"
+    _fake_gh(
+        tmp_path,
+        monkeypatch,
+        f'if [ ! -e "{stalled}" ]; then : > "{stalled}"; exec sleep 5; fi\n'
+        "echo '{\"a\": 1}'\n",
+    )
+    monkeypatch.setattr(sweep.time, "sleep", lambda seconds: None)
+    notes: list[str] = []
+    rows = sweep.gh_api("repos/o/r", ".", False, timeout=3.0, on_retry=notes.append)
+    assert rows == [{"a": 1}]
+    assert notes == ["retry 1 of 2 after repos/o/r: gh timed out after 1s"]
 
 
 # ---------------------------------------------------------------------------

@@ -275,29 +275,45 @@ _TABLE_RULE = re.compile(r"^\|[\s|:-]+\|$")
 class GhError(RuntimeError):
     """A ``gh api`` call that GitHub, or gh itself, refused."""
 
-    def __init__(self, endpoint: str, status: int | None, message: str) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        status: int | None,
+        message: str,
+        *,
+        timed_out: bool = False,
+    ) -> None:
         """Record what was asked for and why it failed.
 
         Args:
             endpoint: The API path that was called.
             status: The HTTP status gh reported, or None when it reported none.
             message: gh's own error line.
+            timed_out: gh was stopped for outliving its timeout.
         """
         super().__init__(f"{endpoint}: {message}")
         self.endpoint = endpoint
         self.status = status
         self.message = message
+        self.timed_out = timed_out
+
+    @property
+    def refusal(self) -> str:
+        """What GitHub or gh said, without the call."""
+        return self.message or f"HTTP {self.status}"
 
     @property
     def reason(self) -> str:
-        """The refusal as one line for the report."""
-        return self.message or f"HTTP {self.status}"
+        """The refusal as one line for the report, led by the call that was refused."""
+        return f"{self.endpoint}: {self.refusal}"
 
 
 # One API read: (endpoint, jq projection, paginate) -> the projected records.
 type Api = Callable[[str, str, bool], list[dict]]
 # One GraphQL read: (query, variables, jq projection) -> the projected records, every page.
 type Graphql = Callable[[str, dict[str, str | int], str], list[dict]]
+# Takes one line for the run log.
+type Notify = Callable[[str], None]
 # One Slack thread reply as (kind, text) lines; kind is header, repo, item or more.
 type Reply = list[tuple[str, str]]
 
@@ -762,7 +778,12 @@ def topic_members(
 
 
 def gh_api(
-    endpoint: str, jq: str, paginate: bool, *, timeout: float = GH_TIMEOUT
+    endpoint: str,
+    jq: str,
+    paginate: bool,
+    *,
+    timeout: float = GH_TIMEOUT,
+    on_retry: Notify | None = None,
 ) -> list:
     """GET one REST endpoint through ``gh api`` and return the projected records.
 
@@ -773,7 +794,8 @@ def gh_api(
         endpoint: The API path, query string included.
         jq: A projection emitting one JSON text per record.
         paginate: Follow the Link header through every page.
-        timeout: Seconds gh may take, every page included.
+        timeout: Seconds gh may take, every page and retry included.
+        on_retry: Told each retry of a transient error, and why.
 
     Returns:
         One decoded value per output line.
@@ -784,11 +806,16 @@ def gh_api(
     argv = ["gh", "api", "--method", "GET", "-H", "Accept: application/vnd.github+json"]
     if paginate:
         argv.append("--paginate")
-    return _run_gh([*argv, endpoint, "--jq", jq], endpoint, timeout)
+    return _run_gh([*argv, endpoint, "--jq", jq], endpoint, timeout, on_retry)
 
 
 def gh_graphql(
-    query: str, variables: dict[str, str | int], jq: str, *, timeout: float = GH_TIMEOUT
+    query: str,
+    variables: dict[str, str | int],
+    jq: str,
+    *,
+    timeout: float = GH_TIMEOUT,
+    on_retry: Notify | None = None,
 ) -> list:
     """Run one read-only GraphQL query through ``gh api graphql``, every page of it.
 
@@ -796,7 +823,8 @@ def gh_graphql(
         query: A ``query`` document taking ``$endCursor`` and selecting ``pageInfo``.
         variables: Its other variables; an int is sent typed, anything else as a string.
         jq: A projection emitting one JSON text per record.
-        timeout: Seconds gh may take, every page included.
+        timeout: Seconds gh may take, every page and retry included.
+        on_retry: Told each retry of a transient error, and why.
 
     Returns:
         One decoded value per output line, across every page.
@@ -814,7 +842,8 @@ def gh_graphql(
             if isinstance(value, int)
             else ["-f", f"{name}={value}"]
         )
-    return _run_gh([*argv, "--jq", jq], "graphql", timeout)
+    named = " ".join(f"{name}={value}" for name, value in variables.items())
+    return _run_gh([*argv, "--jq", jq], f"graphql {named}".rstrip(), timeout, on_retry)
 
 
 def projects_unreadable(org: str, projects: ProjectIndex | None) -> list[Unreadable]:
@@ -824,7 +853,13 @@ def projects_unreadable(org: str, projects: ProjectIndex | None) -> list[Unreada
     return [Unreadable(org, "backlog", f"projects not readable: {projects.error}")]
 
 
-def project_index(org: str, limit: int, *, timeout: float = GH_TIMEOUT) -> ProjectIndex:
+def project_index(
+    org: str,
+    limit: int,
+    *,
+    timeout: float = GH_TIMEOUT,
+    on_retry: Notify | None = None,
+) -> ProjectIndex:
     """The org's open projects by title; a refusal is kept, never read as no projects."""
     argv = [
         "gh",
@@ -838,7 +873,9 @@ def project_index(org: str, limit: int, *, timeout: float = GH_TIMEOUT) -> Proje
         str(limit),
     ]
     try:
-        rows = _run_gh([*argv, "--jq", PROJECTS_JQ], f"projects of {org}", timeout)
+        rows = _run_gh(
+            [*argv, "--jq", PROJECTS_JQ], f"projects of {org}", timeout, on_retry
+        )
     except GhError as exc:
         return ProjectIndex(error=exc.reason)
     numbers: dict[str, int] = {}
@@ -917,31 +954,56 @@ def _error_line(stderr: str, stdout: str) -> str:
 GH_RETRIES = 2
 # GitHub answers an overloaded request with an HTML or plain-text error page, which gh
 # reports as a JSON parse error with no status, or with a 5xx, and a cut-off body as
-# unexpected end.
+# unexpected end. A request that stalls is stopped at its timeout, or by gh's own network
+# timeouts.
 _TRANSIENT_STATUS = {502, 503, 504}
 _TRANSIENT_TEXT = (
     "looking for beginning of value",
     "not JSON: ",
     "unexpected end of JSON input",
+    "i/o timeout",
+    "TLS handshake timeout",
 )
 
 
 def _transient(exc: GhError) -> bool:
-    text = str(exc)
-    return exc.status in _TRANSIENT_STATUS or any(
-        mark in text for mark in _TRANSIENT_TEXT
+    return (
+        exc.timed_out
+        or exc.status in _TRANSIENT_STATUS
+        or any(mark in exc.message for mark in _TRANSIENT_TEXT)
     )
 
 
-def _run_gh(argv: list[str], label: str, timeout: float) -> list:
-    """Run gh, retrying a transient GitHub error page up to GH_RETRIES times."""
+def _run_gh(
+    argv: list[str], label: str, timeout: float, on_retry: Notify | None = None
+) -> list:
+    """Run gh, retrying a transient error up to GH_RETRIES times.
+
+    The attempts split ``timeout`` between them, so a stalled request is retried without
+    the call running past its timeout by more than the backoff of a few seconds.
+
+    Args:
+        argv: The gh command.
+        label: The endpoint or query the command reads, for errors and retry notes.
+        timeout: Seconds every attempt together may take.
+        on_retry: Told each retry and the error that caused it.
+
+    Returns:
+        One decoded value per output line.
+
+    Raises:
+        GhError: If the last attempt fails, or any attempt fails for good.
+    """
+    per_attempt = timeout / (GH_RETRIES + 1)
     attempt = 0
     while True:
         try:
-            return _run_gh_once(argv, label, timeout)
+            return _run_gh_once(argv, label, per_attempt)
         except GhError as exc:
             if attempt == GH_RETRIES or not _transient(exc):
                 raise
+            if on_retry is not None:
+                on_retry(f"retry {attempt + 1} of {GH_RETRIES} after {exc.reason}")
         time.sleep(2**attempt)
         attempt += 1
 
@@ -951,7 +1013,7 @@ def _run_gh_once(argv: list[str], label: str, timeout: float) -> list:
     try:
         proc = run_command(argv, check=False, timeout=timeout)
     except CommandTimeoutError as exc:
-        raise GhError(label, None, str(exc)) from exc
+        raise GhError(label, None, str(exc), timed_out=True) from exc
     except OSError as exc:
         raise GhError(label, None, f"cannot run gh: {exc}") from exc
     if proc.returncode != 0:
@@ -1709,6 +1771,7 @@ def _ci(
     findings = run_findings(repo, runs, head_sha) if "ci_runs" in config.tools else []
     if "ci_annotations" not in config.tools:
         return findings
+    refused: set[str] = set()
     for run in latest_runs(runs):
         suite = run.get("check_suite_id")
         if not suite or _superseded(run, head_sha):
@@ -1734,7 +1797,13 @@ def _ci(
             ]
             return annotation_findings(repo, run, pairs)
 
-        findings += _read(member, "ci_annotations", unreadable, annotated)
+        try:
+            findings += annotated()
+        except GhError as exc:
+            # One refusal repeated per run is one gap, named by its first call.
+            if exc.refusal not in refused:
+                refused.add(exc.refusal)
+                unreadable.append(Unreadable(repo, "ci_annotations", exc.reason))
     return findings
 
 
@@ -1844,7 +1913,7 @@ def collect_repo(
         why = f"not readable: {labels.error}" if labels is not None else "not read"
         unreadable.append(Unreadable(repo, "issues", f"issue label standard {why}"))
     with_issues = "issues" in config.tools
-    # One refusal repeated per workflow run is still one gap.
+    # The same refusal reported twice is one gap.
     distinct = list(dict.fromkeys(unreadable))
     return RepoResult(
         member,
