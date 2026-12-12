@@ -82,5 +82,6 @@ sweep:
     timezone: UTC
   # Repos read at once.
   workers: 8
-  # Seconds one gh call may take; a call that runs over is reported unreadable.
+  # Seconds one gh call may take, split across its three attempts. A call that runs over
+  # is reported unreadable.
   gh_timeout_seconds: 120
