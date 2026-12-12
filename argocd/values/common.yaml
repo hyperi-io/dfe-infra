@@ -199,7 +199,7 @@ inClusterTls:
 
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.
 engineTls:
-  # Keyed oidc, kubernetes, forge, hyperdx, registry, synthetic-stream, admin-links or storage.
+  # Keyed oidc, kubernetes, forge, hyperdx, registry, synthetic-stream, admin-links, storage or kafka. layer2-apps sets kafka on a managed broker.
   exceptions: {}
   # OpenBao, the same entry shape.
   secretsException: {}

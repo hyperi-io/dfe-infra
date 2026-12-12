@@ -552,8 +552,8 @@ if [[ "${DFE_KAFKA_MODE}" == "external" ]]; then
 fi
 export DFE_KAFKA_SECURITY_PROTOCOL
 # An MSK cluster on no policy or the TLS 1.2 default serves no TLS 1.3, which
-# cnsa2 needs, so the apps turn scalo's TLS 1.3 floor off and every Kafka
-# client takes a TLS 1.2 exception. Empty everywhere else.
+# cnsa2 needs, so every Kafka client reads the operator OpenSSL config
+# [1/7] writes and takes a TLS 1.2 exception. Empty everywhere else.
 export DFE_KAFKA_TLS_POLICY="${DFE_KAFKA_TLS_POLICY:-}"
 case "${DFE_KAFKA_TLS_POLICY}" in
   ""|MSK-TLS1.2-Default-2026|MSK-TLSv1.3-2026|MSK-TLSv1.3-Only-2026) ;;
@@ -970,6 +970,14 @@ run helm repo add metallb https://metallb.github.io/metallb 2>/dev/null || true
 run helm repo update
 
 echo "==> [1/7] Applying ArgoCD namespace + cluster secret"
+# Ahead of the cluster secret, whose kafka_tls12 annotation rolls every Kafka client onto this file.
+kubectl create namespace "${DFE_NAMESPACE}" --dry-run=client -o yaml | run kubectl apply -f -
+if [[ "${DFE_KAFKA_TLS12}" == "true" ]]; then
+  run kubectl -n "${DFE_NAMESPACE}" apply -f "${TEMPLATES_DIR}/kafka-openssl-tls12.yaml"
+  echo "  Kafka on TLS 1.2: ConfigMap dfe-kafka-openssl-tls12 in ${DFE_NAMESPACE} holds every Kafka client's OPENSSL_CONF"
+else
+  run kubectl -n "${DFE_NAMESPACE}" delete configmap dfe-kafka-openssl-tls12 --ignore-not-found
+fi
 if [[ "${DFE_DRY_RUN:-false}" == "true" ]]; then
   echo "[DRY-RUN] kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -"
   echo "[DRY-RUN] python3 render_env.py < ${TEMPLATES_DIR}/cluster-secret.yaml.tpl | kubectl annotate --local -f - dfe.hyperi.io/e2e_server=${DFE_E2E_SERVER} --overwrite -o yaml | kubectl apply --server-side --field-manager=dfe-bootstrap --force-conflicts -f -"

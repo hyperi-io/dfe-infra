@@ -242,6 +242,10 @@ spec:
         - mountPath: /etc/dfe-kafka-ca
           name: dfe-kafka-ca
           readOnly: true
+        - mountPath: /etc/dfe-kafka-openssl/openssl.cnf
+          name: dfe-kafka-openssl
+          readOnly: true
+          subPath: openssl.cnf
         - mountPath: /var/lib/dfe-archiver/archive
           name: archive
         - mountPath: /etc/dfe-tls
@@ -320,6 +324,10 @@ spec:
         secret:
           optional: true
           secretName: dfe-kafka-ca
+      - configMap:
+          name: dfe-kafka-openssl-tls12
+          optional: true
+        name: dfe-kafka-openssl
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
