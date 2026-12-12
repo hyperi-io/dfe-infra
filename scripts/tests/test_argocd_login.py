@@ -551,9 +551,18 @@ if "crd" in args:
     sys.exit(0 if fixture.get("crd") else 1)
 if "deploy" in args:
     sys.exit(0 if fixture.get("server") else 1)
+for resource, failure in (
+    ("securitypolicies.gateway.envoyproxy.io", "policy_error"),
+    ("secret", "ca_error"),
+):
+    if resource in args and fixture.get(failure):
+        print(fixture[failure], file=sys.stderr)
+        sys.exit(1)
 if "securitypolicies.gateway.envoyproxy.io" in args:
     if fixture.get("policy"):
         print(json.dumps(fixture["policy"]))
+if "secret" in args and fixture.get("ca"):
+    print(fixture["ca"], end="")
 """
 
 CACHE_HOST = "valkey.argocd.svc.cluster.local"
@@ -592,7 +601,9 @@ def step_script() -> str:
     )
 
 
-def run_bootstrap(tmp_path: Path, before: dict, after: dict) -> BootstrapRun:
+def run_bootstrap(
+    tmp_path: Path, before: dict, after: dict, dry_run: bool = False
+) -> BootstrapRun:
     """[6/7] against `before`, then the post-readiness re-read against `after`.
 
     Returns the output, every helm upgrade, and the values each one read on stdin.
@@ -622,6 +633,7 @@ def run_bootstrap(tmp_path: Path, before: dict, after: dict) -> BootstrapRun:
         "ARGOCD_VERSION": "10.9.0",
         "DFE_DOMAIN": DOMAIN,
         "POST_READINESS": "true",
+        "DFE_DRY_RUN": "true" if dry_run else "false",
     }
     out = subprocess.run(
         ["bash", "-c", switch + step_script()],
@@ -696,6 +708,59 @@ def test_no_provider_leaves_argo_on_its_local_admin(tmp_path: Path) -> None:
     assert "cm" not in values[0]["configs"]
     assert argocd_login.policy_admins(values[0]["configs"]["rbac"]["policy.csv"]) == []
     assert "Argo keeps its local admin" in out.stderr
+
+
+TIMEOUT = "Unable to connect to the server: dial tcp 192.0.2.10:6443: i/o timeout"
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        pytest.param({"policy_error": TIMEOUT}, TIMEOUT, id="policy-read"),
+        pytest.param({"ca_error": TIMEOUT}, TIMEOUT, id="ca-read"),
+        pytest.param({"ca": "not base64!"}, "cannot decode ca.crt", id="ca-corrupt"),
+    ],
+)
+def test_a_failed_read_at_bootstrap_leaves_the_argo_release_alone(
+    tmp_path: Path, failure: dict, reason: str
+) -> None:
+    """--reset-values with no login values would turn a working SSO login off."""
+    fixture = {**OUR_RELEASE, "policy": rendered_policy(), **failure}
+    out, calls, _ = run_bootstrap(tmp_path, fixture, fixture)
+    assert out.returncode == 1
+    assert calls == []
+    assert reason in out.stderr
+    assert "argocd release is left as it is" in out.stderr
+
+
+def test_a_dry_run_with_no_cluster_prints_the_argo_upgrade(tmp_path: Path) -> None:
+    fixture = {**OUR_RELEASE, "policy_error": TIMEOUT}
+    out, calls, _ = run_bootstrap(tmp_path, fixture, fixture, dry_run=True)
+    assert out.returncode == 0, out.stderr
+    assert calls == []
+    assert "a real run stops here" in out.stdout
+    assert "[DRY-RUN] helm upgrade --install argocd" in out.stdout
+
+
+def test_no_gateway_crd_yet_reads_as_no_provider(tmp_path: Path) -> None:
+    missing = 'error: the server doesn\'t have a resource type "securitypolicies"'
+    fixture = {**OUR_RELEASE, "policy_error": missing}
+    out, calls, values = run_bootstrap(tmp_path, fixture, fixture)
+    assert out.returncode == 0, out.stderr
+    assert len(calls) == 1, calls
+    assert "cm" not in values[0]["configs"]
+    assert "Argo keeps its local admin" in out.stderr
+
+
+def test_a_failed_reread_keeps_the_login_set_at_bootstrap(tmp_path: Path) -> None:
+    fixture = {**OUR_RELEASE, "policy": rendered_policy()}
+    out, calls, values = run_bootstrap(
+        tmp_path, fixture, {**fixture, "policy_error": TIMEOUT}
+    )
+    assert out.returncode == 0, out.stderr
+    assert len(calls) == 1, calls
+    assert "oidc.config" in values[0]["configs"]["cm"]
+    assert "Argo keeps the login set at [6/7]" in out.stdout
 
 
 def test_a_foreign_argo_is_never_reconfigured(tmp_path: Path) -> None:

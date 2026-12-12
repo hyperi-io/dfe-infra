@@ -3046,6 +3046,8 @@ ARGOCD_KEY = "bootstrap.argocd"
 BOOTSTRAP_DONE, BOOTSTRAP_PENDING, BOOTSTRAP_ADOPTED = "DONE", "PENDING", "ADOPTED"
 # The shell variable a printed upgrade reads the domain into, the name bootstrap.sh gives it.
 DOMAIN_VAR = "DFE_DOMAIN"
+# The shell variable a printed Argo upgrade reads its login values into, bootstrap.sh's name.
+LOGIN_VAR = "ARGOCD_LOGIN_VALUES"
 # Marks where the domain goes while the command is quoted; no value it stands for contains it.
 _DOMAIN_MARK = "DFE-DOMAIN-FROM-THE-CLUSTER-SECRET"
 
@@ -3152,7 +3154,8 @@ def bootstrap_upgrade_command(
     --reset-values starts from the new chart's defaults, and every value after it
     is one bootstrap.sh's install sets, read from the same helm_releases.py table,
     so the release ends up as a fresh bootstrap would install it. Argo's login
-    values are piped in from argocd_login.py, as bootstrap.sh feeds them on stdin.
+    values come from argocd_login.py on stdin, as bootstrap.sh feeds them, and a
+    failed read stops the command before helm runs.
     A command that needs the domain reads it off the cluster secret in
     `argocd_namespace` as it runs, and stops when the secret names none, so a
     value read from a Secret is never printed. `upgrade` without --install
@@ -3186,7 +3189,11 @@ def bootstrap_upgrade_command(
         login = shlex.join(
             ["python3", str(ARGOCD_LOGIN), *kube, "values", "--domain", _DOMAIN_MARK]
         )
-        command = f"{login} | {command}"
+        # Read first: piped, a failed read still runs helm, whose --reset-values then
+        # drops Argo's login.
+        command = (
+            f'{LOGIN_VAR}="$({login})" && printf \'%s\\n\' "${LOGIN_VAR}" | {command}'
+        )
     if _DOMAIN_MARK not in command:
         return command
     jsonpath = (
