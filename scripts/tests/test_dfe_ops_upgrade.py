@@ -4658,7 +4658,8 @@ DOMAIN = "single.dfe.test"
 ARGOCD_UPGRADE = (
     'DFE_DOMAIN="$(kubectl -n argocd get secret dfe-cluster -o '
     '\'jsonpath={.metadata.annotations.dfe\\.hyperi\\.io/domain}\')" && test -n "$DFE_DOMAIN" && '
-    f'python3 {shlex.quote(str(BOOTSTRAP_DIR / "argocd_login.py"))} values --domain "$DFE_DOMAIN" | '
+    f'ARGOCD_LOGIN_VALUES="$(python3 {shlex.quote(str(BOOTSTRAP_DIR / "argocd_login.py"))} '
+    'values --domain "$DFE_DOMAIN")" && printf \'%s\\n\' "$ARGOCD_LOGIN_VALUES" | '
     "helm -n argocd upgrade argocd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.10.0 "
     "--reset-values --set redis.enabled=false --set externalRedis.host=valkey.argocd.svc.cluster.local "
     '--set externalRedis.port=6379 --set-string global.domain=argocd."$DFE_DOMAIN" '
@@ -5216,6 +5217,9 @@ FAKE_KUBECTL = """#!/usr/bin/env python3
 import os, sys
 if "secret" in sys.argv and "dfe-cluster" in sys.argv:
     print(os.environ["FAKE_DOMAIN"], end="")
+if "securitypolicies.gateway.envoyproxy.io" in sys.argv and os.environ.get("FAKE_POLICY_ERROR"):
+    print(os.environ["FAKE_POLICY_ERROR"], file=sys.stderr)
+    sys.exit(1)
 """
 
 FAKE_HELM = """#!/usr/bin/env python3
@@ -5226,7 +5230,7 @@ with open(os.environ["FAKE_LOG"], "w", encoding="utf-8") as log:
 
 
 def _run_printed(
-    tmp_path: Path, printed: str, domain: str
+    tmp_path: Path, printed: str, domain: str, policy_error: str = ""
 ) -> tuple[subprocess.CompletedProcess, dict | None]:
     """The printed command, run under bash with a kubectl naming `domain` and a helm that records its call."""
     bindir = tmp_path / "bin"
@@ -5240,6 +5244,7 @@ def _run_printed(
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
         "FAKE_DOMAIN": domain,
         "FAKE_LOG": str(log),
+        "FAKE_POLICY_ERROR": policy_error,
     }
     out = subprocess.run(
         ["bash", "-c", printed],
@@ -5279,6 +5284,33 @@ def test_the_printed_argo_upgrade_stops_before_helm_when_the_secret_names_no_dom
     out, helm = _run_printed(tmp_path, printed, "")
     assert out.returncode != 0
     assert helm is None
+
+
+@pytest.mark.parametrize(
+    ("policy_error", "helm_runs"),
+    [
+        pytest.param(
+            "Unable to connect to the server: i/o timeout", False, id="read-error"
+        ),
+        pytest.param(
+            'error: the server doesn\'t have a resource type "securitypolicies"',
+            True,
+            id="no-gateway-crd-yet",
+        ),
+    ],
+)
+def test_the_printed_argo_upgrade_runs_helm_only_on_a_clean_login_read(
+    tmp_path: Path, policy_error: str, helm_runs: bool
+) -> None:
+    """--reset-values with no login values would turn Argo's SSO off."""
+    printed = u.bootstrap_upgrade_command(
+        u.BOOTSTRAP_RELEASES["bootstrap.argocd"], "10.10.0", None
+    )
+    out, helm = _run_printed(tmp_path, printed, DOMAIN, policy_error)
+    assert (out.returncode == 0) is helm_runs, out.stderr
+    assert (helm is not None) is helm_runs
+    if not helm_runs:
+        assert "Argo's login is left as it is" in out.stderr
 
 
 def _set_values(helm: list[str]) -> dict:

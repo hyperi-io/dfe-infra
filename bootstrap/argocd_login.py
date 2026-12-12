@@ -44,6 +44,10 @@ NAMESPACE = "argocd"
 # dfe-oidc-<routeName>-admin, and routes.argocd.routeName is argocd.
 POLICY = "dfe-oidc-argocd-admin"
 POLICY_RESOURCE = "securitypolicies.gateway.envoyproxy.io"
+# kubectl's error when the cluster has no such resource type.
+NO_RESOURCE_TYPE = "doesn't have a resource type"
+# The exit status of `values` when a cluster read fails and it prints nothing.
+READ_FAILED = 3
 # The key Envoy Gateway reads an OIDC client credential from, and no other.
 CLIENT_KEY = "client-secret"
 # The wildcard listener's certificate (templates/gateway.yaml), in gateway.namespace.
@@ -268,6 +272,10 @@ def read_policy(kube: list[str]) -> tuple[dict | None, str]:
         ],
         kube,
     )
+    # Before Envoy Gateway is installed the resource type itself is missing, which
+    # is no policy, the same as a missing object.
+    if rc != 0 and NO_RESOURCE_TYPE in err:
+        return None, ""
     if rc != 0:
         reason = err or f"kubectl exited {rc}"
         return None, f"cannot read {POLICY_RESOURCE} in {NAMESPACE}: {reason}"
@@ -279,18 +287,20 @@ def read_policy(kube: list[str]) -> tuple[dict | None, str]:
         return None, f"kubectl printed no JSON for {POLICY}: {exc}"
 
 
-def read_edge_ca(kube: list[str]) -> str:
-    """The CA of the gateway's wildcard certificate, PEM; empty when absent."""
+def read_edge_ca(kube: list[str]) -> tuple[str, str]:
+    """(the gateway's wildcard CA as PEM, empty when absent, and the read error)."""
     ca_field = "jsonpath={.data.ca\\.crt}"
-    rc, out, _ = _kubectl(
-        ["-n", GATEWAY_NAMESPACE, "get", "secret", EDGE_TLS, "-o", ca_field], kube
-    )
-    if rc != 0 or not out.strip():
-        return ""
+    argv = ["-n", GATEWAY_NAMESPACE, "get", "secret", EDGE_TLS, "-o", ca_field]
+    rc, out, err = _kubectl([*argv, "--ignore-not-found"], kube)
+    if rc != 0:
+        reason = err or f"kubectl exited {rc}"
+        return "", f"cannot read secret {EDGE_TLS} in {GATEWAY_NAMESPACE}: {reason}"
+    if not out.strip():
+        return "", ""
     try:
-        return base64.b64decode(out.strip()).decode("utf-8")
-    except ValueError, UnicodeDecodeError:
-        return ""
+        return base64.b64decode(out.strip(), validate=True).decode("utf-8"), ""
+    except (ValueError, UnicodeDecodeError) as exc:
+        return "", f"cannot decode ca.crt in secret {EDGE_TLS}: {exc}"
 
 
 def _kube_args(args: argparse.Namespace) -> list[str]:
@@ -305,10 +315,14 @@ def _kube_args(args: argparse.Namespace) -> list[str]:
 def cmd_values(args: argparse.Namespace) -> int:
     kube = _kube_args(args)
     policy, error = read_policy(kube)
-    edge_ca = read_edge_ca(kube) if policy is not None else ""
-    config, why = oidc_config(policy, args.domain, edge_ca)
+    edge_ca = ""
+    if not error and policy is not None:
+        edge_ca, error = read_edge_ca(kube)
     if error:
-        why = f"{error}; {why}"
+        # Values printed now would turn a working SSO login off, so print none.
+        print(f"  [argocd] {error}; Argo's login is left as it is", file=sys.stderr)
+        return READ_FAILED
+    config, why = oidc_config(policy, args.domain, edge_ca)
     # A refused policy gives Argo no login, so none of its groups is bound either.
     admins = admin_groups(policy) if config is not None else []
     print(f"  [argocd] {why}", file=sys.stderr)

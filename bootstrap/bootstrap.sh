@@ -1494,7 +1494,13 @@ else
   argocd_apply=false
 fi
 if [[ "${argocd_apply}" == "true" ]]; then
-  ARGOCD_LOGIN_VALUES="$(dfe_argocd_login_values)"
+  if ! ARGOCD_LOGIN_VALUES="$(dfe_argocd_login_values)"; then
+    if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
+      echo "ERROR: Argo CD's login could not be read off the cluster (see above), so the argocd release is left as it is. Re-run once kubectl can read it." >&2
+      exit 1
+    fi
+    echo "[DRY-RUN] Argo CD's login not read (see above), a real run stops here"
+  fi
   dfe_argocd_upgrade
 else
   echo "  Using existing ArgoCD; registering DFE AppProjects + ApplicationSets into it."
@@ -1697,8 +1703,9 @@ if [[ "${argocd_apply}" == "true" && "${DFE_DRY_RUN:-false}" != "true" ]]; then
     echo "  [argocd] readiness gate not run -- the login stays as read at [6/7], and a provider"
     echo "           the gateway syncs later reaches Argo on the next bootstrap run"
   else
-    argocd_login_now="$(dfe_argocd_login_values)"
-    if [[ "${argocd_login_now}" == "${ARGOCD_LOGIN_VALUES}" ]]; then
+    if ! argocd_login_now="$(dfe_argocd_login_values)"; then
+      echo "  [argocd] WARNING: login not re-read (see above), Argo keeps the login set at [6/7]"
+    elif [[ "${argocd_login_now}" == "${ARGOCD_LOGIN_VALUES}" ]]; then
       echo "  [argocd] login unchanged since [6/7]"
     else
       ARGOCD_LOGIN_VALUES="${argocd_login_now}"
