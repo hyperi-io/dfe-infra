@@ -5267,7 +5267,7 @@ def test_the_printed_argo_upgrade_runs_and_hands_helm_what_bootstrap_sh_installs
     assert argv[
         argv.index("--reset-values") + 1 : argv.index("--wait")
     ] == _bootstrap_values(release)
-    assert json.loads(helm["stdin"]) == argocd_login.helm_values(None)
+    assert json.loads(helm["stdin"]) == argocd_login.helm_values(None, [])
 
 
 def test_the_printed_argo_upgrade_stops_before_helm_when_the_secret_names_no_domain(
@@ -5325,7 +5325,7 @@ BOOTSTRAP_ARGO_RELEASE_VALUES = {
             "reposerver.disable.git.modules": "true",
             "server.insecure": "true",
         },
-        "rbac": {"policy.csv": argocd_login.policy_csv()},
+        "rbac": {"policy.csv": argocd_login.policy_csv([])},
     },
     "externalRedis": {"host": "valkey.argocd.svc.cluster.local", "port": 6379},
     "global": {"domain": f"argocd.{DOMAIN}"},
@@ -5343,7 +5343,8 @@ def test_the_argo_upgrade_carries_every_value_a_bootstrap_install_holds(
     )
     sets = _set_values(_printed_helm(printed))
     assert (
-        _merged(sets, argocd_login.helm_values(None)) == BOOTSTRAP_ARGO_RELEASE_VALUES
+        _merged(sets, argocd_login.helm_values(None, []))
+        == BOOTSTRAP_ARGO_RELEASE_VALUES
     )
 
 
