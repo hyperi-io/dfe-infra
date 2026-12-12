@@ -244,32 +244,139 @@ def test_no_other_copy_claims_to_be_part_of_argo() -> None:
     assert all("template" not in es["spec"]["target"] for es in others.values())
 
 
+# --- Argo's admins are the groups the edge admits ------------------------------
+def common_admin_groups() -> list[str]:
+    common = yaml.safe_load((VALUES / "common.yaml").read_text(encoding="utf-8"))
+    return common["adminGroups"]
+
+
+def edge_admins(*args: str, providers: list[dict] | None = None) -> list[str]:
+    """The admins the reader takes off the policy the gateway renders with these values."""
+    policy = argo_policy(with_provider(providers or provider(), *args))
+    return argocd_login.admin_groups(policy)
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param((), None, id="adminGroups-from-common-yaml"),
+        pytest.param(
+            ("--set-json", 'adminGroups=["ops","sec"]'),
+            ["ops", "sec"],
+            id="a-deployment-override",
+        ),
+        pytest.param(
+            ("--set-json", 'adminGroups=["ops","dfe-infra-viewers"]'),
+            ["ops"],
+            id="the-viewer-group-admitted-at-the-edge-stays-read-only",
+        ),
+        pytest.param(
+            ("--set-json", 'exposure.groups.admin.allow=["192.0.2.0/24"]'),
+            None,
+            id="an-edge-fenced-to-an-address-list",
+        ),
+    ],
+)
+def test_argos_admins_are_the_admin_groups_the_edge_renders(
+    args: tuple[str, ...], expected: list[str] | None
+) -> None:
+    assert edge_admins(*args) == (expected or common_admin_groups())
+
+
+def test_two_providers_name_each_admin_group_once() -> None:
+    providers = [
+        *provider(),
+        {"name": "okta", "issuerUrl": "https://corp.okta.test", "clientId": "dfe"},
+    ]
+    assert edge_admins(providers=providers) == common_admin_groups()
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        pytest.param(None, id="no-policy"),
+        pytest.param({"spec": {}}, id="no-authorization"),
+        pytest.param(
+            {"spec": {"authorization": {"defaultAction": "Deny"}}}, id="no-rules"
+        ),
+        pytest.param(
+            {
+                "spec": {
+                    "authorization": {
+                        "rules": [
+                            {
+                                "action": "Deny",
+                                "principal": {
+                                    "jwt": {
+                                        "claims": [{"name": "groups", "values": ["x"]}]
+                                    }
+                                },
+                            },
+                            {
+                                "action": "Allow",
+                                "principal": {"clientCIDRs": ["192.0.2.0/24"]},
+                            },
+                            {
+                                "action": "Allow",
+                                "principal": {
+                                    "jwt": {
+                                        "claims": [{"name": "sub", "values": ["y"]}]
+                                    }
+                                },
+                            },
+                        ]
+                    }
+                }
+            },
+            id="deny-cidr-and-non-groups-rules",
+        ),
+    ],
+)
+def test_a_policy_admitting_no_group_names_no_admin(policy: dict | None) -> None:
+    assert argocd_login.admin_groups(policy) == []
+
+
+def test_a_group_policy_csv_cannot_hold_is_not_bound() -> None:
+    claim = {"name": "groups", "values": ["ops", "a,b", "x\ny", " ", "ops"]}
+    rule = {"action": "Allow", "principal": {"jwt": {"claims": [claim]}}}
+    policy = {"spec": {"authorization": {"rules": [rule]}}}
+    assert argocd_login.admin_groups(policy) == ["ops"]
+
+
 # --- the values bootstrap layers on ------------------------------------------
-def test_both_argo_carrying_groups_are_argo_admin_and_the_viewer_group_read_only() -> (
-    None
-):
-    """dfe-infra's engine role, infra_admin, carries argo:*, so it is Argo's admin too."""
-    assert argocd_login.policy_csv().splitlines() == [
-        "g, dfe-admins, role:admin",
-        "g, dfe-infra, role:admin",
-        "g, dfe-infra-viewers, role:readonly",
-    ]
+@pytest.mark.parametrize(
+    ("admins", "lines"),
+    [
+        pytest.param(
+            ["ops", "sec"],
+            ["g, ops, role:admin", "g, sec, role:admin"],
+            id="each-admin-group",
+        ),
+        pytest.param([], [], id="no-admin-group"),
+    ],
+)
+def test_the_policy_csv_binds_the_admins_and_the_viewer_group(
+    admins: list[str], lines: list[str]
+) -> None:
+    csv = argocd_login.policy_csv(admins)
+    assert csv.splitlines() == [*lines, "g, dfe-infra-viewers, role:readonly"]
+    assert argocd_login.policy_admins(csv) == admins
 
 
-def test_argos_admins_are_the_deployments_admin_groups() -> None:
-    """Argo keeps its own policy lines, so they are held to adminGroups in common.yaml."""
-    admin_groups = yaml.safe_load((VALUES / "common.yaml").read_text(encoding="utf-8"))[
-        "adminGroups"
-    ]
-    argo_admins = [
-        line.split(", ")[1]
-        for line in argocd_login.policy_csv().splitlines()
-        if line.endswith(", role:admin")
-    ]
-    assert sorted(argo_admins) == sorted(admin_groups), (
-        f"Argo CD's admins {argo_admins} are not adminGroups {admin_groups}: change "
-        "bootstrap/argocd_login.py and argocd/values/common.yaml together"
-    )
+@pytest.mark.parametrize(
+    ("csv", "admins"),
+    [
+        pytest.param("", [], id="empty"),
+        pytest.param("p, role:x, applications, get, */*, allow\n", [], id="p-line"),
+        pytest.param("g, a\ng, b, role:admin, extra\n", [], id="malformed"),
+        pytest.param(
+            "g,a,role:admin\n g , b , role:admin \n", ["a", "b"], id="spacing"
+        ),
+        pytest.param("g, a, role:admin\ng, a, role:admin\n", ["a"], id="repeated"),
+    ],
+)
+def test_the_summary_reads_only_admin_bindings(csv: str, admins: list[str]) -> None:
+    assert argocd_login.policy_admins(csv) == admins
 
 
 def test_the_mapped_groups_are_ones_the_fixture_idp_serves() -> None:
@@ -277,12 +384,7 @@ def test_the_mapped_groups_are_ones_the_fixture_idp_serves() -> None:
         g["name"]
         for g in tomllib.loads(USERS_FIXTURE.read_text(encoding="utf-8"))["groups"]
     }
-    mapped = {
-        argocd_login.ADMIN_GROUP,
-        argocd_login.INFRA_GROUP,
-        argocd_login.VIEWER_GROUP,
-    }
-    assert mapped <= groups
+    assert {*edge_admins(), argocd_login.VIEWER_GROUP} <= groups
 
 
 OFFLINE_KUBECONFIG = {
@@ -325,7 +427,7 @@ def test_argos_own_rbac_engine_grants_what_the_mapping_says(
 ) -> None:
     """Evaluated by `argocd admin settings rbac can`, against Argo's built-in roles."""
     policy = tmp_path / "policy.csv"
-    policy.write_text(argocd_login.policy_csv(), encoding="utf-8")
+    policy.write_text(argocd_login.policy_csv(edge_admins()), encoding="utf-8")
     out = subprocess.run(
         [
             "argocd",
@@ -353,28 +455,63 @@ def test_a_provider_turns_dex_off_and_sets_oidc_config() -> None:
     config, _ = argocd_login.oidc_config(
         argo_policy(with_provider(provider())), DOMAIN, ""
     )
-    values = argocd_login.helm_values(config)
+    values = argocd_login.helm_values(config, ["ops"])
     assert values["dex"] == {"enabled": False}
     assert yaml.safe_load(values["configs"]["cm"]["oidc.config"]) == config
+    assert values["configs"]["rbac"]["policy.csv"] == argocd_login.policy_csv(["ops"])
 
 
 def test_no_provider_leaves_dex_and_argo_cm_alone() -> None:
-    values = argocd_login.helm_values(None)
+    values = argocd_login.helm_values(None, [])
     assert "dex" not in values
     assert "cm" not in values["configs"]
-    assert values["configs"]["rbac"]["policy.csv"] == argocd_login.policy_csv()
+    assert values["configs"]["rbac"]["policy.csv"] == argocd_login.policy_csv([])
 
 
 # --- the access summary says which login Argo offers ---------------------------
-def test_the_summary_names_the_provider_and_the_roles() -> None:
+@pytest.mark.parametrize(
+    ("admins", "said"),
+    [
+        pytest.param(["ops", "sec"], "`ops`, `sec` get `role:admin`", id="admins"),
+        pytest.param(["ops"], "`ops` gets `role:admin`", id="one-admin"),
+        pytest.param([], "no group gets `role:admin`", id="no-admin"),
+    ],
+)
+def test_the_summary_names_the_provider_and_the_roles(
+    admins: list[str], said: str
+) -> None:
     config, _ = argocd_login.oidc_config(
         argo_policy(with_provider(provider())), DOMAIN, ""
     )
-    cm = {"data": argocd_login.helm_values(config)["configs"]["cm"]}
-    text = argocd_login.summary(cm)
+    values = argocd_login.helm_values(config, admins)
+    cm = {"data": values["configs"]["cm"]}
+    rbac = {"data": values["configs"]["rbac"]}
+    text = argocd_login.summary(cm, rbac=rbac)
     assert f"https://dex.{DOMAIN}" in text
-    assert "`dfe-admins` and `dfe-infra` get `role:admin`" in text
+    assert said in text
     assert "`dfe-infra-viewers` gets `role:readonly`" in text
+
+
+UNREADABLE = "`role:admin` is unknown, argocd-rbac-cm could not be read"
+
+
+@pytest.mark.parametrize(
+    ("rbac", "said"),
+    [
+        pytest.param(None, f"{UNREADABLE} (Forbidden)", id="unreadable"),
+        pytest.param(
+            {"data": {"policy.csv": None}},
+            "no group gets `role:admin`",
+            id="null-policy",
+        ),
+        pytest.param({}, "no group gets `role:admin`", id="no-data"),
+    ],
+)
+def test_the_summary_never_claims_admins_it_could_not_read(
+    rbac: dict | None, said: str
+) -> None:
+    cm = {"data": {"oidc.config": json.dumps({"issuer": "https://corp.okta.test"})}}
+    assert said in argocd_login.summary(cm, rbac=rbac, rbac_error="Forbidden")
 
 
 def test_the_summary_says_argo_keeps_its_local_admin_with_no_provider() -> None:
@@ -516,6 +653,9 @@ def test_our_argo_signs_in_through_the_provider_the_gateway_already_carries(
     assert values[0]["dex"] == {"enabled": False}
     oidc = yaml.safe_load(values[0]["configs"]["cm"]["oidc.config"])
     assert oidc["clientSecret"] == "$dfe-oidc-dex:client-secret"
+    csv = values[0]["configs"]["rbac"]["policy.csv"]
+    assert argocd_login.policy_admins(csv) == common_admin_groups()
+    assert f"role:admin: {', '.join(common_admin_groups())}" in out.stderr
     assert "login unchanged since [6/7]" in out.stdout
 
 
@@ -529,6 +669,23 @@ def test_a_first_bootstrap_wires_the_login_once_the_gateway_has_synced(
     assert len(calls) == 2, calls
     assert "cm" not in values[0]["configs"]
     assert "oidc.config" in values[1]["configs"]["cm"]
+    csvs = [v["configs"]["rbac"]["policy.csv"] for v in values]
+    assert [argocd_login.policy_admins(csv) for csv in csvs] == [
+        [],
+        common_admin_groups(),
+    ]
+
+
+def test_a_refused_policy_binds_none_of_its_groups(tmp_path: Path) -> None:
+    """A client secret outside Argo's namespace gives Argo no login, so no admins either."""
+    policy = rendered_policy()
+    policy["spec"]["oidc"]["clientSecret"]["namespace"] = "envoy-gateway-system"
+    fixture = {**OUR_RELEASE, "policy": policy}
+    out, _, values = run_bootstrap(tmp_path, fixture, fixture)
+    assert out.returncode == 0, out.stderr
+    assert "cm" not in values[0]["configs"]
+    assert argocd_login.policy_admins(values[0]["configs"]["rbac"]["policy.csv"]) == []
+    assert "role:admin:" not in out.stderr
 
 
 def test_no_provider_leaves_argo_on_its_local_admin(tmp_path: Path) -> None:
@@ -537,6 +694,7 @@ def test_no_provider_leaves_argo_on_its_local_admin(tmp_path: Path) -> None:
     assert len(calls) == 1, calls
     assert "dex" not in values[0]
     assert "cm" not in values[0]["configs"]
+    assert argocd_login.policy_admins(values[0]["configs"]["rbac"]["policy.csv"]) == []
     assert "Argo keeps its local admin" in out.stderr
 
 
@@ -553,14 +711,37 @@ SUMMARY_KUBECTL = """#!/usr/bin/env python3
 import json, os, sys
 
 args = sys.argv[1:]
-if "argocd-cm" in args:
-    print(os.environ["FAKE_ARGOCD_CM"])
-    sys.exit(0)
+for name in ("argocd-cm", "argocd-rbac-cm"):
+    if name in args:
+        print(os.environ["FAKE_" + name.upper().replace("-", "_")])
+        sys.exit(0)
 sys.exit(1)
 """
 
+OKTA_CM = {"data": {"oidc.config": json.dumps({"issuer": "https://corp.okta.test"})}}
 
-def test_the_access_summary_carries_argos_login(tmp_path: Path) -> None:
+
+@pytest.mark.parametrize(
+    ("cm", "rbac", "said"),
+    [
+        pytest.param(
+            {"data": {}},
+            {"data": {}},
+            "Argo CD has no OIDC provider, so it keeps its local `admin` login",
+            id="no-provider",
+        ),
+        pytest.param(
+            OKTA_CM,
+            {"data": {"policy.csv": "g, ops, role:admin\n"}},
+            "`ops` gets `role:admin`",
+            id="provider-and-admins",
+        ),
+        pytest.param(OKTA_CM, None, UNREADABLE, id="rbac-unreadable"),
+    ],
+)
+def test_the_access_summary_carries_argos_login(
+    tmp_path: Path, cm: dict, rbac: dict | None, said: str
+) -> None:
     bindir = tmp_path / "bin"
     bindir.mkdir()
     kubectl = bindir / "kubectl"
@@ -569,8 +750,10 @@ def test_the_access_summary_carries_argos_login(tmp_path: Path) -> None:
     env = {
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
-        "FAKE_ARGOCD_CM": json.dumps({"data": {}}),
+        "FAKE_ARGOCD_CM": json.dumps(cm),
     }
+    if rbac is not None:
+        env["FAKE_ARGOCD_RBAC_CM"] = json.dumps(rbac)
     out = subprocess.run(
         ["bash", str(ACCESS_SUMMARY), "", str(tmp_path / "access.md")],
         env=env,
@@ -581,7 +764,4 @@ def test_the_access_summary_carries_argos_login(tmp_path: Path) -> None:
         check=False,
     )
     assert out.returncode == 0, out.stderr
-    assert (
-        "Argo CD has no OIDC provider, so it keeps its local `admin` login"
-        in out.stdout
-    )
+    assert said in out.stdout

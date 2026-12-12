@@ -263,10 +263,9 @@ edge:
     ## here because a provider is a list of maps this dial cannot express -- put
     ## the real entries in the deploy repo's own overlay under `oidc.providers`,
     ## and with none the chart renders NO SecurityPolicy at all. admin_groups is
-    ## the top-level `adminGroups`, which the gateway and Kafbat both read: it
-    ## goes in the deploy repo's `infra/common.yaml`, and an empty list refuses
-    ## to render. Argo CD's own admins (bootstrap/argocd_login.py) do not follow
-    ## it.
+    ## the top-level `adminGroups`, which the gateway, Kafbat and Argo CD's own
+    ## admins all read: it goes in the deploy repo's `infra/common.yaml`, and an
+    ## empty list refuses to render.
     oidc:
       enabled: true
       providers: []
