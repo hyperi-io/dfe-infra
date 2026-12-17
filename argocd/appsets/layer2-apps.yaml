@@ -61,15 +61,15 @@ spec:
           targetRevision: |-
             {{- $pins := dict
                 "culvert" "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
-                "dfe-archiver" "sha256:b4f356ead7242a6b446ad11b1b8de9359301e771c79d13bda00b589a32f6d904"
-                "dfe-engine" "sha256:07b0aced04a6394847c349777fd77afa460dd72de34739432b27f4169d1d6270"
-                "dfe-fetcher" "sha256:139e5c0d6f202ab7b0f285c89a09c68de48e9cf024b3f0b563f5f6331e5a6422"
+                "dfe-archiver" "sha256:ae9549b01ad933cb9148c5e0e9f5e9e40fc9c983f82c1d33639ccd2bedbd028c"
+                "dfe-engine" "sha256:c746c5eef9cafae488dda699bd535cd0e224a3b881be4c98b3b1872a460efaf8"
+                "dfe-fetcher" "sha256:40c6164183499714a66f0e3530f7e76390b2903116bd9d222d540707b4d0a1a8"
                 "dfe-hyperdx" "sha256:379a02e14c19abe4abd690de502814f5b208f43c5c3c7cb62b243225e73d3c9d"
-                "dfe-loader" "sha256:d04d8e059598e38b70eb2b79da5462af68d25ad6c381237df17fec25901ced26"
-                "dfe-receiver" "sha256:3a9aa062dc1b81c4a0ef26da8be8a72eb9f7b1695402ceb6acc275841b2d6b72"
-                "dfe-transform-elastic" "sha256:249d44630d1e6297e41fdc6a4c5bb4429f6ea96180c610a0ff3c6f9d2d0eb379"
-                "dfe-transform-vector" "sha256:128c182eb96d04f1c961702dbb2c1f0ba617aa2b0913891886c4311b9fcb9bd4"
-                "dfe-transform-vrl" "sha256:8e02c17a99e98873b229b390bd48c14ab5d8597b6e5fadad47f35fbaff6edb69"
+                "dfe-loader" "sha256:a8c17011dcd25d4440951946b0ed1504bb8f92bab002366e230070cc03da48eb"
+                "dfe-receiver" "sha256:e0d481895eb9d497febb02857ad4ec619c8de804a31f3c906ec345c28e71ee76"
+                "dfe-transform-elastic" "sha256:628388e5476be0874e9082ff909066428501ef09c7848503d86fd59cca42fd7c"
+                "dfe-transform-vector" "sha256:3579ea63b7980c65e832f716ccc353d919f6a5d42140231722e971178bc833e1"
+                "dfe-transform-vrl" "sha256:687faea0671fdf7ce006532c7f0d941ed35d23fbf05a46d68b0b14b04b8ea4ae"
                 "dfe-ui" "sha256:f0f5742bdc7dbfb3e1f75972ee90d5ae2fa3c46363c7b099f63631361c49d5e0"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
