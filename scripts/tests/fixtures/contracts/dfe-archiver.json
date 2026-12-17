@@ -220,7 +220,7 @@
       "topics_path": "config.kafka.topics"
     }
   },
-  "base_image": "ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db",
+  "base_image": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
   "native_deps": {
     "apt_repos": [],
     "apt_packages": [
@@ -666,6 +666,24 @@
             "description": "Why this peer can't do the profile, logged once at startup.",
             "type": "string",
             "default": ""
+          },
+          "extends": {
+            "description": "Published configurations to add: `mozilla-modern`,\n`mozilla-intermediate` or `iana-recommended`.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                }
+              }
+            ],
+            "default": []
           },
           "versions": {
             "description": "Versions to add, such as `tls12`.",
