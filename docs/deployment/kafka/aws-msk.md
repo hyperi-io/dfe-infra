@@ -40,7 +40,7 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 
 MSK coerces a topic created with an RF other than 3 to 3, which matches DFE. `dfe-ops init` writes 72 hours to `kafka.msk.log_retention_ms` for a managed broker. dfe-engine sets `compression.type` on each topic it creates, so the broker needs none.
 
-Locked: MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor, so you can't weaken them per topic. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
+MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor, so you can't weaken them per topic. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
 
 ### Broker type and TLS version
 
@@ -56,7 +56,7 @@ MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says oth
 - Every policy needs Kafka 3.6 or later. The root rejects a set policy below that.
 - The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. `kafka.msk.broker_storage_throughput_mib_s` provisions throughput on `kafka.m7g.2xlarge` and up.
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
-- Changing `broker_type` changes the resolver's provider, which it locks: re-run it with `--migrate`.
+- Changing `broker_type` changes the resolver's provider, which it locks: re-run `scripts/resolve_sizing.py` with `--previous sizing/resolved.yaml --migrate`.
 
 Under cnsa2, DFE's Kafka clients name an exception for MSK (scalo's per-connection `tls.exception`), which the layer 2 appset writes into each app's config file and dfe-engine's `engineTls.exceptions.kafka`:
 
@@ -163,7 +163,7 @@ output "bootstrap_brokers_sasl_scram" {
 
 Point DFE at the `bootstrap_brokers_sasl_scram` endpoint with provider `msk` (see "Wiring back to DFE" below).
 
-`aws_msk_cluster` creates no topics, and on a cluster carrying the DFE configuration nothing else will either. `auto.create.topics.enable` is false, so the partition count per source is an explicit number and not a broker default. dfe-engine creates the topics at startup from the topic set dfe-schemas declares, under the ACLs the bootstrap Job below writes. Leave them to it. A topic created any other way keeps its partitions and configs, and the engine doesn't reshape them.
+`aws_msk_cluster` creates no topics, and on a cluster carrying the DFE configuration nothing else will either. `auto.create.topics.enable` is false, so the partition count per source is an explicit number and not a broker default. dfe-engine creates the topics at startup from the topic set dfe-schemas declares, under the ACLs the bootstrap Job in [aws-msk-operations.md](aws-msk-operations.md#the-bootstrap-job----acls) writes. Leave them to it. A topic created any other way keeps its partitions and configs, and the engine doesn't reshape them.
 
 To drive the bootstrap Job that writes the ACLs by hand, scale brokers, route telemetry or open the broker security group's ports, read [aws-msk-operations.md](aws-msk-operations.md).
 

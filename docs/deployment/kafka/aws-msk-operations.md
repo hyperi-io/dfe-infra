@@ -11,7 +11,7 @@ Copyright: HyperI / DFE contributors
 
 # Running DFE on AWS MSK
 
-Module and inputs (provisioning, OpenTofu, wiring): [aws-msk.md](aws-msk.md).
+Provisioning, the OpenTofu module and the wiring back to DFE are in [aws-msk.md](aws-msk.md).
 
 ## The bootstrap Job -- ACLs
 
@@ -49,16 +49,17 @@ EKS Pod Identity supplies the credential.
 
 The Job runs `kafka.cliImage`, Strimzi's Kafka image from quay.io at the brokers' Kafka version. It ships `kafka-acls.sh` and `kafka-topics.sh` but not the MSK IAM login module, so an init container fetches `aws-msk-iam-auth-<version>-all.jar` from its GitHub release and refuses it unless the sha256 matches the pinned one. An air-gapped deploy sets `url` to an internal mirror, and the checksum still has to match.
 
-**On the standard AWS path, `kafka.mode` and `bootstrapIam` are wired, not
-set.** `bootstrap.sh` derives `DFE_KAFKA_MODE=external` from
-`DFE_KAFKA_PROVIDER=msk` and carries the aws root's `DFE_KAFKA_BOOTSTRAP_IAM`
-output onto the cluster secret, and the `layer2-data` ApplicationSet turns both
-annotations into the kafka chart's values, so the Job and its ServiceAccount
-render with no manual step once the dial names `kafka.provider: msk`.
+**On the standard AWS path, `kafka.mode`, `kafka.external.provider`,
+`bootstrapIam` and `credentialRef` are wired, not set.** `bootstrap.sh` derives
+`DFE_KAFKA_MODE=external` from `DFE_KAFKA_PROVIDER=msk` and carries the aws root's
+`DFE_KAFKA_BOOTSTRAP_IAM` and `DFE_KAFKA_CREDENTIAL_REF` outputs onto the cluster
+secret. The `layer2-data` ApplicationSet turns those annotations into the kafka
+chart's values, so the Job and its ServiceAccount render with no manual step once
+the dial names `kafka.provider: msk`.
 
 ## What you set
 
-The first two values are what the wiring above sets for a `kafka.provider: msk` deploy on this path. Name them by hand only when driving the chart directly (a bespoke overlay, or outside `bootstrap.sh`).
+The wiring above sets `kafka.mode`, `kafka.external.provider`, `bootstrapIam` and `credentialRef` for a `kafka.provider: msk` deploy on this path. Name them by hand only when driving the chart directly (a bespoke overlay, or outside `bootstrap.sh`).
 
 - `kafka.mode` and `kafka.external.provider`: `external` and `msk`. The Job renders for nothing else.
 - `kafka.external.msk.bootstrapIam`: the 9098 bootstrap string, `bootstrap_brokers_sasl_iam`. Empty renders no Job.

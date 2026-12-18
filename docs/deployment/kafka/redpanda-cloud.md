@@ -16,7 +16,7 @@ DFE doesn't deploy Redpanda Cloud. You provision it, then point DFE at it with `
 
 Read the baseline in [README.md](README.md) first. The three tiers differ in what you can set:
 
-- Serverless is elastic and its capacity is fully managed. Topic RF and partitions are managed, and you set per-topic retention, compression and cleanup.
+- Serverless is elastic and its capacity is fully managed. Topic RF, partitions and compression are managed, and you set per-topic retention and cleanup.
 - Dedicated is a managed cluster on Redpanda's cloud account. Topic RF and partitions are settable, and cluster-level config (`log_segment_size`, `log_retention_ms`, default topic properties) is available.
 - BYOC (Bring Your Own Cloud) is the same, provisioned into YOUR cloud account and VPC. It has the same config surface as Dedicated.
 
@@ -30,15 +30,15 @@ Each row is a DFE default and what the tier lets you do with it.
 |---|---|---|
 | Raft metadata (no ZooKeeper) | Managed | Managed |
 | `replication.factor=3` | Managed (topic RF fixed by tier) | Settable per topic (`replication_factor=3`) |
-| `min.insync.replicas=2` | Per-topic where supported, else Raft quorum | Per-topic where supported, else Raft quorum (majority ack) |
+| `min.insync.replicas=2` | Per topic where supported, else Raft quorum | Per topic where supported, else Raft quorum (majority ack) |
 | `unclean.leader.election` off | N/A. Raft never elects a non-quorum leader | N/A (Raft) |
-| `num.partitions=12` | Per-topic (`partition_count`), auto-scales | Per-topic (`partition_count=12`) |
-| `compression.type=producer` | Per-topic, Redpanda defaults to `producer` | Per-topic, default `producer` |
-| `log.retention.hours=72` | Per-topic `retention.ms` | Per-topic `retention.ms`, or cluster `log_retention_ms` |
-| `log.retention.bytes` (unset) | Per-topic `retention.bytes` | Per-topic `retention.bytes`, or cluster `retention_bytes` |
+| `num.partitions=12` | Per topic (`partition_count`), auto-scales | Per topic (`partition_count=12`) |
+| `compression.type=producer` | Refused per topic, defaults to `producer` | Refused per topic, defaults to `producer` |
+| `log.retention.hours=72` | Per topic `retention.ms` | Per topic `retention.ms`, or cluster `log_retention_ms` |
+| `log.retention.bytes` (unset) | Per topic `retention.bytes` | Per topic `retention.bytes`, or cluster `retention_bytes` |
 | `log.segment.bytes` (left at the default) | Managed | Cluster `log_segment_size`, left at the default |
-| `cleanup.policy=delete` | Per-topic (default `delete`) | Per-topic (default `delete`) |
-| `message.max.bytes` (default) | Per-topic `max.message.bytes` | Per-topic `max.message.bytes` |
+| `cleanup.policy=delete` | Per topic (default `delete`) | Per topic (default `delete`) |
+| `message.max.bytes` (default) | Per topic `max.message.bytes` | Per topic `max.message.bytes` |
 
 `dfe-ops init` writes the 72 hours to the dial for a managed broker, and `log_segment_size` is Redpanda's own property name. Redpanda's Raft consensus makes `unclean.leader.election` moot, because a leader always holds a committed quorum. It gives you the RF3 durability equivalent through majority acknowledgement when the client sends `acks=all` (the scalo default). Set `min.insync.replicas` per topic if you want a stricter explicit floor.
 
@@ -70,7 +70,7 @@ resource "redpanda_resource_group" "dfe" {
 resource "redpanda_serverless_cluster" "dfe" {
   name              = "dfe-kafka-serverless"
   resource_group_id = redpanda_resource_group.dfe.id
-  serverless_region = var.redpanda_serverless_region # e.g. "pro-us-east-1"
+  serverless_region = var.redpanda_serverless_region # the cloud region token, e.g. "us-east-1"
 }
 
 # The Data Plane API URL the user and ACL resources talk to.

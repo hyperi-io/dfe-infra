@@ -29,11 +29,11 @@ Scale-in has a precondition. The leaving brokers' data must fit on the remaining
 
 `kafka.rebalancing.goals` (`helm/charts/kafka/values.yaml`) is Strimzi's documented default priority order for both rebalance templates, with two leader goals moved up. We moved `LeaderReplicaDistributionGoal` and `LeaderBytesInDistributionGoal` up to run straight after the seven hard goals, instead of second-last and last of eighteen. The unmodified default order left leader skew at 57% on a live 6-broker add-brokers rebalance, with one broker holding 17 leaders against a mean of 29.8. Cruise Control satisfies earlier-listed goals first and rarely reaches goals that far down the list. Nothing is removed and nothing else is reordered. Set `kafka.rebalancing.goals: []` to fall back to Cruise Control's untouched default.
 
-Argo: KEDA owns the `KafkaNodePool`'s `spec.replicas` once scaling, so Argo's `selfHeal` must not revert it as drift. It's the same `ignoreDifferences` plus `RespectIgnoreDifferences=true` pattern `dfe-layer2-apps` uses for Deployment replicas. The kafka chart's Application lives in `argocd/appsets/layer2-data.yaml` (`dfe-layer2-data`), not `layer-scale.yaml` (the Strimzi operator alone). Its `ignoreDifferences` entry skips `.spec.replicas` on a `KafkaNodePool` labelled `dfe.hyperi.io/replicas-owner: keda`, which the chart sets when the ScaledObject renders.
+Once KEDA is scaling, it owns the `KafkaNodePool`'s `spec.replicas`, so Argo's `selfHeal` must not revert it as drift. It's the same `ignoreDifferences` plus `RespectIgnoreDifferences=true` pattern `dfe-layer2-apps` uses for Deployment replicas. The kafka chart's Application lives in `argocd/appsets/layer2-data.yaml` (`dfe-layer2-data`), not `layer-scale.yaml` (the Strimzi operator alone). Its `ignoreDifferences` entry skips `.spec.replicas` on a `KafkaNodePool` labelled `dfe.hyperi.io/replicas-owner: keda`, which the chart sets when the ScaledObject renders.
 
-Redpanda: the Redpanda CRD (the operator `versions.yaml` pins as `redpanda-operator`, `cluster.redpanda.com/v1alpha2`) declares no scale subresource, so Kubernetes' HPA can't target it. `spec.clusterSpec.statefulset.replicas` is a plain field, so scaling it is manual (`kafka.replicas`).
+The Redpanda CRD (the operator `versions.yaml` pins as `redpanda-operator`, `cluster.redpanda.com/v1alpha2`) declares no scale subresource, so Kubernetes' HPA can't target it. `spec.clusterSpec.statefulset.replicas` is a plain field, so scaling it is manual (`kafka.replicas`).
 
-MSK: [`aws-msk-operations.md`](aws-msk-operations.md#broker-count-autoscaling) covers its schedule-and-Lambda scaler.
+MSK scales through a schedule-and-Lambda scaler, described in [aws-msk-operations.md](aws-msk-operations.md#broker-count-autoscaling).
 
 ## Cruise Control UI
 

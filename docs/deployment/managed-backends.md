@@ -4,7 +4,7 @@ A managed backend is offered as its instance on the cloud the deployment runs on
 
 The plan enforces it. Every DFE client gets egress to the backend on that backend's ports. One file holds the data behind both: `terraform/modules/managed-backends/offering.yaml`.
 
-Why: a service on another provider is reached over the internet. Every byte DFE sends it leaves the deployment's cloud as internet data transfer out, billed per GB, and a data pipeline moves its whole volume through its broker and its datastore. On the same provider that traffic stays on the provider's network.
+A service on another provider is reached over the internet. Every byte DFE sends it leaves the deployment's cloud as internet data transfer out, billed per GB, and a data pipeline moves its whole volume through its broker and its datastore. On the same provider that traffic stays on the provider's network.
 
 ## What each cloud offers
 

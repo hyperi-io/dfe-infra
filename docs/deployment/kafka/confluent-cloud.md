@@ -39,9 +39,9 @@ Confluent Cloud manages the broker fleet, the KRaft metadata plane, segment sizi
 - 72h is what `dfe-ops init` writes to the dial for a managed broker. dfe-engine sets `compression.type` on each topic it creates.
 - `max.message.bytes` defaults to 2,097,164. The caps are 8,388,608 on Basic and Standard, and 20,971,520 on Enterprise, Dedicated and Freight. Keep it in step with the scalo client budgets.
 - Producers follow the size bootstrap writes on the cluster secret from `DFE_KAFKA_MESSAGE_MAX_BYTES`, which the aws root sets. The receiver, loader, fetcher, archiver and transform producers take it as `message.max.bytes`.
-- dfe-transform-elastic sends a record over its `sink.max_message_bytes` budget, 8,000,000 bytes by default, to the DLQ and counts it on `events_oversize_total`.
+- dfe-transform-elastic sends a record over its `sink.max_message_bytes` budget to the DLQ and counts it on `events_oversize_total`. The budget is 8,000,000 bytes by default, and 15/16 of `DFE_KAFKA_MESSAGE_MAX_BYTES` where the layer 2 appset sets that figure.
 - The receiver rejects a request body over the DFE-wide 8,000,000-byte cap on every tier, which fits Basic's 8,388,608 with room for the message framing.
-- The dfe-fetcher and dfe-archiver `versions.yaml` pins read the size. An older image ignores it and keeps 16 MiB.
+- The dfe-fetcher and dfe-archiver `versions.yaml` pins read the size. An image older than the pins ignores it and keeps 16 MiB.
 
 Some topic configs can't be edited after create. dfe-engine creates every topic at startup, so it sets them at creation from its settings (see Wiring back to DFE).
 
@@ -172,7 +172,7 @@ The API key `id` is the SASL username and its `secret` is the SASL password. DFE
 
 `managed-kafka/confluent-cloud` builds Freight unless the dial names another tier. Freight autoscales on eCKUs, is the cheapest option at the top band and has no public endpoint, so it is egress-safe by construction. Confluent runs the brokers, so the module sizes and tunes nothing, and dfe-engine creates the topics. It reads `message_max_bytes` only to check it against the tier's ceiling, and warns at plan without clamping.
 
-Freight attaches through a Private Network Interface, not PrivateLink. The module creates the network interfaces in the deployment's VPC, 17 per zone by default (Confluent documents 51 across three zones, sized so the network layer never caps a scaling operation), grants Confluent's own account permission to attach them, and hands the IDs to an access point that needs at least six distinct ones. Traffic never leaves the VPC and no endpoint service is in the path.
+Freight attaches through a Private Network Interface, not PrivateLink. The module creates the network interfaces in the deployment's VPC, 17 per zone by default. Confluent documents 51 across three zones, sized so the network layer never caps a scaling operation. The module grants Confluent's own account permission to attach them, and hands the IDs to an access point that needs at least six distinct ones. Traffic never leaves the VPC and no endpoint service is in the path.
 
 Enterprise uses AWS PrivateLink. Confluent publishes the endpoint service through a private link attachment, the module creates the interface endpoint, and the attachment connection tells Confluent which endpoint arrived. The endpoint service publishes no verified private DNS name, so the module serves the cluster's domain from a private hosted zone in the VPC, with a record per zone so a client's traffic stays in its own zone. The security group opens 9092 for Kafka and 443 for the REST endpoint and schema registry, has no egress rule so nothing in Confluent Cloud can open a connection into the network, and serves both private options.
 
