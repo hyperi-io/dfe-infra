@@ -1305,3 +1305,11 @@ def test_an_engine_that_refuses_the_run_at_teardown_still_leaves_the_report(
     assert "forced password change failed: 422" in (
         tmp_path / source_run.STEP_TABLE
     ).read_text(encoding="utf-8")
+
+
+def test_the_cycle_names_capacity_check_before_preflight_in_its_help_and_docstring() -> (
+    None
+):
+    """capacity-check is the first stage unless skipped, so the one-line summaries lead with it."""
+    for text in (dfeops.build_parser().format_help(), dfeops.cmd_cycle.__doc__):
+        assert "capacity-check -> preflight" in " ".join(text.split())

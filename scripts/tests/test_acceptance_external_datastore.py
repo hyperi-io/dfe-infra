@@ -195,6 +195,7 @@ def _acceptance(
         "secrets": [],
         "ch": {},
         "cluster_reads": [],
+        "runner": [],
     }
 
     class Done:
@@ -203,6 +204,7 @@ def _acceptance(
     def fake_run(cmd, *, env=None, **_kwargs):
         # The source suite's runner, or the engine's pytest the flows suite runs.
         if "run.py" in str(cmd[1]) or list(cmd[:3]) == ["uv", "run", "pytest"]:
+            did["runner"] = [str(part) for part in cmd]
             did["ch"] = {
                 k: v for k, v in (env or {}).items() if k.startswith("DFE_E2E_CH_")
             }
@@ -432,3 +434,31 @@ def test_the_runner_env_carries_the_alert_sink(
     did = _acceptance(monkeypatch, tmp_path, IN_CLUSTER, environ=environ)
     # The hunt runner dials it from inside the cluster, never the localhost forward.
     assert did["sink"] == sink
+
+
+@pytest.mark.parametrize(
+    ("case", "passed"),
+    [
+        ("filebeat", True),
+        ("vector", True),
+        ("syslog", True),
+        ("flow", False),
+    ],
+)
+def test_the_vrl_checkout_goes_only_to_the_cases_that_read_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, passed: bool
+) -> None:
+    """A case whose corpus lives in another checkout keeps that checkout, so --transform-repo is withheld."""
+    vrl = tmp_path / "dfe-transform-vrl"
+    did = _acceptance(
+        monkeypatch,
+        tmp_path,
+        IN_CLUSTER,
+        "--source-case",
+        case,
+        environ={"DFE_TRANSFORM_VRL_REPO": str(vrl)},
+    )
+    runner = did["runner"]
+    assert ("--transform-repo" in runner) is passed
+    if passed:
+        assert runner[runner.index("--transform-repo") + 1] == str(vrl)
