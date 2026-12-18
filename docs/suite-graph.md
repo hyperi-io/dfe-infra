@@ -3,7 +3,7 @@
   File:         docs/suite-graph.md
   Purpose:      The DFE suite as a graph - which repos are members, what each
                 one is to an outside reader, and what moves when one of them
-                releases. The human view of suite.yaml; the diagrams are
+                releases. The human view of suite.yaml, and the diagrams are
                 generated from it and checked against it.
   Language:     Markdown
   License:      BUSL-1.1
@@ -337,7 +337,11 @@ An edge points PRODUCER -> CONSUMER and means: when the producer releases, the c
 - `lockstep` means the consumer can't stay behind. Every lockstep edge carries its evidence: a gate that fails the build, or a stated policy that the two are tagged together.
 - `derived` means the consumer holds no copy at all. dfe-docker renders its pins from dfe-infra at build time, so there's nothing to drift. It's recorded so the tooling knows to walk past it.
 
-The `kind` says HOW the two are tied, and `edge_kinds` in the file carries the check and the gates once per kind. Every edge cites the consumer's own file, at a line where one applies. A whole-file vendored copy cites the file, because no one line of it is the evidence. A `cargo-dep` or `python-dep` edge cites the consumer's manifest alone. The tooling reads it as TOML and finds every declaration of the producer's `package`, so a dependency added above the declaration can't move the citation off it. That citation is `evidence` and it's always the consumer's side. Where the producer keeps its own copy of the same content, that copy is the edge's `source`, and it's the only second reference an edge carries. An edge nobody could cite from the consumer side isn't in the file.
+The `kind` says HOW the two are tied, and `edge_kinds` in the file carries the check and the gates once per kind.
+
+Every edge cites the consumer's own file, at a line where one applies. A whole-file committed copy (`vendored-file`) cites the file, because no one line of it is the evidence. A `cargo-dep` or `python-dep` edge cites the consumer's manifest alone. The tooling reads it as TOML and finds every declaration of the producer's `package`, so a dependency added above the declaration can't move the citation off it.
+
+That citation is `evidence` and it's always the consumer's side. Where the producer keeps its own copy of the same content, that copy is the edge's `source`, and it's the only second reference an edge carries. An edge nobody could cite from the consumer side isn't in the file.
 
 ## The build cycles
 
@@ -640,7 +644,7 @@ flowchart TB
 
 ### dfe-engine
 
-Its image tag sits in two places in this repo (its own chart and the hyperdx chart's init container), and the drift check holds both. dfe-ui vendors the engine's API spec and generates its scopes file from an engine module.
+Its image tag sits in two places in this repo (its own chart and the hyperdx chart's init container), and the drift check holds both. dfe-ui keeps a copy of the engine's API spec and generates its scopes file from an engine module.
 
 <!-- suite-graph:begin producer:dfe-engine -->
 ```mermaid
@@ -721,7 +725,7 @@ flowchart LR
 ```
 <!-- suite-graph:end producer:dfe-engine -->
 
-*Figure 7. L4 Detail -- dfe-engine build cycle. The image pin is lockstep, and the generated and vendored files are potential.* Up: [L4 Detail -- Suite overview](#the-members).
+*Figure 7. L4 Detail -- dfe-engine build cycle. The image pin is lockstep, and the generated and copied files are potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
 ### dfe-infra
 

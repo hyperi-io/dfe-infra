@@ -18,15 +18,17 @@
 
 ## Classes at a glance
 
-| Class | Meaning | k8s render | docker render |
-|-------|---------|-----------|---------------|
-| A | dfe-* owned app (GHCR) | published thin chart pinned by `chart-digests.<n>`, image `tag@digest` | `.env` `DFE_<N>_VERSION=tag@digest` |
-| B | third-party via an operator + a CR WE author | OUR chart templates the CR image/version from the SSoT logical version. The operator chart is a SEPARATE k8s-only pin | plain upstream image in `.env` |
-| C | upstream chart we do NOT template, k8s-ONLY | appset/chart pins the chart version | none (not in compose) |
-| D | third-party plain image in BOTH paths | OUR chart sets the image via values from the SSoT | same upstream image in `.env` |
-| E | third-party plain image, docker-ONLY (k8s uses a different mechanism, or has no equivalent) | none, or a different component does the job | plain upstream image in `.env` |
+What each class means, and how each path renders it.
 
-Class E exists because not every docker image has a k8s cascade. The compose stack needs a reverse proxy and a Mongo-wire backend, and k8s solves both with different components. Rendering must emit these for docker alone.
+| Class | Meaning | k8s render | docker render |
+|---|---|---|---|
+| A | dfe-* app on GHCR | thin chart by `chart-digests.<n>`, image `tag@digest` | `DFE_<N>_VERSION=tag@digest` |
+| B | third-party via an operator and a CR we author | our chart templates the CR image, operator pinned apart | plain upstream image |
+| C | upstream chart we don't template, k8s only | the appset or bootstrap pins the chart version | - |
+| D | third-party plain image on both paths | our chart sets the image from the SSoT | same upstream image |
+| E | third-party plain image, docker only | none, or another component does the job | plain upstream image |
+
+The operator chart in class B is a separate, k8s-only pin. Class E exists because not every docker image has a k8s cascade. The compose stack needs a reverse proxy and a Mongo-wire backend, and k8s solves both with different components. Rendering must emit these for docker alone.
 
 ## Class A - dfe-* owned apps
 
@@ -35,8 +37,8 @@ Same GHCR image, same tag on both paths. SSoT: `apps.<n>` (tag) + `digests.<n>` 
 - k8s: each app deploys from its published thin chart, at the version `apps.<n>` names less its `v`, pinned by `chart-digests.<n>`. The layer 2 appsets carry a drift-checked copy of each chart digest, and the thin chart carries the image `tag@sha256`.
 - docker: `.env` `DFE_<N>_VERSION=<tag>@<digest>`.
 
-| App | SSoT | docker `.env` var | Published? |
-|-----|------|-------------------|-----------|
+| App | SSoT | docker `.env` var | Published |
+|---|---|---|---|
 | dfe-engine | apps.dfe-engine | DFE_ENGINE_VERSION | yes |
 | dfe-ui | apps.dfe-ui | DFE_UI_VERSION | yes |
 | dfe-receiver | apps.dfe-receiver | DFE_RECEIVER_VERSION | yes |
@@ -50,9 +52,9 @@ Same GHCR image, same tag on both paths. SSoT: `apps.<n>` (tag) + `digests.<n>` 
 
 Notes:
 
-- dfe-transform-splack and dfe-transform-wasm are COMING, not members. They're alpha and unpublished, so their `apps:` pins are commented out and they have no chart. Every line to uncomment when they ship carries the word `coming` beside one of the two names, so grep that.
-- dfe-transform-elastic is published and pinned by digest from 2.2.1 (v1.1.20). Older 2.2.0 release-candidate blocks in `versions.yaml` predate its first image and keep their "not yet published" comments as a record of that cut.
-- dfe-hyperdx is our extended fork of upstream HyperDX. Both paths pull `<registry>/dfe-hyperdx` at `content.dfe-hyperdx` (dfe-docker `docker-compose.yml` names the same image). Its SSoT lives in `content.dfe-hyperdx`, not `apps:`, pinned by digest from 2.2.1 (v0.3.17).
+- dfe-transform-splack and dfe-transform-wasm aren't members. Their `apps:` pins are commented out and they have no chart. Every line to uncomment when they ship carries the word `coming` beside one of the two names, so grep that.
+- dfe-transform-elastic is published and pinned by digest. The oldest release-candidate blocks in `versions.yaml` predate its first image and keep their "not yet published" comments as a record of that cut.
+- dfe-hyperdx is our extended fork of upstream HyperDX. Both paths pull `<registry>/dfe-hyperdx` at `content.dfe-hyperdx` (dfe-docker `docker-compose.yml` names the same image). Its SSoT lives in `content.dfe-hyperdx`, not `apps:`, pinned by digest.
 
 ## Class B - third-party via an operator + a CR we author
 
@@ -112,8 +114,9 @@ OUR chart sets the image via values from the SSoT, and docker sets the same upst
 
 - SSoT: `services.envoy-proxy` (tag@sha256). docker: `DFE_PROXY_VERSION` -> `envoyproxy/envoy`. The compose stack's entrypoint, fronting dfe-ui and dfe-engine on one origin.
 - Docker-ONLY despite the name. k8s runs Envoy too, but installs it via envoy-gateway (`operators.envoy-gateway`), which has a proxy image of its OWN. So there's no cascade from this pin, and the two versions move independently.
-- It replaced nginx here on 2026-08-18 (dfe-docker#8). OSS nginx has no free inbound OIDC, and Envoy's oauth2/jwt_authn filters are Apache-2.0 and are where an external OIDC issuer plugs in.
+- It replaced nginx (dfe-docker#8). OSS nginx has no free inbound OIDC, and Envoy's oauth2/jwt_authn filters are Apache-2.0 and are where an external OIDC issuer plugs in.
 - Pin the UBUNTU-based `vX.Y.Z` tag, not `distroless-*`. dfe-docker's compose healthcheck drives the admin `/ready` over bash's `/dev/tcp`, and distroless ships no shell. Envoy publishes no alpine variant and no LTS line. It supports the newest four minors, so track the newest.
+- A compose image whose var is a hard-fail `${...:?}` must have an SSoT entry. Renaming the image without renaming its entry renders a valid tag@digest for the wrong repository.
 
 ## Rendering contract (what dfe-stack render must emit)
 
@@ -121,20 +124,13 @@ OUR chart sets the image via values from the SSoT, and docker sets the same upst
 - `render --target k8s`: the values overrides the appsets/charts consume (dfe-* app image tags via resolve --emit-values, and EXTEND to class-B/D service versions).
 - The loop-closer (`check_versions_drift.py` / `dfe-stack verify --rendered`): assert each OUR-chart templated image tag == the SSoT logical version, so a chart can't drift from the manifest. It covers class A, class B (CH server+keeper, kafka `kafka.version`), class D (kafbat) and the DocumentDB store.
 
-## Known gaps (track, don't silently ignore)
-
-1. CLOSED - the docker proxy is in the SSoT. It was added as a docker-only (class E) pin, and on 2026-08-18 it became `services.envoy-proxy` when dfe-docker swapped nginx for Envoy. Lesson kept: a compose image whose var is a hard-fail `${...:?}` MUST have an SSoT entry. Renaming the IMAGE without renaming that entry renders a valid tag@digest for the wrong repository, which is exactly how `envoyproxy/envoy:1.31-alpine@<nginx digest>` reached a VM.
-<!-- docs-gate: allow process -- 2.2.1-rc.17 is a published stack tag -->
-2. CLOSED - the DocumentDB pins have versions.yaml keys from the stack cut after 2.2.1-rc.17 (`documentdb-operator`, `documentdb`, `documentdb-gateway`, `documentdb-postgres`).
-3. Kafka/Redpanda operator ceiling. `kafka-version` <= the pinned strimzi's supported set, `redpanda-version` paired with the redpanda operator chart. Both are bounded in the org preset and bumped by hand with their operator.
-
 ## Renovate and the operator ceilings
 
 This repo extends `github>hyperi-io/renovate-config`. `renovate.json` adds custom managers scoped to the stack under development, and `gitIgnoredAuthors` for the propagate workflow's commits.
 
 The preset bounds the operator-coupled versions with `allowedVersions` rules, keyed by PACKAGE. The bounds themselves live in the preset:
 
-| pin | coupled to |
+| Pin | Coupled to |
 |---|---|
 | `services.clickhouse-version` | the ClickHouse LTS line |
 | `services.kafka-version` | the pinned strimzi's supported set |

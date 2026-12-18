@@ -103,7 +103,7 @@ flowchart LR
   style OUT fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
 ```
 
-*Figure 1. L2 Services -- DFE suite.* The transforms and the direct gRPC path are optional. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), [L3 Components -- Argo CD](argo-cd.md), and each repo's architecture page in [Components](#components).
+*Figure 1. L2 Services -- DFE suite.* The transforms and the direct gRPC path are optional. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), and each repo's architecture page in [Components](#components).
 
 ### The control path
 
@@ -192,6 +192,14 @@ flowchart LR
 
 *Figure 2. L4 Detail -- DFE suite control path.* Up: [L2 Services -- DFE suite](architecture.md).
 
+The parts on the control path, and the page that goes deeper for each.
+
+| Part | Role | Its page |
+|---|---|---|
+| DFE console | Search, dashboards, sources, rules and admin | [dfe-ui][ui] |
+| dfe-engine | Config API, schema and topic owner, and token issuer | [dfe-engine][engine] |
+| Deploy repo | One git repo per environment: pins, values and config | [State and repositories][repos] |
+| Argo CD | Applies dfe-infra's charts and the deploy repo | [Argo CD](argo-cd.md) |
 
 ## How data flows
 
@@ -205,21 +213,21 @@ On the `slim` tier there is no Kafka, and each stage sends to the next over gRPC
 
 ## Components
 
+Each box in Figure 1, what it does, and the page that goes deeper.
+
 | Part | Role | Its page |
 |---|---|---|
-| dfe-receiver | Takes what senders post, in their protocol, and hands on JSON | [dfe-receiver](https://github.com/hyperi-io/dfe-receiver/blob/main/docs/architecture.md) |
-| dfe-fetcher | Pulls from APIs, databases, files and containers on a schedule | [dfe-fetcher](https://github.com/hyperi-io/dfe-fetcher/blob/main/docs/architecture.md) |
-| Source topic | One `*_land` topic per source, created by dfe-engine | [Kafka providers](deployment/kafka/README.md) |
-| Transforms | Optional per-source parsing: VRL, Vector, or compiled Elastic ingest pipelines | [vrl](https://github.com/hyperi-io/dfe-transform-vrl/blob/main/docs/architecture.md), [vector](https://github.com/hyperi-io/dfe-transform-vector/blob/main/docs/architecture.md), [elastic](https://github.com/hyperi-io/dfe-transform-elastic/blob/main/docs/architecture.md) |
-| Transformed topic | The `*_load` topic a transform writes and the loader reads instead | [Kafka providers](deployment/kafka/README.md) |
-| dfe-loader | Inserts records into ClickHouse without a mapping first | [dfe-loader](https://github.com/hyperi-io/dfe-loader/blob/main/docs/architecture.md) |
-| dfe-archiver | Writes streams to compressed files in a local path or object store | [dfe-archiver](https://github.com/hyperi-io/dfe-archiver/blob/main/docs/architecture.md) |
-| ClickHouse | Every table you search, plus the stack's own logs and metrics | [ClickHouse](deployment/clickhouse.md) |
-| Object storage | The archive, one compressed file per topic and org per roll | [Archiving](https://github.com/hyperi-io/dfe-archiver/blob/main/docs/archiving.md) |
-| DFE console | Search, dashboards, sources, rules and admin | [dfe-ui](https://github.com/hyperi-io/dfe-ui/blob/main/docs/architecture.md) |
-| dfe-engine | The config API, schema and topic owner, and the token issuer every DFE service trusts | [dfe-engine](https://github.com/hyperi-io/dfe-engine/blob/main/docs/architecture.md) |
-| Deploy repo | One git repo per environment: pins, values, backing-service settings and config | [State, storage and repositories](deployment/state-and-repos.md) |
-| Argo CD | Applies dfe-infra's charts and the deploy repo to the cluster | [Argo CD](argo-cd.md) |
+| dfe-receiver | Takes what senders post and hands it on as JSON | [dfe-receiver][receiver] |
+| dfe-fetcher | Pulls APIs, databases, files and containers on a schedule | [dfe-fetcher][fetcher] |
+| Source topic | One `*_land` topic per source, created by dfe-engine | [Kafka providers][kafka] |
+| Transforms | Optional per-source parsing: VRL, Vector or Elastic | [vrl][vrl], [vector][vector], [elastic][elastic] |
+| Transformed topic | The `*_load` topic the loader reads instead | [Kafka providers][kafka] |
+| dfe-loader | Inserts records into ClickHouse with no mapping first | [dfe-loader][loader] |
+| dfe-archiver | Writes streams to compressed files, local or object store | [dfe-archiver][archiver] |
+| ClickHouse | Every table you search, and the stack's own telemetry | [ClickHouse][clickhouse] |
+| Object storage | The archive, one file per topic and org per roll | [Archiving][archiving] |
+
+A transform is VRL, Vector, or an Elastic ingest pipeline compiled to Rust.
 
 ## External dependencies
 
@@ -227,27 +235,31 @@ Every backend is a config choice, not a code change. We never fork a chart to sw
 
 | Backend | Switch | Choices |
 |---|---|---|
-| Cluster | the vanilla-cluster contract, checked by bootstrap preflight | RKE2 and EKS, tested. AKS and GKE Standard through values overlays |
-| Kafka | `kafka` chart mode, `kafka.bootstrapServers` | in-cluster single broker or Strimzi, Amazon MSK, Confluent Cloud, Redpanda (licence gate) |
-| ClickHouse | `clickhouse.mode` single, cluster or external, `clickhouse.host` | in-cluster, ClickHouse Cloud |
+| Cluster | vanilla-cluster contract, checked by preflight | RKE2 and EKS tested, AKS and GKE Standard by overlay |
+| Kafka | `kafka` chart mode, `kafka.bootstrapServers` | single broker or Strimzi, MSK, Confluent Cloud, Redpanda |
+| ClickHouse | `clickhouse.mode`, `clickhouse.host` | in-cluster single or cluster, or ClickHouse Cloud |
 | Object storage | the archiver's destination settings | local path, MinIO, S3, GCS, Azure Blob |
-| Document store | `mongodb.uri` in the dfe-hyperdx values | bundled DocumentDB on CloudNativePG, any external MongoDB-protocol service |
+| Document store | `mongodb.uri` in the dfe-hyperdx values | bundled DocumentDB, or any MongoDB-protocol service |
 | Deploy repo | `DFE_BUNDLED_DEPLOY_REPO` and its credentials | bundled Forgejo, GitHub, GitLab |
 | Secrets | External Secrets `ClusterSecretStore` | OpenBao or Vault, AWS Secrets Manager |
 | TLS | cert-manager `ClusterIssuer`, `tls.acme.*` or `tls.vault.*` | ACME, Vault or OpenBao PKI |
 | DNS | external-dns provider, or the deployment's DNS | CoreDNS on-premises, Route 53 |
-| Load balancer | `envoyGateway.service.*` | MetalLB, a cloud NLB, NodePort behind a hardware balancer, external IPs |
+| Load balancer | `envoyGateway.service.*` | MetalLB, a cloud NLB, NodePort, external IPs |
 | Login | the external OIDC issuer in the deploy repo's `config/` | any OIDC identity provider |
+
+Redpanda deploys only once you accept its licence. NodePort suits a hardware balancer in front.
 
 `versions.yaml` holds every pin. `argocd/values/common.yaml` holds every other shared fact, including the `hostnames:` map each surface's DNS name comes from.
 
 ## Deployment variants
 
+What each tier puts between its stages, and what it runs.
+
 | Tier | Between stages | What runs |
 |---|---|---|
-| `slim` | gRPC | one replica of each core app and the archiver, a single ClickHouse node |
+| `slim` | gRPC | core apps and archiver, one replica each, one ClickHouse |
 | `single` | one Kafka broker, no operator | adds the VRL and Elastic transforms |
-| `scale` | Strimzi or Redpanda through an operator, or a managed broker | two replicas up, KEDA to 12, a ClickHouse cluster through its operator |
+| `scale` | an operator-run or managed broker | two replicas up, KEDA to 12, a ClickHouse cluster |
 
 The cluster secret's `dfe.hyperi.io/profile` label picks the tier. What a tier deploys comes from `apps.yaml`, and sizing from the deploy repo, so a tier is a default, not a lock.
 
@@ -275,13 +287,13 @@ The edge VPN is optional on `scale`. [culvert](https://github.com/hyperi-io/culv
 
 **Kafka between stages, except on `slim`.** A broker lets each stage fail, restart or scale alone, and gives the archiver a separate read of every topic. `slim` drops it to fit the core path on a small footprint.
 
-**No MongoDB.** Its SSPL licence rules it out of the product, test scaffolds included. The console's search metadata lives in DocumentDB, which speaks the same protocol.
+**No MongoDB.** Its SSPL licence rules it out of the product, test scaffolds included. The console's search metadata lives in DocumentDB on CloudNativePG, which speaks the same protocol.
 
 ## Diagram map
 
 - Figure 1. L2 Services -- DFE suite, at the top of this page
   - Figure 2. [L4 Detail -- DFE suite control path](#the-control-path)
-  - [L3 Components -- Argo CD](argo-cd.md)
+    - [L3 Components -- Argo CD](argo-cd.md)
     - [L4 Detail -- Deployment layers](deployment/README.md#the-three-layers)
     - [L4 Detail -- The deploy repo](deployment/state-and-repos.md#the-repositories)
     - [L4 Detail -- Edge exposure](edge-auth.md#exposure-topology)
@@ -294,3 +306,17 @@ The edge VPN is optional on `scale`. [culvert](https://github.com/hyperi-io/culv
 - Configure: [deployment and the values cascade](deployment/README.md), [shared values](deployment/values-shared.md) and [managed backends](deployment/managed-backends.md).
 - Prove a deployment: [the testing cycle](testing-cycle.md).
 - Change dfe-infra itself: the Context section of [CONTRIBUTING.md](../CONTRIBUTING.md#context).
+
+[receiver]: https://github.com/hyperi-io/dfe-receiver/blob/main/docs/architecture.md
+[fetcher]: https://github.com/hyperi-io/dfe-fetcher/blob/main/docs/architecture.md
+[vrl]: https://github.com/hyperi-io/dfe-transform-vrl/blob/main/docs/architecture.md
+[vector]: https://github.com/hyperi-io/dfe-transform-vector/blob/main/docs/architecture.md
+[elastic]: https://github.com/hyperi-io/dfe-transform-elastic/blob/main/docs/architecture.md
+[loader]: https://github.com/hyperi-io/dfe-loader/blob/main/docs/architecture.md
+[archiver]: https://github.com/hyperi-io/dfe-archiver/blob/main/docs/architecture.md
+[archiving]: https://github.com/hyperi-io/dfe-archiver/blob/main/docs/archiving.md
+[ui]: https://github.com/hyperi-io/dfe-ui/blob/main/docs/architecture.md
+[engine]: https://github.com/hyperi-io/dfe-engine/blob/main/docs/architecture.md
+[kafka]: deployment/kafka/README.md
+[clickhouse]: deployment/clickhouse.md
+[repos]: deployment/state-and-repos.md

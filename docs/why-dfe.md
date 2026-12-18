@@ -14,32 +14,36 @@ Data lakes (Snowflake and Databricks, for example) make storage cheap. The path 
 
 ## What DFE does instead
 
-> **Coming from Splunk, Elastic or a lakehouse?** DFE builds no index over each field. It lands each source as ClickHouse columns, and `dfe-loader` parses and enriches in flight, so there's no separate ETL stage to run first. The August 2025 test below compared both the cost and the retention.
+> **Coming from Splunk, Elastic or a lakehouse?** DFE builds no index over each field. It lands each source as ClickHouse columns, and `dfe-loader` parses and enriches in flight, so there's no separate ETL stage to run first. The tests below compared both the cost and the retention.
 
 DFE is cake and eat it too. Here's what most people do, and what we do instead.
 
-| What most do | What we do |
+| Don't | Do |
 |---|---|
-| Index everything up front | Land it as queryable, optimised columnar data in ClickHouse to start with. Cheap to write, fast to query, and you keep more for less. |
-| Bolt on a separate ETL tier | `dfe-loader` routes, parses and enriches in flight, then writes RowBinary so the store skips re-parsing. That's the common 80/20 of ETL on a batch-optimised hot path. Reflecting the destination schema automates the routine ETL-for-the-engine work, so you don't need it. The bespoke 20% alone goes to the optional `dfe-transform-*` apps. Pick your engine: VRL, Vector or Elastic. |
-| Model first, query later | A versioned meta-schema (`dfe-schemas`) compiles to table DDL. Change the meta-schema, not a chain of pipelines. You work with high-level primitives and use cases instead of engine DDL, so your data SMEs don't need to be tool and DB-engine experts. |
-| Rip and replace to migrate | Keep your sources. Existing Elastic ingest pipelines compile to native transforms (`dfe-transform-elastic`). |
-| Generic, sub-optimised everything | Heavily optimised, opinionated bookends in `dfe-receiver`, `dfe-fetcher` and `dfe-loader` instead of poor-performing generics. Generics stay where they're *required and beneficial*. See [purpose-built bookends](#purpose-built-bookends). |
-| An all-in walled garden | Components that each do one thing *completely*, and mix and match with other technology without friction. |
-| Medium scale, then try to scale up | Designed and proven at PB scale *first*, then *scaled down* for medium and small workloads. That's usually the secret sauce a SaaS provider keeps to itself. |
-| GitOps that pins every app to a fixed pod size | Built for Kubernetes autoscaling from the ground up, with self-regulating vertically scaling pods. |
-| Cloud and infra spend is the deployer's problem | Efficiency on the hot path is core to every component, and that cuts your spend. It's lean enough to run in the field or a theatre data centre, not a cloud region alone. |
-| Constant serde, re-processing and row processing, which burns CPU cycles for no value | serde is the enemy. What can be zero copy, batched, SIMD and collapsed into a single app or cycle is. |
-| Wire in and babysit your enrichment | GeoIP, ASN, IP reputation and risk scoring are built into the loader, off by default and opt in per source, and the GeoIP databases download for you. Community ID and user-agent parsing run in `dfe-transform-elastic`. No fragile DIY feeds and cron jobs to maintain. |
-| Dump everything into the engine and fix it there (index engines, ELT) | Put the work close to what it's working on. Filter and correct at the edge, receiver, transform and loader, so a bad record goes where it costs least and ClickHouse stores what survives. |
+| Index everything up front | Land it as optimised columnar data in ClickHouse: cheap to write, fast to query, and you keep more for less |
+| Bolt on a separate ETL tier | `dfe-loader` routes, parses and enriches in flight, then writes RowBinary so the store skips re-parsing |
+| Model first, query later | A versioned meta-schema (`dfe-schemas`) compiles to table DDL, so you change the meta-schema, not a chain of pipelines |
+| Rip and replace to migrate | Keep your sources: existing Elastic ingest pipelines compile to native transforms (`dfe-transform-elastic`) |
+| Generic, sub-optimised everything | Purpose-built bookends in `dfe-receiver`, `dfe-fetcher` and `dfe-loader`, and generics where they're required |
+| An all-in walled garden | Components that each do one thing completely, and mix with other technology without friction |
+| Medium scale, then try to scale up | Designed and proven at PB scale first, then scaled down for medium and small workloads |
+| Pin every app to a fixed pod size | Built for Kubernetes autoscaling from the start, with pods that scale themselves vertically |
+| Leave cloud and infra spend to the deployer | Hot-path efficiency in every component cuts your spend, and it's lean enough for the field or a theatre data centre |
+| Serde and row-by-row reprocessing that burn CPU | Zero copy, batching and SIMD wherever they apply, collapsed into one app or one pass |
+| Wire in and babysit your enrichment | GeoIP, ASN, IP reputation and risk scoring built into the loader, opt in per source |
+| Dump everything into the engine and fix it there | Filter and correct at the edge, receiver, transform and loader, so a bad record goes where it costs least |
+
+The loader covers the common 80% of ETL on a batch-optimised hot path. Reflecting the destination schema automates the routine ETL-for-the-engine work, and the bespoke 20% goes to the optional `dfe-transform-*` apps on VRL, Vector or Elastic. The meta-schema lets you work with high-level primitives and use cases instead of engine DDL, so your data SMEs don't need to be tool and database-engine experts. Why the bookends are purpose-built is under [purpose-built bookends](#purpose-built-bookends).
 
 That collapses three layers (index, ETL and object-relational mapping) into one native-Rust pass over the data, landed where you can JOIN it.
 
-Most pipelines make you bolt capabilities on and then babysit them. We build them in. IP enrichment is the obvious case: GeoIP, ASN, reputation and risk are normally a DIY collection of feeds, lookups and cron jobs that rot and leave the pipeline fragile. In DFE they ship in the loader, the GeoIP databases download for you, and you opt in per source. Reputation reads your blocklists, and the feeds behind its VPN, Tor, proxy and botnet flags aren't built yet (https://github.com/hyperi-io/dfe-loader/issues/357).
+Most pipelines make you bolt capabilities on and then babysit them. We build them in. IP enrichment is the obvious case: GeoIP, ASN, reputation and risk are normally a DIY collection of feeds, lookups and cron jobs that rot and leave the pipeline fragile. In DFE they ship in the loader, off by default and opt in per source, and the GeoIP databases download for you. Community ID and user-agent parsing run in `dfe-transform-elastic`. Reputation reads your blocklists, and the feeds behind its VPN, Tor, proxy and botnet flags aren't built yet (https://github.com/hyperi-io/dfe-loader/issues/357).
 
 Schema mapping by reflection, Elastic compatibility, OpenTelemetry observability and the generated deployment artefacts work the same way. You add capability by switching it on, not by wiring in and owning another part that can break.
 
-Efficiency is a design goal from day one, and it shows up on the bill and in how much you can keep queryable. Working with AWS and ClickHouse in August 2025, we ran two tests on DFE 2.1 to test its schema models and ingest scale, with a fully tuned OpenSearch cluster running alongside. At petabyte-a-day throughput, OpenSearch couldn't keep up and DFE did. The 270-versus-14-days result came from the long-term analysis test, at terabyte scale. DFE with ClickHouse also used 10-25% of the resources there, counting the engine and ingestion pipeline together.
+## Tested at petabyte a day
+
+Efficiency is a design goal from day one, and it shows up on the bill and in how much you can keep queryable. Working with AWS and ClickHouse in August 2025, we ran two tests on DFE 2.1 to test its schema models and ingest scale, with a fully tuned OpenSearch cluster running alongside. At petabyte-a-day throughput, OpenSearch couldn't keep up and DFE did. The 270-versus-14-days result came from the long-term analysis test, at terabyte scale. DFE with ClickHouse also used 10-25% of the resources there, counting the engine and ingestion pipeline together. <!-- prose-disable-line DOC-AGE-4 -->
 
 Those tests drove a good part of the DFE 2.2 redesign over 2.1. Much of it came straight out of what they showed about where the spend is and where the cycles get consumed.
 
@@ -55,7 +59,7 @@ A bookend's hot path is the same work in every deployment, so a profile trained 
 
 Parsing is where it pays most, because grok and regex over a device's message body are some of the most expensive per-event work in a pipeline. `dfe-transform-elastic` has no interpreter. Elastic ingest processors compile to Rust, one module per source, and Painless scripts run as Rust too: hand-transcribed per source, or matched to a known pattern. A script it doesn't recognise is counted and skipped.
 
-Zero-copy `dfe-parse` parsers replace two whole-pattern grok forms, and the rest fall back to compiled regex. The compiler sees that code, and so does the profile.
+Its grok runs on [grippo](https://github.com/hyperi-io/grippo-rs)'s typed primitives, and what they don't cover falls back to compiled regex. The compiler sees that code, and so does the profile.
 
 Hence purpose-built for the known path, and generics for the bespoke 20%.
 
