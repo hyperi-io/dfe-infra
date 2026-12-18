@@ -23,6 +23,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
 SIZING = REPO_ROOT / "sizing" / "sizing.yaml"
@@ -106,15 +108,27 @@ def test_an_unknown_confidence_is_refused(tmp_path: Path) -> None:
     assert _run(sizing=broken) == 1
 
 
-def test_a_source_that_is_neither_a_url_nor_a_repo_path_is_refused(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("source", "code"),
+    [
+        ("a vendor blog somewhere", 1),
+        ("docs/deployment/kafka/README.md#Sizing Dials", 1),
+        ("docs/deployment/kafka/README.md:47#sizing-dials", 1),
+        ("docs/deployment/kafka/README.md#sizing-dials", 0),
+        ("docs/deployment/kafka/README.md:47", 0),
+        ("docs/deployment/kafka/README.md:47-49", 0),
+    ],
+    ids=["prose", "anchor-with-spaces", "line-and-anchor", "anchor", "line", "range"],
+)
+def test_a_source_must_be_a_url_or_a_repo_path(
+    tmp_path: Path, source: str, code: int
 ) -> None:
-    broken = tmp_path / "sizing.yaml"
-    broken.write_text(
-        _sizing_with("source: a vendor blog somewhere", "peak_factor:", "source:"),
+    sizing = tmp_path / "sizing.yaml"
+    sizing.write_text(
+        _sizing_with(f"source: {source}", "peak_factor:", "source:"),
         encoding="utf-8",
     )
-    assert _run(sizing=broken) == 1
+    assert _run(sizing=sizing) == code
 
 
 def test_a_read_date_in_the_future_is_refused(tmp_path: Path) -> None:
