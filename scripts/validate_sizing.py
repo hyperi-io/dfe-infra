@@ -95,7 +95,10 @@ APPLIES_TO = (
 )
 
 SOURCE_URL = re.compile(r"^https://\S+$")
-SOURCE_REPO_PATH = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.<>*-]+)+(:\d+(-\d+)?)?$")
+# A repo path may end in a line or line range, or a heading anchor, which survives edits above it.
+SOURCE_REPO_PATH = re.compile(
+    r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.<>*-]+)+(:\d+(-\d+)?|#[a-z0-9-]+)?$"
+)
 ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 SIZING_SECTIONS = (

@@ -241,10 +241,19 @@ Pages to run and upgrade a deployment:
 | [upgrades.md](upgrades.md) | upgrade paths |
 | [upgrade-rollback.md](upgrade-rollback.md) | the rollback runbook |
 | [upgrade-reference.md](upgrade-reference.md) | the Kafka hold, the document store and value-key migration |
-| [kafka/](kafka/README.md) | broker targets |
-| [clickhouse.md](clickhouse.md) | ClickHouse targets |
-| [managed-backends.md](managed-backends.md) | managed Kafka, ClickHouse and object storage |
 | [migrating-from-2.1.md](migrating-from-2.1.md) | moving a pre-2.2 private-cloud deployment to cached-object |
 | [deploy-helpers.md](../deploy-helpers.md) | release helpers |
 | [deploy-tls-trust.md](../deploy-tls-trust.md) | which CA signs the gateway certificate |
 | [deployment-logs/](deployment-logs/template.md) | record every deploy |
+
+Pages for Kafka, ClickHouse and the managed backends:
+
+| Page | Covers |
+|---|---|
+| [kafka/](kafka/README.md) | broker targets |
+| [clickhouse.md](clickhouse.md) | ClickHouse targets |
+| [clickhouse-object-store.md](clickhouse-object-store.md) | ClickHouse on an object store |
+| [clickhouse-retention.md](clickhouse-retention.md) | ClickHouse retention and disk sizing |
+| [clickhouse-keeper.md](clickhouse-keeper.md) | ClickHouse Keeper |
+| [clickhouse-tiering.md](clickhouse-tiering.md) | ClickHouse storage tiering |
+| [managed-backends.md](managed-backends.md) | managed Kafka, ClickHouse and object storage |

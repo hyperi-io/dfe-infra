@@ -158,7 +158,7 @@ Package: the `fetcher.config` credential fields. Component: dfe-fetcher and dfe-
 
 The fields take `vault:`, `bao:`, `openbao:`, `env:` or `file:` references. The engine checks only that a fetcher credential is a reference, and the fetcher resolves it with the pod's own privileges (`crates/fetcher/src/config/builtin.rs`, `credential()`). The source author also sets the host the credential is sent to.
 
-So whoever holds `source:write` (`data_analyst`, `ingest_admin`) can reach any credential the fetcher pod can: the Kafka SASL credential in its environment, and every other source's credential. Where several orgs share one fetcher, that reach crosses the org fence.
+So whoever holds `source:write` (dfe-engine roles `data_analyst` and `ingest_admin`) can reach any credential the fetcher pod can: the Kafka SASL credential in its environment, and every other source's credential. Where several orgs share one fetcher, that reach crosses the org fence.
 
 Only a user the engine authenticates and authorises can write a source, and every source is committed to the deploy repo's git history. Ingested data cannot set one. Grant `source:write` only to people trusted with the fetcher's credentials.
 
