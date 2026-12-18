@@ -30,7 +30,7 @@ Each case below removes one service name from the Compose network while its cont
 - `hyperdx-documentdb` gone, and dfe-hyperdx fails at the next scheduled task. After a 30 second wait the log shows `MongooseServerSelectionError: getaddrinfo EAI_AGAIN hyperdx-documentdb`. The container's health check and `/health` keep passing, and `/readyz` does fail, with a 503 and `"status":"not_ready"` naming the Mongo state. A `Lost connection to MongoDB server` line appears on healthy runs as well, so look for `EAI_AGAIN`.
 - `dfe-engine` gone, and dfe-proxy fails. The console's proxy answers `503 upstream connect error or disconnect/reset before headers. reset reason: remote connection failure` after about 3 seconds. The proxy's `/` keeps passing and still answers `307` to the login page.
 
-## Docker Compose: confirming and fixing it
+## Confirming and fixing it in Docker Compose
 
 A readiness probe that doesn't test a dependency keeps passing with the dependency gone, so read what failed first, not the ticks. A loader that starts with `clickhouse` gone logs `WARN ... ClickHouse refused the startup probe, staying not ready ... network error: client error (Connect): connecting to clickhouse:8123: dns error: failed to lookup address information` with growing retry delays, then the resolver's reason. The loader's line names the endpoint and the cause, so a refused address or a certificate verify error reads differently from a failed lookup, and a certificate error sends you to the PKI page. Confirm the cause from the container that fails:
 

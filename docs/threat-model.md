@@ -10,7 +10,7 @@ Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # DFE exposure model
 
-**Most of this stack has no internet-facing and no user-facing exposure.** Three components do, and a fourth where a deployment turns the edge tunnel on. Everything else consumes from the broker or is reached from inside the deployment alone.
+**Most of this stack has no internet-facing and no user-facing exposure.** Three components do, along with the engine's browser routes on dfe-ui's hostname, and culvert where a deployment turns the edge tunnel on. Everything else consumes from the broker or is reached from inside the deployment alone.
 
 Read this before you assess a security finding, advisory or scanner warning in a DFE repo. Grade a finding by whether anything in DFE can reach the flawed code, as well as by its severity score.
 
@@ -27,7 +27,7 @@ Each component, and how far its exposure reaches:
 | culvert | Internet facing, opt-in |
 | The collector's OTLP ingress | Off by default, authenticated when on |
 | dfe-fetcher | Outbound only |
-| dfe-engine | CLI and API |
+| dfe-engine | User facing (browser routes), CLI and API |
 | dfe-loader, dfe-archiver, dfe-transform-* | Not exposed |
 | ClickHouse, Kafka, the collector | Not exposed |
 | The DocumentDB store | Not exposed |
@@ -35,11 +35,12 @@ Each component, and how far its exposure reaches:
 The components that face a user or the internet:
 
 - dfe-receiver is the ingest edge. It takes arbitrary data from whoever can route to it, so it's the primary attack surface.
-- dfe-ui is a browser-facing Next.js app, behind auth in every deployment that has an issuer.
+- dfe-ui is a browser-facing Next.js app, behind its own login in every deployment, against the engine's account store or a federated IdP.
+- dfe-engine's browser routes, its login included, sit on dfe-ui's hostname and are as exposed as dfe-ui. The CLI families, `/openapi.json` and SCIM are public only when opted in, and then answer to the api group's list. Every call past the login is authenticated.
 - dfe-hyperdx is the search and dashboards embedded in dfe-ui.
   - It verifies the engine's token on every request and queries ClickHouse as the one ClickHouse user the engine hands that session. There's one dfe-hyperdx team per ClickHouse identity, and a team holding any other user's connection refuses the session. Admin surfaces are engine-only.
   - Its store holds every team's connection, the unrestricted platform reader's included, so a flaw that crosses the team fence reaches every org's data.
-  - Signed-in members reach it through the gateway on port 8080, from `exposure.groups.console.allow` alone, and every public route is rate-limited (`ui.rate_limit`, below).
+  - Signed-in members reach it through the gateway's https listener, which forwards to its port 8080, from `exposure.groups.console.allow` alone, and every public route is rate-limited (`ui.rate_limit`, below).
 
 The gateway, the tunnel and the collector's ingress are the other ways in:
 
@@ -48,33 +49,32 @@ The gateway, the tunnel and the collector's ingress are the other ways in:
   - The ingest routes (otel, and the receiver on the gateway door) answer to `exposure.groups.ingest.allow` the same way.
   - Envoy parses an outsider's request before the check, so an Envoy advisory is reachable.
 - culvert is the edge-fleet VPN ([the edge tunnel](#the-edge-tunnel), below).
-- The collector's OTLP ingress is off by default. When a deployment sets `otel.ingress.enabled`, it's reachable from outside the cluster and authenticated.
-  - `otel.<domain>` on the gateway reaches a second OTLP/HTTP receiver that refuses any request without the bearer token from the deployment's secret store. The check is the collector's (`bearertokenauth`), so it holds however that port is reached.
-  - Before the token is checked, the collector's HTTP server and the extension parse an outsider's request, so on such a deployment grade an advisory in either as reachable.
-  - The in-cluster receiver on 4317/4318 stays unauthenticated and no route publishes it.
+- The collector's OTLP ingress is off by default, and authenticated and reachable from outside when on ([OTLP ingress](#the-gateways-proxy-ranges-and-otlp-ingress), below).
 
 ## What stays inside the cluster
 
-The remaining components are outbound only, operator-reached or not exposed:
+The remaining components are outbound only or not exposed:
 
 - dfe-fetcher reaches external APIs, but it initiates every connection. Its ingest port is off by default.
-- dfe-engine is reachable by operators, not by the public. The API is authenticated.
 - dfe-loader, dfe-archiver and dfe-transform-* consume from the broker and write to a datastore.
   - On the direct transport, dfe-loader, dfe-archiver, dfe-transform-vrl, dfe-transform-vector and dfe-transform-elastic each bind a plaintext, unauthenticated gRPC Push listener on a ClusterIP Service, port 6000 (the `push` port of the app's thin-chart Service).
   - The namespace baseline NetworkPolicy (`dfe-ingress-policy`, `helm/charts/network-policies`) admits the gateway namespace and every DFE and otel namespace, so the listener is reachable from pods in those namespaces alone, never from outside the cluster.
 - ClickHouse, Kafka and the collector are cluster-internal. On Kubernetes the apps reach ClickHouse over verified TLS ([in-cluster transport](#in-cluster-transport)). dfe-docker's `docs/operating.md` covers the Compose bindings. <!-- doc-paths: ignore -->
-- The DocumentDB store is dfe-hyperdx's state, in `cnpg`: the DocumentDB gateway on 10260 in front of PostgreSQL, in each instance pod. A ClusterIP Service follows the primary.
-  - dfe-hyperdx's login holds readWriteAnyDatabase and clusterAdmin, so it reads and writes every database in the store, and dfe-hyperdx alone reads its copy.
-  - dfe-hyperdx alone may open 10260, the instances alone open each other's 5432, and CloudNativePG alone opens 8000 (`documentdbAccess`, `helm/charts/network-policies`).
-  - The instance pods sit outside `data-ingress-policy` and take their whole ingress from `allow-documentdb-ingress`, so the gateway, collector and ClickHouse operator namespaces reach none of their ports.
+- The DocumentDB store is dfe-hyperdx's state, in `cnpg`. Only dfe-hyperdx reaches its gateway on 10260. Its other access rules are in [the reference](threat-model-reference.md#the-documentdb-store).
 
-## The gateway's trusted proxy ranges
+## The gateway's proxy ranges and OTLP ingress
 
 No gateway listener believes `X-Forwarded-For` by default. The CIDR filter judges the TCP peer, which every flavour's load balancer delivers unchanged ([edge-auth-cloud.md](edge-auth-cloud.md#the-client-address-the-fence-judges)). So a forged header from a client, the tunnel forwarder in an AWS public subnet, or any other host beside the load balancer passes nothing.
 
 `ui.trusted_proxy_cidrs` is the one way to change that. The public listeners (`https-public-*`) then read the header when the TCP peer is inside the list. Every host in a listed range can claim any client address, so list a CDN's ranges and nothing shared. Treat a deployment that lists anything else as fenced to that whole range.
 
 The receiver route through the gateway is refused on an internet-facing Service unless `routes.receiver.authMode` says the receiver checks callers (`header` or `bearer`). The gateway can't read the receiver's values, so that key is what the operator declared and no more. If the two values disagree, grade the deployment by the receiver's.
+
+The collector's OTLP ingress is off by default. When a deployment sets `otel.ingress.enabled`, it's reachable from outside the cluster and authenticated:
+
+- `otel.<domain>` on the gateway reaches a second OTLP/HTTP receiver that refuses any request without the bearer token from the deployment's secret store. The check is the collector's (`bearertokenauth`), so it holds however that port is reached.
+- Before the token is checked, the collector's HTTP server and the extension parse an outsider's request, so on such a deployment grade an advisory in either as reachable.
+- The in-cluster receiver on 4317/4318 stays unauthenticated and no route publishes it.
 
 ## The edge tunnel
 
@@ -84,9 +84,9 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It puts the ClickHouse, Keeper, DocumentDB and Kafka hops on verified TLS. The `inClusterTls` hops (Push gRPC, engine, hyperdx) use it only when switched on, and the gateway's backends and the OTel export stay plain, as the plain-hop table lists. dfe-docker Compose stays on HTTP, with nothing to verify against.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops (Push gRPC, engine, hyperdx) use the internal CA only when switched on. The gateway's backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
-Each hop in brief, with [the detail](threat-model-reference.md#in-cluster-transport).
+Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
 | Hop | Transport |
 |---|---|
@@ -115,11 +115,11 @@ Four hops stay plain:
 | dfe-ui, dfe-hyperdx and the engine, between them | Plain HTTP |
 | Apps and DaemonSet -> OTel collector | OTLP, plaintext |
 
+Two collector scrapes use TLS without verifying the peer: [the kubelet scrape](threat-model-reference.md#otel-collector-to-the-kubelet) and [the data operators' metrics scrape](threat-model-reference.md#otel-collector-to-the-data-operators-metrics).
+
 `inClusterTls` in `argocd/values/common.yaml` holds the switches. Each takes the `cnsa2` profile ([cnsa-standard.md](cnsa-standard.md#profile)) and a CA from `inClusterTls.issuerRef` or the internal CA, and a hop with neither stays plain. A receiver listener takes TLS 1.2 only through a named exception ([recorded exceptions](cnsa-standard.md#recorded-exceptions)).
 
 `clickhouse.tls.required` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback for the server's own use, and the embedded Keeper is loopback alone. Cluster mode keeps the operator's management ports 9001 and 9002 and interserver 9009 in plaintext. In-cluster clients dial Kafka through `kafka.tls`, and every managed broker is SASL over TLS.
-
-The DocumentDB store's PostgreSQL on 5432 serves its replicas over client-certificate TLS and its gateway over localhost. CloudNativePG's last pg_hba rule takes a SCRAM password from any address, so the chart takes the password off the superuser the operator creates with a published one (`helm/charts/documentdb/templates/documentdb.yaml`). That leaves dfe-hyperdx's login the one password role.
 
 The server keypair (`dfe-clickhouse-tls`, with `tls.key`) is readable from the clickhouse namespace alone. The apps get a copy of the CA alone, through a ClusterSecretStore that serves the namespaces it copies into and no others. Issuer choice: [deploy-tls-trust.md](deploy-tls-trust.md).
 
@@ -133,7 +133,7 @@ dfe-receiver's ingest bearer tokens follow the same store. Off AWS the engine wr
 
 Grade by reachability first, then severity:
 
-1. Is the flawed code path reachable from dfe-receiver, dfe-ui, dfe-hyperdx or, where deployed, culvert? If yes, treat it seriously whatever the score, because the input is untrusted.
+1. Is the flawed code path reachable from dfe-receiver, dfe-ui, dfe-hyperdx, dfe-engine's browser routes or, where deployed, culvert? If yes, treat it seriously whatever the score, because the input is untrusted.
 2. Is it reachable from outbound traffic we initiate alone, or from an operator-authenticated path? Then a mid-range score is usually a risk-accept, not a scramble.
 3. Is it in a dependency of a component with no listener at all? Reaching it requires already being inside the deployment, which is a different incident.
 

@@ -6,7 +6,7 @@ On a cloud deploy the Gateway Service is internet-facing, and public web access 
 
 `envoyGateway.service.internetFacing` is true in `edge-aws.yaml`, `edge-gcp.yaml` and `edge-azure.yaml`, because each cloud makes a LoadBalancer public unless told otherwise.
 
-Public web access is default-deny, per exposure group. A route's class puts it in a group. dfe-ui, dfe-hyperdx and the engine's browser families are `console`. The engine's CLI families, `/openapi.json` and SCIM are `api`. The admin UIs are `admin`. Every route of a group, on its internal name and its public one, is refused at Envoy unless the client address is on `exposure.groups.<group>.allow`. The group's `deny` list is refused first.
+Public web access is default-deny per exposure group, and a route's class sets its group. dfe-ui, dfe-hyperdx and the engine's browser families are `console`. The engine's CLI families, `/openapi.json` and SCIM are `api`. The admin UIs are `admin`. Every route of a group, on its internal name and its public one, is refused at Envoy unless the client address is on `exposure.groups.<group>.allow` or in `exposure.selfRanges`. The group's `deny` list is refused first.
 
 | `exposure.groups.<group>.allow` | The group's routes | Said by |
 |---|---|---|
@@ -18,16 +18,16 @@ Every web route the chart renders has a SecurityPolicy of its own with its group
 
 One Service holds every listener, so the load balancer can't tell the groups apart. Its source ranges are the union of the enabled web groups' allow lists, the ingest group's when an ingest route renders, `exposure.selfRanges` and `envoyGateway.service.loadBalancerSourceRanges`. A group that admits every address leaves it open. The Envoy Service has the web groups' state as `dfe.hyperi.io/edge-fence: console=<state>,api=<state>,admin=<state>`, and the CIDRs each group's routes admit, with `exposure.selfRanges`, as JSON in `dfe.hyperi.io/edge-fence-ranges`.
 
-`exposure.selfRanges` is the cluster's NAT egress, which the aws root writes onto the cluster secret. The deployer's lists live in the deploy repo's `infra/common.yaml`, where the engine can change them at runtime.
+`exposure.selfRanges` is the cluster's NAT egress. The deployer's lists live in the deploy repo's `infra/common.yaml`, where the engine can change them at runtime.
 
 `exposure.groups.admin.enabled` defaults off on the same three flavours, and `argocd/values/aws.yaml` sets `oidc.enabled: true`. Argo CD, Kafbat, Forgejo, the links page and Cruise Control all stay off the public load balancer until an operator's overlay turns the group on. dfe-hyperdx is class product, beside the console that frames it, so the switch never reaches it. The chart's render guard (`envoy-gateway-config.validateUi`) refuses the admin group on an internet-facing Service with an empty `exposure.groups.admin.allow`, unless `allowPublic: true`. It refuses `allowPublic` without an edge OIDC provider as well (`oidc.enabled` and an `oidc.providers` entry).
 
 ## Upgrading a cloud deployment
 
-- Set `exposure.groups.console.allow` (and `api.allow`, `admin.allow` as needed) in the deploy repo's `infra/common.yaml` before upgrading. An internet-facing Gateway with an empty list answers 403 on that group's routes from the first sync.
+- Set `exposure.groups.console.allow` (and `api.allow`, `admin.allow` as needed) in the deploy repo's `infra/common.yaml` before upgrading. An internet-facing Gateway with an empty list answers 403 on that group's routes from the first sync, except to the cluster's own egress.
 - `ui.allowed_cidrs`, `exposure.infraUisExternal` and `ui.public.<admin UI>` are retired and refuse to render, each naming its replacement.
-- The trusted ranges a deployment runs with live on its Argo CD cluster secret, in `dfe.hyperi.io/edge_trusted_proxy_cidrs`, and stay trusted until `bootstrap.sh` runs again. Bootstrap alone writes that annotation, and `dfe-ops refresh` and `dfe-ops upgrade` leave it alone. Re-run bootstrap after upgrading, or remove the annotation, so a load balancer's subnets stop being believed.
-- The cluster's own egress, the NAT gateways' addresses, lives in `dfe.hyperi.io/edge_self_ranges` and becomes `exposure.selfRanges`. Every web group and the load balancer's source ranges admit it. Bootstrap writes it from `DFE_EDGE_SELF_RANGES` (the aws root's output), so set that and `DFE_EDGE_TRUSTED_PROXY_CIDRS` when you re-run it, or the cluster's callers on the public hostname are refused.
+- The trusted ranges a deployment runs with live on its Argo CD cluster secret, in `dfe.hyperi.io/edge_trusted_proxy_cidrs`, and stay trusted until `bootstrap.sh` runs again. Bootstrap alone writes that annotation, and `dfe-ops refresh` and `dfe-ops upgrade` leave it alone. Re-run bootstrap after upgrading, or remove the annotation, so load balancer subnets stop being believed.
+- The cluster's own egress (NAT gateways plus `edge_self_ranges`) lives in `dfe.hyperi.io/edge_self_ranges` and becomes `exposure.selfRanges`, which every web group and the load balancer's source ranges admit. Bootstrap writes it from `DFE_EDGE_SELF_RANGES`, so set it and `DFE_EDGE_TRUSTED_PROXY_CIDRS` from the aws root's outputs when you re-run it, or the cluster's callers on the public hostname are refused.
 
 ## The client address the fence judges
 
@@ -44,7 +44,7 @@ A CDN in front of the public hostnames writes the client into `X-Forwarded-For` 
 
 ## Public hostnames on a cloud deploy
 
-Everything DFE uses internally is private. The UIs are the exception, because their users sit outside the VPC, and the gateway chart's `ui:` values expose them. Nothing in it acts until `ui.public_domain` (the dial's `edge.product.domain`, itself the deployment's `dns.public_zone`) names a delegated public zone.
+Everything DFE uses internally is private except the UIs, whose users sit outside the VPC, and the gateway chart's `ui:` values expose them. Nothing in it acts until `ui.public_domain` (the dial's `edge.product.domain`, itself the deployment's `dns.public_zone`) names a delegated public zone.
 
 The keys below are the CHART's. The dial states the same decisions under `edge.product` and `edge.admin_uis` (`deployment.example.yaml`), where `rate_limit`, `waf` and `tls` are these values verbatim and the rest is the dial's spelling. `ui.rate_limit.per_client_requests` is the chart's alone.
 
@@ -60,17 +60,17 @@ A public UI gets a listener of its OWN, a publicly trusted certificate and an HT
 
 ## Limits and TLS on public routes
 
-Five keys set the limits and the TLS floor on the public hostnames:
+Five keys set the limits, the WAF and the TLS floor on the public hostnames:
 
 - `ui.rate_limit` (default on, 6000/Minute, `local`) is each public route's shared bucket, per proxy replica. A distributed credential-stuffing run hits it before the login.
-- `ui.rate_limit.per_client_requests` (default 1200 per `unit`) is a bucket per client address, per route, per proxy replica, on every public route and on every internal-name web route of an internet-facing Service, so one caller's dashboard cannot empty dfe-hyperdx for the rest. 1200 a minute is five users behind one NAT address, each on a 40-tile dashboard refreshing every 10s (240 a minute).
-- `envoyGateway.connectionLimit` (default on, 10000) is the concurrent connections each listener takes per proxy replica.
-- `ui.waf.mode` (default `none`): `none` alone renders. Every public route sits behind OIDC or an app-side login, so managed rules would guard code an unauthenticated caller never reaches.
+- `ui.rate_limit.per_client_requests` (default 1200 per `unit`) is a bucket per client address, per route, per proxy replica, on every public route and on every internal-name web route of an internet-facing Service, so one caller's dashboard can't empty dfe-hyperdx for the rest. 1200 a minute is five users behind one NAT address, each on a 40-tile dashboard refreshing every 10s (240 a minute).
+- `envoyGateway.connectionLimit` (default on, 10000) is the concurrent connections each listener takes, per proxy replica.
+- `ui.waf.mode` (default `none`) renders on `none` alone. Every public route sits behind OIDC or an app-side login, so managed rules would guard code an unauthenticated caller never reaches.
 - `ui.tls` (default `"1.3"`, HSTS on) is the public TLS floor and `Strict-Transport-Security`.
 
 ## What fails the render
 
-The render fails, rather than shipping a weaker edge, for each of these:
+The render fails, rather than shipping a weaker edge, on each of these:
 
 - A public UI with no authentication. Edge OIDC (`edgePolicy`, or `oidc.targetRoutes` naming the route, with a provider configured) counts, as do the three app-side schemes: dfe-ui's NextAuth, Kafbat's OIDC, dfe-hyperdx's `dfe_token` cookie. Nothing else does.
 - The receiver route on an internet-facing Service with no caller auth. The chart can't read the receiver's `config.server.auth.mode`, so `routes.receiver.authMode` restates it, and `header` or `bearer` alone renders. Envoy terminates TLS, so `mtls` never sees a client certificate.
@@ -80,9 +80,9 @@ The render fails, rather than shipping a weaker edge, for each of these:
 - A `ui.public.<name>` with no route, rather than the flag doing nothing.
 - `waf.mode` other than `none`. A WAF terminates TLS above Envoy, which moves the public certificate to the cloud's certificate store.
 
-## What else fails the render
+## Values the render rejects
 
-The render also fails on a value that would weaken or break the edge:
+The render also rejects a value that would weaken or break the edge:
 
 - An entry in any group list, `selfRanges` or `trusted_proxy_cidrs` that isn't a CIDR range, such as a bare address. Envoy Gateway and the load balancer would refuse it at admission, failing the whole gateway sync.
 - A `/0` of either family in `trusted_proxy_cidrs`. Every peer is then trusted, so Envoy takes the client from the leftmost `X-Forwarded-For` entry, which the caller writes. `render_dial.py`, `bootstrap.sh` and the aws root refuse it as well.

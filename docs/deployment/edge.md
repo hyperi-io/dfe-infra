@@ -28,7 +28,7 @@ Buckets are [aws.md](aws.md#how-costs-are-described)'s: relative to the cluster'
 
 ## AWS
 
-One row per mechanism, with its group, tier, default and key.
+One row per mechanism.
 
 <details>
 <summary>All AWS mechanisms, by group and tier</summary>
@@ -44,7 +44,7 @@ One row per mechanism, with its group, tier, default and key.
 | Rate limit, per proxy replica | a b | 1 | on | `edge.product.rate_limit` |
 | CIDR filter per group, at Envoy and the load balancer | a b c d | 1 | empty, so every web route answers 403 | `exposure.groups.<group>.allow` and `.deny` |
 | A CDN's `X-Forwarded-For` believed on public listeners | a b | 2 | none believed | `edge.product.trusted_proxy_cidrs` |
-| Edge OIDC on the admin routes | c | 1 | on | `edge.admin_uis.oidc` |
+| Edge OIDC on the admin routes | c | 1 | on, inert until a provider is named | `edge.admin_uis.oidc` |
 | Admin UI routes, one at a time | c | 1 | off | `edge.admin_uis.public.*` |
 | Class-wide admin kill switch | c | 1 | off | `edge.admin_uis.external` |
 | Receiver on its own load balancer, once senders are named | d | 2 | `loadbalancer`, closed while `allow` is empty | `edge.groups.ingest` |
@@ -62,7 +62,7 @@ One row per mechanism, with its group, tier, default and key.
 
 Public ACME can't validate a private zone, so the internal CA issues internal-name certificates, and `tls.acme.*` or `tls.vault.*` gives a browser-trusted leaf. The forwarder is in [the tunnel's address on AWS](edge-vpn.md#the-tunnels-address-on-aws).
 
-Only some mechanisms cost anything, in the buckets above:
+Some mechanisms cost money, in the buckets above:
 
 | Mechanism | Cost |
 |---|---|
@@ -73,9 +73,9 @@ Only some mechanisms cost anything, in the buckets above:
 | Admin reach-back to one appliance | XS hourly |
 | A CDN or managed WAF in front | S, per GB and per request |
 
-Public web access is default-deny on every cloud flavour ([edge-auth-cloud.md](../edge-auth-cloud.md#internet-facing-defaults)). The filter runs at Envoy for the web routes and at the load balancer for the union of every group, from lists in the deploy repo (`edge.product.allowed_cidrs` is the dial's note of them).
+Public web access is default-deny on every cloud flavour ([edge-auth-cloud.md](../edge-auth-cloud.md#internet-facing-defaults)). The filter runs at Envoy for the web routes and at the load balancer for the union of every group.
 
-The load-balancer half fences the WHOLE front door, so it takes the ingest group's list into its union while an ingest route renders. The aws root applies both dial keys. It adds every NAT gateway's address to the list, so the cluster's callers on the public hostname still get in, and it passes `edge.product.trusted_proxy_cidrs` through as it stands. It trusts no subnet of its own. The NLB hands Envoy the client as the TCP peer, so no host in the VPC can name a client with a forged `X-Forwarded-For` ([edge-auth-cloud.md](../edge-auth-cloud.md#the-client-address-the-fence-judges)). A guarded test run replaces the list with its runner's /32.
+The load-balancer half fences the WHOLE front door, so it takes the ingest group's list into its union while an ingest route renders. The aws root passes `edge.product.trusted_proxy_cidrs` through as it stands, and writes every NAT gateway's address as the cluster's self ranges, which every web group admits, so the cluster's callers on the public hostname still get in. The allow lists come from the deploy repo alone (`edge.product.allowed_cidrs` is the dial's note of them). It trusts no subnet. The NLB hands Envoy the client as the TCP peer, so no host in the VPC can name a client with a forged `X-Forwarded-For` ([edge-auth-cloud.md](../edge-auth-cloud.md#the-client-address-the-fence-judges)). A guarded test run adds its runner's /32 to the self ranges.
 
 ### What the engine API's split gets wrong
 

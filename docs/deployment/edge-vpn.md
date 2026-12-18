@@ -17,7 +17,7 @@ Two doors, both on one public LoadBalancer:
 
 The chart defaults to the LoadBalancer. On AWS it bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
 
-A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default: TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off: it needs a publicly trusted certificate and buys an ingest fleet nothing.
+A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default because TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off because it needs a publicly trusted certificate and buys an ingest fleet nothing.
 
 Tunnel clients live in `100.64.0.0/10`, the CGNAT range RFC 6598 reserves, declared once in `argocd/values/common.yaml` as `vpn.clientCIDR`. Pod and service CIDRs never use it, so an appliance's LAN and the cluster can't collide with client addresses. The chart carves one /24 per tunnel, in listener order, and fails the render on a range with no room for that.
 
@@ -167,7 +167,7 @@ The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID` and `SETUID`, a host
 
 ## Turning it on
 
-A values file in the deploy repo turns the VPN on, like any other app. Through the engine's app-management API:
+A values file in the deploy repo turns the VPN on. Through the engine's app-management API:
 
 ```text
 POST /api/v1/apps/culvert/instances

@@ -34,7 +34,7 @@ The residual quantum exposure is the signature layer. Forge-later hits long-live
 
 ## Profile
 
-Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop the charts turn on. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile, with no classical fallback and no exceptions.
+Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop with a scalo app at one end. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile, with no classical fallback and no exceptions.
 
 | Setting | `cnsa2` (default) | `cnsa2-strict` |
 |---|---|---|

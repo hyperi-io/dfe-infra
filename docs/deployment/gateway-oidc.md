@@ -88,7 +88,7 @@ The Envoy Gateway version pinned in `versions.yaml` (`envoy-gateway`) has two mo
 
 ## Argo CD's own login
 
-Argo CD signs in through the provider the gateway fronts it with. bootstrap reads the gateway's `dfe-oidc-argocd-admin` SecurityPolicy, and `bootstrap/argocd_login.py` turns it into Argo's `oidc.config`: the same issuer and client id, and `clientSecret: $<secret>:client-secret`, a reference to the Secret that policy reads. The value never leaves that Secret. Argo CD's bundled Dex server is turned off.
+With an edge provider configured, Argo CD signs in through the provider the gateway fronts it with. bootstrap reads the gateway's `dfe-oidc-argocd-admin` SecurityPolicy, and `bootstrap/argocd_login.py` turns it into Argo's `oidc.config`: the same issuer and client id, and `clientSecret: $<secret>:client-secret`, a reference to the Secret that policy reads. The value never leaves that Secret. Argo CD's bundled Dex server is turned off. With no provider, Argo keeps its local admin and its chart's Dex.
 
 `argocd-rbac-cm` maps each group in `adminGroups` to `role:admin` and `dfe-infra-viewers` to `role:readonly`, the engine's names (dfe-engine `docs/control-plane/rbac-vocabulary.md`). bootstrap reads the admins off the same policy, so a deployment's own `adminGroups` reaches Argo at the next bootstrap or upgrade. `dfe-infra-viewers` stays read-only even when it is in `adminGroups`. Any other group signs in and sees nothing.
 

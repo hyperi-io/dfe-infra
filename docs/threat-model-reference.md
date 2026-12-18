@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-A deployment that has a CA runs its in-cluster hops over TLS with verification on. dfe-docker Compose stays on HTTP, because there's nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA only when switched on. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
@@ -97,6 +97,26 @@ The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trus
 ### Apps and DaemonSet to OTel collector
 
 OTLP, plaintext, until scalo-rs adds `metrics.otel.tls` and `otel_tracing.tls`.
+
+### OTel collector to the kubelet
+
+TLS on 10250 without verification (`insecure_skip_verify`). The kubeletstats receiver authenticates with its service account and doesn't verify the kubelet's serving certificate, which the node's own CA signs and the collector image doesn't trust. It runs when `clusterTelemetry.kubeletStats.enabled`.
+
+### OTel collector to the data operators' metrics
+
+An HTTPS scrape with a bearer token, without verification (`insecure_skip_verify: true`). The operator's serving certificate comes from its own cert-manager Issuer, which isn't in the collector's trust store. It runs when `clusterTelemetry.platformComponents.enabled`.
+
+## The DocumentDB store
+
+The DocumentDB store is dfe-hyperdx's state, in `cnpg`: the DocumentDB gateway on 10260 in front of PostgreSQL, in each instance pod. A ClusterIP Service follows the primary.
+
+dfe-hyperdx's login holds readWriteAnyDatabase and clusterAdmin, so it reads and writes every database in the store, and dfe-hyperdx alone reads its copy.
+
+dfe-hyperdx alone may open 10260, the instances alone open each other's 5432, and CloudNativePG alone opens 8000 (`documentdbAccess`, `helm/charts/network-policies`).
+
+The instance pods sit outside `data-ingress-policy` and take their whole ingress from `allow-documentdb-ingress`, so the gateway, collector and ClickHouse operator namespaces reach none of their ports.
+
+PostgreSQL on 5432 serves the store's replicas over client-certificate TLS and its gateway over localhost. CloudNativePG's last pg_hba rule takes a SCRAM password from any address, so the chart takes the password off the superuser the operator creates with a published one (`helm/charts/documentdb/templates/documentdb.yaml`). That leaves dfe-hyperdx's login the one password role.
 
 ## Accepted risks
 
