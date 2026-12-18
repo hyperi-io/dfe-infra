@@ -1,6 +1,6 @@
 # Upgrade reference
 
-Component notes that sit behind [upgrades.md](upgrades.md): how `dfe-ops upgrade` migrates old value keys, holds Kafka back for a soak, and what moves when the dfe-hyperdx document store upgrades.
+Component notes behind [upgrades.md](upgrades.md): how `dfe-ops upgrade` migrates old value keys, holds Kafka back for a soak, converts the Strimzi CRDs and moves the dfe-hyperdx document store.
 
 ## Value-key migration
 
@@ -14,6 +14,7 @@ Component notes that sit behind [upgrades.md](upgrades.md): how `dfe-ops upgrade
 
 Each rule has these keys:
 
+- `from`: the old key, or several as a comma-separated scalar. `to`: the new key, which every kind but `refuse` and `report-dropped` needs.
 - `kind`: one of the six below.
   - `move`: the new key takes the old one's value, and `--finalise` drops the old.
   - `copy`: the same, and the old key stays because something still reads it.
@@ -21,6 +22,10 @@ Each rule has these keys:
   - `derive-entries`: an `enrichment_tables` entry for each table file, at `dir`.
   - `refuse`: the plan is BLOCKED until a person takes the key out.
   - `report-dropped`: the thin charts read nothing in its place.
+- `prefix`: for `derive-identity`, the text put before the old value.
+- `shape`: `list` wraps a one-line old value as a one-item list under the new key.
+- `dir`, `dirKey` and `legacyDir`: for `derive-entries`, where the new entries mount, the key that moves the old mount, and the old mount path.
+- `why`: the reason the rule exists, for the plan's report.
 - `apps`: the `deploy.service` names it applies to, or `*` for every one.
 - `files`: overlays (`values/*-values.yaml`), and `common` (`infra/common.yaml`) where named. The default is overlays.
 - `unless`: `pinned-override`, on a `refuse` rule. An `image.tag` or `image.digest` equal to the half of pins.yaml's `overrides.apps` entry for the file's service that `dfe-stack resolve --emit-values` writes is a deliberate pin, so it isn't refused.
@@ -42,6 +47,12 @@ A version bump can fail with `Apply failed with 1 conflict: conflict with "fabri
 
 dfe-hyperdx keeps its state in a DocumentDB cluster that the DocumentDB operator runs on CloudNativePG (`helm/charts/documentdb`), in the `cnpg` namespace.
 
-Between DocumentDB releases the upgrade is in place and two-phase. The binary moves first, with `documentdb.version` and the extension and gateway images in the chart's values, and reverting them rolls it back. The schema moves when `spec.schemaVersion` is set, and not otherwise. That runs `ALTER EXTENSION documentdb UPDATE` and can't be undone, and the chart sets none. Upstream's runbook: https://github.com/documentdb/documentdb-kubernetes-operator/blob/1.0.0/docs/operator-public-documentation/preview/operations/upgrades.md
+Between DocumentDB releases the upgrade is in place and two-phase. The binary moves first, with `documentdb.version` and the extension, gateway and postgres images in the chart's values, and reverting them rolls it back. The schema moves only when `spec.schemaVersion` is set. That runs `ALTER EXTENSION documentdb UPDATE` and can't be undone, and the chart sets none. See the [DocumentDB operator's upgrade runbook](https://github.com/documentdb/documentdb-kubernetes-operator/blob/1.0.0/docs/operator-public-documentation/preview/operations/upgrades.md).
 
 The operator mounts the extension as an image volume, which needs the Kubernetes ImageVolume feature: on from Kubernetes 1.35, and behind a feature gate on 1.34.
+
+CloudNativePG 1.29 is end-of-life upstream, and 1.29.3 its last release.
+
+## Strimzi CRD conversion
+
+The Strimzi 0.x to 1.x lift converts the stored version of ten CRDs: `kafkas`, `kafkanodepools`, `kafkatopics`, `kafkausers`, `kafkaconnects`, `kafkaconnectors`, `kafkabridges`, `kafkamirrormaker2s` and `kafkarebalances` in `kafka.strimzi.io`, and `strimzipodsets.core.strimzi.io`. Once converted they store `v1` alone, and there's no conversion back. To check by hand, read `.status.storedVersions` from `kubectl get crd <name> -o json`, the field `check_strimzi_conversion` in `scripts/dfe_ops_upgrade.py` reads.

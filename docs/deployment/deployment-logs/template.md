@@ -42,7 +42,7 @@ Status and notes for each sync wave. The wave 1-3 operators include DocumentDB a
 | 1-3 | Karpenter, network policies, Envoy config, KEDA, operators | ? | ? |
 | 4 | Kafka, ClickHouse, DocumentDB, deploy-repo Forgejo | ? | ? |
 | 5 | dfe-engine | ? | ? |
-| 6 | OTel collector | ? | ? |
+| 6 | OTel collector, Kafbat, links | ? | ? |
 | 7 | DFE apps, dfe-hyperdx | ? | ? |
 
 ## Smoke Tests
@@ -51,10 +51,16 @@ Result and notes for each smoke test:
 
 | Test | Result | Notes |
 | --- | --- | --- |
+| Readiness gate | ? | ? |
+| CORE e2e | ? | ? |
 | Layer 1 | ? | ? |
-| Data platform | ? | ? |
+| Layer 2 data platform | ? | ? |
 | Auth & ingress | ? | ? |
+| HyperDX auth, data and embed | ? | ? |
+| Forgejo to Argo webhook | ? | ? |
+| Transform file sets | ? | ? |
 | KEDA | ? | ? |
+| KEDA scale proof | ? | ? |
 
 ## Issues Found + Fixes
 

@@ -34,7 +34,7 @@ The role is created under the account's permissions boundary when the cloud guar
 The receiver keeps its read offsets on a small PersistentVolumeClaim, one replica, replaced with `Recreate`. A replacement pod resumes from the checkpoint. The lookback (`aws.initialLookback`) applies when there is no checkpoint yet, and not otherwise.
 
 Recovery after an outage has three limits:
-- The checkpoint. Events before it are delivered.
+- The checkpoint. The receiver resumes from its stored offset and doesn't re-read events before it.
 - The CloudWatch retention. Events older than it are gone, whatever the checkpoint says.
 - The exporter retry ceiling. If the gateway is down for longer than `maxElapsedTime`, the queued batches are dropped.
 
@@ -54,6 +54,6 @@ The collector ships a receiver per cloud, and its Go SDK picks up Pod Identity n
 
 Under the `otel` sink, CloudWatch is a catch-up window and the otel database holds the history, so retention is pre-trimmed. Hence the shortest period by default.
 
-What it costs. Upstream labels the awscloudwatch receiver alpha, so we pin the collector version and the cloud cycle tests the feed. DFE's AWS sources and fetchers are stable and unaffected. The rows are generic OTel logs. GuardDuty and Security Hub findings have no receiver, so they stay out.
+What it costs. Upstream labels `aws_cloudwatch` alpha, and `azure_event_hub` and `googlecloudpubsub` beta, so we pin the collector version and the cloud cycle tests the feed. DFE's AWS sources and fetchers are stable and unaffected. The rows are generic OTel logs. GuardDuty and Security Hub findings have no receiver, so they stay out.
 
 The integration smoke test needs a fresh EKS audit row from the AWS flavour. CloudTrail is reported and never fails the run, because management events are sparse on a quiet account.

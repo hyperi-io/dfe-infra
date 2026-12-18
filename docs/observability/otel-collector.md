@@ -1,12 +1,12 @@
 # The otel collector chart
 
-`helm/charts/otel-collector` runs the collector that carries the stack's own telemetry: OTLP from the services, scrapes of the cluster and its dependencies, and each node's container logs. Everything ends in the `otel` tables of ClickHouse, which dfe-hyperdx reads. The provider's own logs run in a third workload, described in [provider logs](provider-logs.md). The scrapers the gateway runs are in [cluster telemetry](cluster-telemetry.md).
+`helm/charts/otel-collector` runs the collector that carries the stack's own telemetry: OTLP from the services, scrapes of the cluster and its dependencies, and each node's container logs. Everything ends in the `otel` tables of ClickHouse, which dfe-hyperdx reads. The provider's own logs run in a third workload, described in [provider logs](provider-logs.md). The scrapers the gateway and node agent run are in [cluster telemetry](cluster-telemetry.md).
 
 ## Workloads
 
 - `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC) and 4318 (HTTP), runs the cluster, ClickHouse, Kafka and Prometheus scrapes, and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
 - `<project>-otel-collector-daemonset` DaemonSet, one pod per node. It reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway.
-- `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service, and a failed receiver restarts only this pod.
+- `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service under its own ServiceAccount, and a failed receiver restarts only this pod.
 - `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).
 
 The gateway's `exporters.clickhouse` is the default sink. `exporters.hyperdx` pushes OTLP to a dfe-hyperdx collector instead and stays off, because the dfe-hyperdx image has no OTLP listener.
@@ -29,7 +29,7 @@ Resizing a container resizes what it may buffer. The chart fails to render if th
 
 Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 
-- Gateway to ClickHouse (and the hyperdx push): `gateway.export.maxElapsedTime`, 120s.
+- Gateway to ClickHouse (and the dfe-hyperdx push): `gateway.export.maxElapsedTime`, 120s.
 - DaemonSet to the gateway: `daemonset.export.maxElapsedTime`, 60s.
 - Provider-logs to the gateway: `clusterTelemetry.providerLogs.deployment.export.maxElapsedTime`, 60s.
 

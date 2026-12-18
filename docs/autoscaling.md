@@ -53,7 +53,7 @@ config:
 ---
 flowchart LR
     accTitle: L4 Detail -- Autoscaling layers
-    accDescr: On every target the HPA KEDA drives reads a CPU trigger and a pressure trigger through dfe-keda-shim and takes the higher. Pods it cannot place go Pending, and the node layer adds nodes with a static pool on-prem or Karpenter on AWS.
+    accDescr: On every target the HPA KEDA drives reads a CPU trigger and a pressure trigger through dfe-keda-shim and takes the higher. Pods it cannot place go Pending. On AWS, Karpenter adds nodes for them. On-prem the static pool adds none, so they stay Pending.
     subgraph pods["Pod scaling, every target"]
         direction LR
         cpu("<b>CPU trigger</b>")
@@ -62,10 +62,10 @@ flowchart LR
         cpu --> hpa
         shim --> hpa
     end
-    subgraph nodes["Node scaling, per target"]
+    subgraph nodes["Node layer, per target"]
         direction TB
-        static("<b>Static pool</b><br/><span>on-prem</span>")
-        karpenter("<b>Karpenter</b><br/><span>AWS</span>")
+        static("<b>Static pool</b><br/><span>on-prem, fixed size</span>")
+        karpenter("<b>Karpenter</b><br/><span>AWS, adds nodes</span>")
         static ~~~ karpenter
     end
     pods -->|pods Pending| nodes
@@ -91,13 +91,13 @@ Node scaling forks by target. The fork is declared here and never assumed inside
 
 ## Pod scaling
 
-Each app's thin chart (scalo-rs `charts/scalo-service`) ships its ScaledObject, and dfe-extras ships the hunt runner's. On-prem and cloud run the same ScaledObjects.
+An app's thin chart (scalo-rs `charts/scalo-service`) ships its ScaledObject where the app's contract turns KEDA on, and dfe-extras ships the hunt runner's. A singleton app never scales. On-prem and cloud run the same ScaledObjects.
 
 Two triggers render and the HPA takes the higher. The app charts ship `keda.cpu` (the native scaler, nothing of ours in the path) and a `metrics-api` entry in `keda.extraTriggers` (`argocd/values/apps/_fragments/pressure-trigger.yaml`). That entry is the scalo ScalingPressure composite, read through the fail-safe dfe-keda-shim. A tier or an instance drops it with `keda.extraTriggers: []`.
 
 - The shim matches the bare `scaling_pressure` gauge and any `<prefix>_scaling_pressure` for that ServiceName (dfe-engine `scaling_pressure.py`), so an app's metrics namespace needs no app release.
 - The shim address comes from the release namespace, so a deployment in any namespace reaches it without a values override. `keda.pressure.shimAddress` is for a shim outside the release namespace.
-- The three transforms have the pressure trigger in their single, scale and mesh profiles. Their slim profiles have none, so cpu is the one trigger there.
+- dfe-receiver and dfe-loader carry the pressure trigger in every tier but slim. dfe-transform-vrl, dfe-transform-vector and dfe-archiver carry it in their single and scale profiles. Slim has none, so cpu is the one trigger there.
 - The hunt runner scales on its due-hunt backlog through the same shim. That trigger is off by default: `huntRunner.autoscaling.enabled` in the dfe-engine values turns it on.
 
 `bootstrap/keda-scale-test.sh` tests the path on each deploy:
@@ -112,7 +112,7 @@ Two triggers render and the HPA takes the higher. The app charts ship `keda.cpu`
 
 > **Coming from Splunk or Elastic?** DFE scales pods on a composite pressure signal beside the CPU trigger. The composite gates to 0 when the downstream sink's circuit is open and forces 100 over the memory threshold, which CPU alone can't see.
 
-CPU at 70% is the baseline everywhere and never comes out. It's native KEDA with nothing of ours in the path, so a component outage can't take scaling with it. Each tier decides whether the composite renders beside it.
+CPU at 70% is the baseline in every tier, and no tier drops it. It's native KEDA with nothing of ours in the path, so a component outage can't take scaling with it. Each tier decides whether the composite renders beside it.
 
 Pressure and replica ceiling by tier:
 
@@ -120,17 +120,17 @@ Pressure and replica ceiling by tier:
 | --- | --- | ---: |
 | slim | off | 2 |
 | single | on | 3 |
-| mesh | on | 10 |
 | scale | on | 12 |
 
 - Slim has no broker and a 2-replica ceiling. CPU is the whole signal worth having, and the shim isn't worth putting in the path for it.
 - Single has a broker, so `kafka_lag` measures the backlog an I/O-bound loader's CPU hides. The ceiling is the partition count the kafka chart derives for one broker (3), because a 4th consumer joins the group and gets nothing.
-- Mesh has no broker, but every stage holds what the next hasn't taken, so `buffer_depth` and `memory` stand in for `kafka_lag`. Replicas share load through the Service, so no partition count bounds the ceiling.
-- Scale has a broker. The ceiling is a DIVISOR of the derived partition count (12) so every reachable replica count holds the same number of partitions. At 10, two consumers hold 2 and eight hold 1, and the busy pair sets the group's lag.
+- Scale has a broker. The kafka chart derives the partition count from `consumerCeiling`, peak ingest and the broker count ([Sizing dials](deployment/kafka/README.md#sizing-dials)), which is 12 on 3 brokers at the defaults. The KEDA ceiling is set to divide it, so at the ceiling every consumer holds one partition. A replica count that doesn't divide 12 shares unevenly: at 10, two consumers hold 2 and eight hold 1, and the busy pair sets the group's lag.
 
-Why the composite pressure and not KEDA's native `kafka` scaler? The native scaler reads consumer-group lag from the broker and needs no shim. It's blind to the two things that decide whether another pod helps. The composite gates to 0 when the downstream sink's circuit is open (more loaders can't relieve a dead ClickHouse) and forces 100 over the memory threshold (scale before the OOM). Lag alone would scale the loader out against a sink that is refusing writes, and the composite has the lag term in it. A deployment that wants the native scaler can have it: `keda.triggers` takes a verbatim scaler list the chart passes straight through.
+Why the composite pressure and not KEDA's native `kafka` scaler? The native scaler reads consumer-group lag from the broker and needs no shim. It's blind to the two things that decide whether another pod helps. The composite gates to 0 when the downstream sink's circuit is open (more loaders can't relieve a dead ClickHouse) and forces 100 over the memory threshold (scale before the OOM). Lag alone would scale the loader out against a sink that is refusing writes, and the composite has the lag term in it.
 
-The thresholds are inherited. 70 on both the CPU trigger and the 0-100 composite came across from the fleet default with no load run behind it. Sizing them needs a run with more source topics or more partitions on `default_land` than a single-source rig has, because replicas 4-12 would otherwise idle.
+A deployment that wants the native scaler sets `keda.triggers`, a verbatim scaler list that replaces the built-in cpu and kafka triggers, with `keda.extraTriggers: []` to drop the pressure trigger the chart still appends.
+
+The thresholds are inherited. 70 on both the CPU trigger and the 0-100 composite came across from the fleet default with no load run behind it. Sizing them needs a run with more source topics or more partitions on `main_land` than a single-source rig has, because replicas 4-12 would otherwise idle.
 
 ## The fork decision for DFE deployments
 
@@ -167,6 +167,6 @@ On by default, in the engine. The chart renders nothing until you set `huntRunne
 
 A hunt that busts a ClickHouse resource limit (memory, rows or quota) fails its neighbours too, and every retry fails again. The hunt runner counts those failures per hunt, and after `failures` of them inside `windowSeconds` (3 in 3600 s at the defaults) it stops the hunt. Other failures, such as a syntax or connection error, are not counted.
 
-The stop is its own `hunt_state` row keyed `<hunt_id>#stopped`, so it survives a runner restart. The hunt list and detail show `auto_disabled_at` and `auto_disabled_reason` (`resource_limit:<code>`). A PUT on the hunt with `enabled: true` clears it. The runner counts each stop in `hunt_autodisabled_total{hunt_id,reason}`.
+The stop is its own `hunt_state` row keyed `<hunt_id>#stopped`, so it survives a runner restart. The hunt list and detail show `auto_disabled_at` and `auto_disabled_reason` (`resource_limit:<code>`). A PUT on the hunt with `enabled: true` clears it. The runner counts each stop in `dfe_hunt_autodisabled_total{hunt_id,reason}`.
 
 `huntRunner.autodisable.enabled: false` turns it off, and an empty value takes the engine's default. Only the hunt runner reads these, so the engine pod gets none of them. A value the engine can't parse fails the render.

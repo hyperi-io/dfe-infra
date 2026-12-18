@@ -1,8 +1,6 @@
 # Upgrades
 
-<!-- docs-gate: off process -- the rc tags are published stack tags, and these upgrade steps are keyed to them -->
-
-Every upgrade is a committed diff in the deployment repo, applied in a declared order, with a pre-flight that names what can't be rolled back. Moving off a pre-2.2 private-cloud deployment is a separate job: [migrating-from-2.1.md](migrating-from-2.1.md).
+Every upgrade is a committed diff in the deployment repo, applied in a declared order, with a pre-flight that names what can't be rolled back. To move a pre-2.2 private-cloud deployment, see [migrating from 2.1](migrating-from-2.1.md).
 
 > **Coming from Splunk or Elastic?** DFE records deployment changes in git. `dfe-ops upgrade` checks the proposed stack change and runs its upgrade hooks, and the pre-flight lists irreversible steps before apply.
 
@@ -45,7 +43,7 @@ A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because th
 
 ## dfe-ops upgrade
 
-`dfe-ops upgrade <verb> --deploy <dfe-deploy checkout> [--to <stack>]` walks `upgrade-order.yaml` stage by stage. Run it along a path `check-upgrade` reports as `SUPPORTED`, and no other. `--to` defaults to the `current` pointer in `versions.yaml`, and FROM is `base.dfe-infra` in `pins.yaml`. When `pins.yaml` already names TO but the cluster secret's `dfe.hyperi.io/stack_version` names another stack, an earlier `apply` stopped before its retarget, and FROM is that stack. `--help` lists five verbs:
+`dfe-ops upgrade <verb> --deploy <dfe-deploy checkout> [--to <stack>]` walks `upgrade-order.yaml` stage by stage. Run it along a path `check-upgrade` reports as `SUPPORTED`, and no other. `--to` defaults to the `current` pointer in `versions.yaml`, and FROM is `base.dfe-infra` in `pins.yaml`. FROM comes from the upstream `pins.yaml` while a local stage commit is unpushed, and from the cluster secret's `dfe.hyperi.io/stack_version` when the deploy repo has no `pins.yaml`. `apply` also takes that annotation as FROM when `pins.yaml` already names TO but the annotation names another stack, because an earlier `apply` stopped before its retarget. `--help` lists five verbs:
 
 - `plan` diffs the pinned stack against the target, runs `dfe-stack compat-check --strict`, prints the route, and writes the numbered plan to `--out`, by default `.tmp/upgrades/<from>-to-<to>.md` in the dfe-infra checkout. <!-- doc-paths: ignore --> It never writes to the deploy repo. A move with no route blocks the plan. Exit 0 is clean, 1 is blocked, 2 means the deploy repo or stack name don't resolve.
 - `preflight` is the gate `apply` won't run without.
@@ -56,9 +54,10 @@ A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because th
 `preflight` prints `PASS` or `FAIL` with the evidence for each check:
 
 - the path is verified and the deploy repo is clean
+- the ingest door (`exposure.groups.ingest`) and the web plane (`exposure.groups` console and api) are stated when the move crosses the stack that changed them
+- every old value key can be carried onto its thin-chart key, checked when the move crosses `since` in `values-migrations.yaml`
 - the cluster answers, every Argo Application is Synced and Healthy, and no KafkaRebalance is running
-- ClickHouse carries no merge past `--clickhouse-merge-threshold` (default 300 seconds)
-- no `schema_lock` table's quorum names a part every replica has lost
+- ClickHouse carries no merge past `--clickhouse-merge-threshold` (default 300 seconds), and no `schema_lock` table's quorum names a part every replica has lost
 - all ten Strimzi CRDs store `v1` alone, checked when the plan crosses the conversion
 - the on-prem node capacity holds the new sizing
 - a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step
@@ -75,7 +74,7 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 - commits (`chore(upgrade): <stack> stage <n> -- <keys>`), and pushes with `--push` alone
 - holds until Argo converges and every Deployment and StatefulSet in the DFE namespace has rolled out, within `--timeout` (default 900 seconds)
 
-The first commit has the whole pin move, and `target_revision` moves once, at the first stage that moves an Argo-managed component. `bootstrap.sh` installs external-secrets, cert-manager and Argo CD before Argo exists, so their pins move nothing on the cluster. `apply` prints `[DONE]` where the chart version on the Deployment's `helm.sh/chart` label matches the pin, otherwise `[PENDING]` with the helm command to run. It never runs that command, and a run with anything pending ends `NOT complete` with exit 1. Re-running `bootstrap.sh` at the target stack upgrades each one it installed instead. One whose namespace bootstrap didn't annotate stays adopted.
+The first commit has the whole pin move, and `target_revision` moves once, at the first stage that moves an Argo-managed component. `bootstrap.sh` installs external-secrets, cert-manager and Argo CD before Argo exists, so their pins move nothing on the cluster. `apply` prints `[DONE]` where the chart version on the Deployment's `helm.sh/chart` label matches the pin, otherwise `[PENDING]` with the helm command to run. An Argo CD that `bootstrap/argocd_release.py` doesn't recognise as bootstrap's own reads `[ADOPTED]` and is left to its owner. `apply` never runs the helm command, and a run with anything pending ends `NOT complete` with exit 1. Re-running `bootstrap.sh` at the target stack upgrades each one it installed instead. One whose namespace bootstrap didn't annotate stays adopted.
 
 After the last wait, a plan that moves the engine or its dfe-schemas pin reads the engine's schema gauges inside each Ready `dfe-engine` pod, within `--timeout`. A failed or observed pass, or a change it declined as drift or from an overlay, exits 1 with the counts. The engine stays Ready through a refusal, so the rollout waits can't see one. `GET /api/v1/system/schema` on the engine lists the objects, and `--skip-schema-check` skips the read.
 
@@ -85,7 +84,7 @@ After the last wait, a plan that moves the engine or its dfe-schemas pin reads t
 
 A failed push leaves its stage's commit behind. A re-run pushes a stage 1 commit at stage 1. A later stage's commit would land out of order, so `apply` exits 1 and prints the commands that keep it on a branch, drop it and resume with `--from`.
 
-`rollback --to <stack>` refuses by name a step with `rollback: none` and no `finalise`, or a `finalise`-bearing step with a marker on a move between the target and the current stack. A marker from an earlier upgrade isn't read. It refuses a Kafka rollback as well when a live `status.kafkaMetadataVersion` is above the target's Kafka line. It needs `--push` to move `target_revision` back.
+`rollback --to <stack>` reverses the plan and refuses the one-way steps. The [rollback runbook](upgrade-rollback.md#the-rollback-command) lists each refusal.
 
 ## migrate-values
 
@@ -99,7 +98,7 @@ Re-run the sizing resolver with a changed estimate, focus or ratio and diff the 
 - DRAIN-FIRST: broker count down. `remove-brokers` moves data off the broker before its pod goes.
 - LOCKED: the six fields in `sizing.yaml`'s `locked:` section: partition count, storage model, Kafka provider, combined against separate KRaft controllers, the cloud token and the AZ count. The resolver rejects a move in any of them without `--migrate` and the runbook it names.
 
-On EKS the control plane goes first, then Karpenter drift rolls the nodes. On MSK the Kafka version moves in place and Express broker size moves vertically. Pre-flight checks version skew from `versions.yaml`: librdkafka against the broker, the ClickHouse client against the server, Karpenter against the Kubernetes version.
+On EKS the control plane goes first, then Karpenter drift rolls the nodes. On MSK the Kafka version moves in place and Express broker size moves vertically. `plan` and `apply` run `dfe-stack compat-check --strict`, which enforces the operator, datastore and app pairing rules in `constraints/<stack>.yaml`.
 
 Kafka and the dfe-hyperdx document store have their own upgrade notes in [the upgrade reference](upgrade-reference.md).
 

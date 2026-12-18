@@ -14,7 +14,7 @@ gnmic:
   targets:
     core-router-1:
       address: core-router-1.example.com:57400
-      tls-ca: /etc/gnmic/ca.crt
+      tls-ca: /etc/gnmic-tls/ca.crt
   credentials:
     secretName: device-login
 ```
@@ -27,6 +27,6 @@ The values:
 - `output.metricPrefix`: the prefix on every metric name.
 - `output.counterPatterns`: regexes over a value's name. A match exports as a cumulative sum and the rest as gauges.
 
-The chart never creates the login Secret. The deployment's secret store supplies it. A certificate authority or client certificate a target names has to be mounted at the path it gives, which the chart does not do either. Devices are reached from the collector's namespace, which carries no network policy.
+The chart never creates the login Secret. The deployment's secret store supplies it. A certificate authority or client certificate a target names has to be mounted at the path it gives, which the chart does not do either. The chart mounts its own config at `/etc/gnmic`, so mount a CA elsewhere. Devices are reached from the collector's namespace, which carries no network policy.
 
 Gauges go to `otel_metrics_gauge` and counters to `otel_metrics_sum`, under `ServiceName` `gnmic`. `MetricName` is the prefix, then the gNMI path with `/` and `-` as `_`, and the target's name and the path's keys are attributes. dfe-docker runs the same service. Its `make test-gnmi` starts the lemming device emulator and asserts rows in `otel_metrics_gauge`.

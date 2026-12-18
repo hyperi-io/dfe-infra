@@ -2,7 +2,9 @@
 
 NiFi feeds DFE in two ways. It pushes records to `dfe-receiver` over HTTP with InvokeHTTP, or it writes NDJSON files that `dfe-fetcher` tails. DFE is not a NiFi node, and Site-to-Site is out of scope.
 
-Everything below was tested on the Docker install with NiFi 2.x. The results, one row per test:
+Everything below was tested on `2026-11-13` with NiFi `2.12.0` on the Docker install, running the app versions stack `2.2.2` pins (`dfe-receiver` `v1.15.67`, `dfe-fetcher` `v1.4.54`).
+
+The results of that run, one row per test:
 
 | Item | Result | Number |
 | --- | --- | --- |
@@ -39,13 +41,13 @@ The receiver's answers, and the relationship each lands on in NiFi:
 - `429` (No Retry): the per-client `server.rate_limit`, off by default, is exhausted.
 - A connection error (Failure): the receiver was down.
 
-Wire Retry and Failure back into InvokeHTTP. Wire No Retry to somewhere that keeps the batch, such as PutFile. InvokeHTTP doesn't penalise a 4xx by default (`Request Failure Penalization Enabled` is false), so a 413 goes straight there and never loops. With the rate limit on, a 429 arrives on No Retry as well. Set the property to true, test `${invokehttp.status.code}` and send the 429 batches back into InvokeHTTP, so each waits out the penalty first. A request stops at the first record the receiver refuses, so a retained 400 batch can hold records it took. Deduplicate before replaying it.
+Wire Retry and Failure back into InvokeHTTP. Wire No Retry to somewhere that keeps the batch, such as PutFile. InvokeHTTP doesn't penalise a 4xx by default (`Request Failure Penalization Enabled` is false), so a 413 goes straight there and never loops. With the rate limit on, a 429 arrives on No Retry as well. Set the property to true, test `${invokehttp.status.code}` and send the 429 batches back into InvokeHTTP, so each waits out the penalty first. A record refused for good doesn't stop the batch, so a retained 400 batch can hold valid records the receiver already took. Deduplicate before replaying it.
 
 The receiver's default `server.max_body_size` is 10,485,760 bytes and the Docker install sets 8,000,000 (`DFE_RECEIVER_MAX_BODY_SIZE`). It measures the body after gzip is undone, so compression doesn't get a batch past it. NiFi doesn't split a refused batch, so cap batch size upstream of InvokeHTTP. Batches of 152 to 154 KB (about 1,000 records) were all accepted.
 
 A stopped loader doesn't cause a 503, because Kafka holds the records and the receiver confirms them. A broker that stops answering does.
 
-On a Kubernetes deployment the receiver's ingest door is the deployment's edge, described in [the ingest edge](ingest-edge.md). The Docker install serves `/ingest` over plain HTTP, and the receiver logs `tls=false` at startup.
+On Kubernetes the receiver's ingest door is the deployment's edge ([the ingest edge](ingest-edge.md)). The Docker install serves `/ingest` over plain HTTP, and the receiver logs `tls=false` at startup.
 
 ## Pull with the fetcher
 
@@ -60,7 +62,7 @@ fetcher:
     units:
       - unit: nifi
         tail:
-          include: ["/data/nifi/*.ndjson"]
+          include: ["/mnt/input/*.ndjson"]
           read_from: beginning
           decoder: ndjson
           data_dir: /var/lib/dfe-fetcher/tail/nifi
@@ -68,6 +70,6 @@ fetcher:
 
 `data_dir` is required. The engine accepts and deploys a tail unit without it, and the fetcher rejects it and keeps its old config.
 
-The Docker `dfe-fetcher` service mounts `dfe-app-config`, `dlq-spool` and `fetcher-cursors` alone (dfe-docker `docker-compose.yml`), so the directory NiFi writes to needs a compose overlay that mounts it read-only. Apply it with `make apply SERVICES=dfe-fetcher STORAGE_FLAGS="-f <overlay>"`, because a bare `docker compose up dfe-fetcher` has no Kafka broker list and exits.
+On Docker, set `DFE_FETCHER_INPUT_DIR` to the absolute host directory NiFi writes to, readable by uid 1000, and run `make apply SERVICES=dfe-fetcher`. The dfe-docker `make` mounts it read-only at `/mnt/input` in `dfe-fetcher`, which is why the `include` above names that path.
 
-Rows from this source landed in the `default` org, because the engine renders `org_id: default` into the fetcher config and no ingest credential is involved.
+No ingest credential is involved. The engine stamps each record's `_org_id` from the source's `fetcher.org`, or with none from your org's first tenant id, or `unassigned` while no org is named as yours.

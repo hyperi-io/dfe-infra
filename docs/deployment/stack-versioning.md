@@ -4,7 +4,7 @@ DFE is made of independently released parts: the Rust data plane, dfe-engine, df
 
 `versions.yaml` in dfe-infra is the one place every pinned version is set: bootstrap components, operators, data services and every `dfe-*` image. A drift check (`scripts/check_versions_drift.py`) fails the build when a chart, ApplicationSet or bootstrap manifest disagrees with it.
 
-A stack release is a dfe-infra tag, so `versions.yaml` frozen at tag `X.Y.Z` is the manifest for DFE X.Y.Z. People set the `current` pointer and its stack entry, and the Stack Release workflow (`.github/workflows/release.yml`) cuts the tag once `current` has none. Nobody hand-tags. `dfe-schemas` and `dfe-deploy` hold content rather than images. They're tagged in step with each stack release and recorded in `versions.yaml` like any other component.
+A stack release is a dfe-infra tag, so `versions.yaml` frozen at tag `X.Y.Z` is the manifest for DFE X.Y.Z. People set the `current` pointer and its stack entry, and the Stack Release workflow (`.github/workflows/release.yml`) cuts the tag once `current` has none. Nobody hand-tags. `dfe-schemas` and `dfe-deploy` hold content rather than images. `versions.yaml` records their tags under `content:`, like any other component.
 
 One pin in the deploy repo selects a `versions.yaml`, and that file names every image, chart and content tag in the stack.
 
@@ -92,7 +92,7 @@ flowchart LR
 
 The deploy repo's `pins.yaml` has `base.dfe-infra`, the one version that selects the stack, and a `channel` (`alpha`, `beta`, `rc` or `release`). Bumping the pin moves charts, operators and every app image in one reviewed commit and leaves `values/` and `config/` alone ([state and repositories](state-and-repos.md)).
 
-There's no `dfe-schemas` pin. The wheel rides inside the engine image, so the engine pin selects the schema release.
+`pins.yaml` has no `dfe-schemas` pin. The wheel rides inside the engine image, so the engine pin selects the schema release. `content.dfe-schemas` in `versions.yaml` records that release, and `dfe-stack release-gate` fails a stack whose entry isn't the one the pinned engine's `uv.lock` names.
 
 ## Overrides and upgrades
 
@@ -112,7 +112,7 @@ To apply an override, `--emit-values` writes per-service fragments (`image.tag` 
 
 Each release's `versions.yaml` has `stack.previous`, the verified from-versions for that release. `dfe-stack graph` derives the whole upgrade graph from those entries, so no graph file needs curating. `dfe-stack check-upgrade --from A --to B` gives the verdict. A declared `previous` list is authoritative for its release, plus a derived edge from the release its own candidates start at. Otherwise the rule is sequential minors with free patch hops.
 
-`upgrade-order.yaml` sets the order an upgrade applies in: bootstrap, operators, data services, then apps. `stack.upgrade-order` in `versions.yaml` is a record the rendered manifest prints, and no code orders a rollout by it. [Upgrades](upgrades.md) walks an upgrade and [rollback](upgrade-rollback.md) undoes one.
+`upgrade-order.yaml` sets the order an upgrade applies in: bootstrap, operators, data services, then apps. `stack.upgrade-order` in `versions.yaml` is a note the rendered manifest leaves out, and no code orders a rollout by it. [Upgrades](upgrades.md) walks an upgrade and [rollback](upgrade-rollback.md) undoes one.
 
 Patches are cumulative. The components of one stack are tested together and move together. A patch can move an API between dfe-engine, dfe-ui and dfe-hyperdx, so upgrade all three at once.
 
@@ -120,9 +120,9 @@ Patches are cumulative. The components of one stack are tested together and move
 
 Component repositories release on separate lines, each with a semantic-release tag and a GHCR image. A stack release is a `dfe-stack cut` against `versions.yaml` ([cutting a stack](../cutting-a-stack.md)). The drift check and the integrated test suites, which drive data from the receiver to ClickHouse, check it, and then it's tagged.
 
-On the tag, the same workflow renders the manifest and a flat image list for air-gap mirroring. It publishes both as a cosign-signed OCI artifact beside the images, so a mirror verifies offline. The deploy tooling's version is in the manifest, because an unpinned installer makes a build impossible to reproduce. A component can be dropped from the set when keeping it costs more than it's worth, and the release notes say so.
+On the tag, the same workflow renders the manifest and a flat image list for air-gap mirroring. It publishes both as a cosign-signed OCI artifact beside the images, so a mirror verifies offline. `versions.yaml` also pins the toolbox image family under `toolbox:`, and `dfe-stack verify` checks those images exist for linux/amd64 and linux/arm64. A component can be dropped from the set when keeping it costs more than it's worth, and the release notes say so.
 
-`scripts/dfe-stack` does all of it:
+The main `scripts/dfe-stack` subcommands:
 
 | Subcommand | Does |
 |---|---|
@@ -132,5 +132,7 @@ On the tag, the same workflow renders the manifest and a flat image list for air
 | `check-upgrade --from A --to B` | The verdict on an upgrade path, `TESTED` or `DECLARED` |
 | `route --from A --to B` | Every edge from A to B, each `TESTED` or `DECLARED` |
 | `resolve --pins pins.yaml` | The effective component set, with support drift per override |
+| `compat-check` | Checks the stack's pairing rules, as `plan` and `apply` do |
 | `verify` | Compares `versions.yaml` digests with the registry |
+| `record-gate` | Records a gate run against the stack's digests |
 | `cut`, `bump-app`, `release-gate` | Cut a stack, move one app, and gate a release |

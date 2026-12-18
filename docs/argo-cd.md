@@ -2,11 +2,17 @@
 
 Argo CD applies dfe-infra's charts and the deploy repo to your cluster, and it is how every other part of the [DFE suite](architecture.md) gets there.
 
-- Repo: [dfe-infra](https://github.com/hyperi-io/dfe-infra), in `argocd/appsets/`, `argocd/values/` and `bootstrap/`
-- Chart: upstream `argo/argo-cd`, release `argocd` in namespace `argocd`, pinned at `bootstrap.argocd` in each stack of `versions.yaml`
-- Config reference: [ApplicationSets](deployment/appsets.md) and [the values cascade](deployment/README.md#tiers-and-the-values-cascade)
-- Endpoint: `argocd.<domain>`, an infra route behind edge OIDC ([edge exposure](edge-auth.md#exposure-topology))
-- Health: each Application's sync and health status, from `kubectl -n argocd get applications`
+| | |
+|---|---|
+| Repo | [dfe-infra](https://github.com/hyperi-io/dfe-infra) |
+| Source | `argocd/appsets/`, `argocd/values/`, `bootstrap/` |
+| Chart | upstream `argo/argo-cd`, release `argocd` |
+| Namespace | `argocd` |
+| Pin | `bootstrap.argocd` in each stack of `versions.yaml` |
+| Config reference | [ApplicationSets](deployment/appsets.md) |
+| Endpoint | `argocd.<domain>`, an infra route |
+| Access | [edge OIDC](edge-auth.md#exposure-topology) where enabled |
+| Health | `kubectl -n argocd get applications` |
 
 Bootstrap starts Argo CD once. From then on every change reaches the cluster through git.
 
@@ -110,37 +116,41 @@ flowchart LR
 
 ## How it works
 
-1. `bootstrap/bootstrap.sh` checks for a StorageClass, cert-manager, External Secrets and Argo CD. It adopts a healthy one it finds and installs the rest. Whatever it installed is upgraded on every re-run, and an adopted one is never reconfigured.
+1. `bootstrap/bootstrap.sh` checks for a StorageClass, cert-manager, External Secrets and Argo CD. It adopts a healthy one it finds and installs the rest. A re-run upgrades the Helm releases it installed, such as cert-manager, External Secrets and Argo CD, and never reconfigures an adopted one.
 2. Argo CD reads three sources: this repo's charts and ApplicationSets, the deploy repo dfe-engine writes, and each DFE app's thin chart over OCI, pinned by digest.
-3. Layer 1 and the platform sync first. KEDA, external-dns and the cloud controllers come up at waves 1-3, beside the network policies, the gateway, and Strimzi and the ClickHouse operator on `scale`.
-4. Layer 2 data brings ClickHouse, Kafka and the DocumentDB store up at wave 4. dfe-engine syncs at wave 5 and creates every table and topic. The OTel collector waits for its tables at wave 6, and every other app syncs at wave 7.
+3. Layer 1 and the platform sync first. KEDA, external-dns and the cloud controllers come up at waves 1-3, beside the network policies, the gateway, and the Strimzi and ClickHouse operators on `scale` (the Redpanda operator joins them where Redpanda is the broker).
+4. Layer 2 data brings ClickHouse, Kafka, the DocumentDB store and, on a bundled deploy, the deploy-repo Forgejo up at wave 4. dfe-engine syncs at wave 5 and creates every table and topic. The OTel collector, Kafbat and the links page sync at wave 6, once the tables exist, and every other app syncs at wave 7.
 
-## Interfaces, failure and health
+## Interfaces
 
 Layer 2 apps make one Application per `values/<service>-<instance>-values.yaml` in the deploy repo. Add a file and the app appears. Remove it and the app goes. dfe-engine turns the dials and this repo decides which dials exist, so every dial has to be a chart value.
 
-Each app's Application layers four sources, last one winning:
+Each app's Application has four sources. Two Helm charts render side by side, and two refs supply the value files both charts read, last one winning:
 
 - the app's thin chart over OCI, pinned by `chart-digests` in `versions.yaml`
-- `helm/charts/dfe-extras`, its DFE objects
-- this repo as ref `infra`, for the value files
-- the deploy repo as ref `values`, the app's overlay file
+- `helm/charts/dfe-extras`, a second chart that renders the app's DFE objects
+- this repo as ref `infra`, for the stack, cloud, tier and app value files
+- the deploy repo as ref `values`, for `infra/common.yaml` and the app's overlay file
 
 An Application is named `<service>-<instance>-<cluster>`, and that is its Helm release and its `app.kubernetes.io/instance` label. Helm rejects a release name over 53 characters, so a longer one installs as its first 44 characters, a `-`, and 8 hex characters of its sha256.
 
 The cluster secret is the other input. Its `dfe.hyperi.io/profile` label picks the tier, and its annotations name the deploy repo, the registry and the environment. Argo CD doesn't reconcile that secret, so a change to what writes it reaches the cluster only when bootstrap runs again.
 
+## Scaling and failure
+
 These behaviours show up on a live cluster, and the first two clear on their own once the dependency is up:
 
 - On a bundled deploy the git host is itself an Application. Everything that reads the deploy repo shows `ComparisonError` until it's up, then converges.
-- Each app pod runs a `wait-for-engine` init container that polls dfe-engine's `/readyz`. A pod held there is waiting for the schema, not broken.
+- The seven pipeline apps (dfe-receiver, dfe-loader, dfe-archiver, dfe-fetcher and the three transforms) run a `wait-for-engine` init container that polls dfe-engine's `/readyz`. A pod held there is waiting for the schema, not broken.
 - A chart that isn't published, or has no digest entry, fails its render, and the Application keeps its current spec.
 - KEDA owns replica counts, so Argo ignores them and never fights the autoscaler.
 - `Synced` isn't health. An Application can be Synced and Degraded with every pod failing its image pull. Read the pods.
 
+## Key metrics
+
 Each Application's sync and health status in Argo CD is the health signal, and `dfe-ops upgrade preflight` fails the upgrade while any Application is not Synced and Healthy ([upgrades](deployment/upgrades.md#dfe-ops-upgrade)). `bootstrap/smoke-test-integration.sh` checks dfe-engine's schema readiness before it looks at any pipeline, and dfe-engine's `GET /api/v1/system/schema` lists each object it applied.
 
-More on the pieces Argo CD reads and applies:
+## Related
 
 - [ApplicationSets](deployment/appsets.md), the reasoning behind each one
 - [Deploying DFE with dfe-infra](deployment/README.md), the tiers and the values cascade
