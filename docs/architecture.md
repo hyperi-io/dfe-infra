@@ -53,7 +53,7 @@ config:
 ---
 flowchart LR
   accTitle: L2 Services -- DFE suite
-  accDescr: Your sources feed dfe-receiver and dfe-fetcher, which write a source topic on Kafka. dfe-loader inserts into ClickHouse and dfe-archiver writes files to object storage. An optional transform turns the source topic into a transformed one, and direct gRPC skips Kafka.
+  accDescr: Your sources feed dfe-receiver and dfe-fetcher, which write a source topic on Kafka. dfe-loader inserts into ClickHouse and dfe-archiver writes files to object storage. An optional transform turns the source topic into a transformed one. Where there is no Kafka, dfe-receiver sends straight to dfe-loader and dfe-archiver over direct gRPC.
   S("<b>Your sources</b><br/><span>agents, APIs, databases, files</span>")
   subgraph IN["Collect"]
     direction TB
@@ -68,6 +68,7 @@ flowchart LR
     K1 -.-> T
     T -.-> K2
   end
+  G("<b>Direct gRPC</b><br/><span>dfe-receiver only, no Kafka</span>")
   subgraph OUT["Store"]
     direction TB
     L("<b>dfe-loader</b><br/><span>inserts into tables</span>")
@@ -79,11 +80,12 @@ flowchart LR
   end
   S --> IN
   IN --> BUS
+  IN -.-> G
   BUS --> OUT
-  IN -.->|direct gRPC, no Kafka| OUT
+  G -.-> OUT
   class S ext
   class R,F ingest
-  class K1,K2 bus
+  class K1,K2,G bus
   class T xform
   class L,A load
   class C,O store
@@ -103,7 +105,7 @@ flowchart LR
   style OUT fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
 ```
 
-*Figure 1. L2 Services -- DFE suite.* The transforms and the direct gRPC path are optional. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), and each repo's architecture page in [Components](#components).
+*Figure 1. L2 Services -- DFE suite.* The dotted arrows are optional, and direct gRPC replaces Kafka on tiers that have none. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), and each repo's architecture page in [Components](#components).
 
 ### The control path
 
@@ -222,6 +224,7 @@ Each box in Figure 1, what it does, and the page that goes deeper.
 | Source topic | One `*_land` topic per source, created by dfe-engine | [Kafka providers][kafka] |
 | Transforms | Optional per-source parsing: VRL, Vector or Elastic | [vrl][vrl], [vector][vector], [elastic][elastic] |
 | Transformed topic | The `*_load` topic the loader reads instead | [Kafka providers][kafka] |
+| Direct gRPC | dfe-receiver's route to the loader and archiver, no Kafka | [dfe-receiver][receiver] |
 | dfe-loader | Inserts records into ClickHouse with no mapping first | [dfe-loader][loader] |
 | dfe-archiver | Writes streams to compressed files, local or object store | [dfe-archiver][archiver] |
 | ClickHouse | Every table you search, and the stack's own telemetry | [ClickHouse][clickhouse] |
