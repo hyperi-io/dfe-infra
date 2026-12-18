@@ -4,25 +4,24 @@
 
 > **Coming from a lakehouse?** This column does the job a `VARIANT` column or `_rescued_data` does in a warehouse. An unmapped path is queryable by name from the first event, as `Dynamic`. A type hint in the `dfe-schemas` meta schema fixes its type, and promoting it gives it a column when it's hot. More in [coming from a lakehouse](../docs-site/content-root/coming-from-lakehouse.md#schema-first-or-land-then-promote).
 
-This is the current native `JSON` type, the one that replaced the experimental `Object('json')` in ClickHouse 25.x. The two behave very differently. `Object('json')` unified every path to a single least-common-type and used `col['key']` map access. The native type stores each path as a typed sub-column with dot access. A lot of older docs, blog posts and answers still describe the old one, so double-check anything you bring across. Facts here are from the live ClickHouse docs. Re-verify the version-specific numbers against your server before relying on them.
+This is the native `JSON` type, the one that replaced the experimental `Object('json')`. The two behave very differently. `Object('json')` unified every path to a single least-common-type and used `col['key']` map access. The native type stores each path as a typed sub-column with dot access. A lot of older docs, blog posts and answers still describe the old one, so double-check anything you bring across. Facts here are from the live ClickHouse docs. Check the defaults against your server before relying on them.
 
-The `JSON` type stores semi-structured data column-wise. Every JSON path is inferred and stored as a **typed sub-column of its own** on disk, up to `max_dynamic_paths` (default 1024). Paths beyond that spill into a shared `Map(String,String)`, which is slower to read (see the options table). So you query a field by its path and get back a typed value, not a slice of serialised text. That makes `WHERE json.response_code = 200` a typed integer comparison instead of a string match against a blob. It replaces the deprecated experimental `Object('json')` / old `JSON` implementation entirely.
+The `JSON` type stores semi-structured data column-wise. Every JSON path is inferred and stored as a **typed sub-column of its own** on disk, up to `max_dynamic_paths` (default 1024). Paths beyond that spill into a shared `Map(String,String)`, which is slower to read (see the options below). So you query a field by its path and get back a typed value, not a slice of serialised text. That makes `WHERE json.response_code = 200` a typed integer comparison instead of a string match against a blob. It replaces the deprecated experimental `Object('json')` / old `JSON` implementation entirely.
 
-**Current as of ClickHouse 25.3+**, the release that marked the type GA.
+## Why it replaced `Object('json')`
 
-## Why it exists (vs `Object('json')` in DFE 2.0)
-
-DFE 2.0 ran the old `Object('json')` on HyperI's ClickHouse fork, with hardening of ours around it. DFE uses the upstream native `JSON` type this page describes.
+Earlier DFE releases ran the old `Object('json')` on HyperI's ClickHouse fork, with hardening of ours around it. DFE now uses the upstream native `JSON` type this page describes.
 
 The old `Object('json')` unified every value seen for a path into a single **least-common-type** for the whole column. A path that saw both `42` and `"hello"` collapsed to `String`, and an incompatible value could force a whole-column rewrite. It had known bugs that won't be fixed.
 
 The native `JSON` type stores **each path as a sub-column of its own**. Paths without a type hint are backed by the `Dynamic` type, which allows values with different data types for the same path **without unification into a least common type**. One path can hold an `Int64` in one row and a `String` in another, each stored natively and read back typed.
 
-Version timeline:
+How the type got here:
 
-- The native `JSON` type was introduced as experimental (behind `allow_experimental_json_type`), then beta.
-- **GA in 25.3** (OSS): *"JSON data type is marked as production ready in version 25.3. It's not recommended to use this type in production in previous versions."*
-- **`Object('json')` fully removed in v25.11** (backward-incompatible). Any table or query referencing `Object('json')` must be migrated (`ALTER TABLE ... MODIFY COLUMN ... JSON`) before upgrading past 25.11. *Confirm the exact removal release against the target changelog.*
+- The native `JSON` type started as experimental (behind `allow_experimental_json_type`), then beta, then GA.
+- `Object('json')` is fully removed, which is backward-incompatible. A table or query still referencing it must be migrated (`ALTER TABLE ... MODIFY COLUMN ... JSON`) before the server upgrades past the removal.
+
+The server version DFE runs is the `services.clickhouse-version` pin in `versions.yaml`. It is well past both changes.
 
 ## Declaration syntax
 
@@ -36,19 +35,21 @@ Version timeline:
 )
 ```
 
-| Option | Purpose | Default |
-|---|---|---|
-| `max_dynamic_paths` | How many paths are stored as separate sub-columns (per block). Paths beyond this spill into a shared `Map(String,String)`, slower to read. | 1024 |
-| `max_dynamic_types` | How many distinct data types a single `Dynamic` path column keeps separate. | 32 |
-| `some.path TypeName` | Force a path to a fixed type (e.g. `user_id UInt64`). Typed hints read back as that exact type, not `Dynamic`. | - |
-| `SKIP path` | Skip a path entirely during parsing. | - |
-| `SKIP REGEXP 'rx'` | Skip all paths matching the regex. | - |
+| Option | Default | Description |
+| --- | --- | --- |
+| `max_dynamic_paths` | `1024` | Paths stored as separate sub-columns, per block |
+| `max_dynamic_types` | `32` | Types one `Dynamic` path column keeps separate |
+| `some.path TypeName` | - | Fix a path's type, such as `user_id UInt64` |
+| `SKIP path` | - | Skip a path entirely during parsing |
+| `SKIP REGEXP 'rx'` | - | Skip all paths matching the regex |
 
-The docs say not to set `max_dynamic_paths` above ~10,000 on local filesystems, or 1024 on remote/object storage.
+Paths past `max_dynamic_paths` spill into a shared `Map(String,String)`, which is slower to read. A path with a type hint reads back as that exact type, not `Dynamic`.
 
-## Selecting a sub-column (typed access)
+The ClickHouse docs say not to set `max_dynamic_paths` above about 10,000 on local filesystems, or 1,024 on remote or object storage.
 
-Access a path with dot notation:
+## Reading and filtering sub-columns
+
+Access a path with dot notation, which gives typed access:
 
 ```sql
 SELECT json.a.b, json.c FROM test;
@@ -60,15 +61,15 @@ Type rules:
 - An **undeclared** path returns `Dynamic`.
 - A **missing** path returns `NULL` (JSON `null` and absent are equivalent here).
 
-Paths are flattened, so `{"a":{"b":42}}` and `{"a.b":42}` both store as path `a.b`. They collide unless `json_type_escape_dots_in_keys=1` (25.8+), which escapes literal dots as `%2E` (access then looks like `` json.`a%2Eb` ``).
+Paths are flattened, so `{"a":{"b":42}}` and `{"a.b":42}` both store as path `a.b`. They collide unless `json_type_escape_dots_in_keys=1`, which escapes literal dots as `%2E` (access then looks like `` json.`a%2Eb` ``).
 
-### Reading a nested sub-object - the `^` operator
+The `^` operator reads a nested sub-object:
 
 ```sql
 SELECT json.^a.b, json.^d.e.f FROM test;   -- returns JSON objects, not scalars
 ```
 
-### Casting a `Dynamic` path to a concrete type
+A `Dynamic` path casts to a concrete type with `.:Type` or `::Type`:
 
 ```sql
 SELECT json.a.g.:Float64, json.d.:Date FROM test;   -- typed sub-column read
@@ -77,15 +78,13 @@ SELECT json.a.g::UInt64 AS uint FROM test;           -- CAST equivalent
 
 ClickHouse throws an exception if the `Dynamic` value can't be cast to the requested type.
 
-### Arrays of objects
-
 A JSON array of objects parses as `Array(JSON)`. Use `[]` to descend:
 
 ```sql
 SELECT json.a.b[], json.a.b[].c.:Int64 FROM test;
 ```
 
-## Filtering on sub-columns - TYPED, not string matching
+Filter on sub-columns TYPED, never by string matching:
 
 ```sql
 -- RIGHT: typed integer comparison on the sub-column
@@ -101,7 +100,7 @@ Casting rules for filters:
 
 The wrong, old-knowledge way is matching the serialised document (`WHERE toString(json) LIKE '%200%'`, or `JSONExtractInt` over a `String` column). It defeats columnar sub-column storage and scans the whole blob, which is exactly what the native type exists to avoid.
 
-## Introspection - discovering the paths (path enumeration)
+## Discovering paths, and gotchas
 
 These functions discover what sub-columns a JSON column holds, for a UI that shows them or builds filters from them:
 
@@ -113,7 +112,7 @@ These functions discover what sub-columns a JSON column holds, for a UI that sho
 
 The `JSONExtract*` family (`JSONExtract`, `JSONExtractString`, `JSONExtractInt`, ...) works on **JSON strings** and navigates by index/key. On a native `JSON` column use **dot sub-column access** instead (`json.path`, `json.^path`, `json.path.:Type`).
 
-## Gotchas
+Gotchas:
 
 - No bracket / map access. `col['key']` and `arrayElement` on a `JSON` column are rejected. Use dot notation (`col.key`). This changed from `Object('json')`.
 - Undeclared paths are `Dynamic`. `toTypeName(json.action)` returns `Dynamic`, not the leaf type. Cast when a downstream op needs a fixed type, or give the path a type hint in the DDL.
@@ -163,13 +162,10 @@ ALTER TABLE test MODIFY COLUMN json JSON;
 SELECT json.a, json.b FROM test;   -- now typed sub-columns
 ```
 
-Check before you rely on it:
+The `max_dynamic_paths` and `max_dynamic_types` defaults and the local and remote sizing guidance shift across releases, so check them against the server you run.
 
-- The `max_dynamic_paths=1024` / `max_dynamic_types=32` defaults and the local/remote sizing guidance shift across releases. Check the server version.
-- The exact `Object('json')` removal release (v25.11) came from release-call material, not the data-type page. Confirm against the upgrade target's changelog.
+Sources, for the facts above:
 
-## Sources
-
-- <https://clickhouse.com/docs/reference/data-types/newjson> - primary: declaration, sub-column access, `^`/`.:Type` casting, SKIP, limits, indexing, perf, the 25.3 production statement.
+- <https://clickhouse.com/docs/reference/data-types/newjson> - primary: declaration, sub-column access, `^`/`.:Type` casting, SKIP, limits, indexing, perf, the GA statement.
 - <https://clickhouse.com/docs/sql-reference/functions/json-functions> - `JSONAllPaths`/`JSONDynamicPaths` vs the string-oriented `JSONExtract*` family.
 - <https://clickhouse.com/blog/a-new-powerful-json-data-type-for-clickhouse> - architecture: per-path typed sub-columns, `Dynamic` without least-common-type unification, replaces deprecated `Object('json')`.

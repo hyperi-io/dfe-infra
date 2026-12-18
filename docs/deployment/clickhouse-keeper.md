@@ -1,0 +1,7 @@
+# ClickHouse Keeper
+
+ClickHouse Keeper holds the coordination state every `Replicated*` table needs. How each mode provides it is in [clickhouse.md](clickhouse.md#what-a-self-hosted-server-provides). Single mode embeds Keeper in the server, so everything below is cluster mode.
+
+The `KeeperCluster` turns on the operator's NetworkPolicy, and `network-policies` leaves the keeper pods out of `data-ingress-policy` (`operatorIngressScoped`). Operator-labelled pods from any namespace ([accepted risk](../threat-model.md#accepted-risks)) and the ClickHouse servers that reference the keeper reach 2181, 2281 and 9123, and the other keepers alone reach raft on 9234. Policies are additive, so when `data-ingress-policy` selected them every DFE, data and operator namespace reached every port on the keepers. Pinned by `scripts/tests/test_keeper_ingress.py`.
+
+The memory limit is 3Gi because Keeper's default log caches are 1 GiB and 500 MiB before it serves a request, so 1Gi would OOMKill under load. The liveness probe is `ruok`, replacing the operator's TCP probe, which opens 2181 and sends nothing, so Keeper logs a Warning on every probe. An empty `keeper.livenessProbe` keeps the operator's. `keeper.fourLetterWords` is limited to read-only words: the operator sends `mntr` to read each keeper's state and the probe sends `ruok`. `keeper.log` takes the fields of `serverLog`, and unset, the operator keeps 50 trace-level files of up to 1000M on the data PVC.

@@ -4,17 +4,19 @@
 
 DFE can put recent data on SSD and bulk data on cheap storage. It's opt-in per deployment through `clickhouse.storageModel` in the `clickhouse-cluster` chart, and off by default.
 
-This page is the walkthrough for one model. [storage.md](storage.md) has the full matrix across both data stores: every mode, every model, and the evidence behind each.
+This page walks through one model. For every mode and model across both data stores, with the evidence behind each, see the [storage matrix](storage.md).
 
 ## Pick a storage model
 
 `clickhouse.storageModel` ships as `auto`, which derives the model from whether an object store is supplied: `clickhouse.objectStore.endpoint` set means `cached-object`, nothing means `local`. An empty value means the same. Setting `local`, `tiered-block` or `cached-object` overrides the derivation. There's no second dial, because the model decides the disks, the policy and the volumes together. The names are `<family>-<bulk>`, where the family says whether parts MOVE to the bulk store or are COPIED to it.
 
-| Model | Bulk data lives on | Fast tier is | Use when |
+| Model | Bulk store | Fast tier | Use when |
 | --- | --- | --- | --- |
-| `local` | one PVC | nothing | Default. Small deployments, or storage that is uniformly fast |
-| `tiered-block` | a second PVC on a cheap class | the data PVC on an SSD class, holding recent parts | Block storage, no object store |
-| `cached-object` | an S3-compatible object store | a read-through cache -- on the data PVC by default, or on node-local NVMe with `clickhouse.objectStore.cache.volume: instance-store` (see [storage.md](storage.md)) | An object store is available |
+| `local` | One PVC | Nothing | Default. Small or uniformly fast storage |
+| `tiered-block` | A second PVC on a cheap class | The data PVC on an SSD class | Block storage, no object store |
+| `cached-object` | An S3-compatible object store | A read-through cache | An object store is available |
+
+In `tiered-block` the fast tier holds recent parts. In `cached-object` the cache sits on the data PVC by default, or on node-local NVMe with `clickhouse.objectStore.cache.volume: instance-store` (see [clickhouse-object-store.md](clickhouse-object-store.md)).
 
 The constraint that decides between the two non-default models: **ClickHouse can't cache one local disk on another.** The `cache` disk type wraps object storage alone, so over plain block storage the supported setup is a ranked storage policy, not a cache. Try it any other way and the server fails at startup with "cached disk is allowed only on top of object storage". That's why `cached-block` is a cell the chart doesn't build.
 
@@ -148,16 +150,18 @@ inverts the tiers -- the bulk volume would become the hot one. Pick a name
 sorting after "default" (e.g. slow, tier2, warm)
 ```
 
-The same ordering rule is why the `cached-object` cache disk is named `s3_object_cache` behind `s3_object`: ClickHouse builds a cache only after the disk it wraps. Those disk names, the policy names and the cold volume name are runtime identity, not labels. Renaming one on a live deployment is a rebuild. See "Runtime identity" in [storage.md](storage.md).
+The same ordering rule is why the `cached-object` cache disk is named `s3_object_cache` behind `s3_object`: ClickHouse builds a cache only after the disk it wraps. Those disk names, the policy names and the cold volume name are runtime identity, not labels. Renaming one on a live deployment is a rebuild. See [Locked at first deploy](storage.md#locked-at-first-deploy).
 
 ## moveFactor needs two separate devices
 
 Demotion triggers on the hot volume's free space as a fraction of its total, so the two tiers must be separate devices. We tested it on a cluster whose hot tier was an SSD root with 55.7 GiB free of 61 (a free ratio of 0.91) and whose cold tier was a separate 491 GiB spinning disk. One node, one dataset, changing nothing but the value:
 
-| moveFactor | Where new parts ended up |
-| --- | --- |
-| 0.95 | `slow`, the spinning tier -- demoted with no TTL and no manual move |
-| 0.2 | `default`, the SSD tier -- stayed hot |
+| `moveFactor` | New parts on |
+| ---: | --- |
+| 0.95 | `slow`, the spinning tier |
+| 0.20 | `default`, the SSD tier |
+
+At 0.95 the parts demoted with no TTL and no manual move.
 
 Point both StorageClasses at the same filesystem and both tiers report identical free space, so demotion either never fires or fires constantly. That also makes tiering untestable on a single-filesystem provisioner such as `local-path`.
 
@@ -177,10 +181,10 @@ FROM system.parts WHERE active GROUP BY disk_name;
 
 ## The object-store path
 
-`cached-object` covers S3, GCS and any S3-compatible on-prem store through its endpoint. Its dials live under `clickhouse.objectStore` (see [clickhouse.md](clickhouse.md)). The one worth setting deliberately is the request bound.
+`cached-object` covers S3, GCS and any S3-compatible on-prem store through its endpoint. Its dials live under `clickhouse.objectStore` (see [clickhouse-object-store.md](clickhouse-object-store.md)). The one worth setting deliberately is the request bound.
 
 Left at the server defaults, a read against an unreachable store blocked for over nine minutes before failing. `retryAttempts: 1`, `connectTimeoutMs: 2000` and `requestTimeoutMs: 5000` brought the same failure down to 10.4 seconds. Those numbers are a demonstration, not a recommendation. One retry is aggressive against S3, which returns transient 5xx routinely, so pick production values against the store you run. Don't leave them unbounded, because a nine-minute stall on a dashboard is indistinguishable from an outage.
 
 Against GCS, set `supportBatchDelete: false`. GCS rejects the batch-delete call ClickHouse otherwise makes.
 
-Azure Blob, `local_blob_storage` and a dedicated cache PVC are tested or partly tested and deliberately not surfaced as values. They're follow-up cells with their evidence and their blocking work in [storage.md](storage.md), alongside the unbuilt `tiered-object` and `cached-block` models.
+Azure Blob, `local_blob_storage` and a dedicated cache PVC are tested or partly tested and deliberately not surfaced as values. They're follow-up cells. The evidence is in [clickhouse-object-store.md](clickhouse-object-store.md#azure-blob-and-local-blob-storage), and the blocking work is in [storage.md](storage.md), alongside the unbuilt `tiered-object` and `cached-block` models.
