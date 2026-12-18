@@ -15,7 +15,7 @@ DFE doesn't deploy Confluent Cloud. You provision it, then point DFE at it with 
 
 Read the baseline in [README.md](README.md) first. Confluent Cloud exposes very few broker dials. You set the rest per topic.
 
-On the AWS path, tofu builds this for you. Set `kafka.provider: confluent-cloud` in the deployment dial and `terraform/environments/aws` calls the maintained, tested `terraform/modules/managed-kafka/confluent-cloud` module, so you skip the hand-rolled snippet below. See [aws-configuration.md](../aws-configuration.md#kafka-and-clickhouse) and that module's `CONTRACT.md`. The module defaults to the Freight tier (private networking, no public endpoint, autoscales on eCKUs). The worked example on this page uses `standard`. Confluent caps a topic's `max.message.bytes` by cluster type: 8,388,608 on Basic and Standard, 20,971,520 on Enterprise and Dedicated, and 20 MB on Freight. So Freight and Enterprise carry DFE's 16 MiB size chain and Basic and Standard don't. The example below is for a deployment that stands Confluent Cloud up some other way and points DFE at it with `kafka.mode=external`.
+On the AWS path, tofu builds this for you. Set `kafka.provider: confluent-cloud` in the deployment dial and `terraform/environments/aws` calls the maintained, tested `terraform/modules/managed-kafka/confluent-cloud` module, so you skip the hand-rolled snippet below. See [aws-configuration.md](../aws-configuration.md#kafka-and-clickhouse) and that module's `CONTRACT.md`. The module defaults to the Freight tier (private networking, no public endpoint, autoscales on eCKUs). The worked example on this page uses `standard`. Confluent caps a topic's `max.message.bytes` by cluster type: 8,388,608 on Basic and Standard, and 20,971,520 on Enterprise, Dedicated and Freight. So Freight and Enterprise carry DFE's 16 MiB size chain and Basic and Standard don't. The example below is for a deployment that stands Confluent Cloud up some other way and points DFE at it with `kafka.mode=external`.
 
 ## What Confluent Cloud lets you set vs manages
 
@@ -23,18 +23,25 @@ Confluent Cloud manages the broker fleet, the KRaft metadata plane, segment sizi
 
 | DFE default | On Confluent Cloud |
 |---|---|
-| KRaft (no ZooKeeper) | Managed. Confluent runs KRaft and there's nothing to set. |
-| `replication.factor=3` | LOCKED. Fixed at 3 across three availability zones, platform-wide. You can't set it, and it already matches the DFE default. |
-| `min.insync.replicas=2` | Settable PER TOPIC, but only 1 or 2. Set 2 (the DFE default). |
-| `unclean.leader.election.enable=false` | Managed and not exposed. Confluent doesn't do unclean election, so the DFE intent already holds. |
-| `num.partitions=12` | PER TOPIC (`partitions_count`, and the provider's default is 6, so set 12). Increase-only, so you can't shrink later. |
-| `compression.type=producer` | Per topic, and dfe-engine sets it on each topic it creates. |
-| `log.retention.hours=72` | PER TOPIC as `retention.ms` (72h = 259200000, what `dfe-ops init` writes to the dial for a managed broker). |
-| `log.retention.bytes` (unset) | PER TOPIC as `retention.bytes` (leave unset for time-only). |
-| `log.segment.bytes` (Kafka default) | LOCKED and not exposed. Confluent manages segments. |
-| `cleanup.policy=delete` | Settable per topic (default `delete`). |
-| `message.max.bytes` (default) | PER TOPIC as `max.message.bytes` (default 2,097,164, at most 8,388,608 on Basic and Standard, 20,971,520 on Enterprise and Dedicated, 20 MB on Freight. Keep it in step with the scalo client budgets). |
-| App record limits (16 MiB producers, 8,000,000-byte receiver request body) | Producers follow the size bootstrap writes on the cluster secret from `DFE_KAFKA_MESSAGE_MAX_BYTES`, which the aws root sets. The receiver, loader, fetcher, archiver and transform producers take it as `message.max.bytes`. dfe-transform-elastic sends a record over its `sink.max_message_bytes` budget, 8,000,000 bytes by default, to the DLQ and counts it on `events_oversize_total`. The receiver refuses a request body over the DFE-wide 8,000,000-byte cap on every tier, which fits Basic's 8,388,608 with room for the message framing. dfe-fetcher and dfe-archiver read it from their first release after v1.4.36 and v1.7.32. An earlier image ignores it and keeps 16 MiB. |
+| KRaft (no ZooKeeper) | Managed, nothing to set |
+| `replication.factor=3` | Locked at 3 across three zones, matching DFE |
+| `min.insync.replicas=2` | Per topic, 1 or 2 only (set 2) |
+| `unclean.leader.election.enable=false` | Managed and not exposed, DFE's intent holds |
+| `num.partitions=12` | Per topic (`partitions_count`), increase-only |
+| `compression.type=producer` | Per topic, set by dfe-engine |
+| `log.retention.hours=72` | Per topic as `retention.ms` (259200000) |
+| `log.retention.bytes` (unset) | Per topic as `retention.bytes`, unset for time-only |
+| `log.segment.bytes` (Kafka default) | Locked, Confluent manages segments |
+| `cleanup.policy=delete` | Per topic (default `delete`) |
+| `message.max.bytes` (default) | Per topic as `max.message.bytes`, capped by cluster type |
+
+- The provider's default `partitions_count` is 6, so set 12. You can't shrink a topic later.
+- 72h is what `dfe-ops init` writes to the dial for a managed broker. dfe-engine sets `compression.type` on each topic it creates.
+- `max.message.bytes` defaults to 2,097,164. The caps are 8,388,608 on Basic and Standard, and 20,971,520 on Enterprise, Dedicated and Freight. Keep it in step with the scalo client budgets.
+- Producers follow the size bootstrap writes on the cluster secret from `DFE_KAFKA_MESSAGE_MAX_BYTES`, which the aws root sets. The receiver, loader, fetcher, archiver and transform producers take it as `message.max.bytes`.
+- dfe-transform-elastic sends a record over its `sink.max_message_bytes` budget to the DLQ and counts it on `events_oversize_total`. The budget is 8,000,000 bytes by default, and 15/16 of `DFE_KAFKA_MESSAGE_MAX_BYTES` where the layer 2 appset sets that figure.
+- The receiver rejects a request body over the DFE-wide 8,000,000-byte cap on every tier, which fits Basic's 8,388,608 with room for the message framing.
+- The dfe-fetcher and dfe-archiver `versions.yaml` pins read the size. An image older than the pins ignores it and keeps 16 MiB.
 
 Some topic configs can't be edited after create. dfe-engine creates every topic at startup, so it sets them at creation from its settings (see Wiring back to DFE).
 
@@ -42,12 +49,15 @@ Some topic configs can't be edited after create. dfe-engine creates every topic 
 
 A Standard cluster (multi-AZ, RF3) with the DFE service account, its cluster-scoped API key, and the ACLs a manager account writes for it. The `confluent` provider needs a CLOUD API key (org-level, for management) and DFE needs a KAFKA API key (cluster-level, for the data plane). Both are shown. There's no topic resource, because dfe-engine creates every topic.
 
+<details>
+<summary>Confluent Cloud OpenTofu template</summary>
+
 ```hcl
 terraform {
   required_providers {
     confluent = {
       source  = "confluentinc/confluent"
-      version = "<exact pin>" # versions.yaml providers.confluentinc-confluent is what DFE's roots run. See README pinning note.
+      version = "<exact pin>" # versions.yaml providers.confluentinc-confluent is what DFE's roots run
     }
   }
 }
@@ -154,28 +164,29 @@ output "bootstrap_endpoint" {
 }
 ```
 
+</details>
+
 The API key `id` is the SASL username and its `secret` is the SASL password. DFE's `confluent-cloud` provider sends that pair as PLAIN over TLS.
 
 ## Module design notes
 
 `managed-kafka/confluent-cloud` builds Freight unless the dial names another tier. Freight autoscales on eCKUs, is the cheapest option at the top band and has no public endpoint, so it is egress-safe by construction. Confluent runs the brokers, so the module sizes and tunes nothing, and dfe-engine creates the topics. It reads `message_max_bytes` only to check it against the tier's ceiling, and warns at plan without clamping.
 
-Freight attaches through a Private Network Interface, not PrivateLink. The module creates the network interfaces in the deployment's VPC, 17 per zone by default (Confluent documents 51 across three zones, sized so the network layer never caps a scaling operation), grants Confluent's own account permission to attach them, and hands the IDs to an access point that needs at least six distinct ones. Traffic never leaves the VPC and no endpoint service is in the path.
+Freight attaches through a Private Network Interface, not PrivateLink. The module creates the network interfaces in the deployment's VPC, 17 per zone by default. Confluent documents 51 across three zones, sized so the network layer never caps a scaling operation. The module grants Confluent's own account permission to attach them, and hands the IDs to an access point that needs at least six distinct ones. Traffic never leaves the VPC and no endpoint service is in the path.
 
-Enterprise uses AWS PrivateLink. Confluent publishes the endpoint service through a private link attachment, the module creates the interface endpoint, and the attachment connection tells Confluent which endpoint arrived. The endpoint service publishes no verified private DNS name, so the module serves the cluster's domain from a private hosted zone in the VPC, with a record per zone so a client's traffic stays in its own zone. The security group opens 9092 for Kafka and 443 for the REST endpoint and schema registry, has no egress rule so nothing in Confluent Cloud can open a connection into the network, and serves both private shapes.
+Enterprise uses AWS PrivateLink. Confluent publishes the endpoint service through a private link attachment, the module creates the interface endpoint, and the attachment connection tells Confluent which endpoint arrived. The endpoint service publishes no verified private DNS name, so the module serves the cluster's domain from a private hosted zone in the VPC, with a record per zone so a client's traffic stays in its own zone. The security group opens 9092 for Kafka and 443 for the REST endpoint and schema registry, has no egress rule so nothing in Confluent Cloud can open a connection into the network, and serves both private options.
 
 Two service accounts exist because something has to write the first ACL, and it must not be the credential DFE runs as. The manager account holds `CloudClusterAdmin` and exists for tofu alone. The DFE account holds the on-prem grant set from `helm/charts/kafka/templates/kafka-user.yaml`: topic `*` with Read, Write, Create, Describe, Delete, Alter, DescribeConfigs and AlterConfigs, and consumer groups under the `dfe-` prefix with Read and Describe. It has no cluster operations.
 
-ACLs are data-plane resources reached over the REST endpoint. On private connectivity tofu has to run inside the VPC, or behind a resolver rule that forwards into it. On a public cluster, Confluent's shared REST ingress resets TLS for a cluster it has no route to yet, and a new key answers 401 until it syncs. The ACLs therefore wait for `terraform_data.rest_ready` to list the topics with the manager key, HTTP 200 `rest_ready.successes` times in a row, through `scripts/wait-rest-ready.sh`.
+ACLs are data-plane resources reached over the REST endpoint. On private connectivity tofu has to run inside the VPC, or behind a resolver rule that forwards into it. On a public cluster, Confluent's shared REST ingress resets TLS for a cluster it has no route to yet, and a new key answers 401 until it syncs. The ACLs therefore wait for `terraform_data.rest_ready` to list the topics with the manager key, HTTP 200 `rest_ready.successes` times in a row, through `terraform/modules/managed-kafka/confluent-cloud/scripts/wait-rest-ready.sh`.
 
 ## Wiring back to DFE
 
 - `kafka.mode=external`, `kafka.external.bootstrap=<bootstrap_endpoint>`. Strip the `SASL_SSL://` scheme if your endpoint output includes it.
-- `kafka.external.provider=confluent-cloud`. The chart derives `SASL_SSL` and `PLAIN` from it and puts the mechanism in the credential Secret beside the API key. So that Secret has the same `username`, `password` and `sasl.mechanism` keys a DFE-owned broker's does.
+- `kafka.external.provider=confluent-cloud`. The chart derives `SASL_SSL` and `PLAIN` from it and puts the mechanism in the credential Secret beside the API key, so that Secret has the same `username`, `password` and `sasl.mechanism` keys a DFE-owned broker's does. `dfe kafka client-config --provider confluent-cloud` prints the client config.
 - `kafka.securityProtocol=SASL_SSL`, the one dial every app chart and dfe-engine read their protocol from. PLAIN never crosses a cleartext transport. On the aws root you set none of the mode, the endpoint or this by hand. `DFE_KAFKA_PROVIDER=confluent-cloud` reaches bootstrap, which puts all three on the Argo cluster secret for the layer 2 appsets to hand on.
 - Credentials: put the Kafka API key (username) and secret (password) in the external secret in the deployment's secrets store (Secrets Manager on AWS, OpenBao elsewhere). `kafka.external.auth.type=scram` still works as the user/password carrier. The mechanism itself is PLAIN, derived from the provider and not from `auth.type`.
-- Client config: `dfe kafka client-config --provider confluent-cloud`.
-- TLS: under cnsa2 every DFE Kafka client takes scalo's `public_pki` exception (`tls.exception`), because Confluent's Let's Encrypt chain is RSA. The layer 2 appset writes it into each app's config file and dfe-engine's `engineTls.exceptions.kafka`. A Dedicated cluster created before 30 Apr 2026 serves TLS 1.2 alone, which cnsa2 refuses, and DFE renders no TLS 1.2 exception for Confluent Cloud.
+- TLS: under cnsa2 every DFE Kafka client takes scalo's `public_pki` exception (`tls.exception`), because Confluent's Let's Encrypt chain is RSA. The layer 2 appset writes it into each app's config file and dfe-engine's `engineTls.exceptions.kafka`. A Dedicated cluster created before 30 Apr 2026 serves TLS 1.2 alone, which cnsa2 rejects, and DFE renders no TLS 1.2 exception for Confluent Cloud.
 - Topic size: set the dfe-engine chart's `kafka.messageMaxBytes` to the `max.message.bytes` your topics carry, within your cluster type's ceiling. Unset, the engine creates each source's topics at its default size, which a cluster capped below it rejects. On the AWS path tofu sets it for you through `DFE_KAFKA_MESSAGE_MAX_BYTES`.
 - Topic retention: set the dfe-engine chart's `kafka.topicRetentionMs`, or the topics keep Confluent's default. On the AWS path tofu sets it through `DFE_KAFKA_RETENTION_MS`.
 - Replication: set the dfe-engine chart's `kafka.topicReplicationFactor` to 3. Confluent Cloud rejects any other factor and creates no topic on first write, so a source with rejected topics never takes data. The layer 2 appsets set it for every external broker.

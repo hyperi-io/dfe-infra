@@ -14,37 +14,40 @@ Copyright: HyperI / DFE contributors
 
 DFE doesn't deploy Redpanda Cloud. You provision it, then point DFE at it with `kafka.mode=external`. Redpanda Cloud is the DFE provider `redpanda-cloud`, with SASL_SSL and SCRAM-SHA-512 auth. Redpanda Cloud supports both SCRAM-256 and 512, and DFE mandates 512. Redpanda is Raft-native (no ZooKeeper, no KRaft sidecar) and ships a built-in schema registry.
 
-Read the baseline in [README.md](README.md) first. Dedicated and BYOC let you set topic RF and partitions and accept cluster-level config (see Tiers). Serverless manages capacity.
+Read the baseline in [README.md](README.md) first. The three tiers differ in what you can set:
 
-This is Redpanda's MANAGED cloud, which isn't the self-hosted Redpanda DFE can deploy in-cluster (`kafka.provider=redpanda`, BSL gate). `docs/deployment/kafka/redpanda-limitations.md` has the self-hosted licensing story. Redpanda Cloud is a paid managed service, so the BSL "streaming service" clause is Redpanda's concern and not the deployer's.
-
-## Tiers
-
-- Serverless is elastic and its capacity is fully managed. Topic RF and partitions are managed, and you set per-topic retention, compression and cleanup.
+- Serverless is elastic and its capacity is fully managed. Topic RF, partitions and compression are managed, and you set per-topic retention and cleanup.
 - Dedicated is a managed cluster on Redpanda's cloud account. Topic RF and partitions are settable, and cluster-level config (`log_segment_size`, `log_retention_ms`, default topic properties) is available.
 - BYOC (Bring Your Own Cloud) is the same, provisioned into YOUR cloud account and VPC. It has the same config surface as Dedicated.
 
+This is Redpanda's MANAGED cloud, which isn't the self-hosted Redpanda DFE can deploy in-cluster (`kafka.provider=redpanda`, BSL gate). The self-hosted licensing story is in [redpanda-limitations.md](redpanda-limitations.md). Redpanda Cloud is a paid managed service, so the BSL "streaming service" clause is Redpanda's concern and not the deployer's.
+
 ## What Redpanda Cloud lets you set vs manages
+
+Each row is a DFE default and what the tier lets you do with it.
 
 | DFE default | Serverless | Dedicated / BYOC |
 |---|---|---|
 | Raft metadata (no ZooKeeper) | Managed | Managed |
 | `replication.factor=3` | Managed (topic RF fixed by tier) | Settable per topic (`replication_factor=3`) |
-| `min.insync.replicas=2` | Per-topic where supported, else Raft quorum | Per-topic where supported, else Raft quorum (majority ack) |
+| `min.insync.replicas=2` | Per topic where supported, else Raft quorum | Per topic where supported, else Raft quorum (majority ack) |
 | `unclean.leader.election` off | N/A. Raft never elects a non-quorum leader | N/A (Raft) |
-| `num.partitions=12` | Per-topic (`partition_count`), auto-scales | Per-topic (`partition_count=12`) |
-| `compression.type=producer` | Per-topic (`compression.type`), and Redpanda defaults to `producer` | Per-topic, default `producer` |
-| `log.retention.hours=72`, what `dfe-ops init` writes to the dial for a managed broker | Per-topic `retention.ms` | Per-topic `retention.ms`, or cluster `log_retention_ms` |
-| `log.retention.bytes` (unset) | Per-topic `retention.bytes` | Per-topic `retention.bytes`, or cluster `retention_bytes` |
-| `log.segment.bytes` (left at the default) | Managed | Cluster `log_segment_size` (Redpanda property name), left at the default |
-| `cleanup.policy=delete` | Per-topic (default `delete`) | Per-topic (default `delete`) |
-| `message.max.bytes` (default) | Per-topic `max.message.bytes` | Per-topic `max.message.bytes` |
+| `num.partitions=12` | Per topic (`partition_count`), auto-scales | Per topic (`partition_count=12`) |
+| `compression.type=producer` | Refused per topic, defaults to `producer` | Refused per topic, defaults to `producer` |
+| `log.retention.hours=72` | Per topic `retention.ms` | Per topic `retention.ms`, or cluster `log_retention_ms` |
+| `log.retention.bytes` (unset) | Per topic `retention.bytes` | Per topic `retention.bytes`, or cluster `retention_bytes` |
+| `log.segment.bytes` (left at the default) | Managed | Cluster `log_segment_size`, left at the default |
+| `cleanup.policy=delete` | Per topic (default `delete`) | Per topic (default `delete`) |
+| `message.max.bytes` (default) | Per topic `max.message.bytes` | Per topic `max.message.bytes` |
 
-Redpanda's Raft consensus makes `unclean.leader.election` moot, because a leader always holds a committed quorum. It gives you the RF3 durability equivalent through majority acknowledgement when the client sends `acks=all` (the scalo default). Set `min.insync.replicas` per topic if you want a stricter explicit floor.
+`dfe-ops init` writes the 72 hours to the dial for a managed broker, and `log_segment_size` is Redpanda's own property name. Redpanda's Raft consensus makes `unclean.leader.election` moot, because a leader always holds a committed quorum. It gives you the RF3 durability equivalent through majority acknowledgement when the client sends `acks=all` (the scalo default). Set `min.insync.replicas` per topic if you want a stricter explicit floor.
 
 ## OpenTofu: Redpanda Cloud (SCRAM-SHA-512)
 
 The `redpanda` provider authenticates with a Redpanda Cloud service-account client ID and secret (Organization IAM). There are two kinds of cluster below, Serverless (fewest dials) and Dedicated/BYOC (full topic and cluster config). The SCRAM user is a `redpanda_user` with `mechanism = "scram-sha-512"` and its ACLs, against the cluster's Data Plane API URL (`dataplane_api.url`). There's no topic resource, because dfe-engine creates every topic.
+
+<details>
+<summary>Redpanda Cloud OpenTofu template</summary>
 
 ```hcl
 terraform {
@@ -67,7 +70,7 @@ resource "redpanda_resource_group" "dfe" {
 resource "redpanda_serverless_cluster" "dfe" {
   name              = "dfe-kafka-serverless"
   resource_group_id = redpanda_resource_group.dfe.id
-  serverless_region = var.redpanda_serverless_region # e.g. "pro-us-east-1"
+  serverless_region = var.redpanda_serverless_region # the cloud region token, e.g. "us-east-1"
 }
 
 # The Data Plane API URL the user and ACL resources talk to.
@@ -82,7 +85,7 @@ locals {
 #   cloud_provider    = "aws"
 #   region            = var.redpanda_region
 #   cluster_type      = "dedicated"
-#   cidr_block        = "10.20.0.0/20"
+#   cidr_block        = var.redpanda_cidr_block
 # }
 # resource "redpanda_cluster" "dfe" {
 #   name              = "dfe-kafka"
@@ -92,8 +95,8 @@ locals {
 #   region            = var.redpanda_region
 #   cluster_type      = "dedicated"
 #   connection_type   = "public"
-#   throughput_tier   = "tier-1-aws"
-#   zones             = ["use1-az1", "use1-az2", "use1-az4"] # 3 AZs -> RF3
+#   throughput_tier   = var.redpanda_throughput_tier
+#   zones             = var.redpanda_zones # 3 AZs -> RF3
 #   allow_deletion    = false
 # }
 
@@ -137,17 +140,19 @@ output "cluster_api_url" {
 }
 ```
 
+</details>
+
 For the Dedicated / BYOC tier, point the local at `redpanda_cluster.dfe.cluster_api_url`. Then set cluster-level defaults (`log_retention_ms = 259200000`, `default_topic_partitions = 12`, `default_topic_replications = 3`) through the cluster config surface. They're the same Redpanda property names DFE's self-hosted Redpanda CR uses (`helm/charts/kafka/templates/redpanda.yaml`).
 
 ## Module design notes
 
-`managed-kafka/redpanda-cloud` builds Serverless over AWS PrivateLink, the only tier this organisation can create. Dedicated and BYOC are quote-only, so the module refuses them at plan. Redpanda runs the brokers, so the module sizes and tunes nothing, and dfe-engine creates the topics. Serverless offers private connectivity on AWS alone, and takes the aws provider's region as its own.
+`managed-kafka/redpanda-cloud` builds Serverless over AWS PrivateLink, the only tier it can create. Dedicated and BYOC are quote-only, so the module rejects them at plan. Redpanda runs the brokers, so the module sizes and tunes nothing, and dfe-engine creates the topics. Serverless offers private connectivity on AWS alone, and takes the aws provider's region as its own.
 
 Redpanda publishes a VPC endpoint service and allows the deployment's own account to connect to it. The module creates the interface endpoint in the private subnets the DFE pods run on, and its security group opens 443, 8081 and 9092 to 9095 (Kafka bootstrap, brokers, schema registry, data plane API and Prometheus) from `client_cidrs`. The service publishes a verified private DNS name, so `private_dns_enabled` resolves the cluster inside the VPC and the module creates no hosted zone. Another VPC or an on-prem network resolves the cluster domain through a Route 53 Resolver inbound endpoint plus a forwarding rule, never a rule aimed at the VPC's own `.2` resolver, which Redpanda documents as not working.
 
 On private connectivity the data plane answers only through the endpoint, so the user and ACLs are written against the private URL and tofu has to run inside the VPC or behind that forwarding rule.
 
-The SCRAM user is one principal for the fleet, SCRAM-SHA-512 to match the on-prem user where the provider defaults to 256. Its password is a write-only argument, so it reaches Redpanda and never state, and `scram_password_version` tells the provider the value moved. Write-only arguments need OpenTofu 1.11. The grants are the on-prem set, topic `*` literal and groups under the `dfe-` prefix, because topic names belong to the deployment and a prefix rule would have to guess them.
+The SCRAM user is one principal for the fleet, SCRAM-SHA-512 to match the on-prem user where the provider defaults to 256. Its password is a write-only argument, so it reaches Redpanda and never state, and `scram_password_version` tells the provider the value moved. Write-only arguments set the OpenTofu floor in the module's `versions.tf`. The grants are the on-prem set, topic `*` literal and groups under the `dfe-` prefix, because topic names belong to the deployment and a prefix rule would have to guess them.
 
 ## Wiring back to DFE
 
