@@ -55,7 +55,7 @@ def _engine_checkout_is_the_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dfeops, "_checkout_gate", lambda *_args: 0)
 
 
-from acceptance import footprint  # noqa: E402
+from acceptance import clients, footprint  # noqa: E402
 from acceptance.edge import run as edge_run  # noqa: E402
 from acceptance.edge import steps as edge  # noqa: E402
 from acceptance.onboarding import wizard  # noqa: E402
@@ -2051,3 +2051,67 @@ def test_the_runner_records_the_store_after_hyperdx(
     )
     edge_run.run(args)
     assert before == ["kubectl", "public-endpoint", "observe", "hyperdx"]
+
+
+# --- a deployment that holds writes for review ---------------------------------------------
+
+
+def _edge_args(tmp_path: Path):
+    return edge_run.build_parser().parse_args(
+        [
+            "--ui-url",
+            "https://dfe.example",
+            "--engine-url",
+            "https://dfe.example",
+            "--namespace",
+            "dfe-run",
+            "--kubectl",
+            "kubectl",
+            "--allow",
+            SENDER,
+            "--egress-cidrs",
+            EGRESS,
+            "--shots-dir",
+            str(tmp_path),
+        ]
+    )
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "direct"])
+def test_the_edge_run_merges_the_review_its_forced_password_change_opened(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, forge, held: bool
+) -> None:
+    """The admin's first login makes the change, and on a deployment that reviews it the merge is a row."""
+    link = forge.open_pull(5)
+    chosen = "chosen-by-the-run"
+
+    def request(self, method, path, body=None, *, auth=True):
+        if path == "/auth/login":
+            return clients.Reply(
+                200, {"access_token": "t", "password_change_required": True}
+            )
+        git = (
+            {"merged": False, "pending": {"pr_url": link}} if held else {"merged": True}
+        )
+        return clients.Reply(200, {"message": "password reset", "git": git})
+
+    def sign_in_as_the_console_would(args, results, engine, *_rest) -> None:
+        engine.login()
+
+    monkeypatch.setattr(clients.Engine, "_request", request)
+    monkeypatch.setattr(edge_run, "ingest_rows", lambda *_a: (None, True, True))
+    monkeypatch.setattr(edge_run, "console_rows", sign_in_as_the_console_would)
+    monkeypatch.setattr(edge, "record_hyperdx", lambda *_a: None)
+    monkeypatch.setattr(edge, "record_minted_secrets", lambda *_a: None)
+    monkeypatch.setattr(edge, "record_refused", lambda *_a, **_k: None)
+    monkeypatch.setattr(footprint, "capture", lambda *_a, **_k: footprint.Footprint())
+    monkeypatch.setenv("DFE_E2E_ADMIN_PASSWORD", "minted")
+    monkeypatch.setenv("DFE_E2E_ADMIN_NEW_PASSWORD", chosen)
+
+    edge_run.run(_edge_args(tmp_path))
+
+    table = (tmp_path / "steps.txt").read_text(encoding="utf-8")
+    assert ("review-merge" in table) is held
+    assert (forge.pulls[("dfe-admin", "deploy", 5)] == "merged") is held
+    assert (forge.calls == []) is not held
+    assert forge.PASSWORD not in table

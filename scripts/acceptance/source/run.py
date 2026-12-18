@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import access_summary as access_summary_file
 
-from acceptance import footprint
+from acceptance import footprint, review
 from acceptance.clients import Datastore, Engine, companion, remove_source
 from acceptance.onboarding import run as onboarding
 from acceptance.onboarding import wizard
@@ -330,6 +330,8 @@ def run(args: argparse.Namespace) -> int:
             viewport={"width": 1440, "height": 900}, ignore_https_errors=args.insecure
         )
         driver = onboarding.Driver(context.new_page(), args.ui_url, shots)
+        # The reviews a held write opens are rows beside the steps that made them.
+        engine.rows = driver.results
         current = cases.Run(
             driver=driver,
             engine=engine,
@@ -372,7 +374,14 @@ def run(args: argparse.Namespace) -> int:
 
     conclude(current, case, api_url, before, read)
 
-    held = (password, new_password, store.password, engine.password, engine.token)
+    held = (
+        password,
+        new_password,
+        store.password,
+        engine.password,
+        engine.token,
+        os.environ.get(review.FORGE_PASSWORD_VAR, ""),
+    )
     print()
     print(report(driver.results, shots, secrets=held))
     print(f"\nscreenshots: {shots}")

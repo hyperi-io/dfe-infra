@@ -255,8 +255,31 @@ def sweep_strays(engine: Engine, verify: bool) -> str:
 # --- the source's own lifecycle ----------------------------------------------
 
 
+def merged_deploy(engine: Engine, name: str, version: object) -> dict:
+    """The deploy record the engine wrote when it applied a deploy whose review merged.
+
+    A held deploy answers with the record as held, applied false. The engine
+    applies it on its next converge tick and overwrites that record with what the
+    apply did, so the topics and apps the deploy made are read from there.
+
+    Args:
+        engine: The engine client.
+        name: The source.
+        version: The version the held deploy named.
+
+    Returns:
+        The applied record, in the shape a direct deploy answers with.
+    """
+    current = engine.call("GET", f"/sources/{name}").body
+    versions = current.get("versions") if isinstance(current, dict) else None
+    record = ((versions or {}).get(str(version)) or {}).get("source_deployment")
+    return dict(record or {"applied": True, "apps_synced": []})
+
+
 def deploy(engine: Engine, name: str) -> dict:
     reply = engine.call("POST", f"/sources/{name}/deploy")
+    if reply.settled is not None:
+        return _applied(merged_deploy(engine, name, (reply.body or {}).get("version")))
     if reply.status in (502, 504):
         # A deploy commits to the deploy repo and reconciles the apps, which can
         # outlast a gateway's upstream timeout; the read-back is the verdict.
@@ -272,11 +295,16 @@ def deploy(engine: Engine, name: str) -> dict:
             time.sleep(5)
     if reply.status != 200 or not reply.body.get("applied"):
         raise RuntimeError(f"deploy did not apply: {reply.status} {reply.body}")
-    if reply.body.get("apps_sync_error"):
+    return _applied(reply.body)
+
+
+def _applied(body: dict) -> dict:
+    """*body* once its deploy is known to have applied, refused when the apps could not follow."""
+    if body.get("apps_sync_error"):
         raise RuntimeError(
-            f"the apps could not follow the source: {reply.body['apps_sync_error']}"
+            f"the apps could not follow the source: {body['apps_sync_error']}"
         )
-    return reply.body
+    return body
 
 
 def carries_bus(engine: Engine) -> bool | None:

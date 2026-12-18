@@ -8,6 +8,19 @@ The code is in `scripts/acceptance/source/`. `run.py` is the order the steps hap
 
 Every step lands a screenshot under `--shots-dir`, and the run removes the source it made (`--keep` leaves it). A step the console can't do goes through the API and is recorded as `api-fallback`, so the report says which half of the product was driven.
 
+## A deployment that holds writes for review
+
+In production with `gitops.mode` team and auto-merge off, the engine answers a governed write with a review on the deploy repo's forgejo and leaves main alone. It says so in the `X-DFE-Review-Required` and `X-DFE-PR-Url` headers, or in `review_required` and `pr_url` in the body. The onboarding, source and edge suites all finish such a write with `acceptance/review.py`.
+
+- `Engine.call` merges the review of any write it sees held. The console steps do the same for the create, file commit and schema a browser makes.
+- The merge is `POST /api/v1/repos/{owner}/{repo}/pulls/{index}/merge` with `{"Do": "merge"}`, made as the login in the `dfe-deploy-repo-auth` Secret (the engine's own push credential, in the app namespace). Only the owner, repo and number are taken from the engine's link, so it goes to the forge `dfe-ops acceptance` forwards (`--git-target`, `--git-namespace`, `--git-port`) and never to the host in the link.
+- dfe-ops reads that Secret when the run starts and passes `DFE_E2E_FORGE_URL`, `DFE_E2E_FORGE_USER` and `DFE_E2E_FORGE_PASSWORD` to every suite.
+- A merged create must read back within 60 seconds. A merged deploy must show its deploy record `applied` within 180 seconds, three of the engine's default 60 second `gitops.converge_interval_seconds`.
+- Each held write is a `review-merge` row with the review link, the merge result and the seconds until the engine showed it.
+- With no `DFE_E2E_FORGE_URL`, a held write fails its step and the row says the forge isn't reachable.
+
+A direct write (a dev environment, or auto-merge on) opens no review, so it makes no forge call and doesn't wait.
+
 ## `filebeat` (the default case)
 
 The console creates the source. In the Configuration tab that's the name, display name, description, Archive on, and the match `data_stream.dataset equals cisco_ios.log` (Elastic's own identifier for the source). In the Table Settings tab it's the shipped `common-header/timeseries` and `meta/beats/filebeat`, at the `HEADER_VERSION` and `META_SCHEMA_VERSION` in `scripts/acceptance/source/cases.py`. Then the Transform tab (Define Transform -> `dfe-transform-vrl`). After the deploy, the source's Processing tab puts the bundled `pipelines/filebeat/filebeat.vrl` and `timezones.csv` from the dfe-transform-vrl checkout (`--transform-repo`) into the instance's file sets.

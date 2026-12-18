@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from acceptance import footprint
+from acceptance import footprint, review
 from acceptance.clients import Datastore, Engine
 from acceptance.edge import steps as edge
 from acceptance.onboarding import run as onboarding
@@ -208,20 +208,20 @@ def run(args: argparse.Namespace) -> int:
     # Straight to the engine when a forward is up; the console still goes through the gateway.
     api_url = os.environ.get("DFE_E2E_ENGINE_URL") or args.engine_url
     new_password = os.environ.get("DFE_E2E_ADMIN_NEW_PASSWORD", "")
+    results: list[wizard.StepResult] = []
     engine = Engine(
         api_url,
         admin_user,
         password,
         verify or api_url != args.engine_url,
         new_password=new_password,
+        rows=results,
     )
     kube = shlex.split(args.kubectl)
     # The HyperDX host is the gateway's, which this machine may not resolve on its own.
     onboarding._apply_resolve_map(args.resolve)
     run_id = edge.new_run_id()
     print(f"  edge run {run_id}: sending from {', '.join(args.allow)}", file=sys.stderr)
-
-    results: list[wizard.StepResult] = []
 
     def read() -> footprint.Footprint:
         # The receiver's ConfigMaps are left out: dfe-ops writes the allow list that rolls them and restores it after this runs.
@@ -248,7 +248,14 @@ def run(args: argparse.Namespace) -> int:
         results.extend(footprint.settle(before, read))
 
     shots = Path(args.shots_dir)
-    held = (password, new_password, store.password, engine.password, engine.token)
+    held = (
+        password,
+        new_password,
+        store.password,
+        engine.password,
+        engine.token,
+        os.environ.get(review.FORGE_PASSWORD_VAR, ""),
+    )
     print()
     print(report(results, shots, secrets=held))
     print(f"\nscreenshots: {shots}")

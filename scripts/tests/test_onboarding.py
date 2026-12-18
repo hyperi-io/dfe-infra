@@ -16,18 +16,26 @@ suite's judgement is testable without a deployment to point it at.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import json
 import re
 import sys
+import threading
 import time
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+
+from _forge import FakeForge
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import access_summary  # noqa: E402
+from acceptance import clients, review  # noqa: E402
 from acceptance.onboarding import run as onboarding_run  # noqa: E402
 from acceptance.onboarding import wizard  # noqa: E402
 
@@ -170,6 +178,10 @@ class _Control:
     def first(self):
         return self
 
+    @property
+    def last(self):
+        return self
+
     def or_(self, _other):
         return self
 
@@ -197,6 +209,7 @@ class _Page:
         self.after_change, self.logins = after_change, []
         self.offered, self.checked = set(offered), []
         self.review_url = review_url
+        self.created = None
         if review_url:
             self.offered.add(onboarding_run.REVIEW_LINK)
 
@@ -205,6 +218,16 @@ class _Page:
 
     def get_by_role(self, _role, name="", **_):
         return _Control(self, name if isinstance(name, str) else "")
+
+    def get_by_text(self, text, **_):
+        return _Control(self, text)
+
+    @contextlib.contextmanager
+    def expect_response(self, predicate, **_):
+        """The console's own reply to Add Source, as the browser saw it."""
+        response = self.created
+        assert predicate(response), "the predicate did not take the console's create"
+        yield types.SimpleNamespace(value=response)
 
     def clicked(self, label):
         if label == "Login":
@@ -353,34 +376,60 @@ class TestTheForcedChange:
         assert driver.page.url.endswith("/setup")
 
     @pytest.mark.parametrize(
-        ("review_url", "noted"),
+        ("link", "forge_named", "rows", "merged"),
         [
-            (
-                "https://forge.example/dfe-admin/deploy/pulls/7",
-                "opened review https://forge.example/dfe-admin/deploy/pulls/7",
+            pytest.param(
+                True,
+                True,
+                [("account-review", "done"), ("review-merge", "done")],
+                True,
+                id="review-merged",
             ),
-            ("", "with no review link"),
+            pytest.param(
+                True,
+                False,
+                [("account-review", "done"), ("review-merge", "failed")],
+                False,
+                id="review-with-no-forge-named",
+            ),
+            pytest.param(
+                False,
+                True,
+                [("account-review", "done")],
+                False,
+                id="merge-command-only",
+            ),
         ],
-        ids=["review-with-link", "merge-command-only"],
     )
-    def test_a_reviewed_change_records_the_review_and_signs_back_in(
-        self, review_url, noted
+    def test_a_reviewed_change_is_merged_and_the_admin_signs_back_in(
+        self, forge, monkeypatch, link, forge_named, rows, merged
     ):
+        url = forge.open_pull(7) if link else ""
+        if not forge_named:
+            monkeypatch.delenv(review.FORGE_URL_VAR)
         driver = _Driver(
             {"issued": onboarding_run.CHANGE_PASSWORD_PATH, "chosen": "/setup"},
             after_change=onboarding_run.CHANGE_PASSWORD_PATH,
-            review_url=review_url,
+            review_url=url,
         )
 
         assert (
             onboarding_run.sign_in_as_admin(driver, "admin", "issued", "chosen")
             == "chosen"
         )
+
         assert driver.page.logins == ["issued", "chosen"]
         assert driver.page.url.endswith("/setup")
-        steps = [row[0] for row in driver.records]
-        assert steps == ["account-review", "change-password"]
-        assert noted in driver.records[0][2]
+        assert [(row[0], row[1]) for row in driver.records[:-1]] == rows
+        assert driver.records[-1][0] == "change-password"
+        assert (forge.pulls.get(("dfe-admin", "deploy", 7)) == "merged") is merged
+        assert (
+            (url in driver.records[0][2])
+            if link
+            else ("no review link" in driver.records[0][2])
+        )
+        if link and not forge_named:
+            assert review.FORGE_URL_VAR in driver.records[1][2]
 
     def test_an_issued_password_let_straight_in_fails_the_run(self):
         driver = _Driver({"issued": "/setup"})
@@ -538,6 +587,607 @@ class TestTheFirstUsersPassword:
 
     def test_without_a_new_admin_password_it_is_the_issued_one(self):
         assert onboarding_run.first_user_password("minted", "") == "minted"
+
+
+URL = "http://dfe-forgejo.forgejo.svc.cluster.local:3000/dfe-admin/deploy/pulls/7"
+CHOSEN = "chosen-pw"
+
+
+class TestWhichRepliesWereHeld:
+    @pytest.mark.parametrize(
+        ("headers", "body"),
+        [
+            pytest.param(
+                {"X-DFE-Review-Required": "true", "X-DFE-PR-Url": URL},
+                None,
+                id="headers",
+            ),
+            pytest.param(
+                {"x-dfe-review-required": "true", "x-dfe-pr-url": URL},
+                {},
+                id="a-browsers-lowercase-headers",
+            ),
+            pytest.param(
+                {}, {"review_required": True, "pr_url": URL}, id="write-result-body"
+            ),
+            pytest.param(
+                {},
+                {"git": {"merged": False, "pending": {"pr_url": URL}}},
+                id="password-change",
+            ),
+        ],
+    )
+    def test_a_reply_that_names_a_review_is_held(self, headers, body):
+        assert review.held_by(headers, body) == review.Held(URL)
+
+    def test_a_held_write_that_names_no_review_is_still_held(self):
+        assert review.held_by({"X-DFE-Review-Required": "true"}, None) == review.Held(
+            ""
+        )
+
+    @pytest.mark.parametrize(
+        ("headers", "body"),
+        [
+            pytest.param({}, {"applied": True}, id="direct-write"),
+            pytest.param({"X-DFE-Review-Required": "false"}, None, id="header-false"),
+            pytest.param(
+                {}, {"review_required": False, "pr_url": URL}, id="body-false"
+            ),
+            pytest.param(
+                {}, {"git": {"merged": True, "pending": None}}, id="password-merged"
+            ),
+            pytest.param(
+                {},
+                {"git": {"pending": {"command": "git merge dfe/x"}}},
+                id="merge-command-no-forge",
+            ),
+            pytest.param({}, "text", id="not-a-document"),
+        ],
+    )
+    def test_a_write_that_reached_main_is_not(self, headers, body):
+        assert review.held_by(headers, body) is None
+
+    @pytest.mark.parametrize(
+        ("url", "pull"),
+        [
+            pytest.param(URL, ("dfe-admin", "deploy", 7), id="in-cluster-host"),
+            pytest.param(
+                "https://forge.example.test/dfe-admin/deploy/pulls/12/",
+                ("dfe-admin", "deploy", 12),
+                id="public-host",
+            ),
+            pytest.param(
+                "http://forge/api/v1/repos/dfe-admin/deploy/pulls/3?x=1",
+                ("dfe-admin", "deploy", 3),
+                id="api-path",
+            ),
+            pytest.param("http://forge/dfe-admin/deploy", None, id="no-pull"),
+            pytest.param("", None, id="no-link"),
+        ],
+    )
+    def test_the_link_names_the_pull_whatever_host_it_carries(self, url, pull):
+        assert review.Held(url).pull == pull
+
+
+class _Clock:
+    """Seconds the run has waited, advanced by its own sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += max(seconds, 1.0)
+
+
+def _forge(server: FakeForge) -> review.Forge:
+    return review.Forge(server.url, server.USER, server.PASSWORD)
+
+
+class TestMergingAReview:
+    def test_the_pull_is_merged_on_the_forwarded_forge_not_the_host_the_link_names(
+        self, forge
+    ):
+        link = forge.open_pull(7)
+
+        merged = _forge(forge).merge(review.Held(link))
+
+        assert merged == "merged (200)"
+        assert forge.pulls[("dfe-admin", "deploy", 7)] == "merged"
+        assert forge.merges() == [
+            ("POST", "/api/v1/repos/dfe-admin/deploy/pulls/7/merge")
+        ]
+
+    def test_a_forge_still_checking_the_branch_is_retried_until_it_takes_the_merge(
+        self, forge
+    ):
+        forge.busy = 2
+        clock = _Clock()
+
+        merged = _forge(forge).merge(
+            review.Held(forge.open_pull(7)), sleep=clock.sleep, clock=clock
+        )
+
+        assert merged == "merged (200)"
+        assert len(forge.merges()) == 3
+        assert clock.slept == [review.POLL_SECONDS] * 2
+
+    def test_a_pull_somebody_already_merged_is_merged(self, forge):
+        forge.open_pull(7)
+        forge.pulls[("dfe-admin", "deploy", 7)] = "merged"
+
+        assert "already merged" in _forge(forge).merge(review.Held(URL))
+
+    @pytest.mark.parametrize(
+        ("state", "said"),
+        [
+            pytest.param("closed", "closed", id="closed-unmerged"),
+            pytest.param(None, "404", id="no-such-pull"),
+        ],
+    )
+    def test_a_review_that_cannot_be_merged_says_why(self, forge, state, said):
+        if state:
+            forge.pulls[("dfe-admin", "deploy", 7)] = state
+
+        with pytest.raises(review.ReviewError, match=said):
+            _forge(forge).merge(review.Held(URL))
+
+    def test_a_wrong_login_is_refused_at_once_and_its_reply_never_shows_the_password(
+        self, forge
+    ):
+        forge.open_pull(7)
+
+        with pytest.raises(review.ReviewError) as refused:
+            review.Forge(forge.url, forge.USER, forge.PASSWORD + "-wrong").merge(
+                review.Held(URL)
+            )
+
+        assert "401" in str(refused.value)
+        assert forge.PASSWORD not in str(refused.value)
+        assert len(forge.merges()) == 1
+
+    def test_a_forge_that_never_answers_fails_at_the_deadline(self):
+        clock = _Clock()
+
+        with pytest.raises(review.ReviewError, match=r"within 5s.*did not answer"):
+            review.Forge("http://127.0.0.1:9", "u", "p").merge(
+                review.Held(URL), deadline=5.0, sleep=clock.sleep, clock=clock
+            )
+
+    def test_a_link_that_names_no_pull_is_refused(self):
+        with pytest.raises(review.ReviewError, match="names no pull"):
+            review.Forge("http://127.0.0.1:9", "u", "p").merge(
+                review.Held("http://forge/x")
+            )
+
+
+class TestSettlingAHeldWrite:
+    def test_with_no_forge_named_the_step_fails_and_says_it_cannot_be_reached(self):
+        outcome = review.settle(review.Held(URL), "POST /sources")
+
+        assert not outcome.ok
+        assert review.FORGE_URL_VAR in outcome.detail
+        assert URL in outcome.detail
+        assert outcome.row().status == "failed"
+
+    def test_a_merged_write_is_waited_for_until_the_engine_shows_it(self, forge):
+        clock, reads = _Clock(), []
+
+        def shown() -> bool:
+            reads.append(clock.now)
+            return len(reads) == 3
+
+        outcome = review.settle(
+            review.Held(forge.open_pull(7)),
+            "POST /sources",
+            shown,
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        assert outcome.ok
+        assert len(reads) == 3
+        assert "merged (200)" in outcome.detail
+        assert "the engine showed it after" in outcome.detail
+        assert outcome.row().slug == review.SLUG
+
+    def test_an_engine_that_never_shows_it_fails_after_the_merge(self, forge):
+        clock = _Clock()
+
+        outcome = review.settle(
+            review.Held(forge.open_pull(7)),
+            "POST /sources",
+            lambda: False,
+            deadline=5.0,
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        assert not outcome.ok
+        assert (
+            "merged (200), and the engine did not show it within 5s" in outcome.detail
+        )
+
+    def test_an_engine_that_drops_a_read_is_waited_for_not_failed(self, forge):
+        clock, reads = _Clock(), []
+
+        def shown() -> bool:
+            reads.append(1)
+            if len(reads) == 1:
+                raise OSError("connection reset")
+            return True
+
+        outcome = review.settle(
+            review.Held(forge.open_pull(7)),
+            "PUT /sources/x",
+            shown,
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        assert outcome.ok
+        assert len(reads) == 2
+
+    def test_a_review_that_will_not_merge_is_never_waited_for(self, forge):
+        asked = []
+
+        outcome = review.settle(
+            review.Held(URL),
+            "PUT /sources/x",
+            lambda: asked.append(1) or True,
+            forge=review.Forge(forge.url, forge.USER, "wrong"),
+        )
+
+        assert not outcome.ok
+        assert asked == []
+
+
+def _scripted(engine: clients.Engine, answers) -> list[tuple[str, str]]:
+    """Answer the engine's calls from *answers*, a function of (method, path, body)."""
+    sent: list[tuple[str, str]] = []
+
+    def request(method, path, body=None, *, auth=True):
+        sent.append((method, path))
+        return answers(method, path, body)
+
+    engine._request = request
+    engine.token = "t"
+    return sent
+
+
+def held_reply(status: int, body: dict, url: str = URL) -> clients.Reply:
+    return clients.Reply(
+        status,
+        {"review_required": True, "pr_url": url, **body},
+        {"X-DFE-Review-Required": "true", "X-DFE-PR-Url": url},
+    )
+
+
+class TestAnEngineWriteTheDeploymentHeld:
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch):
+        monkeypatch.setattr(review, "POLL_SECONDS", 0.0)
+
+    def test_a_held_create_is_merged_and_waited_for_until_the_source_reads_back(
+        self, forge
+    ):
+        link = forge.open_pull(7)
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        reads = []
+
+        def answers(method, path, body):
+            if method == "POST":
+                return held_reply(202, {"source": "s1"}, link)
+            reads.append(path)
+            return clients.Reply(200 if len(reads) > 2 else 404, {})
+
+        _scripted(engine, answers)
+
+        reply = engine.call("POST", "/sources", {"source": "s1"})
+
+        assert reply.status == 202
+        assert reply.settled is not None
+        assert reply.settled.ok
+        assert reads == ["/sources/s1"] * 3
+        assert forge.pulls[("dfe-admin", "deploy", 7)] == "merged"
+        (row,) = engine.rows
+        assert (row.slug, row.status) == ("review-merge", "done")
+        assert link in row.detail
+        assert "merged (200)" in row.detail
+
+    @pytest.mark.parametrize(
+        ("method", "path", "answer"),
+        [
+            pytest.param(
+                "POST", "/sources", clients.Reply(201, {"source": "s1"}), id="create"
+            ),
+            pytest.param(
+                "PUT", "/sources/s1", clients.Reply(200, {"source": "s1"}), id="update"
+            ),
+            pytest.param(
+                "DELETE",
+                "/sources/s1",
+                clients.Reply(200, {"source": "s1"}),
+                id="delete",
+            ),
+            pytest.param(
+                "POST",
+                "/sources/s1/deploy",
+                clients.Reply(200, {"applied": True, "version": "1.0.0"}),
+                id="deploy",
+            ),
+        ],
+    )
+    def test_a_direct_write_makes_no_forge_call_and_no_row(
+        self, forge, method, path, answer
+    ):
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        sent = _scripted(engine, lambda *_: answer)
+
+        reply = engine.call(method, path, {"source": "s1"})
+
+        assert reply is answer
+        assert reply.settled is None
+        assert sent == [(method, path)]
+        assert forge.calls == []
+        assert engine.rows == []
+
+    def test_a_read_is_never_settled_even_when_its_body_says_review_required(
+        self, forge
+    ):
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        _scripted(engine, lambda *_: held_reply(200, {}))
+
+        engine.call("GET", "/sources/s1")
+
+        assert forge.calls == []
+
+    def test_a_held_write_with_no_forge_named_fails_the_step_and_the_table_says_so(
+        self,
+    ):
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        _scripted(engine, lambda *_: held_reply(202, {"source": "s1"}))
+
+        with pytest.raises(review.ReviewError, match=review.FORGE_URL_VAR):
+            engine.call("POST", "/sources", {"source": "s1"})
+
+        (row,) = engine.rows
+        assert row.status == "failed"
+        assert "forge is not reachable" in row.detail
+
+    def test_a_held_deploy_is_waited_for_until_the_engine_applies_it(self, forge):
+        link = forge.open_pull(9)
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        reads = []
+
+        def answers(method, path, body):
+            if method == "POST":
+                return held_reply(200, {"version": "1.0.0", "applied": False}, link)
+            reads.append(path)
+            record = {"applied": len(reads) > 2}
+            return clients.Reply(
+                200, {"versions": {"1.0.0": {"source_deployment": record}}}
+            )
+
+        _scripted(engine, answers)
+
+        reply = engine.call("POST", "/sources/s1/deploy")
+
+        assert reply.settled is not None
+        assert len(reads) == 3
+        assert "the engine showed it" in engine.rows[0].detail
+
+    def test_a_held_catalogue_create_is_waited_for_on_every_source_it_held(self, forge):
+        link = forge.open_pull(4)
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        shown = set()
+
+        def answers(method, path, body):
+            if method == "POST":
+                return held_reply(
+                    200, {"created": [], "awaiting_review": ["a", "b"]}, link
+                )
+            shown.add(path)
+            return clients.Reply(200, {})
+
+        _scripted(engine, answers)
+
+        engine.call("POST", "/sources/from-catalogue", {"entries": []})
+
+        assert shown == {"/sources/a", "/sources/b"}
+
+    def test_the_forced_password_change_merges_the_review_it_opened(self, forge):
+        link = forge.open_pull(5)
+        engine = clients.Engine(
+            "https://dfe.example", "admin", "issued", new_password=CHOSEN, rows=[]
+        )
+
+        def request(method, path, body=None, *, auth=True):
+            if path == "/auth/login":
+                return clients.Reply(
+                    200, {"access_token": "t", "password_change_required": True}
+                )
+            return clients.Reply(
+                200,
+                {
+                    "message": "password reset",
+                    "git": {"merged": False, "pending": {"pr_url": link}},
+                },
+            )
+
+        engine._request = request
+
+        engine.login()
+
+        assert engine.password == CHOSEN
+        assert forge.pulls[("dfe-admin", "deploy", 5)] == "merged"
+        assert [row.status for row in engine.rows] == ["done"]
+
+
+class _EngineHttp:
+    """The engine's source routes over HTTP, for the delete urllib sends itself."""
+
+    def __init__(self, link: str) -> None:
+        self.link, self.removed = link, False
+        engine = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _send(self, status, body, headers=()):
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_DELETE(self):
+                self._send(
+                    200,
+                    {
+                        "source": "s1",
+                        "message": "awaiting review",
+                        "review_required": True,
+                        "pr_url": engine.link,
+                    },
+                    [("X-DFE-Review-Required", "true"), ("X-DFE-PR-Url", engine.link)],
+                )
+
+            def do_GET(self):
+                self._send(200, {"items": [] if engine.removed else [{"name": "s1"}]})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class TestRemovingASourceTheDeploymentHeld:
+    def test_a_held_delete_is_merged_before_the_source_is_checked_gone(
+        self, forge, monkeypatch
+    ):
+        monkeypatch.setattr(clients.time, "sleep", lambda _s: None)
+        link = forge.open_pull(11)
+        engine = _EngineHttp(link)
+        merge = review.Forge.merge
+
+        def merge_then_remove(self, held, **kwargs):
+            merged = merge(self, held, **kwargs)
+            engine.removed = True
+            return merged
+
+        monkeypatch.setattr(review.Forge, "merge", merge_then_remove)
+        try:
+            line = clients.remove_source(engine.url, True, "t", "s1", 5.0)
+        finally:
+            engine.close()
+
+        assert line.startswith("removed s1")
+        assert link in line
+        assert forge.pulls[("dfe-admin", "deploy", 11)] == "merged"
+
+    def test_a_held_delete_that_cannot_be_merged_is_not_reported_removed(self):
+        engine = _EngineHttp(URL)
+        try:
+            line = clients.remove_source(engine.url, True, "t", "s1", 5.0)
+        finally:
+            engine.close()
+
+        assert line.startswith("could NOT remove s1")
+        assert review.FORGE_URL_VAR in line
+
+
+class _Reply:
+    """A reply the browser saw, as Playwright hands it over."""
+
+    def __init__(self, status: int, headers: dict, body: object) -> None:
+        self.status, self.headers, self._body = status, headers, body
+        self.url = "https://dfe.example/api/v1/sources"
+        self.request = types.SimpleNamespace(method="POST")
+
+    def json(self):
+        if isinstance(self._body, str):
+            raise ValueError("not json")
+        return self._body
+
+    def text(self):
+        return str(self._body)
+
+
+class TestAddingTheSourceThroughTheConsole:
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch):
+        monkeypatch.setattr(review, "POLL_SECONDS", 0.0)
+
+    def _driver(self, reply: _Reply) -> _Driver:
+        driver = _Driver({})
+        driver.page.created = reply
+        driver.page.offered.add("Source created successfully")
+        return driver
+
+    def test_a_direct_create_waits_for_the_consoles_toast_and_calls_no_forge(
+        self, forge
+    ):
+        driver = self._driver(_Reply(201, {}, {"source": "s1"}))
+
+        name = onboarding_run.add_source(driver)
+
+        assert name.startswith("acceptance-onboard-")
+        assert [row[:2] for row in driver.records] == [("create-source", "done")]
+        assert forge.calls == []
+
+    def test_a_held_create_is_merged_then_read_back_through_the_engine(self, forge):
+        link = forge.open_pull(7)
+        reply = _Reply(
+            202,
+            {"x-dfe-review-required": "true", "x-dfe-pr-url": link},
+            {"review_required": True, "pr_url": link},
+        )
+        driver = self._driver(reply)
+        engine = clients.Engine("https://dfe.example", "admin", "pw")
+        reads = []
+
+        def answers(method, path, body):
+            reads.append(path)
+            return clients.Reply(200 if len(reads) > 1 else 404, {})
+
+        _scripted(engine, answers)
+
+        name = onboarding_run.add_source(driver, engine)
+
+        assert reads == [f"/sources/{name}"] * 2
+        assert [row[:2] for row in driver.records] == [
+            ("review-merge", "done"),
+            ("create-source", "done"),
+        ]
+        assert "after its review merged" in driver.records[1][2]
+        assert forge.pulls[("dfe-admin", "deploy", 7)] == "merged"
+
+    def test_a_held_create_with_no_forge_named_fails_the_step(self):
+        reply = _Reply(
+            202,
+            {"x-dfe-review-required": "true"},
+            {"review_required": True, "pr_url": URL},
+        )
+        driver = self._driver(reply)
+
+        with pytest.raises(review.ReviewError, match=review.FORGE_URL_VAR):
+            onboarding_run.add_source(driver)
+
+        assert [row[:2] for row in driver.records] == [("review-merge", "failed")]
 
 
 class TestTheRunsVerdict:

@@ -22,8 +22,10 @@ time a source has no schema waiting for it.
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from acceptance.clients import Engine
+from acceptance.clients import Engine, reply_from_response
+from acceptance.onboarding import run as onboarding
 from acceptance.source import steps
 
 HEADER = "common-header/timeseries"
@@ -207,6 +209,14 @@ def schema_csv(case: AwsCase) -> str:
     )
 
 
+def schema_written(response) -> bool:
+    """Whether a reply the browser saw is the engine answering the console's Create Schema."""
+    path = urlsplit(response.url).path
+    return (
+        response.request.method in ("POST", "PUT") and "/schemas/definitions/" in path
+    )
+
+
 def author_schema_in_console(
     driver, case: AwsCase, path: str, csv_file: Path, timeout_ms: int
 ) -> str:
@@ -244,10 +254,18 @@ def author_schema_in_console(
         state="visible", timeout=timeout_ms
     )
     form.get_by_role("button", name="Review Schema").first.click(timeout=timeout_ms)
-    form.get_by_role("button", name="Create Schema").first.click(timeout=timeout_ms)
-    page.get_by_text("Schema created successfully").wait_for(timeout=timeout_ms)
+    with page.expect_response(schema_written, timeout=timeout_ms) as written:
+        form.get_by_role("button", name="Create Schema").first.click(timeout=timeout_ms)
+    held = reply_from_response(written.value).held
+    if held is None:
+        page.get_by_text("Schema created successfully").wait_for(timeout=timeout_ms)
+        merged = ""
+    else:
+        onboarding.settle_review(driver, held, f"the console's create of {path}")
+        merged = ", after its review merged"
     return (
         f"the console authored {path} {SCHEMA_VERSION} with {len(case.columns)} columns"
+        f"{merged}"
     )
 
 
@@ -340,7 +358,9 @@ def source_body(
 def create_source(engine: Engine, body: dict) -> tuple[str, list[str]]:
     """Create the fetched source, returning what was made and the restarts the create reported."""
     reply = engine.call("POST", "/sources", body)
-    if reply.status not in (200, 201):
+    # A 202 is the engine's answer for a source it held for review, once that review merged.
+    accepted = (200, 201, 202) if reply.settled else (200, 201)
+    if reply.status not in accepted:
         raise RuntimeError(f"the source was refused: {reply.status} {reply.body}")
     upstream = body["fetcher"]["config"]["services"][0]["name"]
     return (
