@@ -39,9 +39,13 @@ The command diffs the deploy's pinned stack against `--to` using the same `upgra
 
 A refusal stops the whole command, not the offending step alone. It names every blocked step and returns exit code 1.
 
+## Kafka refusals and the retarget
+
 A rollback that moves kafka-brokers (`services.kafka-version`) also reads every live Kafka CR, in every namespace, and refuses when `status.kafkaMetadataVersion` is above the rollback target's Kafka line. `4.3-IV0` refuses a rollback to Kafka 4.2.0, and `4.2-IV1` doesn't. That refusal needs no marker, because the metadata version moves without one whenever it isn't held: Strimzi raises an unset `metadataVersion` the moment a version roll finishes. A cluster kubectl can't read, or a Kafka CR with no metadata version, refuses as well. No Strimzi broker (single mode, Redpanda, a managed Kafka) passes.
 
 The rollback then reads the cluster secret's `dfe.hyperi.io/target_revision`. When it names the deploy's current stack, the rollback moves it to the rollback target's tag after the rollback commit is pushed, so the charts follow the pin. That needs `--push`. `--skip-cluster-check` reads neither the Kafka CRs nor the secret and moves the pin alone. It doesn't make a downgrade below the live metadata version possible.
+
+## Waiting, dry runs and the commit
 
 Once the commit is pushed or the secret retargeted, rollback waits up to `--timeout` seconds for every Argo CD Application to reconcile and every rollout in the DFE namespace to finish, and prints `rollback OK` only then. A wait that times out exits 1.
 

@@ -19,13 +19,13 @@ gnmic:
     secretName: device-login
 ```
 
-| Value | Does |
-|---|---|
-| `targets` | gnmic's target keys: `address`, `insecure`, `skip-verify`, `tls-ca`, `username` and the rest of its target settings. |
-| `credentials.secretName` | A Secret with `username` and `password` keys. gnmic uses them for each target that sets neither. Empty sends none. |
-| `subscriptions` | gnmic's subscriptions map. The default samples `/interfaces/interface/state/counters` every 30s. |
-| `output.metricPrefix` | The prefix on every metric name. |
-| `output.counterPatterns` | Regexes over a value's name. A match exports as a cumulative sum and the rest as gauges. |
+The values:
+
+- `targets`: gnmic's target keys: `address`, `insecure`, `skip-verify`, `tls-ca`, `username` and the rest of its target settings.
+- `credentials.secretName`: a Secret with `username` and `password` keys. gnmic uses them for each target that sets neither. Empty sends none.
+- `subscriptions`: gnmic's subscriptions map. The default samples `/interfaces/interface/state/counters` every 30s.
+- `output.metricPrefix`: the prefix on every metric name.
+- `output.counterPatterns`: regexes over a value's name. A match exports as a cumulative sum and the rest as gauges.
 
 The chart never creates the login Secret. The deployment's secret store supplies it. A certificate authority or client certificate a target names has to be mounted at the path it gives, which the chart does not do either. Devices are reached from the collector's namespace, which carries no network policy.
 

@@ -11,7 +11,8 @@ Copyright: HyperI / DFE contributors
 
 How a DFE deployment watches itself. The stack's OTLP lands in dfe-hyperdx on every deployment.
 
-- [The otel collector chart](otel-collector.md) -- the gateway, the node agent, the memory and retry limits, and what the chart scrapes.
+- [The otel collector chart](otel-collector.md) -- the gateway, the node agent, the memory and retry limits, and the write path into ClickHouse.
+- [Cluster telemetry](cluster-telemetry.md) -- what the chart scrapes, block by block, with each block's default per tier.
 - [gNMI telemetry from network devices](gnmi.md) -- gnmic subscribes to devices and pushes OTLP metrics to the collector gateway, into the otel tables.
 - [Provider logs in dfe-hyperdx](provider-logs.md) -- the cloud provider's logs (EKS audit, CloudTrail, a Rancher API server audit log) in dfe-hyperdx beside the stack's OTLP.
 

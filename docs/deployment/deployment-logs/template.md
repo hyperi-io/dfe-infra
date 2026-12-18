@@ -1,6 +1,10 @@
 # Deployment Log: {environment} -- {date}
 
+<!-- doc-age: history -->
+
 ## Environment
+
+The target and the stack it runs:
 
 | Field | Value |
 |---|---|
@@ -11,6 +15,8 @@
 
 ## OpenTofu
 
+The deploy command and what it made:
+
 | Field | Value |
 |---|---|
 | Command | `deploy.sh --cloud {cloud}` |
@@ -19,6 +25,8 @@
 
 ## Bootstrap
 
+How long bootstrap took and what went wrong:
+
 | Field | Value |
 |---|---|
 | Duration | {time} |
@@ -26,23 +34,27 @@
 
 ## Argo CD sync
 
+Status and notes for each sync wave. The wave 1-3 operators include DocumentDB and its CloudNativePG:
+
 | Wave | Components | Status | Notes |
-|------|-----------|--------|-------|
-| bootstrap | cert-manager, ESO, Argo CD, AppProjects | | |
-| 1-3 | Karpenter, network policies, Envoy Gateway config, KEDA, operators (DocumentDB and its CloudNativePG included) | | |
-| 4 | Kafka, ClickHouse, DocumentDB, deploy-repo Forgejo | | |
-| 5 | dfe-engine | | |
-| 6 | OTel collector | | |
-| 7 | DFE apps, dfe-hyperdx | | |
+| --- | --- | --- | --- |
+| bootstrap | cert-manager, ESO, Argo CD, AppProjects | ? | ? |
+| 1-3 | Karpenter, network policies, Envoy config, KEDA, operators | ? | ? |
+| 4 | Kafka, ClickHouse, DocumentDB, deploy-repo Forgejo | ? | ? |
+| 5 | dfe-engine | ? | ? |
+| 6 | OTel collector | ? | ? |
+| 7 | DFE apps, dfe-hyperdx | ? | ? |
 
 ## Smoke Tests
 
+Result and notes for each smoke test:
+
 | Test | Result | Notes |
-|------|--------|-------|
-| Layer 1 | | |
-| Data platform | | |
-| Auth & ingress | | |
-| KEDA | | |
+| --- | --- | --- |
+| Layer 1 | ? | ? |
+| Data platform | ? | ? |
+| Auth & ingress | ? | ? |
+| KEDA | ? | ? |
 
 ## Issues Found + Fixes
 

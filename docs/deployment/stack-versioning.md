@@ -90,7 +90,7 @@ flowchart LR
 
 *Figure 1. L4 Detail -- One pin selects the stack.* Up: [Deploying DFE with dfe-infra](README.md).
 
-The deploy repo's `pins.yaml` has `base.dfe-infra`, the one version that selects the stack, and a `channel` (alpha, beta, rc or release). Bumping the pin moves charts, operators and every app image in one reviewed commit and leaves `values/` and `config/` alone ([state and repositories](state-and-repos.md)).
+The deploy repo's `pins.yaml` has `base.dfe-infra`, the one version that selects the stack, and a `channel` (`alpha`, `beta`, `rc` or `release`). Bumping the pin moves charts, operators and every app image in one reviewed commit and leaves `values/` and `config/` alone ([state and repositories](state-and-repos.md)).
 
 There's no `dfe-schemas` pin. The wheel rides inside the engine image, so the engine pin selects the schema release.
 
@@ -126,11 +126,11 @@ On the tag, the same workflow renders the manifest and a flat image list for air
 
 | Subcommand | Does |
 |---|---|
-| `render` | The rendered manifest: image pins as `tag@sha256`, content repos, everything |
+| `render` | The manifest: image pins as `tag@sha256`, and content repos |
 | `images` | The flat DFE-owned image list for air-gap mirroring |
 | `graph` | The upgrade graph from the in-file `stack.previous` entries |
 | `check-upgrade --from A --to B` | The verdict on an upgrade path, `TESTED` or `DECLARED` |
 | `route --from A --to B` | Every edge from A to B, each `TESTED` or `DECLARED` |
-| `resolve --pins pins.yaml` | The effective component set for a deployment, with support-drift per override |
+| `resolve --pins pins.yaml` | The effective component set, with support drift per override |
 | `verify` | Compares `versions.yaml` digests with the registry |
 | `cut`, `bump-app`, `release-gate` | Cut a stack, move one app, and gate a release |

@@ -1,15 +1,13 @@
 # The otel collector chart
 
-`helm/charts/otel-collector` runs the collector that carries the stack's own telemetry: OTLP from the services, scrapes of the cluster and its dependencies, and each node's container logs. Everything ends in the `otel` tables of ClickHouse, which dfe-hyperdx reads. The provider's own logs run in a third workload, described in [provider logs](provider-logs.md).
+`helm/charts/otel-collector` runs the collector that carries the stack's own telemetry: OTLP from the services, scrapes of the cluster and its dependencies, and each node's container logs. Everything ends in the `otel` tables of ClickHouse, which dfe-hyperdx reads. The provider's own logs run in a third workload, described in [provider logs](provider-logs.md). The scrapers the gateway runs are in [cluster telemetry](cluster-telemetry.md).
 
 ## Workloads
 
-| Workload | Runs | Does |
-|---|---|---|
-| `<project>-otel-collector-gateway` Deployment | `gateway.replicas` pods | Takes OTLP on 4317 (gRPC) and 4318 (HTTP), runs the cluster, ClickHouse, Kafka and Prometheus scrapes, and writes ClickHouse. Serves what it received on a Prometheus endpoint, 8889. |
-| `<project>-otel-collector-daemonset` DaemonSet | one pod per node | Reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway. |
-| `<project>-otel-collector-provider-logs` | one pod, or a DaemonSet on Rancher | The provider's log service. A failed receiver restarts only this pod. |
-| `<project>-otel-collector-gnmic` Deployment | one pod, only with `gnmic.enabled` | Subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md). |
+- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC) and 4318 (HTTP), runs the cluster, ClickHouse, Kafka and Prometheus scrapes, and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
+- `<project>-otel-collector-daemonset` DaemonSet, one pod per node. It reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway.
+- `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service, and a failed receiver restarts only this pod.
+- `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).
 
 The gateway's `exporters.clickhouse` is the default sink. `exporters.hyperdx` pushes OTLP to a dfe-hyperdx collector instead and stays off, because the dfe-hyperdx image has no OTLP listener.
 
@@ -29,13 +27,11 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
 
-Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled.
+Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 
-| Exporter | Ceiling |
-|---|---|
-| Gateway to ClickHouse (and the hyperdx push) | `gateway.export.maxElapsedTime`, 120s |
-| DaemonSet to the gateway | `daemonset.export.maxElapsedTime`, 60s |
-| Provider-logs to the gateway | `clusterTelemetry.providerLogs.deployment.export.maxElapsedTime`, 60s |
+- Gateway to ClickHouse (and the hyperdx push): `gateway.export.maxElapsedTime`, 120s.
+- DaemonSet to the gateway: `daemonset.export.maxElapsedTime`, 60s.
+- Provider-logs to the gateway: `clusterTelemetry.providerLogs.deployment.export.maxElapsedTime`, 60s.
 
 ## The node agent
 
@@ -48,29 +44,6 @@ Every exporter has a retry ceiling, and data queued past it is dropped. The alte
 - The `kubeletstats` receiver runs with the `receiver.kubeletstats.cpuUsageScrapeBased` gate off. That keeps CPU usage on the kubelet's `UsageNanoCores`. The gate derives it from `cpu.time` and drops the first scrape after a start.
 
 Probes use the `health_check` extension on `healthCheckPort`. Each config enables the extension in `service.extensions`, and a probe against a collector without it dials a closed port and kills the pod.
-
-## Cluster telemetry
-
-The pre-built HyperDX dashboards are the same on every tier, so the cost of collection is what varies. The expensive scrapers are switched per tier in `argocd/values/profile-*.yaml`.
-
-| Block | Where | Default | Notes |
-|---|---|---|---|
-| `k8sCluster` | gateway | on | Node conditions, allocatable, replica counts and pod phase. One instance per cluster, because it reads the API server. |
-| `kubeletStats` | DaemonSet | off in the chart, on in single, scale and mesh | Container series multiply by every container on every node, so slim leaves it off. `volume` is omitted: it is a series per mounted volume. |
-| `clickhouse` | gateway | on | `sql_query` over `system.metrics`, `system.events` and `system.parts`, as the collector's own user (`clickhouse.serviceUsers.otelWriter`, never the admin account), whose role grants those reads. The `:9363` Prometheus endpoint is not used: the clickhouse-cluster chart does not expose it and managed ClickHouse does not offer it. |
-| `kafka` | gateway | off in the chart, on in single and scale | `kafka_metrics` speaks the Kafka protocol to `kafka.bootstrapServers`, so one config covers a single broker, Strimzi and managed brokers. An in-cluster broker with `kafka.tls` set is dialled on that listener instead, verified against the `kafka.tls.caSecretName` CA. Broker-side counts complement the consumers' own `rdkafka_*` lag, which stops reporting when a consumer dies. Brokerless tiers (slim, mesh) have nothing to scrape. |
-| `mskOpenMonitoring` | gateway | on, renders only for `kafka.external.provider: msk` | The JMX and node exporters AWS runs on every broker, which cover JVM and OS metrics that `kafka_metrics` does not. The targets are the brokers' own hosts (`kafka.brokerHosts`). |
-| `selfTelemetry` | gateway | on | The collector's own `otelcol_*` metrics (queue depth, enqueue and send failures), served on loopback and scraped back into the pipeline. |
-| `dfeServices` | gateway | on | Scrapes the DFE services' `/metrics` by the `prometheus.io/*` pod annotations, so a new service needs no edit. |
-| `platformComponents` | gateway | on | The ClickHouse, Strimzi and CloudNativePG operators' controller metrics, found by Service endpoint in `operatorNamespaces`. |
-
-Kafka's SASL user is `dfe-kafka-user`, and the kafka chart has to project its Secret into the collector's namespace through `user.password.extraAppNamespaces`. The mechanism derives from the managed provider's table, else SCRAM-SHA-512. A managed provider always dials TLS, and `kafka.tls.enabled` covers a self-run broker on a TLS listener.
-
-`platformComponents` finds the operators by Service endpoint and not by pod annotation. The ClickHouse chart's scraping annotations omit `prometheus.io/scheme` while its port serves HTTPS, so an annotation-driven scrape fails the TLS handshake. The job sends the collector's ServiceAccount token, so it stays inside `operatorNamespaces`.
-
-KEDA needs no receiver. The operator pushes its own metrics over OTLP to the gateway, enabled in `argocd/appsets/layer1-addons.yaml`.
-
-A service that pushes the same metrics over OTLP with the pod as `service.instance.id`, and is also scraped, lands in the `otel_metrics_*` tables twice, and a sum counts it twice. `dfeServices.pushedCharts` is an anchored regex over the pods' `helm.sh/chart` label (`<chart>-<version>`) and drops those pods from the scrape. A chart belongs there only once its image pushes with replica identity, because before that the push merges every replica into one series. Empty drops nothing.
 
 ## Rows and writes
 
