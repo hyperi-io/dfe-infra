@@ -34,11 +34,11 @@ Third-party pins come across untouched. Those are Renovate's to move, and severa
 | `--maturity` | alpha, beta, rc or release (default: inherit) |
 | `--apps` | move only these, the rest hold at their `--from` pins |
 | `--replace-withdrawn` | re-cut a withdrawn version under the same name (see below) |
-| `--hotfix app=vX.Y.Z` | cut a hotfix release that moves only this app (repeatable, see below) |
+| `--hotfix app=vX.Y.Z` | cut a hotfix release moving only this app (repeatable) |
 | `--reason` | the CVE or incident id a `--hotfix` fixes |
 | `--dry-run` | print the plan, write nothing |
 
-Output names every app as MOVED or held, with the reason, so you review the cut as a diff instead of trusting it.
+Output names every app as MOVED or held, with the reason, so you review the cut as a diff instead of trusting it. `--hotfix` and `--reason` are covered in [stack-release-gates.md](stack-release-gates.md).
 
 ## What it rejects
 
@@ -84,60 +84,13 @@ The freeze test allows that `stack.previous` rewrite in a tagged block and no ot
 - `check_versions_drift.py --fix` propagates the SSoT into the pin mirrors that Renovate can't reach (appset pins, `Chart.yaml` appVersions).
 - `release-gate` fails a release-maturity stack that still has unpublished apps, a DFE-owned pin that is not a plain `vX.Y.Z`, or a DFE image whose pinned index lacks `linux/amd64` or `linux/arm64`. A deployment schedules onto arm64 (the AWS node pools) or amd64 (most on-prem nodes), and an image missing either pulls fine and dies at exec on the other. It fails an image whose `linux/arm64` SLSA provenance names a builder other than `linux/arm64`, because that half was built under QEMU emulation, and one with no provenance to show either way. It fails a dfe-transform-vector image whose `io.hyperi.vector.version` label is not `services.vector` less its image variant, because dfe-fetcher runs that Vector beside it.
 
-At every maturity `release-gate` fails when `content.dfe-schemas` differs from the dfe-schemas the pinned dfe-engine's `uv.lock` locks. Move `content.dfe-schemas` to that locked version. It also fails when a pinned image or chart digest differs from what its tag resolves to now, so a tag moved without its digest fails on the pull request, not at Stack Release.
+At every maturity `release-gate` fails when `content.dfe-schemas` differs from the dfe-schemas the pinned dfe-engine's `uv.lock` locks. Move `content.dfe-schemas` to that locked version. It also fails when a pinned image or chart digest differs from what its tag resolves to now, so a tag moved without its digest fails on the pull request, before Stack Release.
 
 The architecture check reads each index from the registry by digest, through `docker buildx imagetools`, which needs no login because every DFE package is public. A registry it can't read fails the gate. Below `release` it reads only the digests.
 
 `dfe-stack platforms --stack <version>` prints the same per-image verdict for any stack and exits 1 on a gap:
 
     python3 scripts/dfe-stack platforms --stack <version>
-
-## Hotfix stacks and recorded gates
-
-A critical security or stability fix can skip the rc round. The app publishes a direct `vX.Y.Z` hotfix release, and a patch stack pins it beside every other app's current pin:
-
-<!-- docs-gate: off process -- the command names a stack tag -->
-
-    python3 scripts/dfe-stack cut 2.2.4 --from 2.2.3 --hotfix dfe-engine=v1.23.4 --reason CVE-2026-49272
-
-<!-- docs-gate: on process -->
-
-Only the hotfix apps move, and each one's tag and reason go into the stack's `hotfix:` block. The cut refuses an rc tag, a missing `--reason`, `--apps` alongside it, or a maturity below `release`.
-
-Before the stack can be tagged, the minimum gate runs against a deployment of it: bootstrap smoke, the core data path and self-monitoring. Record the run:
-
-<!-- docs-gate: off process -- the command names a stack tag -->
-
-    python3 scripts/dfe-stack record-gate --stack 2.2.4 --kind hotfix-minimum --run <run URL or cycle id> --result pass
-
-<!-- docs-gate: on process -->
-
-`release-gate` refuses a hotfix stack until a passing `hotfix-minimum` entry names exactly the pinned hotfix digests. A digest moved after the run makes that entry stale.
-
-`record-gate` writes one entry under the stack's `gates:` block. It holds the kind, the result, the run reference, the date, and the image digests the run checked, which it reads from the stack itself. A tagged stack is frozen, so the gate is recorded before the tag.
-
-| kind | covers | required by |
-|---|---|---|
-| `hotfix-minimum` | the hotfix apps | `release-gate`, on any stack with a `hotfix:` block |
-| `ga-full` | every pinned DFE image digest | `release-gate --require-ga-gate`, at `release` maturity |
-| `upgrade` | every pinned DFE image digest, for one `--from` edge in `stack.previous` | `release-gate` warns on each untested edge at `release` maturity, and fails once `REFUSE_UNTESTED_EDGES` is on |
-| `cloud` | every pinned DFE image digest | `release-gate --cloud-baseline` with no stack named: the newest stack at or below the candidate with a passing `cloud` entry on its digests is the baseline. None fails a release and warns below it |
-
-`--cloud-baseline 2.2.5` names a baseline by hand and needs no `cloud` entry.
-
-An `upgrade` gate runs before the tag too. Run the upgrade from the cut PR's branch with `dfe-ops upgrade apply --to <stack> --target-revision <the PR's head commit>`, because Argo can't resolve a stack tag that doesn't exist yet. Record the result on the branch, then merge:
-
-<!-- docs-gate: off process -- the command names a stack tag -->
-
-    python3 scripts/dfe-stack record-gate --stack 2.2.6 --kind upgrade --from 2.2.5 --run <run URL or cycle id> --result pass
-
-<!-- docs-gate: on process -->
-
-The release cutter records a `cloud` gate the same way, `--kind cloud` on the branch, once the cloud test cycle passes on the cut. A tagged stack takes no entry.
-
-Once the tag exists, run `dfe-ops upgrade apply --to <stack> --target-revision <stack>` again to move the cluster secret onto the tag. A secret left on a commit makes the next upgrade refuse until `--target-revision` names a ref.
-
-The release workflow passes `--require-ga-gate` once the repository variable `DFE_REQUIRE_GA_GATE` is `true`. A cut never carries `gates:` or `hotfix:` forward, because both describe the stack they were written for.
 
 ## How a cut reaches each target
 
@@ -153,8 +106,8 @@ docker consumes it through the release artifact. `dfe-stack render --target dock
 
 Repos use a different ladder. `rc` exists at this layer alone. It's the stage where the components come together and churn against each other, one level above any single repo.
 
-An individual repo runs hyperi-ci's ladder instead, which is `alpha` -> `beta` -> `release` and lines up 1:1 with semantic-release's prerelease branches. A repo never cuts an `rc`. Where 1.1.1 is released and 1.1.2 is not ready, that repo ships `1.1.2-beta.N` off its `beta` branch and `main` keeps serving 1.1.1 to anyone pinning a stable version.
+An individual repo runs hyperi-ci's ladder instead, which is `alpha` -> `beta` -> `release` and lines up 1:1 with semantic-release's prerelease branches. A repo never cuts an `rc`. Where X.Y.Z is released and the next patch is not ready, that repo ships `X.Y.(Z+1)-beta.N` off its `beta` branch and `main` keeps serving X.Y.Z to anyone pinning a stable version.
 
 Both ladders end at `release`, and the shared vocabulary is deliberate. The one word that differs between the layers is `rc`. hyperi-ci's side of this is `docs/versioning-and-the-suite.md` in that repo. <!-- doc-paths: ignore -->
 
-Related: [ci-maintenance-design.md](ci-maintenance-design.md) for how shared facts stay current, and [testing-cycle.md](testing-cycle.md) for testing a cut on a live cluster.
+See [stack release gates](stack-release-gates.md) for hotfix stacks and the gates recorded before a tag, [keeping shared facts current](ci-maintenance-design.md) for the drift guards, and [the validation cycle](testing-cycle.md) for testing a cut on a live cluster.

@@ -1,22 +1,20 @@
 # Release + deploy helpers
 
-Two scripts take a DFE app from a pushed branch to a digest-pinned deploy on a target k8s cluster. Both wrap their `git`/`gh`/`kubectl` calls inside a single `python3` process so an unattended run doesn't stall.
-
-A raw `git push`, `gh` or `kubectl` prompts for permission on each call, which stalls an unattended run. Inside a `python3` helper the same operations run as one `python3` invocation, so the helpers are scoped wrappers around operations that would otherwise prompt.
+Two scripts take a DFE app from a pushed branch to a digest-pinned deploy on a target k8s cluster. A raw `git push`, `gh` or `kubectl` prompts for permission on each call, which stalls an unattended run. Both scripts wrap those calls inside one `python3` process, so they are scoped wrappers around operations that would otherwise prompt.
 
 ## scripts/dfe-release.py -- scoped GHCR release driver
 
 `--repo` is checked against a fixed allowlist of hyperi-io DFE app repos (dfe-engine, dfe-ui, dfe-hyperdx, and the six Rust fleet apps: dfe-receiver, dfe-loader, dfe-archiver, dfe-fetcher, dfe-transform-vrl, dfe-transform-vector). It can't touch another org, delete a repo, or change settings.
 
-| Subcommand | What it does |
-|---|---|
-| `open --repo <r> --head <branch> --title <t> --body-file <f>` | Create the PR for a pushed branch and print the PR number. Idempotent: it prints the existing PR if one is open. `--base` defaults to `main`. |
-| `merge --repo <r> --pr <n> [--admin] [--delete-branch]` | Merge to main with `--merge`, preserving the typed feat/fix commits so semantic-release sees them. `--admin` bypasses required checks on an authorised run. |
-| `merge ... --publish [--subject <s>] [--note <n>]` | Squash-merge instead, stamping `Publish: true` on the squash message so the merge itself releases, with no separate `dispatch`. The squash subject is what `check-commits` validates on main, so its description must start lowercase. `--subject` overrides the PR title when it doesn't. |
-| `dispatch --repo <r> [--workflow CI] [--ref main]` | Trigger the CI workflow with `from-head=true`, which runs semantic-release plus the GHCR image build/publish. It releases from head, so it skips the commit-message gate. |
-| `wait --repo <r> [--workflow CI] [--interval 20] [--timeout 1800]` | Poll the latest CI run to completion and print its conclusion. It's long-running, so run it backgrounded. |
-| `digest --repo <r> --version <v>` | Resolve the sha256 digest GHCR published for a version tag, read anonymously from the registry. |
-| `ship --repo <r> --branch <b> --title <t> [--publish] [--body-file <f>]` | The whole chain: open/reuse the PR, merge, wait for CI, resolve the digest. Prints `SHIPPED <repo> <tag> <digest>`, with progress on stderr. Long-running, like `wait`. |
+The subcommands:
+
+- `open --repo <r> --head <branch> --title <t> --body-file <f>` creates the PR for a pushed branch and prints the PR number. It is idempotent: it prints the existing PR if one is open. `--base` defaults to `main`.
+- `merge --repo <r> --pr <n> [--admin] [--delete-branch]` merges to main with `--merge`, preserving the typed feat and fix commits so semantic-release sees them. `--admin` bypasses required checks on an authorised run.
+- `merge ... --publish [--subject <s>] [--note <n>]` squash-merges instead, stamping `Publish: true` on the squash message so the merge itself releases, with no separate `dispatch`. The squash subject is what `check-commits` validates on main, so its description must start lowercase. `--subject` overrides the PR title when it doesn't.
+- `dispatch --repo <r> [--workflow CI] [--ref main]` triggers the CI workflow with `from-head=true`, which runs semantic-release plus the GHCR image build and publish. It releases from head, so it skips the commit-message gate.
+- `wait --repo <r> [--workflow CI] [--interval 20] [--timeout 1800]` polls the latest CI run to completion and prints its conclusion. It is long-running, so run it backgrounded.
+- `digest --repo <r> --version <v>` resolves the sha256 digest GHCR published for a version tag, read anonymously from the registry.
+- `ship --repo <r> --branch <b> --title <t> [--publish] [--body-file <f>]` runs the whole chain: open or reuse the PR, merge, wait for CI, resolve the digest. It prints `SHIPPED <repo> <tag> <digest>`, with progress on stderr. It is long-running, like `wait`.
 
 The registry reads take no token. The other verbs run as your `gh` login.
 
@@ -24,11 +22,11 @@ The registry reads take no token. The other verbs run as your `gh` login.
 
 `deploy-values` reads and writes values files in the bundled deploy repo (the Forgejo git host) via the Gitea-family contents API. The deploy-repo admin credential is read in-process from the cluster Secret, never passed on argv. It needs a port-forward of the forgejo service to `localhost:13000`.
 
-| Form | What it does |
-|---|---|
-| `deploy-values get <path>` | Print the file, or list a directory path's entries. |
-| `deploy-values put <path> --file <local>` | Upsert the file from a local copy. ArgoCD auto-syncs the change. |
-| `deploy-values delete <path>` | Remove the file. |
+The three forms:
+
+- `deploy-values get <path>` prints the file, or lists a directory path's entries.
+- `deploy-values put <path> --file <local>` upserts the file from a local copy. ArgoCD auto-syncs the change.
+- `deploy-values delete <path>` removes the file.
 
 `<path>` is the file path inside the repo, e.g. `values/<svc>-default-values.yaml` (positional, not a flag). The defaults worth knowing are `--url http://localhost:13000`, `--repo deploy`, `--secret-namespace forgejo` and `--secret dfe-forgejo-admin`. Pass `--kubeconfig .tmp/dfe.kubeconfig` so the credential read hits the DFE cluster.
 
@@ -48,7 +46,7 @@ Read both with the access you deployed with: the kubeconfig for the two Secrets 
 
     python3 scripts/dfe-ops access-summary --kubeconfig .tmp/dfe.kubeconfig
 
-`stack-deploy`, `cycle` and `bootstrap/bootstrap.sh` all end here, so a deploy started any of the three ways writes `.tmp/<stack>-<mode>/access-summary.md` on the machine that ran it, mode 0600. Unlike everything above it, this file holds the two passwords in PLAINTEXT, because a fetch command is no use to someone who hasn't logged in yet. It names the console, the engine API, and the three things to do next. Record the values and delete the file. It's gitignored and must never be committed or copied into the cluster.
+`stack-deploy`, `cycle` and `bootstrap/bootstrap.sh` all end here. `stack-deploy` and `cycle` write `.tmp/<stack>-<mode>/access-summary.md` on the machine that ran them, and a direct `bootstrap/bootstrap.sh` run writes `<repo>/.tmp/access-summary.md` unless `DFE_ACCESS_SUMMARY_OUT` names another path. The file is mode 0600. Unlike everything above it, this file holds the two passwords in PLAINTEXT, because a fetch command is no use to someone who hasn't logged in yet. It names the console, the engine API, and the three things to do next. Record the values and delete the file. It's gitignored and must never be committed or copied into the cluster.
 
 ### Getting off the minted admin
 
@@ -85,10 +83,8 @@ On an EXTERNAL deploy repo you configure the same hook on the provider. Argo CD 
 
 Then add the webhook on the provider, against the Argo CD server's public address:
 
-| Provider | Where | Payload URL | Content type | Secret field | Events |
-|---|---|---|---|---|---|
-| GitHub | repo Settings -> Webhooks -> Add | `https://<argocd host>/api/webhook` | `application/json` | Secret | Just the push event |
-| GitLab | project Settings -> Webhooks | `https://<argocd host>/api/webhook` | n/a | Secret token, and `webhook.gitlab.secret` in argocd-secret | Push events |
+- GitHub: repo Settings -> Webhooks -> Add. The payload URL is `https://<argocd host>/api/webhook`, the content type `application/json`, the secret goes in the Secret field, and the event is the push event alone.
+- GitLab: project Settings -> Webhooks. The URL is `https://<argocd host>/api/webhook`, the secret goes in the Secret token field and in `webhook.gitlab.secret` in argocd-secret, and the trigger is Push events.
 
 Argo CD's handler parses GitHub, GitLab, Bitbucket, Bitbucket Server, Azure DevOps and Gogs. It has no Gitea or Forgejo parser, which is why the bundled path registers a `gogs`-type hook. A self-hosted Argo behind a private CA needs the provider to trust that CA, or the deliveries fail verification and the deployment silently falls back to the poll.
 
@@ -102,7 +98,7 @@ Run these in order. The end state is a GHCR digest-pinned deploy, never a `:dev`
 
        python3 scripts/dfe-release.py ship --repo <r> --branch <b> --title <t> --publish --body-file <f>
 
-   Exit 3 means a publish is in flight on main for that repo. Merging would cancel it, so wait and re-run. Recover a failed gate with `merge --admin` then `dispatch`.
+   Exit 3 means a publish is in flight on main for that repo, and merging would cancel it, so `ship` stops there. For a gate that failed, `merge --admin` bypasses the required checks and `dispatch` releases from head.
 
 2. Point the overlay at the new release. Port-forward forgejo to `localhost:13000` first, then:
 

@@ -23,7 +23,7 @@ It creates nothing unless `dfe-ops cloud-preflight` passes:
 - No earlier run is left: no run record, and no run-tagged resource, expired or live. A NAT gateway, VPC endpoint, instance, network interface, volume, subnet, security group, security group rule, route table, internet gateway, VPC, launch template or Elastic IP that EC2 reports deleted, terminated or not found doesn't count. Nor does a KMS key scheduled for deletion or an EKS pod identity association whose cluster is gone, and the check says how many such hits it dropped.
 - The runner has every command bootstrap.sh and destroy.sh run, on the PATH the run's children get. `bootstrap/check_tools.py` is the one list of them, and bootstrap.sh runs it again before its first cluster call.
 
-The run gets a state key of its own and `dfe-e2e`/`expires-at` tags (`scripts/cloud_run.py`), and every exit short of SIGKILL tears it down. `scripts/cloud_reaper.py reap` removes what an expired run left, skips the same already-deleted resources the tagging API goes on listing, and does nothing while `DFE_REAPER_AWS_ROLE` is unset. Flags, variables and refusals: `scripts/dfe_ops_cloud_guard.py` and `scripts/cloud_reaper.py`.
+The run gets a state key of its own and `dfe-e2e`/`expires-at` tags (`scripts/cloud_run.py`), and every exit short of SIGKILL tears it down. `scripts/cloud_reaper.py reap` removes what an expired run left, skips the same already-deleted resources the tagging API goes on listing, and does nothing while `DFE_REAPER_AWS_ROLE` is unset. Read `scripts/dfe_ops_cloud_guard.py` and `scripts/cloud_reaper.py` for the flags, variables and refusals.
 
 ## Credentials, logs and teardown
 
@@ -58,17 +58,19 @@ A missing or `/0` allow address is rejected before it costs a cluster: `dfe-ops 
 
 `scripts/cycle_backend.py --dial <file> --backend <name>` picks what a run deploys against without editing the one dial. `default` runs the dial as written. Any other name applies `scripts/cycle-backends/<name>.yaml` over it, so it has to run before the tofu render and the sizing read the dial. An overlay commits the settings alone (`msk` sets `kafka.provider: msk` and the `kafka.msk` block), and a value written `env:<NAME>` is read from the environment, so no host or cluster id reaches the repository or its logs.
 
-| Backend | What the run deploys against | Read by the overlay |
+| Backend | Deploys against | Env vars |
 |---|---|---|
-| `msk` | AWS MSK brokers the run creates | nothing |
-| `confluent-cloud` | a Confluent Cloud Basic cluster per run, public endpoint, in a standing environment, topics capped at 8388608 bytes | `DFE_CYCLE_CONFLUENT_ENVIRONMENT_ID` |
-| `redpanda-cloud` | a Redpanda Cloud Serverless cluster per run, public endpoint, in a standing resource group | `DFE_CYCLE_REDPANDA_RESOURCE_GROUP_ID` |
-| `clickhouse-cloud` | the standing ClickHouse Cloud service, beside the dial's broker | `DFE_CYCLE_CH_HOST`, `DFE_CYCLE_CH_USER` |
+| `msk` | AWS MSK brokers the run creates | - |
+| `confluent-cloud` | a Confluent Cloud Basic cluster per run | `DFE_CYCLE_CONFLUENT_ENVIRONMENT_ID` |
+| `redpanda-cloud` | a Redpanda Cloud Serverless cluster per run | `DFE_CYCLE_REDPANDA_RESOURCE_GROUP_ID` |
+| `clickhouse-cloud` | the standing ClickHouse Cloud service | `DFE_CYCLE_CH_HOST`, `DFE_CYCLE_CH_USER` |
+
+The Confluent Cloud and Redpanda Cloud clusters use a public endpoint, in a standing environment and a standing resource group. Confluent Cloud topics are capped at 8388608 bytes. `clickhouse-cloud` runs beside the broker the dial names.
 
 Every backend a run names is its AWS instance, and the plan rejects one on another cloud ([deployment/managed-backends.md](deployment/managed-backends.md)).
 
 ### MSK runs last, and rarely
 
-An MSK cluster is the slowest thing a run builds: one took 41m14s to create on 2026-10-14, and the EKS cluster sat built and idle for about 27 minutes of that wait. Brokers bill by the broker-hour and the cluster, nodes and NAT gateways bill by the hour through all of it, for no test value. So iterate on `confluent-cloud` or `redpanda-cloud`, and run `msk` once, after the shared external-Kafka changes have passed on one of them.
+An MSK cluster is the slowest thing a run builds: one run took 41m14s to create, and the EKS cluster sat built and idle for about 27 minutes of that wait. Brokers bill by the broker-hour and the cluster, nodes and NAT gateways bill by the hour through all of it, for no test value. So iterate on `confluent-cloud` or `redpanda-cloud`, and run `msk` once, after the shared external-Kafka changes have passed on one of them.
 
-An MSK cluster can't be paused either, so it bills from create to delete whether a test is running or not. MSK was tested once, with 2.2.1, and is re-tested on explicit approval alone, for a change that needs a live MSK cluster to test.
+An MSK cluster can't be paused either, so it bills from create to delete whether a test is running or not. MSK is re-tested on explicit approval alone, for a change that needs a live MSK cluster to test.

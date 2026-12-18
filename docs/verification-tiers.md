@@ -2,9 +2,7 @@
 
 This is how we test a DFE version. The test surface is a MATRIX, and the three tiers name how much of it a given check covers. Use T0/T1/T2 in issues, PRs, commit bodies and here, not ad-hoc phrases.
 
-## The matrix
-
-Two axes. A cell is one (target x data-path) pair streaming through every stage into ClickHouse and read back.
+The matrix has two axes. A cell is one (target x data-path) pair streaming through every stage into ClickHouse and read back.
 
 - Targets, where the stack runs:
   - a. local: each interdependent repo cloned and run as a process on a dev machine (NOT a container, NOT k8s), against a local `dfe-deploy` clone, backed by the capped local ClickHouse + Kafka. See [each repo's local-dev doc](#local-dev-docs).
@@ -18,40 +16,38 @@ BOTH paths must land rows in ClickHouse and be read back. A `200` from a Service
 
 ## The tiers
 
-### T0 -- ITERATIVE (the daily inner loop)
+**T0 -- ITERATIVE (the daily inner loop).**
 
-ONE persistent canonical deployment we NEVER tear down: the `scale`-profile deployment left running on a standing k8s cluster, the one that survives the slim -> single -> scale sweep, with stable DNS and stable logins. It's the single canonical manual-verify location AND the canonical rig.
+ONE persistent canonical deployment we NEVER tear down: the `scale`-profile deployment left running on a standing k8s cluster, the one that survives the slim -> single -> scale sweep, with stable DNS and stable logins. It's the one place we verify by hand.
 
-- The fast check is the CORE data-path smoke (seconds): a handful of events down each path, rows confirmed in ClickHouse.
+- The fast check is the CORE data-path suite (`bootstrap/smoke-test-integration.sh`): a handful of events down each path, rows confirmed in ClickHouse.
 - UI work drives Playwright here against live streaming data.
 - Why `scale` and not `single`: scale has the most moving parts (a ClickHouse CLUSTER, HA Kafka) and surfaces bugs a single node hides. A test passing on single-node ClickHouse can fail against a cluster (distributed DDL, `ON CLUSTER`, keeper). We kick the tyres on the config with the most that can go wrong.
 
-The CORE smoke against the standing rig (uses the current kube context):
+`dfe-ops verify` runs every smoke suite against the standing rig, the CORE suite included. Pass the deploy's `--env-file`, because without it the suite falls back to default namespaces and fails a healthy deploy. `DFE_KEDA_SCALE_TEST=0` leaves out the KEDA scale proof, which is on by default:
 
-    python3 scripts/dfe-ops verify
+    DFE_KEDA_SCALE_TEST=0 python3 scripts/dfe-ops verify --env-file bootstrap/.env
 
-### T1 -- PER-TARGET (tens of minutes each)
+**T1 -- PER-TARGET (tens of minutes each).**
 
 One target, both data paths, through every stage. Run the one that matches what you changed.
 
 - T1a local: boot every interdependent repo as a process, both paths. The procedure is [dfe-engine `docs/local-dev.md`](#local-dev-docs) plus each repo's <!-- doc-paths: ignore --> local-dev doc. The local ClickHouse + Kafka come from the capped `local-services` daemons.
 
-- T1b docker: `dfe-docker` up, both paths (its `make dev` / `test_e2e`).
+- T1b docker: `dfe-docker` up, both paths (its `make dev` and `make test-e2e`).
 
-- T1c k8s: `dfe-ops cycle` for the profile (preflight -> deploy + the two E2E paths -> smoke -> teardown), then Playwright against the standing rig.
+- T1c k8s: `dfe-ops cycle` for the profile (capacity-check -> preflight -> deploy + the two E2E paths -> smoke -> teardown), then Playwright against the standing rig.
 
       python3 scripts/dfe-ops cycle --mode single \
           --kubeconfig .tmp/target.kubeconfig --env-file bootstrap/.env
 
-### T2 -- FULL (hours, the rc-cut GATE)
+**T2 -- FULL (hours, the rc-cut GATE).**
 
 Every matrix cell: all three k8s profiles, docker, local, both data paths each, UI-driven. This is the gate for cutting a release candidate, and nothing ships `rc.N` until T2 passes. Run the three k8s profiles in turn (leaving `scale` up as the T0 rig), then T1a and T1b:
 
     python3 scripts/dfe-ops cycle --mode slim   --kubeconfig .tmp/target.kubeconfig --env-file bootstrap/.env
     python3 scripts/dfe-ops cycle --mode single --kubeconfig .tmp/target.kubeconfig --env-file bootstrap/.env
     python3 scripts/dfe-ops stack-deploy --mode scale --kubeconfig .tmp/target.kubeconfig --env-file bootstrap/.env
-
-> **`dfe-ops verify --tier {iterative,local,docker,k8s,full}`** is the intended single-entry wrapper over the commands above. It lands once every tier has a backing to call (the local + docker harnesses). Until then, run the concrete command shown per tier.
 
 ## <a name="driving"></a>Driving the product -- the hard rule
 
