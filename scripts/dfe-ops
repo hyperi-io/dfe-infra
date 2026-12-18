@@ -2633,7 +2633,7 @@ def _forge_env(kube: list[str], namespace: str, git_port: int) -> dict[str, str]
     password = _secret_value(kube, namespace, DEPLOY_REPO_AUTH_SECRET, "password")
     if not (user and password):
         print(
-            f"  forge: {DEPLOY_REPO_AUTH_SECRET} in {namespace} holds no login, so a write "
+            f"  forge: the deploy repo's push login in {namespace} is empty, so a write "
             "the engine holds for review cannot be merged here",
             file=sys.stderr,
         )
