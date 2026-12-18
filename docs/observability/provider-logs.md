@@ -6,14 +6,18 @@ Receivers in the otel collector read the provider's cloud log service, or the Ra
 
 Every row carries `cloud.provider` and `dfe.provider_log.source`, so dfe-hyperdx can filter on them. The rows are generic OTel logs, not typed columns.
 
-`clusterTelemetry.providerLogs.flavour` defaults to `none`.
+`clusterTelemetry.providerLogs.flavour` defaults to `none`, and the chart then renders no provider-logs workload. The other flavours render a Deployment, except `rancher`, which renders a DaemonSet. The flavours and their receivers:
 
-| Flavour | Source | Receiver | State |
-|---|---|---|---|
-| `aws` | EKS control-plane log group, CloudTrail's CloudWatch group | `aws_cloudwatch` (upstream stability: alpha) | Built. The cloud root sets it when `telemetry.sink` is `otel` and at least one of the two groups exists. |
-| `rancher` | kube-apiserver audit log on the control-plane nodes | `filelog` | Built. The deployer sets the flavour. |
-| `azure` | Diagnostic settings through an Event Hub | `azure_event_hub` (upstream stability: beta) | Chart only. No Azure cloud root exists. |
-| `gcp` | A log sink through a Pub/Sub subscription | `googlecloudpubsub` (upstream stability: beta) | Chart only. No GCP cloud root exists. |
+| Flavour | Source | Receiver |
+| --- | --- | --- |
+| `aws` | EKS control-plane log group, CloudTrail's CloudWatch group | `aws_cloudwatch` |
+| `rancher` | kube-apiserver audit log on the control-plane nodes | `filelog` |
+| `azure` | Diagnostic settings through an Event Hub | `azure_event_hub` |
+| `gcp` | A log sink through a Pub/Sub subscription | `googlecloudpubsub` |
+
+- `aws`: the cloud root sets the flavour when `telemetry.sink` is `otel` and at least one of the two groups exists.
+- `rancher`: the deployer sets the flavour.
+- `azure` and `gcp`: the chart renders the receiver, and no Azure or GCP cloud root exists.
 
 The receivers run in a separate workload, `<project>-otel-collector-provider-logs`, with a ServiceAccount of its own. Only that pod holds the role that reads the provider's log groups, and the gateway and node agents hold none.
 
@@ -30,7 +34,7 @@ The role is created under the account's permissions boundary when the cloud guar
 The receiver keeps its read offsets on a small PersistentVolumeClaim, one replica, replaced with `Recreate`. A replacement pod resumes from the checkpoint. The lookback (`aws.initialLookback`) applies when there is no checkpoint yet, and not otherwise.
 
 Recovery after an outage has three limits:
-- The checkpoint. Events before it are delivered.
+- The checkpoint. The receiver resumes from its stored offset and doesn't re-read events before it.
 - The CloudWatch retention. Events older than it are gone, whatever the checkpoint says.
 - The exporter retry ceiling. If the gateway is down for longer than `maxElapsedTime`, the queued batches are dropped.
 
@@ -50,6 +54,6 @@ The collector ships a receiver per cloud, and its Go SDK picks up Pod Identity n
 
 Under the `otel` sink, CloudWatch is a catch-up window and the otel database holds the history, so retention is pre-trimmed. Hence the shortest period by default.
 
-What it costs. Upstream labels the awscloudwatch receiver alpha, so we pin the collector version and the cloud cycle tests the feed. DFE's AWS sources and fetchers are stable and unaffected. The rows are generic OTel logs. GuardDuty and Security Hub findings have no receiver, so they stay out.
+What it costs. Upstream labels `aws_cloudwatch` alpha, and `azure_event_hub` and `googlecloudpubsub` beta, so we pin the collector version and the cloud cycle tests the feed. DFE's AWS sources and fetchers are stable and unaffected. The rows are generic OTel logs. GuardDuty and Security Hub findings have no receiver, so they stay out.
 
 The integration smoke test needs a fresh EKS audit row from the AWS flavour. CloudTrail is reported and never fails the run, because management events are sparse on a quiet account.

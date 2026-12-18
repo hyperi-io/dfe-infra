@@ -1,20 +1,20 @@
 # Rollback runbook
 
-Most of an upgrade rolls back by moving the pin, and a few steps are one way ([upgrades.md](upgrades.md#what-cannot-be-rolled-back)). Check the stage notes below before moving a pin backward.
+Most of an upgrade rolls back by moving the pin, and a few steps are one way ([upgrades.md](upgrades.md#what-cannot-be-rolled-back)).
 
 ## Per-stage rollback
 
-`10-bootstrap` (external-secrets, cert-manager, argocd) and `40-apps` (dfe-engine, dfe-hyperdx, dfe-receiver, the three transforms, dfe-loader, dfe-archiver, dfe-fetcher, dfe-ui and culvert) have no `before`, `finalise` or `rollback` note. Rolling one back is the same move as rolling it forward. `dfe-ops upgrade rollback --to <stack>` bumps `pins.yaml` to the earlier stack and Argo CD reconciles the chart down. dfe-engine still re-seeds its schema tree and runs its schema phase at start, so a table the newer engine created or widened stays as it is.
+`10-bootstrap` (external-secrets, cert-manager, argocd) has no `before`, `finalise` or `rollback` note. Each `40-apps` step (dfe-engine, dfe-hyperdx, dfe-receiver, the three transforms, dfe-loader, dfe-archiver, dfe-fetcher, dfe-ui and culvert) has a `rollback` note that names a retarget. Rolling either back is the same move as rolling it forward. `dfe-ops upgrade rollback --to <stack>` bumps `pins.yaml` to the earlier stack and Argo CD reconciles the chart down. dfe-engine still re-seeds its schema tree and runs its schema phase at start, so a table the newer engine created or widened stays as it is.
 
-`20-operators`: envoy-gateway, external-dns and keda roll back the same way. strimzi-kafka-operator carries a `before` note. That's the CRD stored-version conversion (`bin/v1-api-conversion.sh convert-resource --all-namespaces`, then `bin/v1-api-conversion.sh crd-upgrade`), and it has to run on the live cluster before the 1.x operator starts. The tool comes from the tarball the RUNNING operator's release publishes (`strimzi-v1-api-conversion-<from>.tar.gz`), never the target's, because it rewrites the CRs the running operator wrote.
+`20-operators`: envoy-gateway, external-dns, keda and clickhouse-operator roll back the same way. strimzi-kafka-operator carries a `before` note. That's the CRD stored-version conversion (`bin/v1-api-conversion.sh convert-resource --all-namespaces`, then `bin/v1-api-conversion.sh crd-upgrade`), and it has to run on the live cluster before the 1.x operator starts. The tool comes from the tarball the RUNNING operator's release publishes (`strimzi-v1-api-conversion-<from>.tar.gz`), never the target's, because it rewrites the CRs the running operator wrote.
 
 Once the operator itself has moved, the Kafka CR's `Ready` condition stays True and stale. A `kubectl wait --for=condition=Ready` returns at once and shows nothing. The signal that the new operator has reconciled the cluster is `status.operatorLastSuccessfulVersion` reaching the new version, and that's what apply waits on.
 
-`dfe-ops upgrade rollback` refuses a move of this pin to an older major (1.x to 0.x), because the conversion is one way once it has run. All ten Strimzi CRDs (`kafkas`, `kafkanodepools`, `kafkatopics`, `kafkausers`, `kafkaconnects`, `kafkaconnectors`, `kafkabridges`, `kafkamirrormaker2s` and `kafkarebalances` in `kafka.strimzi.io`, and `strimzipodsets.core.strimzi.io`) then store `v1` alone, and there's no conversion back.
+`dfe-ops upgrade rollback` refuses a move of this pin to an older major (1.x to 0.x), because the conversion is one way once it has run. All ten Strimzi CRDs then store `v1` alone, and there's no conversion back. The list and the check by hand are in [the upgrade reference](upgrade-reference.md#strimzi-crd-conversion).
 
-To check by hand, read `.status.storedVersions` from `kubectl get crd <name> -o json`, the field `check_strimzi_conversion` in `scripts/dfe_ops_upgrade.py` reads. redpanda-operator has `pair: services.redpanda-version`, so roll both back together, since the operator and the broker pin move as one change.
+redpanda-operator has `pair: services.redpanda-version`, so roll both back together, since the operator and the broker pin move as one change.
 
-`30-services`: clickhouse-keeper (scope `keeper`) and otel-collector have no notes and roll back like any other pin.
+`30-services`: postgresql (`services.postgresql`), clickhouse-keeper (scope `keeper`) and otel-collector have no notes and roll back like any other pin.
 
 clickhouse-server (scope `server`) has `rollback: "within the same LTS line only"`. `dfe-ops upgrade rollback` refuses a move to another `<year>.<month>` line, such as 26.8 to 26.3. ClickHouse ties its on-disk MergeTree part format and defaults to its version and `compatibility` setting. A newer server can write parts in a format an older LTS line can't open, so a server rolled back across LTS lines can find data it can't read. Don't roll the server pin back without the restore point below, even within a line.
 
@@ -25,33 +25,39 @@ kafka-brokers has a `finalise` note (the metadata version bump) and `rollback: "
     dfe-ops upgrade rollback --deploy <dfe-deploy checkout> --to <stack> \
         [--kubeconfig <path>] [--argocd-namespace <ns>] [--push] [--dry-run] \
         [--skip-cluster-check] [--target-revision <ref>] [--timeout <s>] \
-        [--namespace <ns>] [--allow-unverified-path]
+        [--namespace <ns>] [--allow-unverified-path] \
+        [--bundled-forgejo] [--forgejo-repo <name>] [--forgejo-owner <owner>]
 
-`--to` is required. `plan`, `preflight` and `apply` default to `versions.yaml`'s `current` pointer, but a rollback always names its target.
+`--to` is required. Unlike `plan`, `preflight` and `apply`, a rollback has no `current` default.
 
 The command diffs the deploy's pinned stack against `--to` using the same `upgrade-order.yaml` steps as a forward plan, then checks every step the diff touches. Nothing is edited before that check runs.
 
 - The running stack must declare `--to` in its `stack.previous`, so a rollback reverses one edge. `--allow-unverified-path` runs it anyway.
 - A clickhouse-server move to another LTS line, or a strimzi-kafka-operator move to an older major, is refused.
 - A step with `rollback: none` and no `finalise` note is refused unconditionally. It has no soak to wait out.
-- A step with a `finalise` note is refused when `upgrades/<from>-to-<to>.finalised` records that key, and not otherwise. That's the marker `dfe-ops upgrade apply --finalise` writes once the operator confirms the soak is over.
+- A step with a `finalise` note is refused when `upgrades/<from>-to-<to>.finalised` records that key, and not otherwise.
 - With no marker, the step reverses like any other. The pin moves back, and rollback prints a note that the soak can be abandoned safely.
+- A move below `since` in `values-migrations.yaml` is refused when `upgrades/<from>-to-<to>.finalised` records `values.2.2.0-keys`. Revert the deploy repo's `drop the 2.2.0 value keys` commit first, which removes that marker line.
 
 A refusal stops the whole command, not the offending step alone. It names every blocked step and returns exit code 1.
+
+## Kafka refusals and the retarget
 
 A rollback that moves kafka-brokers (`services.kafka-version`) also reads every live Kafka CR, in every namespace, and refuses when `status.kafkaMetadataVersion` is above the rollback target's Kafka line. `4.3-IV0` refuses a rollback to Kafka 4.2.0, and `4.2-IV1` doesn't. That refusal needs no marker, because the metadata version moves without one whenever it isn't held: Strimzi raises an unset `metadataVersion` the moment a version roll finishes. A cluster kubectl can't read, or a Kafka CR with no metadata version, refuses as well. No Strimzi broker (single mode, Redpanda, a managed Kafka) passes.
 
 The rollback then reads the cluster secret's `dfe.hyperi.io/target_revision`. When it names the deploy's current stack, the rollback moves it to the rollback target's tag after the rollback commit is pushed, so the charts follow the pin. That needs `--push`. `--skip-cluster-check` reads neither the Kafka CRs nor the secret and moves the pin alone. It doesn't make a downgrade below the live metadata version possible.
 
+## Waiting, dry runs and the commit
+
 Once the commit is pushed or the secret retargeted, rollback waits up to `--timeout` seconds for every Argo CD Application to reconcile and every rollout in the DFE namespace to finish, and prints `rollback OK` only then. A wait that times out exits 1.
 
 `--dry-run` prints the plan and the commands it would run, the retarget included, without writing or committing anything. Without it, a clean rollback bumps `pins.yaml`, commits `chore(upgrade): rollback to <stack> -- <keys>` in the deploy repo, and pushes with `--push` alone. Any `# dfe-ops upgrade hold` lines in `infra/kafka.yaml` stay. A metadata hold at the old line is what makes the rollback safe, and the next `apply` reuses it.
 
-That commit moves the one `base.dfe-infra` pin, so every stage reverses at once. The per-stage notes above say what each stage's components need around it.
+That commit moves the one `base.dfe-infra` pin, so every stage reverses at once.
 
 ## Backup marker and restore points
 
-`dfe-ops upgrade preflight` (which `apply` runs first) checks a backup marker file at `--backup-marker` (default `upgrades/.backup-ok` in the deploy repo) whenever the plan carries a one-way step (`check_backup_marker` in `scripts/dfe_ops_upgrade.py`). The marker says a backup was taken, and nothing in this repo takes it. The deploy-repo-clean check skips it while it's untracked. Before creating it:
+`dfe-ops upgrade preflight` (which `apply` runs first) checks a backup marker file at `--backup-marker` (default `upgrades/.backup-ok` in the deploy repo) whenever the plan carries a one-way step (`check_backup_marker` in `scripts/dfe_ops_upgrade.py`), which is the `40-kafka-brokers` step in `upgrade-order.yaml`. The marker says a backup was taken, and nothing in this repo takes it. The deploy-repo-clean check skips it while it's untracked. The ClickHouse and Keeper backups below are advice, and preflight doesn't look for them. Before creating the marker:
 
 - Keeper and ClickHouse share the `services.clickhouse-version` pin, so take a Keeper snapshot and a ClickHouse backup before either scope moves. Neither is scripted here.
 - The deploy repo commit the first stage makes (`chore(upgrade): <stack> stage <n> -- <keys>`) is the config-side restore point. It has the whole pin move ([upgrades.md](upgrades.md#what-apply-does)), so `git revert` of it, or a hand edit of `pins.yaml`, returns every component to the stack pinned before the upgrade.
@@ -73,8 +79,6 @@ values overlay, the tofu tfvars. It writes no infrastructure and moves no data. 
 - `partition_count` can't go back down at all. sizing.yaml's reason is that a keyed topic hashes on partition count, so the count "only ever grows."
 - `storage_model`, `kafka_provider`, `controller_mode` and `cloud_token` each need the migration sizing.yaml's reason names: a data migration, a cluster replacement, a quorum re-formation, a new deployment. You carry it out by hand before the config reversal means anything.
 - `az_count` needs every replica and volume re-homed.
-
-Re-resolving is the first step of a locked-field rollback, never the whole of it.
 
 ## Soak before finalise
 
@@ -100,6 +104,6 @@ On yes it runs the step's finalise program. For `services.kafka-version`, that d
 
 On no, or when `infra/kafka.yaml` has a `kafka.metadataVersion` the deployer set by hand, it prints `[PENDING]`, writes no marker, and the run isn't aborted. A finalise note with no program falls back to the operator's confirmation alone. Without `--finalise`, apply prints `finalise pending (manual, after a soak): <key>: <note>` and moves on.
 
-`--stop-before <stage-key>` stops the walk before a named `upgrade-order.yaml` stage (e.g. `30-services`). It skips that stage's hooks, finalise notes and waits and everything after. It doesn't hold back that stage's component versions, which the first stage already moved with the whole pin.
+`--stop-before <stage-key>` stops the walk before a named `upgrade-order.yaml` stage (such as `30-services`) and skips that stage's hooks, finalise notes and waits, and everything after. The component versions stay moved, because the first stage moved the whole pin.
 
-The per-stage confirm still applies to the stages that do run, unless `--yes`. `--dry-run` prints every command a stage would run, including a reached finalise or a `--stop-before` halt, without touching anything.
+The per-stage confirm still applies to the stages that run, unless `--yes`. `--dry-run` prints each command, a reached finalise and a `--stop-before` halt included, and touches nothing.
