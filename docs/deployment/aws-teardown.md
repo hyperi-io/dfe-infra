@@ -15,8 +15,8 @@ Provisioning is in [aws.md](aws.md). Running the cluster is in [aws-operations.m
 ## Lifecycle tags
 
 - `tags.lifecycle: ephemeral` (tyre-kick, provision-test-destroy) is the one governance tag that changes what gets built and not just what gets labelled. It sets the secret recovery windows on the deployment's secrets and the Kafka SCRAM credential to 0 days instead of 30. It sets redpanda-cloud's `allow_deletion` to true instead of Redpanda's default refusal. So a tyre-kick deployment tears down cleanly, anything else keeps the provider's normal deletion protection, and nobody has to remember a per-resource flag.
-- The tag also decides what a destroy keeps. An ephemeral deployment's KMS key is scheduled for deletion (7 days) and its ClickHouse object-store, CloudTrail and session-log buckets go with their objects. Any other deployment keeps the key and all three buckets, each with its policy, encryption and lifecycle, because tofu forgets them and doesn't delete them. A bare `tofu destroy` then ends with `Destroy was successful but left behind forgotten instances` unless you pass `-suppress-forget-errors`. `dfe-ops teardown --with-terraform` passes it on a persistent deployment alone, read from the root's `retained_on_destroy` output, and its last lines name every address it kept. Delete the buckets once nothing needs what they hold, then schedule the key's deletion.
-- Every `dfe-ops` command against an ephemeral dial opens with one stderr line. It gives the resolved `compute_bucket` from `sizing/resolved.yaml` (a T-shirt bucket, never a rate) and how long the cluster has been up. <!-- doc-paths: ignore --> Deployment age comes from the root's `cluster_created_at` output. A dial with no cluster behind it reports the age as unavailable. Neither reading may fail the command.
+- The tag also decides what a destroy keeps. An ephemeral deployment's KMS key is scheduled for deletion (7 days) and its ClickHouse object-store, CloudTrail and session-log buckets go with their objects. Any other deployment keeps the key and all three buckets, each with its policy, encryption and lifecycle, because tofu forgets them and doesn't delete them. A bare `tofu destroy` then ends with `Destroy was successful but left behind forgotten instances` unless you pass `-suppress-forget-errors`. `dfe-ops teardown --with-terraform` passes it on a persistent deployment alone, read from the root's `retained_on_destroy` output, and its last lines name the kept key and each kept bucket. Delete the buckets once nothing needs what they hold, then schedule the key's deletion.
+- Every `dfe-ops` command against an ephemeral dial that provisions a cloud opens with one stderr line. It gives the resolved `compute_bucket` from `sizing/resolved.yaml` (a T-shirt bucket, never a rate) and how long the cluster has been up. <!-- doc-paths: ignore --> Deployment age comes from the root's `cluster_created_at` output. A dial with no cluster behind it reports the age as unavailable. Neither reading may fail the command.
 - A managed node group gets a launch template when the registry cache writes a node script. Adding one to an existing node group replaces the group.
 
 ## Tearing down
@@ -31,12 +31,12 @@ Provisioning is in [aws.md](aws.md). Running the cluster is in [aws-operations.m
 
 A persistent destroy leaves the key and the three buckets in the account, so an apply under the same dial name fails creating them (`BucketAlreadyOwnedByYou`). Import them first, from `terraform/environments/aws`, so the new deployment takes over the kept data and doesn't start beside it. The key and each bucket are in the `kept` lines the teardown printed. The key's ID is its ARN after `key/`, and a bucket's name is its ARN after `arn:aws:s3:::`.
 
-| Address | Import ID |
-|---|---|
-| `module.cluster.aws_kms_key.retained[0]` | the key's ID |
-| `module.cluster.module.clickhouse_object_store.<resource>.retained[0]` | the ClickHouse bucket's name |
-| `module.cloudtrail_bucket[0].<resource>.retained[0]` | the CloudTrail bucket's name (only with `cloudtrail.enabled`) |
-| `module.toolbox_session_logs.<resource>.retained[0]` | the session-log bucket's name |
+Each address, with the ID it imports:
+
+- `module.cluster.aws_kms_key.retained[0]` takes the key's ID.
+- `module.cluster.module.clickhouse_object_store.<resource>.retained[0]` takes the ClickHouse bucket's name.
+- `module.cloudtrail_bucket[0].<resource>.retained[0]` takes the CloudTrail bucket's name, and exists only with `cloudtrail.enabled`.
+- `module.toolbox_session_logs.<resource>.retained[0]` takes the session-log bucket's name.
 
 `<resource>` is each of `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_ownership_controls`, `aws_s3_bucket_policy`, `aws_s3_bucket_server_side_encryption_configuration` and `aws_s3_bucket_lifecycle_configuration`, all imported by the bucket's name, plus `aws_s3_bucket_versioning` on the CloudTrail and session-log buckets. For example:
 
@@ -49,7 +49,7 @@ Then `tofu plan` shows the imported resources unchanged and everything else to c
 
 ## Sweeping what is left
 
-- Run `scripts/cloud_sweep.py --region <region>` read-only to see what's left. Add `--exclude-bucket <state bucket>` so the state store is never a candidate. Add `--delete` once you've read the listing, and not before.
+- Run `python3 scripts/cloud_sweep.py --region <region>` read-only to see what's left. Add `--exclude-bucket <state bucket>` so the state store is never a candidate. Add `--delete` once you've read the listing, and not before.
 - `--delete` needs `--account <12-digit>`, checked against `aws sts get-caller-identity` before anything is touched. It stops on a mismatch or a missing `--account`, the same guard both tofu roots have against running in the wrong account. It prints the full eligible list and asks for a typed `yes` before deleting anything. `--yes` skips that prompt for a CI run.
-- `--include-untagged` widens the sweep to every resource the listers found, tagged or not, which turns `--delete` into a region-wide wipe of the account (`--exclude-bucket` is the one exemption). Without it, `--delete` removes resources matching the tag filter and nothing else. The AWS account defaults are never listed or touched: the default VPC and everything that comes with it, and AWS-managed KMS aliases.
+- `--include-untagged` widens the sweep to every resource the listers found, tagged or not, which turns `--delete` into a region-wide wipe of the account (`--exclude-bucket` and any `--protected-tag`, default `lifecycle=permanent`, are exempt). Without it, `--delete` removes resources matching the tag filter and nothing else. The AWS account defaults are never listed or touched: the default VPC and everything that comes with it, and AWS-managed KMS aliases.
 - `--expired` selects resources with a `dfe-e2e` run tag that has an `expires-at` past `--grace` (default 1h), plus any non-default security group with no run tag inside a VPC so selected. EKS creates its cluster security group untagged and outside tofu state, and the VPC can't be deleted while it stands. Unattended runs and their reaper are in [cloud-cycle.md](../cloud-cycle.md#unattended-cloud-runs).

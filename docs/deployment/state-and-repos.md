@@ -10,13 +10,16 @@ Does it belong in git or a database? A system definition is config-as-code and g
 
 The base is referenced by pinned version, never copied in. Updating is bumping the pin in `pins.yaml`. We don't use submodules (CI-fragile) or subtrees (they drift).
 
+Where each kind of state lives, who writes it, and whether it survives an update. HyperI's own content is `-`, because the update replaces it:
+
 | State | Store | Written by | Survives an update |
 |---|---|---|---|
-| Charts, ApplicationSets, defaults | dfe-infra at the pinned tag | HyperI | n/a, it is the update |
-| Baseline schemas | the `dfe-schemas` wheel inside the dfe-engine image | HyperI | n/a |
+| Charts, ApplicationSets, defaults | dfe-infra at the pinned tag | HyperI | - |
+| Baseline schemas | the `dfe-schemas` wheel inside the dfe-engine image | HyperI | - |
 | Which apps run, scaling, pod resources | deploy repo `values/` | operators, dfe-engine | yes |
 | Backing service settings | deploy repo `infra/` | operators | yes |
-| Sources, custom schemas, transforms, rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
+| Sources, custom schemas, transforms | deploy repo `config/` | dfe-engine, analysts | yes |
+| Rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
 | Saved searches, dashboards, preferences | dfe-hyperdx's document store, no repo | end users | yes |
 | Secrets | the secrets store, read through External Secrets | operators | yes |
 
@@ -30,7 +33,7 @@ Mutability has three levels:
 
 One environment deploys from one repository, a copy of the [dfe-deploy](https://github.com/hyperi-io/dfe-deploy) template. It references dfe-infra by pin and never copies it in.
 
-The engine commits into the deploy repo, and Argo CD reads `pins.yaml`, `values/` and `infra/` from it.
+The engine commits into the deploy repo. Argo CD reads `values/`, `infra/` and `sizing/` from it, at the revision in the cluster secret's `dfe.hyperi.io/target_revision` annotation. `dfe-ops upgrade` and `dfe-stack` read `pins.yaml`.
 
 ```mermaid
 ---
@@ -83,7 +86,7 @@ config:
 ---
 flowchart LR
     accTitle: L4 Detail -- The deploy repo
-    accDescr: dfe-engine commits to the deploy repo, one per environment. It holds pins.yaml, values/ with one file per app instance, infra/ for the backing services and config/ for sources, schemas, transforms, rules and OIDC. Argo CD reads the pin, the values and the infra overlays from it.
+    accDescr: dfe-engine commits to the deploy repo, one per environment. It holds pins.yaml, values/ with one file per app instance, infra/ for the backing services and config/ for sources, schemas, transforms, rules and OIDC. Argo CD reads the values and the infra overlays from it, and the upgrade tooling reads the pin.
     subgraph writer["Writer"]
         direction LR
         engine("<b>dfe-engine</b>")
@@ -141,9 +144,9 @@ Never fork it. A fork of a public repository can't be made private, and the depl
 
 ## How state reaches a running app
 
-One ApplicationSet, `layer2-apps`, fans out one multi-source Application per file under `values/`. The chart comes from dfe-infra at the pinned revision and the deploy repo's instance file is layered last, so it wins over every default. The deploy repo's URL comes from the cluster secret's `dfe.hyperi.io/config_repo_url` annotation, and an app with no instance file yet runs on the chart defaults. Singleton apps (receiver, loader, engine, UI) are one file each, and a per-config app such as the fetcher is one file per instance. Delete the file and Argo prunes the Application.
+One ApplicationSet, `layer2-apps`, fans out one multi-source Application per file under `values/`. Each app's thin chart comes from the OCI registry, pinned by digest, beside `helm/charts/dfe-extras` and value files from dfe-infra at the pinned revision. The deploy repo's instance file is layered last, so it wins over every default. The deploy repo's URL comes from the cluster secret's `dfe.hyperi.io/config_repo_url` annotation, and an app with no instance file gets no Application. Singleton apps (receiver, loader, engine, UI) are one file each, and a per-config app such as the fetcher is one file per instance. Delete the file and Argo prunes the Application.
 
-The apps declare how they deploy in dfe-infra's `apps.yaml`, which the engine reflects, so the engine learns which dials an app has without reading chart internals. [Composition](composition.md) lists the default app set per profile.
+The apps declare how they deploy in dfe-infra's `apps.yaml`, which the engine reflects, so the engine learns which dials an app has without reading chart internals. The default app set per profile is in [Composition](composition.md).
 
 State reaches a running component by exactly one of three routes:
 
@@ -152,3 +155,9 @@ State reaches a running component by exactly one of three routes:
 3. Application database. Per-user state goes to dfe-hyperdx's store and never to git.
 
 Argo reconciles the engine's commits, and it reverts live changes git doesn't record. The deploy repo's layout, invariants and governed operations are in the dfe-deploy repository's `docs/architecture.md`.
+
+## Secrets the stack generates
+
+The stack mints its own secrets in-cluster where nothing outside needs the value: the engine's JWT signing key, the admin and break-glass passwords, each app's ClickHouse password, HyperDX's session and token keys and dfe-ui's NextAuth secret. dfe-extras renders an ESO Password generator and an ExternalSecret with `refreshPolicy: CreatedOnce` for each. Argo renders with `helm template`, so a value minted in a template would change on every sync, and Reloader would roll pods onto a value another pod hadn't been handed yet. `refreshInterval: "0"` alone doesn't hold it, because any spec-generation bump (an Argo re-label is one) makes ESO try the generator again.
+
+Each ExternalSecret except dfe-ui's NextAuth one carries `helm.sh/resource-policy: keep`, and each Secret carries ESO's ownerReference, so deleting an ExternalSecret by hand garbage-collects the value with it. A pinned value (`auth.jwtSecret`, `auth.adminPassword`, `auth.breakglassPassword`, `huntRunner.clickhouse.password`) renders a plain Secret instead.

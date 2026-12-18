@@ -14,9 +14,11 @@ Every question shows its default in brackets, and Enter takes it. A rejected ans
 
 One whole run for an existing cluster at the Small tier, with dfe-ui public behind OIDC:
 
-![A dfe-ops init session for an on-prem Small deployment named acme-dfe. Every question appears with the answer typed, ending with the deployment.yaml written and the two commands to run next.](images/wizard/onprem-small.png)
+![A dfe-ops init session for an on-prem Small deployment named acme-dfe. Every question appears with the answer typed, up to the last prompt.](images/wizard/onprem-small.png)
 
-| Question | Answer | Change it for your estate? |
+The cluster and sizing answers:
+
+| Question | Answer | Change |
 |---|---|---|
 | Deployment name | `acme-dfe` | Yes, your own name |
 | Target | `on-prem` | No |
@@ -26,6 +28,11 @@ One whole run for an existing cluster at the Small tier, with dfe-ui public behi
 | Estimated ingest GB/day | `50` | Yes, your estimate, or blank for none |
 | Focus | `economy` (Enter) | Optional |
 | ClickHouse storage model | `auto` (Enter) | No |
+
+The access and exposure answers:
+
+| Question | Answer | Change |
+|---|---|---|
 | Public: dfe-ui | `y` | No |
 | Public admin UIs | `n` to all five | No |
 | Confirm OIDC | `y` | No. Answering `n` keeps every UI private |
@@ -296,17 +303,17 @@ endpoints:
 ## Storage, exposure and the rest
 
 4. ClickHouse storage model. `sizing.storage_model` defaults to `auto`, where the chart derives it from whether an object-store endpoint exists. `cached-object` forces the object store and fails the render without one. `local` forces local storage even with one configured. Switching later is a data migration, not a values edit ([storage.md](storage.md)). On AWS the wizard offers the one other lever on ClickHouse sizing: an instance-type override.
-5. Public UIs, OIDC, CIDR, DNS. `dfe-ui` is public by default and every admin UI is opt-in, one at a time. The moment any UI is public, the wizard asks you to confirm OIDC will be wired up for it ([gateway-oidc.md](gateway-oidc.md)). Answering no keeps every UI private. An answers file with a public UI and no `oidc_confirmed=y` fails instead. The dial's `edge.admin_uis.oidc` holds the switch and no providers, which go in the deploy repo's overlay, so this is a wizard-side gate, not a renderer validation. Then comes an optional CIDR allow-list, any CDN's ranges, and the public DNS zone name. The answers land in the dial's `edge:` block: `dfe-ui` under `edge.product.public` and the admin UIs under `edge.admin_uis.public.*`. That one block replaced the old top-level `ui:` and `ingest:`.
+5. Public UIs, OIDC, CIDR, DNS. `dfe-ui` is public by default and every admin UI is opt-in, one at a time. The moment any UI is public, the wizard asks you to confirm OIDC will be wired up for it ([gateway-oidc.md](gateway-oidc.md)). Answering no keeps every UI private. An answers file with a public UI and no `oidc_confirmed=y` fails instead.
+
+   The dial's `edge.admin_uis.oidc` holds the switch and no providers, which go in the deploy repo's overlay, so this is a wizard-side gate, not a renderer validation. Then comes an optional CIDR allow-list, any CDN's ranges (asked only when an allow-list is given), and the public DNS zone name. On AWS a public zone also asks for the Route 53 parent zone ID. The answers land in the dial's `edge:` block: `dfe-ui` under `edge.product.public` and the admin UIs under `edge.admin_uis.public.*`. That one block replaced the old top-level `ui:` and `ingest:`.
 6. Telemetry sink. AWS alone. `otel` is the default (DFE's policy). `cloudwatch` is opt-in and asks for a one-line reason, which lands as a comment beside the field.
 7. Lifecycle and AZ count. AWS alone. `ephemeral` or `persistent`, and `network.az_count` (2-6, default 3).
 8. Toolbox. The in-cluster pod (any target) and, on AWS, the on-demand SSM-managed instance. Both are opt-in, and the instance asks for the operator IAM role ARN once enabled. See [toolbox.md](toolbox.md).
 9. Sizing overrides. "Override any sizing?" When you say yes it walks the documented workload names and their fields (cpu, memory, disk_gb, replicas, instance_type, iops, throughput_mibs), checked by the exact function a hand-edited dial is checked against.
 
-## What it writes, and what it leaves blank
+## What it writes, and how it sizes
 
 The template ships some estate-specific fields blank on purpose: `k8s.repo_url`, `state.bucket`, `state.region`, `tags.owner`, `tags.cost-center`. They stay blank. The operator's tooling injects them from the deployment's secrets backend at deploy time, or an operator fills them by hand. `dfe-ops init` names them in its final output on an AWS target, followed by the commands to run next with the stack and tier filled in.
-
-## Sizing
 
 Pass `--fixtures <dir>` (captured API answers, `scripts/resolve_sizing.py capture`) or `--live` and, once the dial is written, `dfe-ops init` runs `scripts/resolve_sizing.py resolve` against it. It prints the report path plus the total-compute line, a cost bucket and no figure. That happens for the `scale` tier alone, because `resolve_sizing.py` sizes the scale tier alone. Every other profile is skipped with a one-line note rather than a crash.
 

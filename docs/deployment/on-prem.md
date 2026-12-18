@@ -4,17 +4,19 @@ DFE on a Kubernetes cluster you run. You start with a bare cluster and end with 
 
 One command does the deploy. `dfe-ops stack-deploy` installs cert-manager, External Secrets and Argo CD, or adopts healthy ones the cluster has. Argo CD then syncs the backing services and the DFE apps at the versions the release pins. It finishes by sending an event through to ClickHouse and confirming the stack's telemetry landed. Then it writes your logins to a file you alone can read.
 
-Pick the tier first, because it decides whether you need a secrets store.
+Pick the tier first, because it decides whether you need a secrets store. In the table, `-` means none.
 
 | Tier | Transport | What runs | Secrets store |
 |---|---|---|---|
-| `slim` | gRPC | One replica of each stage, no broker. | None |
-| `single` | Kafka | One replica of each, with a single Kafka broker in the cluster. | None |
-| `scale` | Kafka | Replicas, a ClickHouse cluster and Strimzi Kafka. | OpenBao, for the broker's client credential |
+| `slim` | gRPC | One replica of each stage, no broker | - |
+| `single` | Kafka | One replica of each, one in-cluster broker | - |
+| `scale` | Kafka | Replicas, a ClickHouse cluster and Strimzi Kafka | OpenBao, for the broker's client credential |
 
-`mesh` is in the charts but every deploy path rejects it. [README.md](README.md#tiers-and-the-values-cascade) has the layers and the values cascade. [composition.md](composition.md) lists which apps each tier runs.
+`mesh` is in the charts but every deploy path rejects it. The layers and the values cascade are in [the deployment overview](README.md#tiers-and-the-values-cascade), and the apps each tier runs are in [composition.md](composition.md).
 
 ## Before you start
+
+On a shared cluster, read the node-labelling and storage items first: bootstrap labels every node for DFE by default, and the storage choice is locked after the first deploy.
 
 - A kubeconfig for the cluster, so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3 on the machine you deploy from.
 - Kubernetes 1.35 or later, or 1.34 with the `ImageVolume` feature gate on in the API server and every kubelet. The DocumentDB operator mounts its extension into the dfe-hyperdx store as an image volume, and its admission webhook rejects the store without one. On 1.34, `bootstrap/check_platform.py` reads the gate from the API server's `/metrics` (it needs `get` on that URL). It rejects a cluster where the gate is off or unreadable, unless `DFE_IMAGE_VOLUME_ENABLED=true` says it's on in the API server and every kubelet.
@@ -157,7 +159,7 @@ flowchart TB
 
 *Figure 1. L4 Detail -- Argo CD sync waves.* Up: [Deploying DFE with dfe-infra](README.md).
 
-Bootstrap applies the AppProjects before any wave.
+Bootstrap applies the AppProjects before any wave. Waves 1 and 2 also carry the platform charts (`internal-ca`, `network-policies`, the Gateway config and the toolbox pod), and wave 6 also carries Kafbat and the links page.
 
 Transform services (vrl, vector, elastic) sync on any tier where the deploy repo has a values file for one.
 
@@ -171,7 +173,7 @@ To check the stack again later:
 python3 scripts/dfe-ops verify --mode single --env-file bootstrap/local.env
 ```
 
-It runs the smoke tests (`bootstrap/run-all-smoke-tests.sh`) against the namespaces the deploy used. They cover namespaces, pod readiness, CRDs, and the Gateway, HTTPRoute and network policies. `--readiness-only` runs the readiness gate alone. After `deploy.sh`, pass `--from-terraform terraform/environments/local` in place of the env file.
+It runs the smoke tests (`bootstrap/run-all-smoke-tests.sh`) against the namespaces the deploy used. They cover namespaces, pod readiness, CRDs, the Gateway, HTTPRoute and network policies, and live data and auth checks. They also run a KEDA scale test that changes the cluster and is slow, unless `DFE_KEDA_SCALE_TEST=0` is set. `--readiness-only` runs the readiness gate alone. After `deploy.sh`, pass `--from-terraform terraform/environments/local` in place of the env file.
 
 ## DNS and ingress
 
@@ -215,7 +217,7 @@ sequenceDiagram
 
 Every UI and the engine API answer through the Envoy Gateway (`helm/edge/gateway/`) on the wildcard `*.<DFE_DOMAIN>`. The console is `dfe.<DFE_DOMAIN>`. cert-manager issues the TLS, and [deploy-tls-trust.md](../deploy-tls-trust.md) covers trusting it.
 
-Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB. `DFE_GATEWAY_IP` fixes the Gateway's address and `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer, so a rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
+Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending. `DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
 
 ## Tear down
 
@@ -223,9 +225,9 @@ Point a wildcard record at the Gateway's address. Where nothing on the cluster p
 python3 scripts/dfe-ops teardown
 ```
 
-It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data CRDs, the DFE namespaces and the platform Helm releases.
+It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place.
 
-After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`, which removes the OpenBao KV mount and AppRoles. Skip that flag and they stay in OpenBao.
+After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount carries `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy refuses the mount until you deal with it in the state or in OpenBao. Skip the flag and the mount and AppRoles stay in OpenBao.
 
 Then check by hand:
 
@@ -239,12 +241,12 @@ To redeploy, run the same deploy command again.
 
 ## Troubleshooting
 
-| What you see | What to do |
-|---|---|
-| ImagePullBackOff | Check the image reference has a registry host (`DFE_REGISTRY`). A private mirror that needs a login is covered in [README.md](README.md#secrets-store). |
-| `stack-deploy` rejects `scale` with `DFE_SECRETS_BACKEND=none` | It lists what reads the store. Set the four OpenBao keys in step 2, or use `deploy.sh`. |
-| `stack-deploy` rejects `DFE_KUBE_CONTEXT` | The env file names a context other than the kubeconfig's current one, and bootstrap deploys to the current one. Switch context, or empty the key. |
-| DFE pods Pending on node affinity or selector | The DFE nodes lack the `dfe.hyperi.io/workload=dfe` label, or are gone. Label or restore them. Don't remove the selector, because that puts DFE on nodes it doesn't own. `dfe-ops preflight --require-label dfe.hyperi.io/workload=dfe` catches a missing label before a deploy. |
-| An Application stuck OutOfSync | `kubectl -n argocd get app`, then check External Secrets and the SecretStore are healthy. |
-| A route not serving | Check the Gateway and HTTPRoute are programmed and the certificate is issued. |
-| Teardown hangs | Clear the CRD finalizers: `kubectl patch ... --type merge -p '{"metadata":{"finalizers":[]}}'`. |
+Find the symptom, then read the fix.
+
+- ImagePullBackOff: check the image reference has a registry host (`DFE_REGISTRY`). A private mirror that needs a login is covered in [the deployment overview](README.md#secrets-store).
+- `stack-deploy` rejects `scale` with `DFE_SECRETS_BACKEND=none`: it lists what reads the store. Set the four OpenBao keys in step 2, or use `deploy.sh`.
+- `stack-deploy` rejects `DFE_KUBE_CONTEXT`: the env file names a context other than the kubeconfig's current one, and bootstrap deploys to the current one. Switch context, or empty the key.
+- DFE pods Pending on node affinity or selector: the DFE nodes lack the `dfe.hyperi.io/workload=dfe` label, or are gone. Label or restore them. Don't remove the selector, because that puts DFE on nodes it doesn't own. `dfe-ops preflight --require-label dfe.hyperi.io/workload=dfe` catches a missing label before a deploy.
+- An Application stuck OutOfSync: run `kubectl -n argocd get app`, then check External Secrets and the SecretStore are healthy.
+- A route not serving: check the Gateway and HTTPRoute are programmed and the certificate is issued.
+- Teardown hangs: clear the CRD finalizers with `kubectl patch ... --type merge -p '{"metadata":{"finalizers":[]}}'`.
