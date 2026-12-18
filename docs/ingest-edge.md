@@ -1,12 +1,18 @@
 # The ingest edge
 
-`dfe-receiver` takes traffic from outside the cluster and produces to local Kafka, which never faces the network. The web UIs are a separate door with a separate model, in [edge-auth.md](edge-auth.md). Its door is the ingest exposure group, `exposure.groups.ingest` in `argocd/values/common.yaml`, which a deployment sets in its deploy repo's `infra/common.yaml`. The gateway chart reads the same block, so one value decides both charts.
+`dfe-receiver` takes traffic from outside the cluster and produces to local Kafka, which never faces the network. The web UIs are a separate door with a separate model, in [edge-auth.md](edge-auth.md). The receiver's door is the ingest exposure group, `exposure.groups.ingest` in `argocd/values/common.yaml`, which a deployment sets in its deploy repo's `infra/common.yaml`. The gateway chart reads the same block, so one value decides both charts.
 
-| `door` | What renders | Client CIDR control |
-|---|---|---|
-| `loadbalancer` (cloud default) | while `allow` names someone: one LoadBalancer per protocol family carrying every public port of the receiver's contract that its config turns on, plus a NetworkPolicy admitting the same ports. With `allow` empty: nothing, ClusterIP only | `allow` as the load balancers' `loadBalancerSourceRanges` |
-| `gateway` (on-prem default) | ClusterIP only, and the door is the gateway route `routes.receiver` on `receiver.{domain}` | `allow` and `deny` on the route's SecurityPolicy, and `allow` joins the gateway load balancer's source ranges |
-| `tunnel` | ClusterIP only, the door is the edge-fleet tunnel, and the ingest NetworkPolicy admits the tunnel pods, not the world, to the `listeners` marked `exposed` | the tunnel's load balancer, plus per-client PKI or OIDC |
+`door` takes one of three values:
+
+- `loadbalancer` (cloud default).
+  - Renders, while `allow` names someone, one LoadBalancer per protocol family carrying every public port of the receiver's contract that its config turns on, plus a NetworkPolicy admitting the same ports. With `allow` empty it renders nothing and the receiver stays on ClusterIP.
+  - Client CIDR control is `allow`, as the load balancers' `loadBalancerSourceRanges`.
+- `gateway` (on-prem default).
+  - The receiver stays on ClusterIP and the door is the gateway route `routes.receiver` on `receiver.{domain}`.
+  - Client CIDR control is `allow` and `deny` on the route's SecurityPolicy, and `allow` joins the gateway load balancer's source ranges.
+- `tunnel`.
+  - The receiver stays on ClusterIP, the door is the edge-fleet tunnel, and the ingest NetworkPolicy admits the tunnel pods, not the world, to the `listeners` marked `exposed`.
+  - Client CIDR control is the tunnel's load balancer, plus per-client PKI or OIDC.
 
 `enabled: false` renders no public door on any `door`, and takes the gateway's ingest routes (the receiver's and otel's) off as well.
 

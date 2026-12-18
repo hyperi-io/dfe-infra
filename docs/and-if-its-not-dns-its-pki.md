@@ -29,14 +29,20 @@ python3 scripts/dfe-ops ca --status
 
 ## What each fault looks like
 
-Each row is one fault against a DFE client, with the server presenting a certificate from a throwaway CA.
+Each entry is one fault against a DFE client, with the server presenting a certificate from a throwaway CA.
 
-| Fault | `openssl s_client` | DFE client |
-|---|---|---|
-| Expired leaf | `Verification error: certificate has expired` | dfe-loader: `ClickHouse refused the startup probe, staying not ready ... network error: client error (Connect)`. dfe-hyperdx: `MongooseServerSelectionError: certificate has expired`. |
-| CA not trusted, or replaced | `Verification error: unable to get local issuer certificate`. `curl` exits 60 with `SSL certificate problem: unable to get local issuer certificate`. | dfe-loader: the same `client error (Connect)` line. |
-| Name not in the certificate | `Verification error: hostname mismatch` | dfe-loader: the same `client error (Connect)` line. |
-| CA file replaced under a running container | | dfe-hyperdx: `ENOENT: no such file or directory, open '/etc/dfe/documentdb-ca/ca.crt'` |
+- Expired leaf.
+  - `openssl s_client`: `Verification error: certificate has expired`.
+  - dfe-loader: `ClickHouse refused the startup probe, staying not ready ... network error: client error (Connect)`.
+  - dfe-hyperdx: `MongooseServerSelectionError: certificate has expired`.
+- CA not trusted, or replaced.
+  - `openssl s_client`: `Verification error: unable to get local issuer certificate`. `curl` exits 60 with `SSL certificate problem: unable to get local issuer certificate`.
+  - dfe-loader: the same `client error (Connect)` line.
+- Name not in the certificate.
+  - `openssl s_client`: `Verification error: hostname mismatch`.
+  - dfe-loader: the same `client error (Connect)` line.
+- CA file replaced under a running container.
+  - dfe-hyperdx: `ENOENT: no such file or directory, open '/etc/dfe/documentdb-ca/ca.crt'`.
 
 The loader prints the same line for an unresolvable name and for all three certificate faults. At debug level the expired case logged `connecting to <address>:8443` and `connected to` before the warning, and the unresolvable name logged neither. So a `connected to` line points at the handshake. The loader printed no certificate text at info or debug in those runs, which is why `openssl s_client` is the tool.
 

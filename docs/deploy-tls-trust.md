@@ -19,14 +19,16 @@ python3 scripts/dfe-ops ca --install   # writes the file, does the non-root half
 
 `--install` writes `.tmp/dfe-internal-ca.crt` and branches on `platform.system()`. On Linux it adds the certificate to the Chromium-family NSS store at `~/.pki/nssdb` (Brave and Chrome read that, not the system store, and it needs `libnss3-tools`) and prints `sudo cp <file> /usr/local/share/ca-certificates/` plus `sudo update-ca-certificates`. On macOS Chrome and Safari read the system keychain, so nothing runs without root and the one line printed is `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain <file>`. Plain `dfe-ops ca` prints both.
 
+## Persisting the root across a rebuild
+
 With `tls.internalCA.persist.enabled` on, the root persists across a rebuild, so that trust is a one-off. The internal-ca chart pushes the minted root to the deployment's secret store once (`PushSecret`, `updatePolicy: IfNotExists`) and restores it before cert-manager can mint (`ExternalSecret`, `refreshPolicy: CreatedOnce`). bootstrap.sh renders that same pair ahead of Argo, so the restore is ordered before the Certificate rather than racing it. The root is reused and the leaf lifetimes rotate.
 
-| Setting | Where | Effect |
-|---|---|---|
-| `tls.internalCA.persist.enabled` | the deploy repo's `infra/common.yaml`, read by the internal-ca and gateway charts | **Off by default.** An ExternalSecret against a store the deployment doesn't have is Degraded forever, which fails the Argo sync of a working deploy. Turn it on where there's a store. |
-| `tls.internalCA.persist.secretStoreName` | the same file | The store both halves use (default `dfe-secret-store`). Empty renders neither. |
-| `DFE_CA_PERSIST` | bootstrap env | Whether bootstrap pre-applies the restore. Defaults on when `DFE_VAULT_SECRET_ID` is set. |
-| `DFE_CA_RESTORE_TIMEOUT` | bootstrap env | Seconds to wait for the restore (default 60). A first bootstrap times out by design. |
+Four settings control it:
+
+- `tls.internalCA.persist.enabled`, in the deploy repo's `infra/common.yaml`, read by the internal-ca and gateway charts. It's off by default, because an ExternalSecret against a store the deployment doesn't have is Degraded forever, which fails the Argo sync of a working deploy. Turn it on where there's a store.
+- `tls.internalCA.persist.secretStoreName`, in the same file, is the store both halves use (default `dfe-secret-store`). Empty renders neither.
+- `DFE_CA_PERSIST`, in the bootstrap environment, decides whether bootstrap pre-applies the restore. It defaults on when `DFE_VAULT_SECRET_ID` is set.
+- `DFE_CA_RESTORE_TIMEOUT`, in the bootstrap environment, is the seconds to wait for the restore (default 60). A first bootstrap times out by design.
 
 ### The store
 

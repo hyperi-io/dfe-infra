@@ -20,19 +20,21 @@ This document covers the deployment layer: transport (TLS), certificates, and da
 
 ## What "CNSA" means here
 
+DFE's choice for each function, against both CNSA levels:
+
 | Function | DFE | CNSA 1.0 | CNSA 2.0 | Status |
 |---|---|---|---|---|
-| Symmetric | AES-256-GCM | AES-256 | AES-256 | **CNSA 2.0** |
-| Hash | SHA-384 | SHA-384 | SHA-384 / 512 | **CNSA 2.0** |
-| Key establishment | ML-KEM-1024 first, then SecP384r1MLKEM1024, then ECDH P-384 | ECDH P-384 | ML-KEM-1024 | **CNSA 2.0**, classical P-384 for peers with no ML-KEM |
+| Symmetric | AES-256-GCM | AES-256 | AES-256 | CNSA 2.0 |
+| Hash | SHA-384 | SHA-384 | SHA-384 / 512 | CNSA 2.0 |
+| Key establishment | ML-KEM-1024 first, then SecP384r1MLKEM1024, then ECDH P-384 | ECDH P-384 | ML-KEM-1024 | CNSA 2.0, classical P-384 for peers with no ML-KEM |
 | Signatures (certs, JWT) | ECDSA / ES384 P-384 | ECDSA P-384 | ML-DSA-87 | CNSA 1.0 classical |
-| Firmware signing | n/a | - | LMS / XMSS | not in scope |
+| Firmware signing | - | - | LMS / XMSS | not in scope |
 
 The residual quantum exposure is the signature layer. Forge-later hits long-lived signing keys and roots, and short lifetimes plus crypto-agility hold it until ML-DSA is deployable. Harvest-now-decrypt-later hits the key exchange, and ML-KEM-1024 closes it for every peer that offers ML-KEM.
 
 ## Profile
 
-Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop the charts turn on. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile, with no classical fallback and no exceptions.
+Every TLS client and server built on scalo runs `cnsa2` by default, and so does every in-cluster hop with a scalo app at one end. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile, with no classical fallback and no exceptions.
 
 | Setting | `cnsa2` (default) | `cnsa2-strict` |
 |---|---|---|
@@ -43,7 +45,7 @@ Every TLS client and server built on scalo runs `cnsa2` by default, and so does 
 
 On `cnsa2` a peer with no ML-KEM still connects on P-384, and `tls_handshakes_total{key_exchange="classical"}` counts it. A peer that can't do TLS 1.3 or present a P-384 or ML-DSA-87 certificate is refused unless the connection carries a named exception. An exception can add TLS versions, ciphers, groups and signature schemes. It needs a reason, logs a line at startup and labels `tls_handshakes_total`. `cnsa2-strict` takes no exception. scalo-rs's [tls-profiles.md](https://github.com/hyperi-io/scalo-rs/blob/main/docs/tls-profiles.md) sets out how to write one.
 
-`inClusterTls.profile` in `argocd/values/common.yaml` is `cnsa2`, and unset means `cnsa2` too. Any other name fails the render. `cnsa2-strict` fails because every in-cluster certificate is ECDSA P-384 (see cert-manager under [Recorded exceptions](#recorded-exceptions)). The old names `standard`, `strong`, `commercial`, `prod`, `devtest` and `highsec` fail scalo's config load.
+`inClusterTls.profile` in `argocd/values/common.yaml` is `cnsa2`, and unset means `cnsa2` too. Any other name fails the render. `cnsa2-strict` fails because every in-cluster certificate is ECDSA P-384 (see cert-manager under [Recorded exceptions](#recorded-exceptions)). The old names `standard`, `strong`, `commercial`, `prod`, `devtest` and `highsec` are refused at render, and scalo's config load rejects them too.
 
 Protocol versions, groups, suites and signature schemes live in the profile, not in each connection, so moving the profile moves every hop at once.
 
@@ -53,7 +55,7 @@ Protocol versions, groups, suites and signature schemes live in the profile, not
 - Edge and mesh to backends. Dialling a backend over TLS, the edge and mesh proxies offer ML-KEM-1024 and P-384 (`tls.backend.ecdhCurves`). Envoy's own default, X25519 and P-256, shares no group with a `cnsa2` backend. BoringSSL has no P-384 hybrid, so a `cnsa2` backend gets ML-KEM-1024 from Envoy, never SecP384r1MLKEM1024.
 - Backing services, target. Every backing service speaks TLS with certificates from the internal certificate authority, and broker authentication is SCRAM-SHA-512 over TLS.
 - Backing services as built. ClickHouse speaks TLS on 8443 and 9440 from the internal CA or `clickhouse.tls.issuerRef`, and `clickhouse.tls.required` closes 8123 and 9000 to other pods. Keeper serves TLS on 2281, and its raft port 9234 stays plaintext. Clients reach the brokers DFE deploys with SCRAM-SHA-512 over TLS on 9093, with plaintext 9092 still bound beside it. Managed brokers are SASL over TLS.
-- ClickHouse key exchange. ClickHouse ignores its own `ecdhCurve` setting ([ClickHouse#136771](https://github.com/ClickHouse/ClickHouse/issues/136771)), so with TLS on the chart sets the `cnsa2` groups through `OPENSSL_CONF`: ML-KEM-1024, SecP384r1MLKEM1024 and P-384 on both TLS ports. Its outbound TLS gets the same groups. S3 and Azure Blob answer on P-384 and Google Cloud Storage on ML-KEM-1024. [threat-model.md](threat-model.md#in-cluster-transport) lists each hop.
+- ClickHouse key exchange. ClickHouse ignores its own `ecdhCurve` setting ([ClickHouse#136771](https://github.com/ClickHouse/ClickHouse/issues/136771)), so with TLS on the chart sets the `cnsa2` groups through `OPENSSL_CONF`: ML-KEM-1024, SecP384r1MLKEM1024 and P-384 on both TLS ports. Its outbound TLS gets the same groups. S3 and Azure Blob answer on P-384 and Google Cloud Storage on ML-KEM-1024. The [transport reference](threat-model-reference.md#in-cluster-transport) lists each hop.
 - Federation. Outbound connections to external OIDC identity providers use TLS and verify the provider's certificate, but negotiate whatever cipher and group the provider supports. CNSA ciphers aren't required there, so Google, Okta, Entra ID and ADFS all work.
 
 Managed-service caveat: where a deployment fronts DFE with a managed load balancer or CDN (AWS ALB/CloudFront, Azure, GCP), TLS policy is a named bundle, not an a-la-carte suite. The closest policy usually admits AES-128 and P-256 as well. DFE's Envoy edge expresses the suite exactly, and a managed front can't. A deployment that uses one MUST pin the named policy and record its deltas from this standard. Cloud KMS offers ECC P-384 for signing/mTLS but no ML-KEM/ML-DSA keys yet, which is part of why the asymmetric layer stays classical.
@@ -83,13 +85,13 @@ CNSA 2.0's asymmetric end-state is ML-KEM-1024 (FIPS 203) for key establishment 
 
 ## Recorded exceptions
 
-These hops sit below `cnsa2` until the named project or peer moves. Each one is a decision on record, not drift.
+These hops sit below `cnsa2` until the named project or peer moves. Each is a decision on record.
 
 - Public edge, X25519MLKEM768. Chrome and Firefox offer no other post-quantum hybrid, and neither offers ML-KEM-1024. Without it a browser reaching the console lands on classical P-384. Its post-quantum half is ML-KEM-768 (NIST level 3) and its classical half is X25519, so it's below `cnsa2` and above classical.
-- OpenTelemetry collector. `curve_preferences` can't name ML-KEM-1024 or SecP384r1MLKEM1024 ([opentelemetry-collector#14335](https://github.com/open-telemetry/opentelemetry-collector/issues/14335)), so DFE leaves it unset. Go 1.26 then offers SecP384r1MLKEM1024 by default, which a `cnsa2` client accepts.
+- OpenTelemetry collector. `curve_preferences` can't name ML-KEM-1024 or SecP384r1MLKEM1024 ([opentelemetry-collector#14335](https://github.com/open-telemetry/opentelemetry-collector/issues/14335)), so DFE leaves it unset. `Go 1.26` then offers SecP384r1MLKEM1024 by default, which a `cnsa2` client accepts.
 - Redpanda. Its TLS settings cover the minimum version and the cipher suites, with no key-exchange group setting, so the broker offers its build's defaults.
 - Strimzi. Its Kafka 4.3.2 image runs OpenJDK 21, which has no ML-KEM group, so a `cnsa2` client gets P-384 on 9093.
-- cert-manager. It can't issue ML-DSA certificates. v1.22.0-alpha.0 adds a design for ML-DSA keys ([cert-manager#9436](https://github.com/cert-manager/cert-manager/pull/9436)), not the support. Until it ships, every in-cluster certificate is ECDSA P-384.
+- cert-manager. It can't issue ML-DSA certificates. Its pre-release line adds a design for ML-DSA keys ([cert-manager#9436](https://github.com/cert-manager/cert-manager/pull/9436)), not the support. Until it ships, every in-cluster certificate is ECDSA P-384.
 - GnuTLS syslog shippers. GnuTLS offers SecP384r1MLKEM1024 from 3.8.9, and only when built with leancrypto or liboqs. Ubuntu 26.04's 3.8.12 build has neither, so rsyslog over GnuTLS connects to the receiver on P-384.
 - TLS 1.2 senders. Windows Server 2016 and 2019 and RHEL 7 have no TLS 1.3, so they reach the receiver's ingest listeners only through a named TLS 1.2 exception on that listener.
 - Public certificate authorities. S3, Google Cloud Storage, the GitHub API and ClickHouse Cloud serve RSA or ECDSA P-256 chains, which `cnsa2` doesn't verify. A connection to one carries a named signature exception.

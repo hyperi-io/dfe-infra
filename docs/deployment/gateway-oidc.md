@@ -2,20 +2,23 @@
 
 DFE has two ways to authenticate a person. Local auth is the default and needs nothing: dfe-engine holds the accounts and signs its own tokens. The other is edge OIDC, where Envoy Gateway takes the login, verifies the token, and hands dfe-engine an authenticated identity in `X-Oidc-*` headers.
 
-This page covers the second one, and what Envoy Gateway can't do today. Read it before turning `jwtAuthn.enabled` on. [edge.md](edge.md) says which routes take an edge policy at all.
+This page covers the second one, and what Envoy Gateway can't do. Read it before turning `jwtAuthn.enabled` on. [edge.md](edge.md) says which routes take an edge policy at all.
 
 ## The values that turn OIDC on
 
 There's no single on/off switch, and deliberately no `auth.oidcEnabled`. The engine reads whatever provider YAML is under `<config.mountPath>/auth/oidc-providers`.
 
-| chart | value | what it decides |
-|---|---|---|
-| dfe-engine | `authConfig.providersConfigMap` | which ConfigMap of provider definitions is seeded into the engine's auth directory |
-| dfe-engine | `oidc.enabled` + `oidc.providers` | which client credentials are mounted as env from which Secrets |
-| dfe-engine | `auth.trustProxyHeaders` | whether the engine believes `X-Oidc-*` on an inbound request |
-| dfe-engine | `auth.proxyProvider` | the provider a gateway login is stamped with. Its `X-Oidc-Groups` link only to groups linked to that provider, so group files naming `dex` need `dex` here |
-| envoy-gateway-config | `oidc.enabled` + `oidc.providers` + `oidc.targetRoutes` | which routes get an OIDC SecurityPolicy, and against which IdP |
-| envoy-gateway-config | `oidc.loginProvider` | which provider owns the interactive login on every fronted route. A SecurityPolicy takes one OIDC provider and two on one route conflict, so the choice is declared, and empty takes the first entry. The others stay JWT issuers on the infra policy, so a session any of them minted is still accepted |
+The dfe-engine chart takes four values:
+
+- `authConfig.providersConfigMap` decides which ConfigMap of provider definitions is seeded into the engine's auth directory.
+- `oidc.enabled` with `oidc.providers` decides which client credentials are mounted as env from which Secrets.
+- `auth.trustProxyHeaders` decides whether the engine believes `X-Oidc-*` on an inbound request.
+- `auth.proxyProvider` names the provider a gateway login is stamped with. Its `X-Oidc-Groups` link only to groups linked to that provider, so group files naming a provider need that provider's name here.
+
+The envoy-gateway-config chart takes two:
+
+- `oidc.enabled` with `oidc.providers` and `oidc.targetRoutes` decides which routes get an OIDC SecurityPolicy, and against which IdP.
+- `oidc.loginProvider` decides which provider owns the interactive login on every fronted route. A SecurityPolicy takes one OIDC provider and two on one route conflict, so the choice is declared, and empty takes the first entry. The others stay JWT issuers on the infra policy, so a session any of them minted is still accepted.
 
 `oidc.targetRoutes` names `dfe-engine`, and the engine's PUBLIC route follows it. So an edge policy on a cloud deploy fronts `GET /api/v1/auth/oidc/{provider}/callback`, which is where it collides with the engine's external-IdP login ([edge.md](edge.md#what-the-engine-apis-split-gets-wrong)).
 
@@ -49,15 +52,15 @@ So skip discovery. Name both endpoints, and send the token exchange to the IdP's
 oidc:
   enabled: true
   providers:
-    - name: dex
+    - name: corp-idp
       issuerUrl: https://auth.example.com      # must equal the token `iss`
       clientId: dfe
       authorizationEndpoint: https://auth.example.com/auth
       tokenEndpoint: https://auth.example.com/token
       backendRefs:
-        - name: dex
-          namespace: dfe-local
-          port: 5556
+        - name: idp
+          namespace: idp
+          port: 8080
 ```
 
 The authorization endpoint stays the public URL, because the browser goes there, not Envoy. Envoy calls the token endpoint, which is why that one needs the `backendRefs` alongside it. A `backendRefs` entry outside the target route's namespace needs a ReferenceGrant in the IdP's namespace.
@@ -85,7 +88,7 @@ The Envoy Gateway version pinned in `versions.yaml` (`envoy-gateway`) has two mo
 
 ## Argo CD's own login
 
-Argo CD signs in through the provider the gateway fronts it with. bootstrap reads the gateway's `dfe-oidc-argocd-admin` SecurityPolicy, and `bootstrap/argocd_login.py` turns it into Argo's `oidc.config`: the same issuer and client id, and `clientSecret: $<secret>:client-secret`, a reference to the Secret that policy reads. The value never leaves that Secret. Dex is turned off.
+With an edge provider configured, Argo CD signs in through the provider the gateway fronts it with. bootstrap reads the gateway's `dfe-oidc-argocd-admin` SecurityPolicy, and `bootstrap/argocd_login.py` turns it into Argo's `oidc.config`: the same issuer and client id, and `clientSecret: $<secret>:client-secret`, a reference to the Secret that policy reads. The value never leaves that Secret. Argo CD's bundled Dex server is turned off. With no provider, Argo keeps its local admin and its chart's Dex.
 
 `argocd-rbac-cm` maps each group in `adminGroups` to `role:admin` and `dfe-infra-viewers` to `role:readonly`, the engine's names (dfe-engine `docs/control-plane/rbac-vocabulary.md`). bootstrap reads the admins off the same policy, so a deployment's own `adminGroups` reaches Argo at the next bootstrap or upgrade. `dfe-infra-viewers` stays read-only even when it is in `adminGroups`. Any other group signs in and sees nothing.
 
