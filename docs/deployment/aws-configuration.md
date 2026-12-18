@@ -25,14 +25,23 @@ What the AWS root builds, how the dial sizes it, and the Kafka and ClickHouse ch
 
 One file drives all of it, the deployment dial `deployment.yaml`. Copy it from `deployment.example.yaml` or let `dfe-ops init` write it ([wizard.md](wizard.md)). The account's state bucket is a one-off: run `terraform/environments/aws-state` once, before any deployment applies.
 
-| Setting | Default | Dial key | Rule |
-|---|---|---|---|
-| Node architecture | Graviton (arm64) | the resolver's `shape_ref` | Every node pool and the MSK brokers resolve to arm64. The cluster module rejects a `shape_ref` that resolves to anything else. |
-| Availability Zones | 3, range 2-6 | `network.az_count` | Locked once resolved ([locks](#sizing-dials-and-locks)). A Strimzi or MSK broker count steps up to at least the AZ count, so every zone gets a broker. |
-| NAT gateways | one, shared | `network.nat`: `single` or `per-az` | Take `per-az` when a zone failure or the cross-zone charge costs more than the extra gateways. |
-| Kubernetes API | private endpoint only | `endpoint.public`, `endpoint.allowed_cidrs` | The plan rejects a public endpoint with no allow-list. |
-| S3 path | gateway VPC endpoint | always on | Keeps S3 traffic off the NAT path at no extra charge. |
-| CloudTrail | on | `cloudtrail.enabled` | One trail, described [below](#encryption-and-audit). |
+Each setting's default and the dial key that changes it:
+
+| Setting | Default | Dial key |
+|---|---|---|
+| Node architecture | Graviton (arm64) | the resolver's `shape_ref` |
+| Availability Zones | 3, range 2-6 | `network.az_count` |
+| NAT gateways | one, shared | `network.nat`: `single` or `per-az` |
+| Kubernetes API | private endpoint only | `endpoint.public`, `endpoint.allowed_cidrs` |
+| S3 path | gateway VPC endpoint | always on |
+| CloudTrail | on | `cloudtrail.enabled` |
+
+- Every node pool and the MSK brokers resolve to arm64. The cluster module rejects a `shape_ref` that resolves to anything else.
+- The AZ count is locked once resolved ([locks](#sizing-dials-and-locks)). A Strimzi or MSK broker count steps up to at least the AZ count, so every zone gets a broker.
+- Take `per-az` NAT when a zone failure or the cross-zone charge costs more than the extra gateways.
+- The plan rejects a public Kubernetes API endpoint with no allow-list.
+- The S3 gateway endpoint keeps S3 traffic off the NAT path at no extra charge.
+- CloudTrail is one trail, described [below](#encryption-and-audit).
 
 ### Network
 
@@ -74,17 +83,19 @@ Karpenter's controller policy is AWS's published one with two changes. The insta
 
 The deployment has one KMS key, and the cluster module is its one policy owner. A sibling module that needs a grant passes the statement in through `key_policy_grants`, because a second `aws_kms_key_policy` on the same key would replace the whole policy. The account-root statement stays, so every IAM-side grant on the key keeps working.
 
+The cluster module takes these grants, and each applies only when its condition holds:
+
 | Grant passed in | When |
 |---|---|
-| CloudTrail's statements | `cloudtrail.enabled`, under either telemetry sink |
-| MSK broker log delivery | `kafka.provider: msk` and the `otel` sink. The other providers emit no CloudWatch-shaped broker log. |
+| CloudTrail's statements | `cloudtrail.enabled`, under either sink |
+| MSK broker log delivery | `kafka.provider: msk` and the `otel` sink |
+
+The other providers emit no broker log for CloudWatch.
 
 `cloudtrail.enabled`, on by default, builds one trail for the deployment's region, with management events only and global service events included.
 
-| CloudTrail piece | Setting |
-|---|---|
-| Bucket | Versioned and encrypted under the deployment key, with AWS's documented policy scoped to this trail's ARN. Objects expire after `telemetry.retention_days`. |
-| CloudWatch log group | Kept `telemetry.forced_retention_days` under the `otel` sink, where the collector reads it into the otel database. Kept `telemetry.retention_days` under `cloudwatch`. |
+- The bucket is versioned and encrypted under the deployment key, with AWS's documented policy scoped to this trail's ARN. Objects expire after `telemetry.retention_days`.
+- The CloudWatch log group is kept `telemetry.forced_retention_days` under the `otel` sink, where the collector reads it into the otel database. It is kept `telemetry.retention_days` under `cloudwatch`.
 
 Versioning means a principal with `s3:DeleteObject` can't remove a trail file with nothing to recover it from. It stands in for Object Lock, which can't be turned off once enabled and in compliance mode blocks the ephemeral teardown.
 
@@ -100,12 +111,12 @@ external-dns runs `policy: sync` with a per-deployment `txtOwnerId` (`argocd/app
 
 Every AWS-relevant field in `deployment.example.yaml` is documented inline, with a worked `cloud_aws:` block near the bottom. Four dial keys decide the size.
 
-| Dial key | Values | What it does |
-|---|---|---|
-| `sizing.ingest_gb_per_day` | GB/day, or blank | Blank gives the tyre-kick floor, the smallest size that runs the profile without an out-of-memory kill. It reports whatever throughput it handles and doesn't target one. |
-| `sizing.focus` | `economy` 40%, `balanced` 60%, `performance` 100% | Headroom over the sized peak. None of the three trades away RF3 or `min.insync.replicas=2`. |
-| `kafka.controller_pool` | `combined` (default) or `separate` | Where the KRaft metadata quorum runs. `separate` adds three controllers. |
-| `sizing.overrides` | per workload | Applied last, over whatever the ratios derived. Storage-cap assertions check overridden values too. |
+The four keys:
+
+- `sizing.ingest_gb_per_day` takes GB/day, or blank. Blank gives the tyre-kick floor, the smallest size that runs the profile without an out-of-memory kill. It reports whatever throughput it handles and doesn't target one.
+- `sizing.focus` takes `economy` (40%), `balanced` (60%) or `performance` (100%) headroom over the sized peak. None of the three trades away RF3 or `min.insync.replicas=2`.
+- `kafka.controller_pool` takes `combined` (the default) or `separate`. It sets where the KRaft metadata quorum runs, and `separate` adds three controllers.
+- `sizing.overrides` is per workload and applied last, over whatever the ratios derived. Storage-cap assertions check overridden values too.
 
 On AWS economy focus the floor is S, the smallest size the resolver accepts. With `kafka.provider: msk` the managed brokers are its largest single line. With Kafka in the cluster (`strimzi`) that line goes and the floor stays S. Instance types resolve to the newest arm64 generation in the region, priced from on-demand Linux rates in the AWS Pricing API, and the report names them.
 
@@ -155,16 +166,16 @@ flowchart LR
 
 Run `python3 scripts/resolve_sizing.py --dial deployment.yaml --live --out terraform/environments/aws`. Every artefact lands under `--out`, the repo root if you leave it out. To resolve with no AWS call, pass `--fixtures scripts/tests/fixtures/sizing --cloud aws`. For a region other than us-west-2, capture one first with `resolve_sizing.py capture --region <region> --fixtures <dir>`.
 
-| File | Holds | Read by |
-|---|---|---|
-| `sizing.auto.tfvars.json`, at the root of `--out` | `node_pools` and `resolved_shapes`, nothing the root doesn't declare | `tofu`, after `dial.auto.tfvars.json`: it loads every `*.auto.tfvars.json` in name order |
-| `shapes/resolved/aws-<region>.json` | The instance-type answer, keyed by region because generations differ between regions | |
-| `sizing/<tier>.values.yaml` | The tier's chart values | |
-| `sizing/<tier>.data-charts.values.yaml` | Its data-charts subset | layer2-data, from the deploy repo's `infra/` |
-| `sizing/<tier>.report.md` | What was sized, from which ratio, in which cost bucket | you |
-| `sizing/resolved.yaml` | The baseline the next resolve diffs against | `--previous` and `dfe-ops upgrade --dial` |
-| `sizing/<tier>.pools.json` | The node pools' classes | `bootstrap.sh`, which stops without it on a Karpenter cluster. The node-pools chart would fail its render with no pool classes rather than prune the cluster's NodePools. |
-| `sizing/<tier>.nodes.json` | Node demand, on-prem resolves only | `bootstrap.sh`'s preflight |
+Each file the resolve writes:
+
+- `sizing.auto.tfvars.json`, at the root of `--out`, holds `node_pools` and `resolved_shapes` and nothing the root doesn't declare. `tofu` reads it after `dial.auto.tfvars.json`, because it loads every `*.auto.tfvars.json` in name order.
+- `shapes/resolved/aws-<region>.json` holds the instance-type answer, keyed by region because generations differ between regions.
+- `sizing/<tier>.values.yaml` holds the tier's chart values.
+- `sizing/<tier>.data-charts.values.yaml` holds its data-charts subset, which layer2-data reads from the deploy repo's `infra/`.
+- `sizing/<tier>.report.md` says what was sized, from which ratio, in which cost bucket. You read it.
+- `sizing/resolved.yaml` is the baseline the next resolve diffs against, read through `--previous` and `dfe-ops upgrade --dial`.
+- `sizing/<tier>.pools.json` holds the node pools' classes. `bootstrap.sh` stops without it on a Karpenter cluster, because the node-pools chart would fail its render with no pool classes rather than prune the cluster's NodePools.
+- `sizing/<tier>.nodes.json` holds node demand, on-prem resolves only. The `bootstrap.sh` preflight reads it.
 
 The resolver is the ONE writer of `node_pools` and `resolved_shapes`. It starts from the dial's `node_pools.system` block, the always-on group you size by hand, and merges the pools it derives on top. `render_dial.py --tofu` emits neither key, so the two never collide.
 
@@ -174,16 +185,20 @@ Copy `<out>/sizing/` into the deploy repo's `sizing/` and commit it, so a re-siz
 
 Six fields in `sizing.yaml` lock once resolved. The resolver records each in `sizing/resolved.yaml`, `az_count` when it resolved against a cloud catalogue. Give a re-resolve `--previous <deploy>/sizing/resolved.yaml` and it exits 3 if any of them moved. Pass `--migrate` as well if you mean it. <!-- doc-paths: ignore -->
 
-| Locked field | Set by | Also guarded by |
-|---|---|---|
-| `partition_count` | derived from `kafka.sizing.*` | `kafka.sizing.*`, in `governance/policies/sizing-locks.yaml` |
-| `storage_model` | `sizing.storage_model` | `clickhouse.storageModel`, `kafka.storageModel`, in `storage-layout.yaml` |
-| `kafka_provider` | `kafka.provider` | nothing else: an OpenTofu input with no chart key |
-| `controller_mode` | `kafka.controller_pool` | `kafka.controllerPool.enabled`, in `sizing-locks.yaml` |
-| `cloud_token` | the dial's cloud | `cloud`, in `sizing-locks.yaml` |
-| `az_count` | `network.az_count` | nothing else: an OpenTofu input with no chart key. It feeds the VPC's zone list in `terraform/modules/kubernetes-cluster/aws/vpc.tf`. |
+Each locked field, what sets it, and the chart key and policy file that guard it:
 
-The four chart keys are protected vars in the deploy repo, so the engine's API rejects an edit unless the caller holds `helmvars:override`. Neither policy governs a direct git commit. The MSK module rejects any broker type that isn't MSK Express (`terraform/modules/managed-kafka/msk/variables.tf`).
+| Locked field | Set by | Chart key | Policy file |
+|---|---|---|---|
+| `partition_count` | derived from `kafka.sizing.*` | `kafka.sizing.*` | `sizing-locks.yaml` |
+| `storage_model` | `sizing.storage_model` | `clickhouse.storageModel`, `kafka.storageModel` | `storage-layout.yaml` |
+| `kafka_provider` | `kafka.provider` | - | - |
+| `controller_mode` | `kafka.controller_pool` | `kafka.controllerPool.enabled` | `sizing-locks.yaml` |
+| `cloud_token` | the dial's cloud | `cloud` | `sizing-locks.yaml` |
+| `az_count` | `network.az_count` | - | - |
+
+`sizing-locks.yaml` and `storage-layout.yaml` sit in `governance/policies/` in the deploy repo. `kafka_provider` and `az_count` have no chart key because each is an OpenTofu input. `az_count` feeds the VPC's zone list in `terraform/modules/kubernetes-cluster/aws/vpc.tf`.
+
+The chart keys are protected vars in the deploy repo, so the engine's API rejects an edit unless the caller holds `helmvars:override`. Neither policy governs a direct git commit. The MSK module rejects any broker type that isn't MSK Express (`terraform/modules/managed-kafka/msk/variables.tf`).
 
 ## What the apply builds
 
@@ -226,30 +241,30 @@ The deploying principal's EKS access entry uses `data.aws_iam_session_context.cu
 
 `dfe-ops stack-deploy --from-terraform terraform/environments/aws` assembles the bootstrap env from the outputs, sets the stack version, and runs the preflight, `bootstrap.sh`, the readiness gate and the two default data checks. `bootstrap/bridge.py` is the reader it imports, not a command you run.
 
-| stack-deploy piece | What happens on AWS |
-|---|---|
-| Preflight | The offline pin, drift and render checks. `--check-only` runs the preflight alone and never touches the cluster. |
-| Secrets store | Secrets Manager (`aws-sm`), the one store the root composes. `stack-deploy` rejects `DFE_SECRETS_BACKEND=openbao`. |
-| Chart repo | `k8s.repo_url` is the dfe-infra chart repo Argo reads. A private copy needs `DFE_REPO_TOKEN`, an HTTPS token with read access that `bootstrap.sh` turns into the Argo repository credential. Without it every Layer 2 Application stays `Unknown` with "authentication required". The dfe-* images and thin charts pull anonymously. |
-| Storage class | When `k8s.storage_class` names no class the cluster has, `bootstrap.sh` creates it: `ebs.csi.aws.com`, gp3 at the 3,000 IOPS / 125 MiB/s baseline, encrypted with the account's default EBS key, `WaitForFirstConsumer`. It becomes the cluster default when there's none. EKS 1.30+ ships `gp2` alone with no default class, and the CSI add-on creates none. |
-| Internal CA | The persist step renders the gateway chart with the value files Argo layers afterwards: `argocd/values/common.yaml`, `argocd/values/<cloud>.yaml`, `argocd/values/profile-<profile>.yaml`. |
-| Load Balancer Controller | Gets `vpcId` (the `DFE_VPC_ID` output, carried on the cluster secret as `dfe.hyperi.io/vpc_id`) and `region` explicitly, never discovered. Node IMDS hop limit stays at 1. |
+What `stack-deploy` does on AWS, piece by piece:
+
+- Preflight runs the offline pin, drift and render checks. `--check-only` runs the preflight alone and never touches the cluster.
+- The secrets store is Secrets Manager (`aws-sm`), the one store the root composes. `stack-deploy` rejects `DFE_SECRETS_BACKEND=openbao`.
+- `k8s.repo_url` is the dfe-infra chart repo Argo reads. A private copy needs `DFE_REPO_TOKEN`, an HTTPS token with read access that `bootstrap.sh` turns into the Argo repository credential. Without it every Layer 2 Application stays `Unknown` with "authentication required". The dfe-* images and thin charts pull anonymously.
+- When `k8s.storage_class` names no class the cluster has, `bootstrap.sh` creates it: `ebs.csi.aws.com`, gp3 at the 3,000 IOPS / 125 MiB/s baseline, encrypted with the account's default EBS key, `WaitForFirstConsumer`. It becomes the cluster default when there's none. EKS 1.30+ ships `gp2` alone with no default class, and the CSI add-on creates none.
+- The persist step for the internal CA renders the gateway chart with the value files Argo layers afterwards: `argocd/values/common.yaml`, `argocd/values/<cloud>.yaml`, `argocd/values/profile-<profile>.yaml`.
+- The Load Balancer Controller gets `vpcId` (the `DFE_VPC_ID` output, carried on the cluster secret as `dfe.hyperi.io/vpc_id`) and `region` explicitly, never discovered. Node IMDS hop limit stays at 1.
 
 ## Kafka and ClickHouse
 
-Every managed backend on AWS is the supplier's AWS instance. The plan rejects a backend AWS doesn't offer, and a ClickHouse Cloud service on another cloud. [managed-backends.md](managed-backends.md) has the rule, the per-cloud table and the egress ports.
+Every managed backend on AWS is the supplier's AWS instance. The plan rejects a backend AWS doesn't offer, and a ClickHouse Cloud service on another cloud. The rule, the per-cloud table and the egress ports are in [managed-backends.md](managed-backends.md).
 
 ### Kafka
 
-All five `kafka.provider` tokens validate on both the resolver and the OpenTofu root. The root calls the module body the dial names, each behind a `count` of its own, and `name`, `env` and `network` alone hold for every body. dfe-engine creates the topics on every provider. [kafka/README.md](kafka/README.md) has the defaults DFE runs Kafka with.
+All five `kafka.provider` tokens validate on both the resolver and the OpenTofu root. The root calls the module body the dial names, each behind a `count` of its own, and `name`, `env` and `network` alone hold for every body. dfe-engine creates the topics on every provider. The defaults DFE runs Kafka with are in [kafka/README.md](kafka/README.md).
 
-| `kafka.provider` | Brokers | How DFE authenticates | Credential for `tofu` | Message size |
-|---|---|---|---|---|
-| `strimzi` | In the cluster, the default. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. | SCRAM-SHA-512 on a plaintext listener | none | |
-| `redpanda` | In the cluster, opt-in, under the BSL | SCRAM-SHA-512 on a plaintext listener | none | |
-| `msk` | MSK Standard by default (TLS 1.3), Express on `kafka.msk.broker_type: express` (TLS 1.2) | SASL/SCRAM for every DFE app. SASL/IAM for the in-cluster bootstrap Job alone. | none | |
-| `confluent-cloud` | Confluent's AWS instance. Its default tier, Freight, is a Private Network Interface, not PrivateLink. | SASL/PLAIN, with the key and secret Confluent mints | `CONFLUENT_CLOUD_API_KEY`, `CONFLUENT_CLOUD_API_SECRET` | Checked against the tier: Freight caps a topic's `max.message.bytes` at 20 MB and takes the chain's 16 MiB. Basic and Standard cap it at 8,388,608. |
-| `redpanda-cloud` | Serverless, its one creatable tier, over a PrivateLink-style endpoint | SASL/SCRAM, with the shared password | `REDPANDA_CLIENT_ID`, `REDPANDA_CLIENT_SECRET` | |
+The five `kafka.provider` tokens:
+
+- `strimzi` runs brokers in the cluster, the default. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. DFE authenticates with SCRAM-SHA-512 on a plaintext listener. `tofu` needs no credential.
+- `redpanda` runs brokers in the cluster, opt-in, under the BSL. DFE authenticates with SCRAM-SHA-512 on a plaintext listener. `tofu` needs no credential.
+- `msk` is MSK Standard by default (TLS 1.3), or Express on `kafka.msk.broker_type: express` (TLS 1.2). Every DFE app authenticates with SASL/SCRAM, and the in-cluster bootstrap Job alone uses SASL/IAM. `tofu` needs no credential.
+- `confluent-cloud` is Confluent's AWS instance. Its default tier, Freight, is a Private Network Interface, not PrivateLink. DFE authenticates with SASL/PLAIN, using the key and secret Confluent mints. `tofu` needs `CONFLUENT_CLOUD_API_KEY` and `CONFLUENT_CLOUD_API_SECRET`. The message size is checked against the tier: Freight caps a topic's `max.message.bytes` at 20 MB and takes the chain's 16 MiB, and Basic and Standard cap it at 8,388,608.
+- `redpanda-cloud` is Serverless, its one creatable tier, over a PrivateLink-style endpoint. DFE authenticates with SASL/SCRAM, using the shared password. `tofu` needs `REDPANDA_CLIENT_ID` and `REDPANDA_CLIENT_SECRET`.
 
 Export both credential pairs before `tofu plan`, whichever provider you chose, because the `redpanda` provider checks for its pair at configure time. A credential is a provider environment variable, never a tfvar. The `confluent-cloud` and `redpanda-cloud` bodies live under `terraform/modules/managed-kafka/`, tested against the same module rules as `msk/`. Neither sizes, versions or scales itself from an instance type the resolver picks. For a managed broker, the root's `DFE_KAFKA_MESSAGE_MAX_BYTES` output hands the dial's message size to dfe-engine, which creates every topic at it. An in-cluster broker keeps the engine's own default.
 
@@ -267,19 +282,19 @@ MSK's broker-count scaler, its telemetry sink and its rebalancing behaviour are 
 
 In the cluster, ClickHouse keeps its parts in S3 behind a local NVMe cache. The bucket, the cache placement and the storage model all reach the chart on the cluster secret, so a fresh deploy repo needs no overlay for any of them.
 
-| Piece | On AWS | Key |
-|---|---|---|
-| Storage model | `cached-object`. `auto`, the default, means object store wherever an endpoint exists, with `local` the explicit opt-out. | `sizing.storage_model` |
-| Parts | The S3 bucket `terraform/modules/kubernetes-cluster/aws/object-store.tf` provisions, reached through a Pod Identity role of its own | |
-| Node pool | A local-NVMe family, `r*d`, generation floor 8 | the resolver |
-| Cache disk | The node's NVMe as one RAID0 array under the kubelet, of which the cache takes 0.8. The resolver sizes it and points the cache at `instance-store`, so it doesn't share the data PVC. | `clickhouse.objectStore.cache.volume`, `clickhouse.instance_store_cache_share` |
+In the cluster on AWS:
 
-The Karpenter pool assembles the RAID0 array through `instanceStorePolicy`, the managed node group through a nodeadm NodeConfig in its launch template. [storage.md](storage.md) has the mechanism, and the default for a node type with no such NVMe: `pvc`, bounded at 60% of the data PVC's space.
+- The storage model is `cached-object` (key `sizing.storage_model`). `auto`, the default, means object store wherever an endpoint exists, with `local` the explicit opt-out.
+- Parts live in the S3 bucket `terraform/modules/kubernetes-cluster/aws/object-store.tf` provisions, reached through a Pod Identity role of its own.
+- The node pool is a local-NVMe family, `r*d`, generation floor 8, chosen by the resolver.
+- The cache disk is the node's NVMe as one RAID0 array under the kubelet, of which the cache takes 0.8. The resolver sizes it and points the cache at `instance-store`, so it doesn't share the data PVC. The keys are `clickhouse.objectStore.cache.volume` and `clickhouse.instance_store_cache_share`.
+
+The Karpenter pool assembles the RAID0 array through `instanceStorePolicy`, the managed node group through a nodeadm NodeConfig in its launch template. The mechanism, and the default for a node type with no such NVMe (`pvc`, bounded at 60% of the data PVC's space), are in [storage.md](storage.md).
 
 `clickhouse.mode: external` connects to a server you brought, ClickHouse Cloud first, and deploys none.
 
-| Piece | How it reaches DFE |
-|---|---|
-| Host | The dial's `clickhouse.host` travels as `endpoints.clickhouse_host`. The root hands it, the ports, TLS and the user to the cluster secret as `dfe.hyperi.io/clickhouse_*`, and layer2-data, layer2-platform and layer2-apps turn those into the `clickhouse` values for clickhouse-cluster, network-policies, the otel collector and every app. |
-| Password | `TF_VAR_clickhouse_external_password`, never a dial field. The secrets module seeds it at `<project>/<env>/clickhouse/external`, and clickhouse-cluster copies it into the engine's namespace as `clickhouse-admin-password`. |
-| Access list | A ClickHouse Cloud service's IP access list has to admit the cluster's NAT egress, the root's `DFE_EGRESS_CIDRS` output. |
+How an external ClickHouse reaches DFE:
+
+- The host is the dial's `clickhouse.host`, which travels as `endpoints.clickhouse_host`. The root hands it, the ports, TLS and the user to the cluster secret as `dfe.hyperi.io/clickhouse_*`, and layer2-data, layer2-platform and layer2-apps turn those into the `clickhouse` values for clickhouse-cluster, network-policies, the otel collector and every app.
+- The password is `TF_VAR_clickhouse_external_password`, never a dial field. The secrets module seeds it at `<project>/<env>/clickhouse/external`, and clickhouse-cluster copies it into the engine's namespace as `clickhouse-admin-password`.
+- A ClickHouse Cloud service's IP access list has to admit the cluster's NAT egress, the root's `DFE_EGRESS_CIDRS` output.

@@ -31,12 +31,12 @@ Provisioning is in [aws.md](aws.md). Running the cluster is in [aws-operations.m
 
 A persistent destroy leaves the key and the three buckets in the account, so an apply under the same dial name fails creating them (`BucketAlreadyOwnedByYou`). Import them first, from `terraform/environments/aws`, so the new deployment takes over the kept data and doesn't start beside it. The key and each bucket are in the `kept` lines the teardown printed. The key's ID is its ARN after `key/`, and a bucket's name is its ARN after `arn:aws:s3:::`.
 
-| Address | Import ID |
-|---|---|
-| `module.cluster.aws_kms_key.retained[0]` | the key's ID |
-| `module.cluster.module.clickhouse_object_store.<resource>.retained[0]` | the ClickHouse bucket's name |
-| `module.cloudtrail_bucket[0].<resource>.retained[0]` | the CloudTrail bucket's name (only with `cloudtrail.enabled`) |
-| `module.toolbox_session_logs.<resource>.retained[0]` | the session-log bucket's name |
+Each address, with the ID it imports:
+
+- `module.cluster.aws_kms_key.retained[0]` takes the key's ID.
+- `module.cluster.module.clickhouse_object_store.<resource>.retained[0]` takes the ClickHouse bucket's name.
+- `module.cloudtrail_bucket[0].<resource>.retained[0]` takes the CloudTrail bucket's name, and exists only with `cloudtrail.enabled`.
+- `module.toolbox_session_logs.<resource>.retained[0]` takes the session-log bucket's name.
 
 `<resource>` is each of `aws_s3_bucket`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_ownership_controls`, `aws_s3_bucket_policy`, `aws_s3_bucket_server_side_encryption_configuration` and `aws_s3_bucket_lifecycle_configuration`, all imported by the bucket's name, plus `aws_s3_bucket_versioning` on the CloudTrail and session-log buckets. For example:
 

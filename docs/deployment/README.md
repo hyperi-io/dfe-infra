@@ -109,16 +109,18 @@ The reasoning behind each ApplicationSet is in [ApplicationSets](appsets.md).
 
 The cluster secret's `dfe.hyperi.io/profile` picks the tier. Values merge in this order, and later wins:
 
-| Order | File | What it sets |
-|---|---|---|
-| 1 | `<chart>/values.yaml` | chart defaults (`helm/charts/`, or the app's thin chart) |
-| 2 | `argocd/values/common.yaml` | fleet-wide overrides |
-| 3 | `argocd/values/<cloud or site>.yaml` | per-target overrides |
-| 4 | `argocd/values/profile-<tier>.yaml` | tier composition: slim, single or scale, plus mesh, which can't be selected |
-| 5 | deploy repo `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data only |
-| 6 | deploy repo `infra/common.yaml` | deployment-wide, every appset |
-| 7 | deploy repo `infra/<chart>.yaml` | one data-layer or platform chart |
-| 8 | deploy repo `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |
+| Order | Source | File | What it sets |
+|---|---|---|---|
+| 1 | chart | `<chart>/values.yaml` | chart defaults |
+| 2 | dfe-infra | `argocd/values/common.yaml` | fleet-wide overrides |
+| 3 | dfe-infra | `argocd/values/<cloud or site>.yaml` | per-target overrides |
+| 4 | dfe-infra | `argocd/values/profile-<tier>.yaml` | tier composition |
+| 5 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data only |
+| 6 | deploy repo | `infra/common.yaml` | deployment-wide, every appset |
+| 7 | deploy repo | `infra/<chart>.yaml` | one data-layer or platform chart |
+| 8 | deploy repo | `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |
+
+Charts live in `helm/charts/` or are the app's thin chart. The profile file picks slim, single or scale, plus mesh, which can't be selected.
 
 Everything from `infra/` down is yours, and it merges last. So `clickhouse.mode`, `kafka.mode` and the storage models are reachable without editing this repo. The profile file is a tier default, not a lock.
 
@@ -126,24 +128,22 @@ That makes the data layer depend on the deploy repo resolving. On a bundled depl
 
 What each tier is tested to do:
 
-| Tier | Transport | Status |
-|---|---|---|
-| `single`, `scale` | Kafka between every stage | Supported and tested. They need Kafka: a broker in the cluster, or a managed one ([managed-backends.md](managed-backends.md)). |
-| `slim` | gRPC, stage to stage, one replica each | Supported and tested without archiving. A source with archive on routes a copy to the archiver as a second gRPC destination, and that fan-out is not yet tested. |
-| `mesh` | gRPC through a balancer per stage pool, no Kafka | In the charts, never run against a live cluster, and not supported in this release: `dfe-ops`, `bootstrap.sh` and the OpenTofu `profile` variable reject it with `use scale`. |
+- `single` and `scale`: Kafka between every stage. Supported and tested. They need Kafka, either a broker in the cluster or a managed one ([managed-backends.md](managed-backends.md)).
+- `slim`: gRPC from stage to stage, one replica each. Supported and tested without archiving. A source with archive on routes a copy to the archiver as a second gRPC destination, and that fan-out is not yet tested.
+- `mesh`: gRPC through a balancer per stage pool, no Kafka. In the charts, never run against a live cluster, and not supported in this release ([the mesh tier](composition.md#the-mesh-tier)). `dfe-ops`, `bootstrap.sh` and the OpenTofu `profile` variable reject it with `use scale`.
 
 gRPC itself is tested app to app: receiver to loader, and receiver to transform to loader, on the docker stack's `*-grpc` profiles and on `slim`.
 
 Kafka on tier `single` runs the non-operator single-broker KRaft path (`helm/charts/kafka`, `kafka.mode: single`). The Strimzi operator installs on `scale` clusters alone (`layer-scale.yaml`).
 
-Which apps a tier deploys comes from `apps.yaml`, not the profile file. [composition.md](composition.md) has the table and how it's derived.
+Which apps a tier deploys comes from `apps.yaml`, not the profile file. The table of apps per tier, and how it's derived, is in [composition.md](composition.md).
 
 ## Secrets store
 
-| Tier | Reads the secrets store | What to set |
-|---|---|---|
-| slim, single | nothing | nothing: `DFE_SECRETS_BACKEND` resolves to `none`, no ClusterSecretStore |
-| scale | the Strimzi broker's client credential | `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID`, `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION` |
+Only `scale` reads the secrets store by default:
+
+- `slim` and `single` read nothing from the secrets store. Set nothing: `DFE_SECRETS_BACKEND` resolves to `none` and no ClusterSecretStore is created.
+- `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`.
 
 `dfe-ops stack-deploy` checks each store-referencing template's render condition and rejects `none` where one fires. `DFE_CA_PERSIST=true`, gateway OIDC (on in `aws.yaml`), an external or managed broker, an external ClickHouse and object storage each add a consumer on any tier. So can a deploy-repo overlay, and `stack-deploy` can't see that one before the deploy. On AWS the backend is `aws-sm` and `openbao` is rejected. Elsewhere an unnamed backend is `openbao`, as is any OpenBao value ([managed-backends.md](managed-backends.md)).
 
@@ -153,24 +153,16 @@ The stack mints its own secrets in-cluster where nothing outside needs the value
 
 The ExternalSecret carries `helm.sh/resource-policy: keep` and the Secret carries ESO's ownerReference, so deleting the ExternalSecret by hand garbage-collects the value with it. A pinned value (`auth.jwtSecret`, `auth.adminPassword`, `auth.breakglassPassword`, `huntRunner.clickhouse.password`) renders a plain Secret instead.
 
-## The mesh tier
-
-Not supported in this release. The pieces below render and pass their chart tests, but no mesh deploy has run against a live cluster.
-
-`mesh` is `scale` without a broker. The stages hand records to each other over gRPC. `mesh.enabled` puts a Gateway API listener in front of every stage pool. A Kubernetes Service balances per connection and gRPC holds one open, so without the listener a sender pins itself to one pod however many replicas KEDA adds. Each pool's route has its policy (`mesh.routePolicy`): a request timeout at or above the sender's 30 s deadline, retries on connect failure and resource exhausted alone, and ejection of a pod that keeps answering unavailable.
-
-With `acknowledgements.enabled` (the default) the receiver answers a sender once the loader confirms delivery, and builds no buffer or spool. A loader outage reaches senders as a 503 once the hold expires, and they retry from their copy. With acknowledgements off, the raised receiver buffer is the one slack in the chain. An outage shorter than it is invisible to senders. A held record has had its 2xx, so it dies with the pod.
-
 ## Storage model - decided at deploy, not after
 
 > **Coming from Splunk or Elastic?** Retention capacity and hot-disk capacity are separate choices here. `tiered-block` moves older parts to a second volume, and `cached-object` keeps them in object storage behind a local cache. The model is fixed at deploy because a PVC can't grow in place without a StatefulSet recreate.
 
 Both data stores take a `storageModel`, and it fixes the on-disk layout for the life of the deployment. It defaults to `local`, which changes nothing. Models are named `<family>-<bulk>`. The family says whether data moves to the bulk store or is copied to it, and the bulk half says what that store is.
 
-| chart | `local` | the alternatives |
-|---|---|---|
-| `clickhouse-cluster` | parts on the PVC | `cached-object`: parts on an object-store disk behind a local read-through cache. `tiered-block`: a hot SSD volume and a cold bulk volume, parts demoted as the hot one fills |
-| `kafka` | every segment on the PVC | `tiered-object`: closed segments to object storage (KIP-405 tiered storage), with the PVC sizing the hot window |
+Each chart's models, with `local` the default:
+
+- `clickhouse-cluster` keeps parts on the PVC under `local`. `cached-object` puts parts on an object-store disk behind a local read-through cache. `tiered-block` uses a hot SSD volume and a cold bulk volume, and demotes parts as the hot one fills.
+- `kafka` keeps every segment on the PVC under `local`. `tiered-object` moves closed segments to object storage (KIP-405 tiered storage), with the PVC sizing the hot window.
 
 The alternative is growing a PVC later. That needs `allowVolumeExpansion: true` on the StorageClass and a StatefulSet recreate, because `volumeClaimTemplates` are immutable. `local-path` can't resize at all. Choose the storage model before deploying.
 
@@ -178,7 +170,7 @@ Every model with an object bulk store reads its credentials from the environment
 
 The engine holds the models and the modes as protected vars, so the API rejects a post-deploy edit. See the deploy repo's `infra/README.md`.
 
-[storage.md](storage.md) has every combination with its status and evidence. That's the deploy-time matrix, including the cells that are rejected and the ones not built yet.
+Every combination, with its status and evidence, is in [storage.md](storage.md). That's the deploy-time matrix, including the cells that are rejected and the ones not built yet.
 
 ## Upgrade notes
 
@@ -209,28 +201,50 @@ versionCheck:
   apiUrl: ""            # point the check at a mirror
 ```
 
-The pages in this directory, and the ones beside it a deployer reads:
+## Pages for deployers
+
+Pages to choose a target and deploy onto it:
 
 | Page | Covers |
 |---|---|
 | [architecture.md](../architecture.md) | where this repo sits in the suite |
-| [wizard.md](wizard.md) | `dfe-ops init`, the wizard that writes a deployment.yaml dial |
-| `python3 scripts/dfe-ops --help` | every `dfe-ops` subcommand, and `dfe-ops <subcommand> --help` for its flags |
-| [composition.md](composition.md) | which apps a profile deploys, and what an idle app does |
-| [storage.md](storage.md) | the storage-deploy matrix, with the evidence behind every cell |
-| [edge.md](edge.md) | every door into a deployment, and the dial key that opens it |
-| [gateway-oidc.md](gateway-oidc.md) | edge OIDC and the private-CA IdP setup |
-| [edge-vpn.md](edge-vpn.md) | the opt-in tunnel a field appliance dials in on |
-| [values-shared.md](values-shared.md), [values-clouds-edge.md](values-clouds-edge.md), [values-tiers-apps.md](values-tiers-apps.md) | why the keys in `argocd/values/` are set as they are |
-| [toolbox.md](toolbox.md) | the troubleshooting image, pod and AWS bastion |
+| [wizard.md](wizard.md) | `dfe-ops init`, which writes a deployment.yaml dial |
 | [rke2.md](rke2.md) | the default distribution |
-| [on-prem.md](on-prem.md) | the on-prem cluster cycle through the `local` target |
-| [aws.md](aws.md), [aws-operations.md](aws-operations.md), [aws-teardown.md](aws-teardown.md) | deploying, running and tearing down on AWS |
+| [on-prem.md](on-prem.md) | the on-prem cycle through the `local` target |
+| [aws.md](aws.md) | deploying on AWS |
+| [aws-operations.md](aws-operations.md) | running on AWS |
+| [aws-teardown.md](aws-teardown.md) | tearing down on AWS |
+| [composition.md](composition.md) | which apps a profile deploys |
+| [storage.md](storage.md) | the storage-deploy matrix and its evidence |
+| [edge.md](edge.md) | every door into a deployment |
+| [gateway-oidc.md](gateway-oidc.md) | edge OIDC and the private-CA IdP setup |
+| [edge-vpn.md](edge-vpn.md) | the tunnel a field appliance dials in on |
+| [node-autoscaling.md](node-autoscaling.md) | why on-prem runs a fixed node pool |
+
+`python3 scripts/dfe-ops --help` lists every `dfe-ops` subcommand, and `dfe-ops <subcommand> --help` its flags.
+
+Pages to understand the values:
+
+| Page | Covers |
+|---|---|
+| [values-shared.md](values-shared.md) | why the shared keys in `argocd/values/` are set as they are |
+| [values-clouds-edge.md](values-clouds-edge.md) | why the cloud and edge keys are set as they are |
+| [values-tiers-apps.md](values-tiers-apps.md) | why the tier and app keys are set as they are |
 | [state-and-repos.md](state-and-repos.md) | which repository owns each kind of state |
+
+Pages to run and upgrade a deployment:
+
+| Page | Covers |
+|---|---|
+| [toolbox.md](toolbox.md) | the troubleshooting image, pod and AWS bastion |
 | [stack-versioning.md](stack-versioning.md) | one pin selects a certified stack |
-| [upgrades.md](upgrades.md), [upgrade-rollback.md](upgrade-rollback.md) | upgrade paths and the rollback runbook |
-| [node-autoscaling.md](node-autoscaling.md) | what an elastic on-prem node layer needs |
-| [deploy-helpers.md](../deploy-helpers.md), [deploy-tls-trust.md](../deploy-tls-trust.md) | release helpers, and which CA signs the gateway certificate |
-| [kafka/](kafka/README.md), [clickhouse.md](clickhouse.md), [managed-backends.md](managed-backends.md) | broker and ClickHouse targets |
-| [migrating-from-2.1.md](migrating-from-2.1.md) | moving a pre-2.2 private-cloud deployment onto cached-object |
+| [upgrades.md](upgrades.md) | upgrade paths |
+| [upgrade-rollback.md](upgrade-rollback.md) | the rollback runbook |
+| [upgrade-reference.md](upgrade-reference.md) | the Kafka hold, the document store and value-key migration |
+| [kafka/](kafka/README.md) | broker targets |
+| [clickhouse.md](clickhouse.md) | ClickHouse targets |
+| [managed-backends.md](managed-backends.md) | managed Kafka, ClickHouse and object storage |
+| [migrating-from-2.1.md](migrating-from-2.1.md) | moving a pre-2.2 private-cloud deployment to cached-object |
+| [deploy-helpers.md](../deploy-helpers.md) | release helpers |
+| [deploy-tls-trust.md](../deploy-tls-trust.md) | which CA signs the gateway certificate |
 | [deployment-logs/](deployment-logs/template.md) | record every deploy |

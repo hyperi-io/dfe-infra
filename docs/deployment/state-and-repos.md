@@ -10,13 +10,16 @@ Does it belong in git or a database? A system definition is config-as-code and g
 
 The base is referenced by pinned version, never copied in. Updating is bumping the pin in `pins.yaml`. We don't use submodules (CI-fragile) or subtrees (they drift).
 
+Where each kind of state lives, who writes it, and whether it survives an update. HyperI's own content is `-`, because the update replaces it:
+
 | State | Store | Written by | Survives an update |
 |---|---|---|---|
-| Charts, ApplicationSets, defaults | dfe-infra at the pinned tag | HyperI | n/a, it is the update |
-| Baseline schemas | the `dfe-schemas` wheel inside the dfe-engine image | HyperI | n/a |
+| Charts, ApplicationSets, defaults | dfe-infra at the pinned tag | HyperI | - |
+| Baseline schemas | the `dfe-schemas` wheel inside the dfe-engine image | HyperI | - |
 | Which apps run, scaling, pod resources | deploy repo `values/` | operators, dfe-engine | yes |
 | Backing service settings | deploy repo `infra/` | operators | yes |
-| Sources, custom schemas, transforms, rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
+| Sources, custom schemas, transforms | deploy repo `config/` | dfe-engine, analysts | yes |
+| Rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
 | Saved searches, dashboards, preferences | dfe-hyperdx's document store, no repo | end users | yes |
 | Secrets | the secrets store, read through External Secrets | operators | yes |
 
@@ -143,7 +146,7 @@ Never fork it. A fork of a public repository can't be made private, and the depl
 
 One ApplicationSet, `layer2-apps`, fans out one multi-source Application per file under `values/`. The chart comes from dfe-infra at the pinned revision and the deploy repo's instance file is layered last, so it wins over every default. The deploy repo's URL comes from the cluster secret's `dfe.hyperi.io/config_repo_url` annotation, and an app with no instance file yet runs on the chart defaults. Singleton apps (receiver, loader, engine, UI) are one file each, and a per-config app such as the fetcher is one file per instance. Delete the file and Argo prunes the Application.
 
-The apps declare how they deploy in dfe-infra's `apps.yaml`, which the engine reflects, so the engine learns which dials an app has without reading chart internals. [Composition](composition.md) lists the default app set per profile.
+The apps declare how they deploy in dfe-infra's `apps.yaml`, which the engine reflects, so the engine learns which dials an app has without reading chart internals. The default app set per profile is in [Composition](composition.md).
 
 State reaches a running component by exactly one of three routes:
 

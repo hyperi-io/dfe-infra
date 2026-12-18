@@ -4,17 +4,19 @@ DFE on a Kubernetes cluster you run. You start with a bare cluster and end with 
 
 One command does the deploy. `dfe-ops stack-deploy` installs cert-manager, External Secrets and Argo CD, or adopts healthy ones the cluster has. Argo CD then syncs the backing services and the DFE apps at the versions the release pins. It finishes by sending an event through to ClickHouse and confirming the stack's telemetry landed. Then it writes your logins to a file you alone can read.
 
-Pick the tier first, because it decides whether you need a secrets store.
+Pick the tier first, because it decides whether you need a secrets store. In the table, `-` means none.
 
 | Tier | Transport | What runs | Secrets store |
 |---|---|---|---|
-| `slim` | gRPC | One replica of each stage, no broker. | None |
-| `single` | Kafka | One replica of each, with a single Kafka broker in the cluster. | None |
-| `scale` | Kafka | Replicas, a ClickHouse cluster and Strimzi Kafka. | OpenBao, for the broker's client credential |
+| `slim` | gRPC | One replica of each stage, no broker | - |
+| `single` | Kafka | One replica of each, one in-cluster broker | - |
+| `scale` | Kafka | Replicas, a ClickHouse cluster and Strimzi Kafka | OpenBao, for the broker's client credential |
 
-`mesh` is in the charts but every deploy path rejects it. [README.md](README.md#tiers-and-the-values-cascade) has the layers and the values cascade. [composition.md](composition.md) lists which apps each tier runs.
+`mesh` is in the charts but every deploy path rejects it. The layers and the values cascade are in [the deployment overview](README.md#tiers-and-the-values-cascade), and the apps each tier runs are in [composition.md](composition.md).
 
 ## Before you start
+
+On a shared cluster, read the node-labelling and storage items first: bootstrap labels every node for DFE by default, and the storage choice is locked after the first deploy.
 
 - A kubeconfig for the cluster, so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3 on the machine you deploy from.
 - Kubernetes 1.35 or later, or 1.34 with the `ImageVolume` feature gate on in the API server and every kubelet. The DocumentDB operator mounts its extension into the dfe-hyperdx store as an image volume, and its admission webhook rejects the store without one. On 1.34, `bootstrap/check_platform.py` reads the gate from the API server's `/metrics` (it needs `get` on that URL). It rejects a cluster where the gate is off or unreadable, unless `DFE_IMAGE_VOLUME_ENABLED=true` says it's on in the API server and every kubelet.
@@ -239,12 +241,12 @@ To redeploy, run the same deploy command again.
 
 ## Troubleshooting
 
-| What you see | What to do |
-|---|---|
-| ImagePullBackOff | Check the image reference has a registry host (`DFE_REGISTRY`). A private mirror that needs a login is covered in [README.md](README.md#secrets-store). |
-| `stack-deploy` rejects `scale` with `DFE_SECRETS_BACKEND=none` | It lists what reads the store. Set the four OpenBao keys in step 2, or use `deploy.sh`. |
-| `stack-deploy` rejects `DFE_KUBE_CONTEXT` | The env file names a context other than the kubeconfig's current one, and bootstrap deploys to the current one. Switch context, or empty the key. |
-| DFE pods Pending on node affinity or selector | The DFE nodes lack the `dfe.hyperi.io/workload=dfe` label, or are gone. Label or restore them. Don't remove the selector, because that puts DFE on nodes it doesn't own. `dfe-ops preflight --require-label dfe.hyperi.io/workload=dfe` catches a missing label before a deploy. |
-| An Application stuck OutOfSync | `kubectl -n argocd get app`, then check External Secrets and the SecretStore are healthy. |
-| A route not serving | Check the Gateway and HTTPRoute are programmed and the certificate is issued. |
-| Teardown hangs | Clear the CRD finalizers: `kubectl patch ... --type merge -p '{"metadata":{"finalizers":[]}}'`. |
+Find the symptom, then read the fix.
+
+- ImagePullBackOff: check the image reference has a registry host (`DFE_REGISTRY`). A private mirror that needs a login is covered in [the deployment overview](README.md#secrets-store).
+- `stack-deploy` rejects `scale` with `DFE_SECRETS_BACKEND=none`: it lists what reads the store. Set the four OpenBao keys in step 2, or use `deploy.sh`.
+- `stack-deploy` rejects `DFE_KUBE_CONTEXT`: the env file names a context other than the kubeconfig's current one, and bootstrap deploys to the current one. Switch context, or empty the key.
+- DFE pods Pending on node affinity or selector: the DFE nodes lack the `dfe.hyperi.io/workload=dfe` label, or are gone. Label or restore them. Don't remove the selector, because that puts DFE on nodes it doesn't own. `dfe-ops preflight --require-label dfe.hyperi.io/workload=dfe` catches a missing label before a deploy.
+- An Application stuck OutOfSync: run `kubectl -n argocd get app`, then check External Secrets and the SecretStore are healthy.
+- A route not serving: check the Gateway and HTTPRoute are programmed and the certificate is issued.
+- Teardown hangs: clear the CRD finalizers with `kubectl patch ... --type merge -p '{"metadata":{"finalizers":[]}}'`.

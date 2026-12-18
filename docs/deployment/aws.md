@@ -86,26 +86,26 @@ Workloads come down first, then the OpenTofu state. Controllers made the load ba
 python3 scripts/dfe-ops teardown --with-terraform --cloud aws
 ```
 
-Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state. The state bucket is `prevent_destroy`, so removing it is a separate step. [aws-teardown.md](aws-teardown.md) has the order, the lifecycle tags and the sweep for anything left behind.
+Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state. The state bucket is `prevent_destroy`, so removing it is a separate step. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
 
 ## Troubleshooting
 
-| What you see | What to do |
-|---|---|
-| The plan rejects the account | Your shell is signed in to another account. Check `aws sts get-caller-identity`. |
-| The plan rejects a public API endpoint | `endpoint.public: true` needs `endpoint.allowed_cidrs`. |
-| Public names do not resolve, cert-manager's DNS-01 challenges fail | The parent zone does not delegate yet. Set `dns.parent_zone_id` when the parent is Route 53 in the same account, or point the parent at the NS set `tofu output public_zone_name_servers` prints. |
-| Every Layer 2 Application `Unknown`, "authentication required" | Your copy of the chart repo (`k8s.repo_url`) is private. Export `DFE_REPO_TOKEN`, an HTTPS token with read access. |
-| `stack-deploy` rejects `openbao` | AWS keeps every secret in Secrets Manager. Unset `DFE_SECRETS_BACKEND`, or set it to `aws-sm`. |
-| Bootstrap stops with no `<tier>.pools.json` | The resolve wrote somewhere else. Set `DFE_SIZING_DIR` to its `sizing/` directory. |
-| The resolver exits 3 | A re-resolve moved a locked field ([sizing locks](aws-configuration.md#sizing-dials-and-locks)). Pass `--migrate` if you mean it. |
-| `tofu destroy` fails with `Client configuration missing` | Export the two Redpanda variables, any value, for the run ([aws-teardown.md](aws-teardown.md#tearing-down)). |
+Find the symptom, then read the fix.
+
+- The plan rejects the account: your shell is signed in to another account. Check `aws sts get-caller-identity`.
+- The plan rejects a public API endpoint: `endpoint.public: true` needs `endpoint.allowed_cidrs`.
+- Public names do not resolve and cert-manager's DNS-01 challenges fail: the parent zone does not delegate yet. Set `dns.parent_zone_id` when the parent is Route 53 in the same account, or point the parent at the NS set `tofu output public_zone_name_servers` prints.
+- Every Layer 2 Application is `Unknown` with "authentication required": your copy of the chart repo (`k8s.repo_url`) is private. Export `DFE_REPO_TOKEN`, an HTTPS token with read access.
+- `stack-deploy` rejects `openbao`: AWS keeps every secret in Secrets Manager. Unset `DFE_SECRETS_BACKEND`, or set it to `aws-sm`.
+- Bootstrap stops with no `<tier>.pools.json`: the resolve wrote somewhere else. Set `DFE_SIZING_DIR` to its `sizing/` directory.
+- The resolver exits 3: a re-resolve moved a locked field ([sizing locks](aws-configuration.md#sizing-dials-and-locks)). Pass `--migrate` if you mean it.
+- `tofu destroy` fails with `Client configuration missing`: export the two Redpanda variables, any value, for the run ([aws-teardown.md](aws-teardown.md#tearing-down)).
 
 ## How costs are described
 
 Costs here are T-shirt buckets, not figures. A bucket is relative to the deployment's compute, never a currency.
 
-| Bucket | Beside the cluster's compute |
+| Bucket | Next to compute |
 |---|---|
 | XS | negligible |
 | S | a small fraction |
@@ -121,13 +121,15 @@ The receiver takes terabytes a day, and every AWS front door bills by volume or 
 
 | Front door | Bills by |
 |---|---|
-| Network Load Balancer | the hour, plus per LCU-hour, one LCU-hour being 1 GB processed for TCP/UDP (AWS's Elastic Load Balancing pricing page) |
+| Network Load Balancer | the hour, plus per LCU-hour |
 | Classic ELB | per GB |
 | CloudFront, Global Accelerator | per GB |
 | WAF | per request |
+
+One LCU-hour is 1 GB processed for TCP/UDP (AWS's Elastic Load Balancing pricing page).
 
 The NLB's hourly half is XS. Its processing half is what ingest costs to move through this door. AWS data transfer out applies to the replies on every path, culvert included.
 
 A fresh deploy renders no NLB. The receiver stays on a ClusterIP, because the default is `exposure.groups.ingest.door: loadbalancer` with an empty `allow` list. Name the senders in the deploy repo's `exposure.groups.ingest.allow` and the NLB renders. It uses the AWS Load Balancer Controller with IP targets, keeps the client address, and holds the list in its frontend security group. It sits on the Elastic IPs the AWS root allocates, one per public subnet.
 
-AWS bills those Elastic IPs while the ingest door is closed and no NLB exists. `edge.aws.receiver_eips: false` turns them off. [ingest-edge.md](../ingest-edge.md) describes the doors. [edge.md](edge.md) has the AWS tier table: every door, its group, its tier, the dial key that turns it and its cost bucket.
+AWS bills those Elastic IPs while the ingest door is closed and no NLB exists. `edge.aws.receiver_eips: false` turns them off. [ingest-edge.md](../ingest-edge.md) describes the doors. The AWS tier table, with every door, its group, its tier, the dial key that turns it and its cost bucket, is in [edge.md](edge.md).

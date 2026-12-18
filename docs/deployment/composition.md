@@ -2,19 +2,21 @@
 
 `apps.yaml` is the source of truth. Each app carries `profiles` (where it may run) and `default_in` (where it runs when nobody says otherwise). No `default_in` means the same set as `profiles`. An empty list means the app is deployed on demand and never seeded.
 
+Each cell says whether the app runs in that profile by default (`yes`), is offered there but not seeded (`-`) or is not offered (`no`):
+
 | App | slim | single | scale | mesh | docker-slim | docker-single |
-|---|:--:|:--:|:--:|:--:|:--:|:--:|
-| `dfe-receiver` | X | X | X | X | X | X |
-| `dfe-loader` | X | X | X | X | X | X |
-| `dfe-archiver` | X | X | X | X | | X |
-| `dfe-engine` | X | X | X | X | X | X |
-| `dfe-ui` | X | X | X | X | X | X |
-| `dfe-hyperdx` | X | X | X | X | X | X |
-| `dfe-fetcher` | | | | | n/a | X |
-| `dfe-transform-vrl` | | X | X | | | X |
-| `dfe-transform-elastic` | | X | X | | | X |
-| `dfe-transform-vector` | | | | | | X |
-| `culvert` | n/a | n/a | | | n/a | n/a |
+|---|---|---|---|---|---|---|
+| `dfe-receiver` | yes | yes | yes | yes | yes | yes |
+| `dfe-loader` | yes | yes | yes | yes | yes | yes |
+| `dfe-archiver` | yes | yes | yes | yes | - | yes |
+| `dfe-engine` | yes | yes | yes | yes | yes | yes |
+| `dfe-ui` | yes | yes | yes | yes | yes | yes |
+| `dfe-hyperdx` | yes | yes | yes | yes | yes | yes |
+| `dfe-fetcher` | - | - | - | - | no | yes |
+| `dfe-transform-vrl` | - | yes | yes | - | - | yes |
+| `dfe-transform-elastic` | - | yes | yes | - | - | yes |
+| `dfe-transform-vector` | - | - | - | - | - | yes |
+| `culvert` | no | no | - | - | no | no |
 
 `python3 scripts/composition.py` prints the same sets from the manifest, one list per profile.
 
@@ -49,3 +51,11 @@ An app in the default composition is deployed whether or not anything has config
 An idle app is Ready, serves health and metrics, opens no broker connection and binds no listener. It reports the `work_config` health component Degraded with the reason, holds the `pipeline_idle` gauge at 1, and starts the moment a config change gives it work. `dfe-ops acceptance --mode <tier>` asserts that against a live deploy, because the readiness gate passes an idle app by design.
 
 An app whose work can arrive without a config change declares no `idle_when`. The loader is the case: an empty topic list is auto-discovery, so a topic appearing on the broker gives it work, and the gate wakes on a config change alone.
+
+## The mesh tier
+
+Not supported in this release. The pieces below render and pass their chart tests, but no mesh deploy has run against a live cluster.
+
+`mesh` is `scale` without a broker. The stages hand records to each other over gRPC. `mesh.enabled` puts a Gateway API listener in front of every stage pool. A Kubernetes Service balances per connection and gRPC holds one open, so without the listener a sender pins itself to one pod however many replicas KEDA adds. Each pool's route has its policy (`mesh.routePolicy`): a request timeout at or above the sender's 30 s deadline, retries on connect failure and resource exhausted alone, and ejection of a pod that keeps answering unavailable.
+
+With `acknowledgements.enabled` (the default) the receiver answers a sender once the loader confirms delivery, and builds no buffer or spool. A loader outage reaches senders as a 503 once the hold expires, and they retry from their copy. With acknowledgements off, the raised receiver buffer is the one slack in the chain. An outage shorter than it is invisible to senders. A held record has had its 2xx, so it dies with the pod.

@@ -15,7 +15,10 @@ Provisioning (the dial, sizing, Kafka and ClickHouse choices) is in [aws.md](aws
 
 ## Kafka telemetry and autoscaling
 
-- MSK's broker-count scaler is a Lambda that EventBridge runs every `kafka.msk.autoscaling.period_seconds`, wired from `kafka.msk.autoscaling`. Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`. The next run sees a broker added by this one, so pressure that outlasts a step brings another, up to `max_brokers`. It reads with the `Average` statistic, not `Sum`. `BytesInPerSec` is already a per-second rate, so summing the five one-minute samples in a 300s period would read roughly five times hot. The telemetry dial (`telemetry.aws.sink`, default `otel`) governs the rest. Broker logs land in an S3 bucket the fetcher reads, and the opt-in `cloudwatch` sink alone keeps them in CloudWatch instead ([aws-msk-operations.md](kafka/aws-msk-operations.md#telemetry) has the cost table). `open_monitoring` is always scrape-only, read by the OTel collector gateway. Intelligent rebalancing is on, so a broker added later gets existing partitions moved onto it.
+- MSK's broker-count scaler is a Lambda that EventBridge runs every `kafka.msk.autoscaling.period_seconds`, wired from `kafka.msk.autoscaling`. Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`. The next run sees a broker added by this one, so pressure that outlasts a step brings another, up to `max_brokers`.
+- The scaler reads with the `Average` statistic, not `Sum`. `BytesInPerSec` is already a per-second rate, so summing the five one-minute samples in a 300s period would read roughly five times hot.
+- The telemetry dial (`telemetry.aws.sink`, default `otel`) governs the rest. Broker logs land in an S3 bucket the fetcher reads, and the opt-in `cloudwatch` sink alone keeps them in CloudWatch instead (the cost table is in [aws-msk-operations.md](kafka/aws-msk-operations.md#telemetry)). `open_monitoring` is always scrape-only, read by the OTel collector gateway.
+- Intelligent rebalancing is on, so a broker added later gets existing partitions moved onto it.
 - Building the broker by itself: `module.kafka` has no module-wide `depends_on`, so `tofu apply -target='module.kafka[0].aws_msk_cluster.this'` plans the broker plus the VPC, its subnets and the KMS key and key policy, and nothing else. Targeting the whole `module.kafka` also pulls in the EKS control plane, because the bootstrap Job's Pod Identity association names the cluster and can't exist without it. The node groups, the addons and Karpenter stay out of both. `-target` and `-exclude` can't be combined ("The target and exclude planning options are mutually-exclusive"), so an MSK-only apply targets the module and excludes nothing.
 
 ## Nodes and images
@@ -36,7 +39,7 @@ Provisioning (the dial, sizing, Kafka and ClickHouse choices) is in [aws.md](aws
 Each Karpenter pool gets one budget per reason from its class, setting how many nodes may be terminating at once.
 
 | Pool | Underutilized | Empty | Drifted |
-|---|---|---|---|
+|---|---:|---:|---:|
 | kafka-broker, kraft-controller, clickhouse, keeper | 0 | 1 | 1 |
 | eks-system, general | 25% | 25% | 10% |
 | ci-burst | 100% | 100% | 100% |
