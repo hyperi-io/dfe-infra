@@ -19,7 +19,7 @@ MSK Serverless isn't supported. It takes IAM auth alone, and DFE's Kafka clients
 
 Read the baseline in [README.md](README.md) first. This guide covers what MSK lets you apply and how.
 
-MSK Provisioned is the slowest backend to create and delete, and you can't pause a cluster, so it bills for every hour it exists. Plan any test environment around that. DFE was tested on MSK once, with 2.2.1, and is re-tested on explicit approval alone, for a change that needs a live MSK cluster ([cloud-cycle.md](../../cloud-cycle.md#msk-runs-last-and-rarely)).
+MSK Provisioned is the slowest backend to create and delete, and you can't pause a cluster, so it bills for every hour it exists. Plan any test environment around that. DFE has run on MSK once and is re-tested on explicit approval alone, for a change that needs a live MSK cluster ([cloud-cycle.md](../../cloud-cycle.md#msk-runs-last-and-rarely)).
 
 ## What MSK lets you set vs locks down
 
@@ -27,31 +27,33 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 
 | DFE default | On MSK Provisioned |
 |---|---|
-| KRaft (no ZooKeeper) | Yes. MSK manages KRaft and there's nothing to set. |
-| `default.replication.factor=3` | Settable, and MSK FORCES topic RF to 3 anyway (a create with RF != 3 is coerced to 3). That matches DFE. |
-| `min.insync.replicas=2` | Settable at the broker level (`server_properties`). The topic-level override is PROTECTED, so you can't weaken it per topic. |
-| `unclean.leader.election.enable=false` (Kafka 4.x default) | Settable at the broker level. Topic-level override PROTECTED. |
-| `num.partitions=12` | Settable at the broker level (applies to auto-created topics). |
-| `compression.type=producer` | dfe-engine sets it on each topic it creates, so there's nothing to set on the broker. |
-| `log.retention.hours=72` | Settable. 72 hours is what `dfe-ops init` writes to the dial's `kafka.msk.log_retention_ms` for a managed broker. |
-| `log.retention.bytes` (unset) | Settable (leave off / -1). |
-| `log.segment.bytes` (Kafka default, 1 GiB) | Settable. DFE leaves it at the default. |
-| `message.max.bytes=16777216` | Settable. Keep it in step with `replica.fetch.max.bytes`. |
+| KRaft (no ZooKeeper) | Managed, nothing to set |
+| `default.replication.factor=3` | Settable, and MSK forces topic RF to 3 |
+| `min.insync.replicas=2` | Broker settable, topic override protected |
+| `unclean.leader.election.enable=false` | Broker settable, topic override protected |
+| `num.partitions=12` | Broker settable (applies to auto-created topics) |
+| `compression.type=producer` | Set per topic by dfe-engine |
+| `log.retention.hours=72` | Settable, from the dial's `kafka.msk.log_retention_ms` |
+| `log.retention.bytes` (unset) | Settable (leave off or -1) |
+| `log.segment.bytes` (1 GiB) | Settable, DFE keeps the default |
+| `message.max.bytes=16777216` | Settable, keep it in step with `replica.fetch.max.bytes` |
 
-Locked: MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
+MSK coerces a topic created with an RF other than 3 to 3, which matches DFE. `dfe-ops init` writes 72 hours to `kafka.msk.log_retention_ms` for a managed broker. dfe-engine sets `compression.type` on each topic it creates, so the broker needs none.
+
+Locked: MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor, so you can't weaken them per topic. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
 
 ### Broker type and TLS version
 
 MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says otherwise. Only Standard brokers take one. AWS doesn't list it among the settings an Express broker takes. So `kafka.msk.broker_type` picks the TLS version too.
 
-| `broker_type` | `tls_security_policy` | TLS on the MSK hop | Storage | Broker-count scaler |
+| `broker_type` | `tls_security_policy` | TLS version | Storage | Broker-count scaler |
 |---|---|---|---|---|
-| `standard` (what `dfe-ops init` writes) | `MSK-TLSv1.3-Only-2026` | 1.3 only, what cnsa2 needs | EBS, sized by the resolver | off, and refused if set |
-| `standard` | unset | 1.2 | EBS, sized by the resolver | off, and refused if set |
-| `express` | none (refused if set) | 1.2, a named exception on DFE's Kafka clients under cnsa2 | MSK-managed | on |
+| `standard` (what `dfe-ops init` writes) | `MSK-TLSv1.3-Only-2026` | 1.3 only, what cnsa2 needs | EBS, sized by the resolver | off, and rejected if set |
+| `standard` | unset | 1.2 | EBS, sized by the resolver | off, and rejected if set |
+| `express` | none (rejected if set) | 1.2, a named exception on DFE's Kafka clients under cnsa2 | MSK-managed | on |
 
 - A new cluster takes `MSK-TLSv1.3-Only-2026` directly. An existing one moves one policy at a time, through `MSK-TLSv1.3-2026` first. The root ignores `configuration_info` after create, so you make that move with `aws kafka update-cluster-configuration`.
-- Every policy needs Kafka 3.6 or later. The root refuses a set policy below that.
+- Every policy needs Kafka 3.6 or later. The root rejects a set policy below that.
 - The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. `kafka.msk.broker_storage_throughput_mib_s` provisions throughput on `kafka.m7g.2xlarge` and up.
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
 - Changing `broker_type` changes the resolver's provider, which it locks: re-run it with `--migrate`.
@@ -61,17 +63,19 @@ Under cnsa2, DFE's Kafka clients name an exception for MSK (scalo's per-connecti
 - `signatures: public_pki` on every cluster, because MSK's ACM certificate chain is RSA. The cnsa2 groups and TLS 1.3 suites stay.
 - `versions: tls12` as well, when the policy is unset or `MSK-TLS1.2-Default-2026`. scalo takes a TLS 1.2 exception only under an operator OpenSSL config, so bootstrap writes ConfigMap `dfe-kafka-openssl-tls12` (TLS 1.2 floor, `TLS_AES_256_GCM_SHA384`) and the appset points every Kafka client's `OPENSSL_CONF` at it, the engine included. Under a TLS 1.3 policy neither is set and scalo's own TLS 1.3 floor holds.
 
-
 ## OpenTofu: MSK Provisioned (SASL/SCRAM-512)
 
 This is the DFE `msk` provider path. It's a provisioned cluster with a custom configuration carrying the DFE broker defaults, SASL/SCRAM auth backed by Secrets Manager, and the SCRAM secret associated to the cluster. Your tfvars set the Kafka version, broker count, broker type and volume size. They're never literals in the `.tf`.
+
+<details>
+<summary>MSK Provisioned OpenTofu template</summary>
 
 ```hcl
 terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "<exact pin>" # versions.yaml providers.hashicorp-aws is what DFE's roots run. See README pinning note.
+      version = "<exact pin>" # versions.yaml providers.hashicorp-aws is what DFE's roots run
     }
   }
 }
@@ -155,13 +159,13 @@ output "bootstrap_brokers_sasl_scram" {
 }
 ```
 
-Point DFE at the `bootstrap_brokers_sasl_scram` endpoint with provider `msk` (see "Wiring back to DFE" below).
+</details>
 
-### Topics (the AWS provider does not manage topics)
+Point DFE at the `bootstrap_brokers_sasl_scram` endpoint with provider `msk` (see "Wiring back to DFE" below).
 
 `aws_msk_cluster` creates no topics, and on a cluster carrying the DFE configuration nothing else will either. `auto.create.topics.enable` is false, so the partition count per source is an explicit number and not a broker default. dfe-engine creates the topics at startup from the topic set dfe-schemas declares, under the ACLs the bootstrap Job below writes. Leave them to it. A topic created any other way keeps its partitions and configs, and the engine doesn't reshape them.
 
-[aws-msk-operations.md](aws-msk-operations.md) covers the bootstrap Job that writes the ACLs (and what you set to drive it by hand), broker-count autoscaling, telemetry routing and the broker security group's ports.
+To drive the bootstrap Job that writes the ACLs by hand, scale brokers, route telemetry or open the broker security group's ports, read [aws-msk-operations.md](aws-msk-operations.md).
 
 ## Wiring back to DFE
 
@@ -169,7 +173,7 @@ Point DFE at the `bootstrap_brokers_sasl_scram` endpoint with provider `msk` (se
 - `kafka.securityProtocol=SASL_SSL`. The SCRAM listener on 9096 is TLS alone, and every app chart and dfe-engine read their protocol from this one dial. On the aws root you set none of this by hand. `DFE_KAFKA_PROVIDER=msk` reaches bootstrap, which puts the mode, the endpoint and `SASL_SSL` on the Argo cluster secret for the layer 2 appsets to hand on.
 - `kafka.external.provider` is the identity the chart derives the SASL mechanism from. `msk` gives `SASL_SSL` and `SCRAM-SHA-512`, and credentials come from the external secret in the deployment's secrets store, Secrets Manager on AWS (`kafka.external.auth.type=scram`).
 - Client config: `dfe kafka client-config --provider msk` prints the derived settings from the canonical provider table.
-- TLS policy: the aws root hands bootstrap `DFE_KAFKA_TLS_POLICY`, the cluster's policy name or empty. For an MSK cluster built elsewhere, set it yourself before bootstrap runs, or leave it empty for TLS 1.2. Bootstrap refuses a name MSK doesn't publish, and refuses one on any other provider.
+- TLS policy: the aws root hands bootstrap `DFE_KAFKA_TLS_POLICY`, the cluster's policy name or empty. For an MSK cluster built elsewhere, set it yourself before bootstrap runs, or leave it empty for TLS 1.2. Bootstrap rejects a name MSK doesn't publish, and rejects one on any other provider.
 
 ## Verification: what is and isn't confirmed
 
@@ -183,9 +187,9 @@ The bootstrap Job's pinned jar is verified. `versions.yaml` pins `services.aws-m
 
 NOT verified:
 
-- The bootstrap Job on any release after 2.2.1, the one DFE ran on MSK. It has the same jar pin as that run.
+- The bootstrap Job on a stack newer than the one DFE ran on MSK. The `services.aws-msk-iam-auth` jar version has changed since.
 - The broker type (`broker_shape_ref`) and count the resolver picks, against your throughput.
-- That an Express broker refuses `tls.security.policy`. AWS doesn't list it for Express, and DFE hasn't tried it.
+- That an Express broker rejects `tls.security.policy`. AWS doesn't list it for Express, and DFE hasn't tried it.
 - A Kafka client handshake with either exception against MSK. The exceptions need the DFE apps on a scalo release that takes `tls.exception` on Kafka.
 - Any Standard broker cluster. DFE tested MSK on Express alone, and the Standard sizing takes strimzi's figures from AWS's right-sizing benchmark rather than an MSK run.
 - That every `server.properties` key above is permitted on the Kafka version you pick. The allowed set varies by version, so check the AWS "Custom MSK configurations" page.

@@ -12,7 +12,7 @@ A new Redpanda cluster starts on a 30-day trial with two Enterprise features on:
 - `single`: the broker sets both at every start, then exits if `rpk cluster license info` still lists an Enterprise feature. A running broker picks them up at its next pod restart.
 - `kafka.mode: external`: the chart deploys no broker, so it sets neither. Whoever runs that Redpanda turns both off there.
 
-With a Redpanda Enterprise licence (beta, and untested against a paid licence), create a Secret by hand in the namespace the kafka chart deploys into, with the licence under the key `license` (`kubectl -n strimzi create secret generic redpanda-license --from-file=license=./redpanda.license`), and name the Secret in `kafka.redpanda.enterprise.licenseSecretRef.name`. The chart then hands it to the broker and stops forcing either feature off, so `partitionAutobalancingMode: continuous` renders. In `single` mode the broker applies it at every start and exits if `rpk cluster license info` reports a violation.
+With a Redpanda Enterprise licence (untested against a paid licence), create a Secret by hand in the namespace the kafka chart deploys into, with the licence under the key `license` (`kubectl -n strimzi create secret generic redpanda-license --from-file=license=./redpanda.license`), and name the Secret in `kafka.redpanda.enterprise.licenseSecretRef.name`. The chart then hands it to the broker and stops forcing either feature off, so `partitionAutobalancingMode: continuous` renders. In `single` mode the broker applies it at every start and exits if `rpk cluster license info` reports a violation.
 
 To fix a running broker now, without a restart:
 
@@ -40,7 +40,7 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup hasn't been proven on a live cluster yet, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup isn't proven on a live cluster, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
 
@@ -52,11 +52,13 @@ Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a 
 |---|---|---|
 | Licence | Apache-2.0 | Business Source License 1.1 |
 | `single` profile | One Apache Kafka broker, no operator | One Redpanda broker, no operator |
-| `scale` profile | Strimzi operator, installed with the profile | Redpanda operator, installed when the cluster secret has the label |
+| `scale` profile | Strimzi operator, installed with the profile | Redpanda operator, installed on the cluster secret label |
 | JVM | Yes | No |
-| Broker autoscaling with KEDA | On `scale`, once the chart has a trigger: a landing source, or the Prometheus trigger. Check with `kubectl -n strimzi get scaledobject` ([autoscaling.md](autoscaling.md)) | No, set `kafka.replicas` |
+| Broker autoscaling with KEDA | On `scale`, once a trigger exists | No, set `kafka.replicas` |
 | Kafka metadata version holds during upgrades | Yes | No, Redpanda has none |
+
+A trigger is a landing source or the Prometheus trigger, and `kubectl -n strimzi get scaledobject` shows whether Strimzi's autoscaler rendered ([autoscaling.md](autoscaling.md)).
 
 Redpanda's gaps against Apache Kafka are in [its Kafka compatibility notes](https://docs.redpanda.com/current/develop/kafka-clients/). None of them touches what DFE does: it produces, consumes and runs consumer groups, and creates its topics through the admin API.
 
-The Redpanda operator has one known bug that the chart works around. The `User` resource finds the cluster by name, and that lookup fails when SASL is on ([redpanda-operator #1130](https://github.com/redpanda-data/redpanda-operator/issues/1130)). So the chart gives it the broker and admin addresses directly.
+The Redpanda operator has one known issue that the chart works around. Its `User` resource finds the cluster by name, and that lookup fails when SASL is on ([redpanda-operator #1130](https://github.com/redpanda-data/redpanda-operator/issues/1130)). So the chart gives it the broker and admin addresses directly.

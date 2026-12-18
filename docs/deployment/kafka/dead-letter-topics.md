@@ -8,7 +8,7 @@ Every DFE app on Kubernetes dead-letters to a Kafka topic dfe-engine creates:
 | dfe-loader | `dfe_loader_dlq` |
 | dfe-archiver | `dfe_archiver_dlq` |
 | dfe-fetcher | `dfe_fetcher_dlq` |
-| every transform | `dfe_transform_dlq`, unless a transform names a separate topic |
+| every transform | `dfe_transform_dlq`, or a topic the transform names |
 
 The five names and their retention are declared in dfe-schemas, and dfe-engine creates them at startup on every tier and provider. A dead-letter write happens at failure time, the one moment nothing can be creating topics, so the engine's wave-5 sync is what has them in place before an app can need one.
 
@@ -16,7 +16,7 @@ They keep 7 days, against the in-cluster broker's 24-hour default for data topic
 
 ## How the apps reach them
 
-The charts set `dlq.mode: kafka_only` for the receiver, loader, archiver and fetcher, in `argocd/values/apps/dfe-archiver/values.yaml`, `argocd/values/apps/dfe-fetcher/values.yaml`, and the receiver and loader blocks of `helm/charts/dfe-extras/values.yaml`. Each app gets the same `DLQ_TOPIC` and `DLQ_MODE`, in its env regime. Chart env doesn't point the transforms at `dfe_transform_dlq` in this release.
+The charts set `dlq.mode: kafka_only` for the receiver, loader, archiver and fetcher, in `argocd/values/apps/dfe-archiver/values.yaml`, `argocd/values/apps/dfe-fetcher/values.yaml`, and the receiver and loader blocks of `helm/charts/dfe-extras/values.yaml`. Each app gets the same `DLQ_TOPIC` and `DLQ_MODE`, in its env regime. Chart env doesn't point the transforms at `dfe_transform_dlq`.
 
 Kafka is the one backend because the file fallback can't write under the charts' read-only root filesystem, and would drop silently. `cascade` would fall through to it, so it isn't used.
 

@@ -58,19 +58,15 @@ render with no manual step once the dial names `kafka.provider: msk`.
 
 ## What you set
 
-The two rows below are what the wiring above sets automatically for a
-`kafka.provider: msk` deploy on this path -- name them by hand only when
-driving the chart directly (a bespoke overlay, or outside `bootstrap.sh`).
+The first two values are what the wiring above sets for a `kafka.provider: msk` deploy on this path. Name them by hand only when driving the chart directly (a bespoke overlay, or outside `bootstrap.sh`).
 
-| Value | What it is |
-|---|---|
-| `kafka.mode` / `kafka.external.provider` | `external` and `msk` -- the Job renders for nothing else. |
-| `kafka.external.msk.bootstrapIam` | The 9098 bootstrap string, `bootstrap_brokers_sasl_iam`. Empty renders no Job. |
-| `kafka.external.msk.scramUsername` | The principal the ACLs are written for. It must equal the username in the `AmazonMSK_` secret. |
-| `kafka.external.msk.credentialRef` | The `AmazonMSK_` secret's ARN, the cluster secret's `dfe.hyperi.io/kafka_credential_ref`. The one copy of the credential: the apps' `dfe-kafka-user` reads its password from it through the `dfe-secret-store-unprefixed` store, and no `kafka/msk` seed exists. |
-| `kafka.external.msk.region` | Optional. Leave empty and the Pod Identity agent's own `AWS_REGION` is used. |
-| `kafka.external.msk.bootstrap.serviceAccount` | The ServiceAccount the Job runs as. |
-| `kafka.external.msk.bootstrap.iamAuth.version` / `.sha256` / `.url` | The jar pin, its published checksum, and the mirror override. |
+- `kafka.mode` and `kafka.external.provider`: `external` and `msk`. The Job renders for nothing else.
+- `kafka.external.msk.bootstrapIam`: the 9098 bootstrap string, `bootstrap_brokers_sasl_iam`. Empty renders no Job.
+- `kafka.external.msk.scramUsername`: the principal the ACLs are written for. It must equal the username in the `AmazonMSK_` secret.
+- `kafka.external.msk.credentialRef`: the `AmazonMSK_` secret's ARN, the cluster secret's `dfe.hyperi.io/kafka_credential_ref`. It's the one copy of the credential: the apps' `dfe-kafka-user` reads its password from it through the `dfe-secret-store-unprefixed` store, and no `kafka/msk` seed exists.
+- `kafka.external.msk.region`: optional. Empty uses the Pod Identity agent's own `AWS_REGION`.
+- `kafka.external.msk.bootstrap.serviceAccount`: the ServiceAccount the Job runs as.
+- `kafka.external.msk.bootstrap.iamAuth.version`, `.sha256` and `.url`: the jar pin, its published checksum and the mirror override.
 
 **The service account name and the release namespace must match the Pod Identity
 association**, which `managed-kafka/msk` takes as
@@ -97,18 +93,23 @@ CloudWatch touchpoints get a workaround and which stay on AWS's path.
 `otel` is the default, and `cloudwatch` is the opt-in AWS-native path for a
 compliance need CloudWatch satisfies.
 
-| Touchpoint | Under `sink: otel` | Under `sink: cloudwatch` | Cost |
-|---|---|---|---|
-| Broker logs | S3 bucket this module creates, lifecycle-expired at `retention_days` (default 2), SSE-KMS on the deployment key. The fetcher's `object_store` source reads it. | `aws_cloudwatch_log_group`, retention `retention_days` (default 7 under this sink). | S3: XS at broker-log volumes, storage only past the lifecycle window. CloudWatch: ingestion plus storage per GB, the dearer path at any production broker throughput. |
-| EKS control-plane audit log | CloudWatch, at `telemetry.aws.forced_retention_days` (1 day unless the dial sets another). EKS has no other export path, so this is an unavoidable exception rather than a chosen destination (`kubernetes-cluster/CONTRACT.md`). The otel collector reads it into the otel database ([provider logs](../../observability/provider-logs.md)). | CloudWatch, `retention_days`. Nothing here reads it. | CloudWatch ingestion plus storage either way. `telemetry.aws.eks_log_types` picks the streams, `audit` by default. Otel bounds the storage to the forced retention. |
-| CloudTrail | S3 under both sinks, and a CloudWatch log group under both sinks as well. Under otel the group keeps `telemetry.aws.forced_retention_days` and the otel collector reads it into the otel database ([provider logs](../../observability/provider-logs.md)). `LookupEvents` API access via the fetcher's `aws` source needs no bucket name. | The same group at `retention_days`, kept for the AWS-native path. | S3: XS at management-event volumes. CloudWatch adds ingestion plus storage under both sinks, the short retention under otel being what bounds it. |
-| MSK open_monitoring (JMX + node exporter) | Scraped in-cluster by the otel-collector gateway's Prometheus receiver, never delivered through either sink. | Same -- `open_monitoring` has no CloudWatch delivery option, so it is always scrape-only. | No AWS-side cost, just ordinary in-cluster Prometheus scrape traffic. |
-| Broker-count autoscaler Lambda log group | 1 day's retention under both sinks (see "Broker-count autoscaling" above) -- diagnostic-only, and predates the telemetry dial. | Same. | XS, because the Lambda fires once per scale-out event. |
+| Touchpoint | Under `otel` | Under `cloudwatch` |
+|---|---|---|
+| Broker logs | S3 bucket, expired at `retention_days` (default 2) | Log group, `retention_days` (default 7) |
+| EKS audit log | CloudWatch, `forced_retention_days` | CloudWatch, `retention_days` |
+| CloudTrail | S3, and a log group at `forced_retention_days` | S3, and a log group at `retention_days` |
+| MSK `open_monitoring` | In-cluster scrape only | In-cluster scrape only |
+| Autoscaler Lambda log | CloudWatch, `forced_retention_days` | CloudWatch, `forced_retention_days` |
 
-`terraform/modules/managed-kafka/CONTRACT.md` is the source of truth for the
-`telemetry` input's fields. This table is the cost summary a deployer reads
-before picking a sink, in the buckets
-[aws.md](../aws.md#how-costs-are-described) defines.
+Retention names are the `telemetry.aws` dial's. `forced_retention_days` is 1 unless the dial sets another.
+
+- Broker logs under `otel` are SSE-KMS encrypted on the deployment key, and the fetcher's `object_store` source reads the bucket. Cost is XS at broker-log volumes, with storage only past the lifecycle window. CloudWatch is ingestion plus storage per GB, the dearer path at any production broker throughput.
+- The EKS audit log has no other export path than CloudWatch, so it's an unavoidable exception rather than a chosen destination (`terraform/modules/kubernetes-cluster/CONTRACT.md`). `telemetry.aws.eks_log_types` picks the streams, `audit` by default. Under `otel` the otel collector reads it into the otel database ([provider logs](../../observability/provider-logs.md)), and under `cloudwatch` nothing reads it.
+- CloudTrail's S3 delivery is XS at management-event volumes, and the log group adds CloudWatch ingestion plus storage under both sinks. Under `otel` the short retention bounds that cost and the collector reads the group into the otel database. `LookupEvents` access through the fetcher's `aws` source needs no bucket name.
+- `open_monitoring` (JMX and node exporter) has no CloudWatch delivery option. The otel-collector gateway's Prometheus receiver scrapes it in-cluster, with no AWS-side cost.
+- The autoscaler Lambda's log group is diagnostic-only and XS, a short log per scheduled run.
+
+`terraform/modules/managed-kafka/CONTRACT.md` is the source of truth for the `telemetry` input's fields. Cost buckets are the ones [aws.md](../aws.md#how-costs-are-described) defines.
 
 ## Module design notes
 
