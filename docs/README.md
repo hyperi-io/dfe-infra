@@ -2,16 +2,14 @@
 
 Start here to deploy, test and secure the DFE suite with dfe-infra. It covers the architecture, the deployment guides under `deployment/`, the validation cycles and the threat model.
 
-> **Coming from Splunk or Elastic?** DFE does several things differently on purpose. Read [coming from Splunk, Elastic or a lakehouse](../docs-site/content-root/coming-from.md) first.
+> **Coming from Splunk or Elastic?** DFE does several things differently on purpose. Read [coming from Splunk or Elastic](../docs-site/content-root/coming-from.md) first, or [coming from a lakehouse](../docs-site/content-root/coming-from-lakehouse.md).
 
 ## Decide whether DFE fits
 
 - [Why DFE](why-dfe.md)
 - [Use cases](use-cases.md)
 - [Design principles](design-principles.md)
-- [dfe-infra architecture](architecture.md)
-- [The DFE suite graph](suite-graph.md)
-- [DFE stack components - render class map](stack-components.md)
+- [DFE architecture](architecture.md)
 
 ## Deploy and configure
 
@@ -54,3 +52,5 @@ Start here to deploy, test and secure the DFE suite with dfe-infra. It covers th
 - [Cutting a stack version](cutting-a-stack.md)
 - [Release + deploy helpers](deploy-helpers.md)
 - [Keeping shared facts current](ci-maintenance-design.md)
+- [The DFE suite graph](suite-graph.md)
+- [DFE stack components - render class map](stack-components.md)

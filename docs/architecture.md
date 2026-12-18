@@ -107,7 +107,7 @@ flowchart LR
 
 ### The control path
 
-Nothing reaches the cluster except through git: the console's changes go through dfe-engine to the deploy repo, and Argo CD applies what is committed.
+Config reaches the cluster through git: source, rule and deployment changes go through dfe-engine to the deploy repo, and Argo CD applies what is committed.
 
 ```mermaid
 ---
@@ -160,12 +160,12 @@ config:
 ---
 flowchart LR
   accTitle: L4 Detail -- DFE suite control path
-  accDescr: The DFE console queries ClickHouse and sends every change through dfe-engine, which commits it to the deploy repo that Argo CD applies.
+  accDescr: The DFE console queries ClickHouse and sends its changes through dfe-engine, which commits the config changes to the deploy repo that Argo CD applies.
   C[("<b>ClickHouse</b>")]
   subgraph CTL["Control"]
     direction LR
     H("<b>DFE console</b><br/><span>search, dashboards, rules</span>")
-    E("<b>dfe-engine</b><br/><span>commits every change</span>")
+    E("<b>dfe-engine</b><br/><span>commits config changes</span>")
     D[("<b>Deploy repo</b>")]
     G("<b>Argo CD</b><br/><span>applies the repo</span>")
     H --> E
@@ -203,13 +203,13 @@ The parts on the control path, and the page that goes deeper for each.
 
 ## How data flows
 
-1. Agents and products post to dfe-receiver over HTTP or HTTPS in the protocol they already speak: Splunk HEC, Elastic bulk, OTLP, syslog and more. dfe-fetcher pulls from cloud and SaaS APIs, databases and files. Both write each source to a `*_land` topic of its own.
+1. Agents and products send to dfe-receiver in the protocol they already speak: HTTP JSON, Splunk HEC, Beats, OTLP, syslog, Fluent, GELF, NetFlow and more. dfe-fetcher pulls from cloud and SaaS APIs, databases and files. Both write each source to a `*_land` topic of its own.
 2. A source that needs grok or custom logic gets a transform. It reads `*_land` and writes `*_load`. Most sources need none.
 3. dfe-loader inserts each topic's records into ClickHouse tables. Every field lands, mapped or not. dfe-archiver writes the landing topics to compressed files in object storage, so a replay never depends on Kafka retention.
 4. The DFE console queries ClickHouse. Every change you make there, a source, a rule or a user, goes through dfe-engine.
-5. dfe-engine commits each change to the deploy repo, and Argo CD applies it. dfe-engine also creates every ClickHouse table and Kafka topic when it starts.
+5. dfe-engine commits each source, rule and deployment-config change to the deploy repo, and Argo CD applies it. It keeps accounts and role bindings in separate stores, never in git. dfe-engine also creates every ClickHouse table and Kafka topic when it starts.
 
-On the `slim` tier there is no Kafka, and each stage sends to the next over gRPC. A per-source transform needs Kafka, so `slim` runs just the transforms a deployment ships.
+On the `slim` tier there is no Kafka, so dfe-receiver sends each record straight to dfe-loader and dfe-archiver over gRPC. A fetcher or a transform needs Kafka, so `slim` runs neither.
 
 ## Components
 
@@ -231,13 +231,13 @@ A transform is VRL, Vector, or an Elastic ingest pipeline compiled to Rust.
 
 ## External dependencies
 
-Every backend is a config choice, not a code change. We never fork a chart to swap one, and a part just one provider can supply is a bug. A dependency goes in this table before it merges.
+Swapping any backend is a config change. We never fork a chart to do it, and a part just one provider can supply is a bug. A dependency goes in this table before it merges.
 
 | Backend | Switch | Choices |
 |---|---|---|
 | Cluster | vanilla-cluster contract, checked by preflight | RKE2 and EKS tested, AKS and GKE Standard by overlay |
-| Kafka | `kafka` chart mode, `kafka.bootstrapServers` | single broker or Strimzi, MSK, Confluent Cloud, Redpanda |
-| ClickHouse | `clickhouse.mode`, `clickhouse.host` | in-cluster single or cluster, or ClickHouse Cloud |
+| Kafka | `kafka` chart mode, `kafka.bootstrapServers` | single broker, Strimzi, Redpanda or managed Kafka |
+| ClickHouse | `clickhouse.mode`, `clickhouse.host` | in-cluster, or any external server such as ClickHouse Cloud |
 | Object storage | the archiver's destination settings | local path, MinIO, S3, GCS, Azure Blob |
 | Document store | `mongodb.uri` in the dfe-hyperdx values | bundled DocumentDB, or any MongoDB-protocol service |
 | Deploy repo | `DFE_BUNDLED_DEPLOY_REPO` and its credentials | bundled Forgejo, GitHub, GitLab |
@@ -247,7 +247,7 @@ Every backend is a config choice, not a code change. We never fork a chart to sw
 | Load balancer | `envoyGateway.service.*` | MetalLB, a cloud NLB, NodePort, external IPs |
 | Login | the external OIDC issuer in the deploy repo's `config/` | any OIDC identity provider |
 
-Redpanda deploys only once you accept its licence. NodePort suits a hardware balancer in front.
+Managed Kafka is MSK, Confluent Cloud or Redpanda Cloud. `clickhouse.mode` is `single`, `cluster` or `external`. Redpanda deploys only once you accept its licence. NodePort suits a hardware balancer in front.
 
 `versions.yaml` holds every pin. `argocd/values/common.yaml` holds every other shared fact, including the `hostnames:` map each surface's DNS name comes from.
 
@@ -261,7 +261,7 @@ What each tier puts between its stages, and what it runs.
 | `single` | one Kafka broker, no operator | adds the VRL and Elastic transforms |
 | `scale` | an operator-run or managed broker | two replicas up, KEDA to 12, a ClickHouse cluster |
 
-The cluster secret's `dfe.hyperi.io/profile` label picks the tier. What a tier deploys comes from `apps.yaml`, and sizing from the deploy repo, so a tier is a default, not a lock.
+The cluster secret's `dfe.hyperi.io/profile` label picks the tier. What a tier deploys comes from `apps.yaml`, and sizing from the deploy repo, so you can override any tier default.
 
 On Docker, [dfe-docker](https://github.com/hyperi-io/dfe-docker) runs the same images on one host as `slim` or `single` profiles over Kafka or gRPC. Compose can't scale out, so there's no `scale` there.
 
@@ -269,7 +269,7 @@ The edge VPN is optional on `scale`. [culvert](https://github.com/hyperi-io/culv
 
 ## Design considerations
 
-**Security.** The stack is an OIDC relying party to your identity provider. dfe-engine issues the tokens the DFE services check, and publishes the keys they check them with. Every record carries `_org_id`, and an `org_viewer` login sees its org's rows and no others, enforced by its ClickHouse role. Every UI with a login is reachable from outside by default, and the infra UIs have a kill switch ([edge exposure and auth](edge-auth.md)). Secrets come from your secrets store through External Secrets, never from git.
+**Security.** The stack is an OIDC relying party to your identity provider. dfe-engine issues the tokens the DFE services check, and publishes the keys they check them with. Every record carries `_org_id`, and an `org_viewer` login sees only its org's rows, enforced by that org's pinned ClickHouse user and its row policies. Every UI with a login is reachable from outside by default, and the infra UIs have a kill switch ([edge exposure and auth](edge-auth.md)). Secrets come from your secrets store through External Secrets, never from git.
 
 **Reliability.** Kafka is the buffer between stages. Its retention covers consumer downtime plus archiver lag, and the archive covers anything older. A record no stage can handle goes to a dead-letter topic and stays 7 days ([dead-letter topics](deployment/kafka/dead-letter-topics.md)). An app pod waits for dfe-engine's `/readyz` before it starts, so nothing writes to a table that isn't there yet.
 
@@ -283,17 +283,17 @@ The edge VPN is optional on `scale`. [culvert](https://github.com/hyperi-io/culv
 
 **dfe-engine alone owns the schema and topics.** `dfe-schemas` declares every ClickHouse object and Kafka topic, and the engine applies them at startup on every tier and broker. An app can then wait on one readiness check instead of racing a migration job. `scripts/tests/test_engine_only_schema_control.py` fails the build if DDL or a topic-creation step turns up anywhere in this repo.
 
-**Config lives in git, not a database.** A system definition gets review, rollback and an audit trail for free. Per-user state, such as saved searches, is the one thing kept in a database.
+**Config lives in git.** A system definition gets review, rollback and an audit trail for free. Accounts, role bindings and per-user state, such as saved searches, are kept in separate stores.
 
 **Kafka between stages, except on `slim`.** A broker lets each stage fail, restart or scale alone, and gives the archiver a separate read of every topic. `slim` drops it to fit the core path on a small footprint.
 
-**No MongoDB.** Its SSPL licence rules it out of the product, test scaffolds included. The console's search metadata lives in DocumentDB on CloudNativePG, which speaks the same protocol.
+**No MongoDB.** Its SSPL licence rules it out of the product, test scaffolds included. The console's search metadata lives in a document store, and the bundled one is DocumentDB on CloudNativePG, which speaks the same protocol.
 
 ## Diagram map
 
 - Figure 1. L2 Services -- DFE suite, at the top of this page
   - Figure 2. [L4 Detail -- DFE suite control path](#the-control-path)
-    - [L3 Components -- Argo CD](argo-cd.md)
+  - [L3 Components -- Argo CD](argo-cd.md)
     - [L4 Detail -- Deployment layers](deployment/README.md#the-three-layers)
     - [L4 Detail -- The deploy repo](deployment/state-and-repos.md#the-repositories)
     - [L4 Detail -- Edge exposure](edge-auth.md#exposure-topology)
@@ -302,10 +302,10 @@ The edge VPN is optional on `scale`. [culvert](https://github.com/hyperi-io/culv
 
 ## What's next
 
-- Install: [on-premises](deployment/on-prem.md), [AWS](deployment/aws.md), or [Docker](https://github.com/hyperi-io/dfe-docker).
-- Configure: [deployment and the values cascade](deployment/README.md), [shared values](deployment/values-shared.md) and [managed backends](deployment/managed-backends.md).
-- Prove a deployment: [the testing cycle](testing-cycle.md).
-- Change dfe-infra itself: the Context section of [CONTRIBUTING.md](../CONTRIBUTING.md#context).
+- Install [on-premises](deployment/on-prem.md), on [AWS](deployment/aws.md) or with [Docker](https://github.com/hyperi-io/dfe-docker).
+- Configure it through [deployment and the values cascade](deployment/README.md), [shared values](deployment/values-shared.md) and [managed backends](deployment/managed-backends.md).
+- Prove a deployment with [the testing cycle](testing-cycle.md).
+- Change dfe-infra itself through the Context section of [CONTRIBUTING.md](../CONTRIBUTING.md#context).
 
 [receiver]: https://github.com/hyperi-io/dfe-receiver/blob/main/docs/architecture.md
 [fetcher]: https://github.com/hyperi-io/dfe-fetcher/blob/main/docs/architecture.md

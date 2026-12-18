@@ -12,11 +12,9 @@
 
 # DFE stack components - render class map
 
-"DFE X.Y.Z" is one logical version that pins every moving part on BOTH the k8s path (helm charts, CRs, appsets) and the docker path (dfe-docker `.env`), each rendered differently. This page puts every component in a class, so the render tool and the drift check know how to treat each one.
+"DFE X.Y.Z" is one logical version that pins every moving part on BOTH the k8s path (helm charts, CRs, appsets) and the docker path (dfe-docker `.env`). Each path renders those pins differently. This page puts every component in a class, so the render tool and the drift check know how to treat each one.
 
 `versions.yaml` is the SSoT. Each component below names its SSoT field, how the k8s path renders it, how the docker path renders it, and the cascade rule.
-
-## Classes at a glance
 
 What each class means, and how each path renders it.
 
@@ -49,10 +47,12 @@ Same GHCR image, same tag on both paths. SSoT: `apps.<n>` (tag) + `digests.<n>` 
 | dfe-transform-vector | apps.dfe-transform-vector | DFE_TRANSFORM_VECTOR_VERSION | yes |
 | dfe-transform-elastic | apps.dfe-transform-elastic | DFE_TRANSFORM_ELASTIC_VERSION | yes |
 | dfe-hyperdx (fork) | content.dfe-hyperdx | DFE_HYPERDX_VERSION | yes |
+| culvert | apps.culvert | - | yes |
 
 Notes:
 
-- dfe-transform-splack and dfe-transform-wasm aren't members. Their `apps:` pins are commented out and they have no chart. Every line to uncomment when they ship carries the word `coming` beside one of the two names, so grep that.
+- culvert is the optional edge VPN, deployed on k8s only. `dfe-stack render --target docker` still writes `DFE_CULVERT_VERSION`, and dfe-docker's `scripts/stack.py` skips it because compose runs no VPN.
+- dfe-transform-splack and dfe-transform-wasm aren't members. Their `apps:` pins are commented out in `versions.yaml` and they have no chart, so grep for the two names to find every line to uncomment when they ship.
 - dfe-transform-elastic is published and pinned by digest. The oldest release-candidate blocks in `versions.yaml` predate its first image and keep their "not yet published" comments as a record of that cut.
 - dfe-hyperdx is our extended fork of upstream HyperDX. Both paths pull `<registry>/dfe-hyperdx` at `content.dfe-hyperdx` (dfe-docker `docker-compose.yml` names the same image). Its SSoT lives in `content.dfe-hyperdx`, not `apps:`, pinned by digest.
 
@@ -60,14 +60,14 @@ Notes:
 
 The operator chart's appVersion isn't ours to move. We own the SERVICE version, and it's set in the CR our chart templates. The SSoT holds the LOGICAL service version. The operator chart is a SEPARATE, k8s-only pin on a release line of its own.
 
-### ClickHouse
+**ClickHouse**
 
 - SSoT logical version: `services.clickhouse-version` (an LTS line).
-- k8s: `helm/charts/clickhouse-cluster` values `clickhouse.version` -> ClickHouseCluster CR `spec.image`. The keeper image tag mirrors it. Operator: `operators.clickhouse-operator` (k8s-only, scale mode alone).
+- k8s: `helm/charts/clickhouse-cluster` templates `clickhouse.version` and `clickhouse.imageDigest` into the ClickHouseCluster CR's `spec.containerTemplate.image.tag`. Keeper has its own pins, `services.clickhouse-keeper` and `services-digests.clickhouse-keeper`. Operator: `operators.clickhouse-operator` (k8s-only, deployed on the `scale` and `mesh` tiers).
 - docker: `CLICKHOUSE_VERSION` -> `clickhouse/clickhouse-server:<ver>@digest`.
 - Cascade: SAME upstream image both sides (`clickhouse/clickhouse-server`). One number, both refs.
 
-### Kafka
+**Kafka**
 
 - SSoT logical version: `services.kafka-version` (held at the pinned Strimzi operator's ceiling).
 - k8s: `helm/charts/kafka` values `kafka.version` -> Strimzi Kafka CR `spec.kafka.version`. Strimzi then pulls an internal `quay.io/strimzi/kafka:*-kafka-<kafka-version>` image of its OWN for the brokers. Operator: `operators.strimzi-kafka-operator` (k8s-only).
@@ -76,11 +76,11 @@ The operator chart's appVersion isn't ours to move. We own the SERVICE version, 
 - Cascade: TWO BROKER IMAGES for one logical number (strimzi-internal vs apache/kafka). Same logical 4.x, two renderers that each know their image. Collapse the two into one image name and one of the two paths stops resolving. That's why the model is "logical version, two renderings".
 - OPERATOR CEILING (hard rule): each Strimzi release supports a fixed set of Kafka versions and no others, the set strimzi's kafka-versions.yaml lists. The logical `kafka-version` must never exceed what the pinned strimzi operator supports, or the k8s path breaks. The org preset bounds Renovate to that ceiling (see "Renovate and the operator ceilings"). Bump it by hand, verified against strimzi's kafka-versions.yaml, in lockstep with the operator.
 
-### Redpanda (opt-in, BSL)
+**Redpanda (opt-in, BSL)**
 
 - SSoT logical version: `services.redpanda-version`.
 - k8s: `helm/charts/kafka` values `kafka.redpanda.image.tag` -> Redpanda CR `spec.clusterSpec.image.tag`. Operator: `operators.redpanda-operator` (k8s-only, opt-in). The broker tag is PAIRED with the operator chart, so move them together (bounded in the org preset as well, for the same reason as kafka).
-- docker: `REDPANDA_VERSION` -> `redpandadata/redpanda:<ver>@digest`.
+- docker: `REDPANDA_VERSION` -> `docker.redpanda.com/redpandadata/redpanda:<ver>@digest`.
 - Cascade: SAME image both sides. One number, both refs.
 
 ## Class C - upstream chart, k8s-only, no docker, no cascade
@@ -88,29 +88,33 @@ The operator chart's appVersion isn't ours to move. We own the SERVICE version, 
 Not in compose. The SSoT pins the chart version, appset/bootstrap uses it, and the drift check enforces it where a hardcoded pin exists. It works, so leave it as it is.
 
 - bootstrap: `cert-manager`, `external-secrets`, `argocd`, `valkey` (plain manifest image), `local-path-provisioner`, `metallb` (on-prem alone).
-- operators: `envoy-gateway`, `external-dns`, `keda`, `metrics-server`, `reloader`, the three OPERATOR chart pins (`strimzi-kafka-operator`, `clickhouse-operator`, `redpanda-operator` - the operator's release line, distinct from the class-B service version), and `documentdb-operator` (see the DocumentDB store below).
-- data: `otel-collector`, `forgejo` (bundled deploy-repo fallback, k8s-only). `postgresql` is no chart or image. It records the PostgreSQL major the AWS toolbox installs psql at.
+- operators: `envoy-gateway`, `external-dns`, `keda`, `metrics-server`, `reloader`, `documentdb-operator` (see the DocumentDB store below) and the three OPERATOR chart pins (`strimzi-kafka-operator`, `clickhouse-operator`, `redpanda-operator`). Each operator pin is the operator's own release line, distinct from the class-B service version. The AWS-only pins are `aws-load-balancer-controller`, `karpenter` and `karpenter-al2023-ami`, the dated node-image alias.
+- data: `forgejo` (bundled deploy-repo fallback, k8s-only). `postgresql` is no chart or image. It records the PostgreSQL major the AWS toolbox installs psql at.
 - the DocumentDB store, dfe-hyperdx's metadata on k8s (dfe-docker runs DocumentDB Local, `services.documentdb-local`, class E below):
-  - The operator is the OCI chart `oci://ghcr.io/documentdb/documentdb-operator`, by digest, in `argocd/appsets/layer1-addons.yaml`. Its chart bundles CloudNativePG and installs it into `cnpg-system`, and the operator, sidecar injector and CloudNativePG images have their digests in the tag overrides.
-  - `helm/charts/documentdb` renders the DocumentDB CR, whose values name the extension, gateway and PostgreSQL images tag@sha256.
+  - The operator is the OCI chart `oci://ghcr.io/documentdb/documentdb-operator`, in `argocd/appsets/layer1-addons.yaml`. It is pinned by `operators.documentdb-operator` and by digest in `services-digests.documentdb-operator`. Its chart bundles CloudNativePG and installs it into `cnpg-system`. The operator, sidecar injector and CloudNativePG images are set in the tag overrides from `services.documentdb-operator-image`, `services.documentdb-sidecar` and `services.cloudnative-pg`, each with a `services-digests.*` entry.
+  - `helm/charts/documentdb` renders the DocumentDB CR, whose values name the extension, gateway and PostgreSQL images tag@sha256. They come from `services.documentdb`, `services.documentdb-gateway` and `services.documentdb-postgres`, each with a `services-digests.*` entry.
   - `check_versions_drift.py` reads every one of these pins. <!-- docs-gate: allow process -- 2.2.1-rc.17 is a published stack tag --> Their versions.yaml keys exist from the stack cut after 2.2.1-rc.17. An older stack has none, and its check is noted as pending rather than compared (`PENDING_MIRRORS`).
 
 ## Class D - third-party plain image, BOTH paths
 
 OUR chart sets the image via values from the SSoT, and docker sets the same upstream image. One number, same image ref both sides.
 
-### Kafbat (Kafka UI)
+**Kafbat (Kafka UI)**
 
 - SSoT: `services.kafbat` (tag@sha256). k8s: `helm/charts/kafbat` `image.tag`. docker: `KAFBAT_VERSION` -> `ghcr.io/kafbat/kafka-ui`. ALIGNED.
 
+**OpenTelemetry Collector**
+
+- SSoT: `services.otel-collector` (tag@sha256). k8s: `helm/charts/otel-collector` image tag, digest and `appVersion`. docker: `DFE_OTEL_COLLECTOR_VERSION` -> `otel/opentelemetry-collector-contrib`. ALIGNED.
+
 ## Class E - third-party plain image, docker-ONLY
 
-### DocumentDB Local (dfe-hyperdx's metadata, docker)
+**DocumentDB Local (dfe-hyperdx's metadata, docker)**
 
 - SSoT: `services.documentdb-local`. docker: `HYPERDX_DOCUMENTDB_VERSION` -> `ghcr.io/documentdb/documentdb/documentdb-local`, the single-container DocumentDB build.
 - No k8s cascade: k8s runs the DocumentDB store (class C above).
 
-### Envoy (dfe-proxy)
+**Envoy (dfe-proxy)**
 
 - SSoT: `services.envoy-proxy` (tag@sha256). docker: `DFE_PROXY_VERSION` -> `envoyproxy/envoy`. The compose stack's entrypoint, fronting dfe-ui and dfe-engine on one origin.
 - Docker-ONLY despite the name. k8s runs Envoy too, but installs it via envoy-gateway (`operators.envoy-gateway`), which has a proxy image of its OWN. So there's no cascade from this pin, and the two versions move independently.
@@ -120,9 +124,9 @@ OUR chart sets the image via values from the SSoT, and docker sets the same upst
 
 ## Rendering contract (what dfe-stack render must emit)
 
-- `render --target docker`: the `.env` fragment. Every class-A DFE app as `DFE_<N>_VERSION=tag@digest` (published only), plus every class-B/D/E third-party as `<SVC>_VERSION=tag@digest`, keyed to dfe-docker's exact `.env` var names (the right column above). It excludes unpublished apps and PENDING content, loudly.
-- `render --target k8s`: the values overrides the appsets/charts consume (dfe-* app image tags via resolve --emit-values, and EXTEND to class-B/D service versions).
-- The loop-closer (`check_versions_drift.py` / `dfe-stack verify --rendered`): assert each OUR-chart templated image tag == the SSoT logical version, so a chart can't drift from the manifest. It covers class A, class B (CH server+keeper, kafka `kafka.version`), class D (kafbat) and the DocumentDB store.
+- `render --target docker`: the `.env` fragment. It writes every published class-A DFE app as `DFE_<N>_VERSION=tag@digest`, plus every class-B/D/E third-party as `<SVC>_VERSION=tag@digest`. The names are dfe-docker's exact `.env` var names (the right column above). It excludes unpublished apps and PENDING content, loudly.
+- `render --target k8s`: the certified stack manifest. It lists every app image, content tag and bootstrap, operator, service and provider pin. `resolve --pins <path> --emit-values` is the separate step that writes per-service Helm `image.tag` and `image.digest` overrides.
+- The loop-closer is `check_versions_drift.py`. It asserts each OUR-chart templated image tag equals the SSoT logical version, so a chart can't drift from the manifest. It covers class A, class B (CH server and keeper, kafka `kafka.version`), class D (kafbat, otel-collector) and the DocumentDB store. `dfe-stack verify` is a separate check that compares every pinned image and thin-chart digest with GHCR.
 
 ## Renovate and the operator ceilings
 

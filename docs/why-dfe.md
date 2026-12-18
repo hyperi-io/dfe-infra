@@ -1,6 +1,6 @@
 # Why DFE
 
-> **Coming from Splunk, Elastic or a lakehouse?** DFE doesn't ask upstream suppliers for a data contract. It accepts every field, and one the schema doesn't map yet lands in the `_json` column as a typed sub-column of its own. A supplier changing a field doesn't become your outage, and you add the mapping later through the `dfe-schemas` meta-schema. The rest of what's different is in [coming from Splunk, Elastic or a lakehouse](../docs-site/content-root/coming-from.md).
+> **Coming from Splunk, Elastic or a lakehouse?** DFE doesn't ask upstream suppliers for a data contract. It accepts every field, and one the schema doesn't map yet lands in the `_json` column as a typed sub-column of its own. A supplier changing a field doesn't become your outage, and you add the mapping later through the `dfe-schemas` meta-schema. The rest of what's different is in [coming from Splunk or Elastic](../docs-site/content-root/coming-from.md) and [coming from a lakehouse](../docs-site/content-root/coming-from-lakehouse.md).
 
 DFE is a Data *Fusion* Engine. Plenty of tools can land a big pile of telemetry. The value is joining that pile with other data (context, state, reference), asking questions across all of it, and coping with change reliably.
 
@@ -22,12 +22,12 @@ DFE is cake and eat it too. Here's what most people do, and what we do instead.
 |---|---|
 | Index everything up front | Land it as optimised columnar data in ClickHouse: cheap to write, fast to query, and you keep more for less |
 | Bolt on a separate ETL tier | `dfe-loader` routes, parses and enriches in flight, then writes RowBinary so the store skips re-parsing |
-| Model first, query later | A versioned meta-schema (`dfe-schemas`) compiles to table DDL, so you change the meta-schema, not a chain of pipelines |
-| Rip and replace to migrate | Keep your sources: existing Elastic ingest pipelines compile to native transforms (`dfe-transform-elastic`) |
+| Model first, query later | A versioned meta-schema (`dfe-schemas`) compiles to table DDL, so one change in the meta-schema replaces edits down a chain of pipelines |
+| Rip and replace to migrate | Keep your Elastic shippers: `dfe-transform-elastic` carries the ingest pipelines for Beats and Elastic Agent sources, compiled to native Rust |
 | Generic, sub-optimised everything | Purpose-built bookends in `dfe-receiver`, `dfe-fetcher` and `dfe-loader`, and generics where they're required |
 | An all-in walled garden | Components that each do one thing completely, and mix with other technology without friction |
 | Medium scale, then try to scale up | Designed and proven at PB scale first, then scaled down for medium and small workloads |
-| Pin every app to a fixed pod size | Built for Kubernetes autoscaling from the start, with pods that scale themselves vertically |
+| Pin every app to a fixed pod size | Built for Kubernetes autoscaling from the start, with KEDA adding pods and pods that slow their intake under memory pressure |
 | Leave cloud and infra spend to the deployer | Hot-path efficiency in every component cuts your spend, and it's lean enough for the field or a theatre data centre |
 | Serde and row-by-row reprocessing that burn CPU | Zero copy, batching and SIMD wherever they apply, collapsed into one app or one pass |
 | Wire in and babysit your enrichment | GeoIP, ASN, IP reputation and risk scoring built into the loader, opt in per source |
@@ -39,11 +39,13 @@ That collapses three layers (index, ETL and object-relational mapping) into one 
 
 Most pipelines make you bolt capabilities on and then babysit them. We build them in. IP enrichment is the obvious case: GeoIP, ASN, reputation and risk are normally a DIY collection of feeds, lookups and cron jobs that rot and leave the pipeline fragile. In DFE they ship in the loader, off by default and opt in per source, and the GeoIP databases download for you. Community ID and user-agent parsing run in `dfe-transform-elastic`. Reputation reads your blocklists, and the feeds behind its VPN, Tor, proxy and botnet flags aren't built yet (https://github.com/hyperi-io/dfe-loader/issues/357).
 
-Schema mapping by reflection, Elastic compatibility, OpenTelemetry observability and the generated deployment artefacts work the same way. You add capability by switching it on, not by wiring in and owning another part that can break.
+Schema mapping by reflection, Elastic compatibility, OpenTelemetry observability and the generated deployment artefacts work the same way. You add capability by switching it on.
 
 ## Tested at petabyte a day
 
 Efficiency is a design goal from day one, and it shows up on the bill and in how much you can keep queryable. Working with AWS and ClickHouse in August 2025, we ran two tests on DFE 2.1 to test its schema models and ingest scale, with a fully tuned OpenSearch cluster running alongside. At petabyte-a-day throughput, OpenSearch couldn't keep up and DFE did. The 270-versus-14-days result came from the long-term analysis test, at terabyte scale. DFE with ClickHouse also used 10-25% of the resources there, counting the engine and ingestion pipeline together. <!-- prose-disable-line DOC-AGE-4 -->
+
+The results are HyperI's own and imply no endorsement by AWS or ClickHouse. The OpenSearch setup is on [coming from Splunk or Elastic](../docs-site/content-root/coming-from.md#stored-as-clickhouse-columns).
 
 Those tests drove a good part of the DFE 2.2 redesign over 2.1. Much of it came straight out of what they showed about where the spend is and where the cycles get consumed.
 
@@ -53,7 +55,7 @@ Every event lands through the loader, and most enter through the receiver or fet
 
 Why not one generic engine throughout? Because it interprets your program. VRL compiles it at startup into an expression tree, then walks that tree for every event. The Rust compiler optimises the interpreter when it builds the binary, but your program doesn't exist yet.
 
-Profile-guided optimisation widens the gap. We build the bookends with PGO and BOLT, which means 'run it under real load, record what's hot, rebuild around it'.
+Profile-guided optimisation widens the gap. We build the bookends' releases with PGO and BOLT, which means 'run it under real load, record what's hot, rebuild around it'.
 
 A bookend's hot path is the same work in every deployment, so a profile trained on it carries over. An interpreter's profile matches the programs it was trained on and no others, and code it never saw is laid out cold.
 
@@ -67,8 +69,8 @@ Hence purpose-built for the known path, and generics for the bespoke 20%.
 
 Sources aren't just streams. DFE treats databases and point-in-time state dumps as sources in their own right. A complete dump is loaded as a small *dimension* table (the context) and joined against the large fact table (the observability data). ClickHouse does that well as long as the dimension stays small.
 
-- Cyber (HyperI XDR). Pull a full point-in-time inventory of the network (a RunZero export, say, which is "what the estate looked like at time X", timestamped but not time-series) and JOIN it against the Windows, syslog and netflow fact table. That answers the question every defender has: *which hosts on my network are not sending me audit logs?* Index engines can't do that JOIN at all.
-- Defence and the field. Fuse loosely controlled, disparate sources (sensors, coalition partner feeds, weather, order of battle, damage assessments) alongside telemetry and streams, and keep working as they change. DFE is lean, so the same stack deploys in a theatre data centre or at the edge, not a cloud region alone.
+- Cyber (HyperI XDR). Pull a full point-in-time inventory of the network (a RunZero export, say) and JOIN it against the Windows, syslog and netflow fact table. The export is "what the estate looked like at time X", timestamped but not time-series. That answers the question every defender has: *which hosts on my network are not sending me audit logs?* Index engines can't do that JOIN at all.
+- Defence and the field. Fuse loosely controlled, disparate sources (sensors, coalition partner feeds, weather, order of battle, damage assessments) alongside telemetry and streams, and keep working as they change. DFE is lean, so the same stack deploys in a theatre data centre or at the edge as well as in a cloud region.
 
 More worked examples are in [Use cases](use-cases.md).
 
@@ -76,4 +78,4 @@ More worked examples are in [Use cases](use-cases.md).
 
 Adoption doesn't start with a rewrite. The compatibility transform (`dfe-transform-elastic`) accepts the data your existing Elastic integrations produce, so the first milestone is "it works against my sources". From there you gain native-Rust throughput and a schema that adapts as those sources change. Improvement and change without re-platforming. That's the pitch.
 
-Source data is rarely tightly controlled, and even when it is, nasty surprises happen. When they do, everything should keep working, lose nothing, and let you correct in minutes, not days or months of schema management. So all inbound data works by default, and schema management moves from an accept/reject hard gate to a *performance improvement*.
+Source data is rarely tightly controlled, and even when it is, nasty surprises happen. When they do, everything should keep working, lose nothing, and let you correct in minutes. So all inbound data works by default, and schema management moves from an accept/reject hard gate to a *performance improvement*.

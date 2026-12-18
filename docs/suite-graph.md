@@ -20,7 +20,7 @@ Three files at the root of this repo, one question each:
 
 `suite.yaml` carries no version literal, so it can never become a second place to look a pin up. Membership is declared there and nowhere else, so a repo absent from the file isn't a member, whatever its name. The test is release authority: if we don't cut its releases, it's not in.
 
-The diagrams on this page are generated from `suite.yaml` by `scripts/dfe-stack suite --render-docs` and compared against it by `scripts/check_suite_drift.py`. Edit the file, not the diagrams. The two overview blocks deviate from the diagram standard's generated-diagram rule 5, which asks for a membership table at this size, until the standard says otherwise.
+The diagrams on this page are generated from `suite.yaml` by `scripts/dfe-stack suite --render-docs` and compared against it by `scripts/check_suite_drift.py`. Edit the file, not the diagrams. The three overview blocks deviate from the diagram standard's generated-diagram rule 5, which asks for a membership table at this size, until the standard says otherwise.
 
 That drift check has two halves. The in-repo half (structure, the charts, the pins, these diagrams) is binding wherever it runs. The cross-repo half reads each member's own cited file and its `Cargo.lock` and `uv.lock`. On a bare checkout with no member clones beside it, which is what CI has, that half is SKIPPED and says so. Run it on a box with the clones on disk and it gets checked, and `--strict` there turns a skip into a failure.
 
@@ -28,11 +28,11 @@ The lock files catch an edge nobody drew. A member whose lock resolves a produce
 
 ## Reading a node
 
-Each node is one repo we own and release. It declares what it is (`role`), who it's for (`audience`), what it ships (`artefacts`, each with its own `public` flag), and its licence and classification. `licence` is what the repo itself states, and `none-declared` there is a reading of the repo, not an omission in the graph. `classification` always has an answer, and `classification_source` says which rung gave it: `in-repo` for a marker in the repo itself, `org-property` for the hyperi-io custom property that answers when the repo declares nothing.
+Each node is one repo we own and release. It declares what it is (`role`), who it's for (`audience`), what it ships (`artefacts`, each with its own `public` flag), and its licence and classification. `licence` is what the repo itself states, and `none-declared` there is a reading of the repo, not an omission in the graph. `classification` always has an answer. `classification_source` says which rung gave it: `in-repo` for a marker in the repo itself, `org-property` for the hyperi-io custom property that answers when the repo declares nothing.
 
 `audience` is the tag written for the reader we'll have at OSS GA:
 
-- `general` - stands alone. Someone with no DFE deployment can install it and get value. scalo-rs, factbook-rs, scalo-py, logreducer, vector-vrl, dfe-clickhouse-rs, and culvert, the optional VPN.
+- `general` - stands alone. Someone with no DFE deployment can install it and get value. grippo-rs, scalo-rs, factbook-rs, scalo-py, logreducer, vector-vrl, dfe-clickhouse-rs, and culvert, the optional VPN.
 - `suite` - only makes sense inside a DFE deployment.
 
 It's kept apart from whether the artefact is public, because those come apart: dfe-schemas publishes to PyPI for anyone to install and is useless outside DFE.
@@ -451,7 +451,7 @@ flowchart TB
 
 ### scalo-rs
 
-Two edges run from scalo-rs to each Rust service. One is the crate range. The other is that scalo GENERATES each Rust service's Dockerfile and supplies the runtime base image inside it, so a scalo-rs release can change a consumer's image with no Cargo range moving. The tooling walks both.
+Two edges run from scalo-rs to each Rust service. One is the crate range. The other is that scalo GENERATES each Rust service's Dockerfile and supplies the runtime base image inside it. So a scalo-rs release can change a consumer's image with no Cargo range moving. The tooling walks both.
 
 <!-- suite-graph:begin producer:scalo-rs -->
 ```mermaid
@@ -549,7 +549,7 @@ flowchart TB
 
 ### scalo-py
 
-dfe-engine, culvert and vector-vrl each declare it by range. vector-vrl does it in its build system rather than in the published wheel. dfe-engine also pins the runtime base image it inherits from scalo and guards that with its own test, which is the lockstep half.
+dfe-engine, culvert, vector-vrl, dfe-schemas and logreducer each declare it by range. vector-vrl does it in its build system rather than in the published wheel, and dfe-schemas and logreducer only as a dev dependency for their tests. dfe-engine also pins the runtime base image it inherits from scalo and guards that with its own test, which is the lockstep half.
 
 <!-- suite-graph:begin producer:scalo-py -->
 ```mermaid
@@ -983,7 +983,7 @@ flowchart LR
 
 ### dfe-clickhouse-rs
 
-The crate is `dfe-clickhouse`. dfe-fetcher takes it as an optional dependency, behind its db crate's `clickhouse` feature, for the ping and the typed server exception. dfe-loader still reaches ClickHouse through the upstream crate with a patch onto the clickhouse-rs fork, so a release here moves nothing there.
+The crate is `dfe-clickhouse`. dfe-loader declares it by range with the `ext`, `tls` and `dynamic` features, beside the upstream `clickhouse` crate. dfe-fetcher takes it as an optional dependency, behind its db crate's `clickhouse` feature, for the ping and the typed server exception.
 
 <!-- suite-graph:begin producer:dfe-clickhouse-rs -->
 ```mermaid
@@ -1072,7 +1072,7 @@ flowchart TB
 
 ## The build cycles: the deployed members
 
-The other direction. Every deployed member is a producer too, and what its release puts in motion is a pin in this repo.
+The other direction. Every deployed member is a producer too, and what its release puts in motion is a pin in this repo. The optional culvert pins its image and thin chart in `versions.yaml` the same way, but `suite.yaml` records no build-cycle edge out of it.
 
 ### dfe-ui and dfe-hyperdx
 
@@ -1324,9 +1324,9 @@ flowchart LR
 
 ### The components
 
-Every deployed component is a producer too. A component release moves its image pin here (the tag, the image digest and the thin chart's digest, every copy held by the drift check) and nothing else, with two exceptions. dfe-engine authors the loader's and the receiver's configs, so it carries a hand-written copy of each one's validation rules that no script can compare.
+Every deployed component is a producer too. A component release moves its image pin here (the tag, the image digest and the thin chart's digest, every copy held by the drift check) and nothing else.
 
-A dfe-loader release moves its image pin in dfe-infra, and dfe-engine carries a hand-written copy of its validation rules.
+A dfe-loader release moves one image pin in dfe-infra and nothing else.
 
 <!-- suite-graph:begin producer:dfe-loader -->
 ```mermaid
@@ -1407,7 +1407,7 @@ flowchart LR
 
 *Figure 15. L4 Detail -- dfe-loader build cycle. The image pin is lockstep and the mirrored logic is potential.* Up: [L4 Detail -- Suite overview](#the-members).
 
-A dfe-receiver release moves its image pin in dfe-infra, and dfe-engine carries a hand-written copy of its validation rules.
+A dfe-receiver release moves one image pin in dfe-infra and nothing else.
 
 <!-- suite-graph:begin producer:dfe-receiver -->
 ```mermaid
@@ -1903,7 +1903,7 @@ flowchart LR
 
 ## Backing-service pins in the members
 
-`scripts/check_member_pins.py` (also `dfe-suite pins`, and part of `dfe-suite signals`) holds every member's test, compose and script image pins to `versions.yaml`'s current stack. It reads each member's main, from a local checkout after a fetch or otherwise (or with `--api`) through `gh api` from the repo its node names, compares tag and digest, and exits 1 with the edits as `file:line old -> new`. A pin with no digest is drift. dfe-infra and the dfe-hyperdx fork are not scanned, and a managed Kafka version (MSK's `3.9.x.kraft`) is not an image.
+`scripts/check_member_pins.py` (also `dfe-suite pins`, and part of `dfe-suite signals`) holds every member's test, compose and script image pins to `versions.yaml`'s current stack. It reads each member's main from a local checkout after a fetch, or through `gh api` from the repo its node names when there is no checkout or with `--api`. It compares tag and digest, and exits 1 with each edit as `file:line  image  field: old -> new`. A pin with no digest is drift. dfe-infra and the dfe-hyperdx fork are not scanned, and a managed Kafka version (MSK's `3.9.x.kraft`) is not an image.
 
 Adding a service is a data edit in the current stack's block of `versions.yaml`:
 
@@ -1921,9 +1921,9 @@ A full suite pass runs the lanes in this order: `toolchain` (dfe-infra, dfe-dock
 
 Runtime dependencies sit in `runtime_edges`: the UI calling the engine's API, the engine driving the components through their management API. They're real, and recorded so an outside reader sees the whole picture. But a release on either side changes no file in the other, so a build pass has nothing to check.
 
-dfe-transform-wasm and dfe-transform-splack are coming, not members. Both are alpha and neither has a release tag. Their `versions.yaml` pins are commented out and neither has a chart here, so each joins the file when its first tag exists.
+dfe-transform-wasm and dfe-transform-splack aren't members, because neither has a release tag. Their `versions.yaml` pins are commented out and neither has a chart here, so each joins the file when its first tag exists.
 
-dfe-toolbox and dfe-extras are charts this repo builds itself, so neither is a member. Both are listed under `non_members` with the reason, because a chart with no member is otherwise an advisory on every drift-check run, and an advisory nobody can act on trains the reader to skip the ones that mean something. The listing is checked, not trusted: `check_suite_drift.py` fails when an entry is also a node, and when an entry names no chart and no app pin, so it can't outlive what it silences.
+dfe-toolbox and dfe-extras are charts this repo builds itself, so neither is a member. Both are listed under `non_members` with the reason. Without the listing, a chart with no member is an advisory on every drift-check run, and an advisory nobody can act on trains the reader to skip the ones that mean something. The listing is checked, not trusted. `check_suite_drift.py` fails when an entry is also a node, and when an entry names no chart and no app pin, so it can't outlive what it silences.
 
 ## Swept but not in the graph
 
