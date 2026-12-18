@@ -356,7 +356,12 @@ from dfe_ops_init import add_init_subparser  # noqa: E402
 from dfe_ops_kind import add_kind_subparser  # noqa: E402
 from dfe_ops_readiness_report import add_readiness_report_subparser  # noqa: E402
 from dfe_ops_redact import add_redact_subparser  # noqa: E402
-from dfe_ops_upgrade import STRIMZI_CRDS, add_upgrade_subparser, stale_strimzi_crds  # noqa: E402
+from dfe_ops_upgrade import (  # noqa: E402
+    ARGO_REFRESH_ANNOTATION,
+    STRIMZI_CRDS,
+    add_upgrade_subparser,
+    stale_strimzi_crds,
+)
 from profiles import DEFAULT_MODE, SELECTABLE_MODES, selectable_mode  # noqa: E402
 from resolve_pins import add_pin_subparser  # noqa: E402
 from tester_idp import add_idp_subparser  # noqa: E402
@@ -1305,7 +1310,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
             "annotate",
             "applications.argoproj.io",
             "--all",
-            "argocd.argoproj.io/refresh=hard",
+            f"{ARGO_REFRESH_ANNOTATION}=hard",
             "--overwrite",
         ],
         env=env,

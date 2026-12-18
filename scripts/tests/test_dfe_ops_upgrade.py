@@ -4062,16 +4062,24 @@ def _argo_comparing_after_the_push(
     The real wait and the real Application read run, and so does git. Until the deploy repo is pushed the
     Application carries an old stamp, and after it the next `stale_reads` reads still do, since Argo has not
     compared the new commit yet. Then it carries a fresh one (never, for `stale_reads=None`). Returns the
-    count of Application reads, and of those made after the first push.
+    count of Application reads, of those made after the first push, and of hard-refresh requests.
     """
     monkeypatch.setattr(u, "wait_for_argo", REAL_WAIT_FOR_ARGO)
     monkeypatch.setattr(u, "_SYNC_POLL_INTERVAL", 0.0)
-    seen = {"pushes": 0, "reads": 0, "reads_after_push": 0}
+    seen = {"pushes": 0, "reads": 0, "reads_after_push": 0, "refreshes": 0}
     real_run = u._run
 
     def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         if cmd[:1] == ["git"] and cmd[-1] == "push":
             seen["pushes"] += 1
+        if cmd[:1] == ["kubectl"] and "annotate" in cmd:
+            assert cmd[-3:] == [
+                "kafka-dfe",
+                f"{u.ARGO_REFRESH_ANNOTATION}=hard",
+                "--overwrite",
+            ], cmd
+            seen["refreshes"] += 1
+            return _proc(0)
         listed = cmd[cmd.index("get") + 1 :][:1] if "get" in cmd else []
         if cmd[:1] == ["kubectl"] and listed == ["applications.argoproj.io"]:
             seen["reads"] += 1
@@ -4114,12 +4122,15 @@ def test_apply_does_not_trust_a_healthy_app_argo_has_not_compared_since_the_push
         )
     )
 
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
     assert rc == u.EXIT_OK, err
     # Stage 1 pushed a commit and read the Application three times, twice on the old stamp.
     # Stage 2 pushed nothing new, so it asked Argo for nothing and read once.
     assert seen["pushes"] == 2
     assert seen["reads"] == 4
+    # One hard refresh for the Application behind the push, not one a read.
+    assert seen["refreshes"] == 1
+    assert "argo: asked kafka-dfe to refresh against this change" in out
     assert (
         err.count(
             "1 Application(s) Synced and Healthy, each reconciled since this change; 2 rollout(s) finished"
@@ -4174,7 +4185,7 @@ def test_apply_without_push_asks_for_no_reconcile_because_argo_has_nothing_new(
 
     err = capsys.readouterr().err
     assert rc == u.EXIT_OK, err
-    assert seen == {"pushes": 0, "reads": 2, "reads_after_push": 0}
+    assert seen == {"pushes": 0, "reads": 2, "reads_after_push": 0, "refreshes": 0}
     assert "each reconciled" not in err
 
 
@@ -6028,7 +6039,7 @@ def test_wait_for_argo_holds_on_a_healthy_app_until_it_is_reconciled_after_the_c
 ) -> None:
     stale = _apps(_reconciled_app("kafka-dfe", "2026-10-11T02:50:00Z"))
     fresh = _apps(_reconciled_app("kafka-dfe", "2026-10-11T03:00:09Z"))
-    calls = _mock_run(monkeypatch, stale, stale, fresh)
+    calls = _mock_run(monkeypatch, stale, _proc(0), stale, fresh)
     clock, sleeps, fake_sleep = _clock()
 
     ok, detail = u.wait_for_argo(
@@ -6045,18 +6056,24 @@ def test_wait_for_argo_holds_on_a_healthy_app_until_it_is_reconciled_after_the_c
         detail
         == "1 Application(s) Synced and Healthy, each reconciled since this change"
     )
-    assert len(calls) == 3
+    # Three reads and one hard refresh, asked once for the app behind the change.
+    assert len(calls) == 4
+    assert calls[1][-3:] == [
+        "kafka-dfe",
+        f"{u.ARGO_REFRESH_ANNOTATION}=hard",
+        "--overwrite",
+    ]
     assert len(sleeps) == 2
 
 
 def test_wait_for_argo_times_out_naming_each_app_still_on_the_state_from_before_the_change(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     stale = _apps(
         _reconciled_app("kafka-dfe", "2026-10-11T02:50:00Z"),
         _reconciled_app("loader", "2026-10-11T03:00:01Z"),
     )
-    _mock_run(monkeypatch, *[stale] * 10)
+    _mock_run(monkeypatch, stale, _proc(1, stderr="forbidden"), *[stale] * 10)
     clock, _sleeps, fake_sleep = _clock()
 
     ok, detail = u.wait_for_argo(
@@ -6072,6 +6089,10 @@ def test_wait_for_argo_times_out_naming_each_app_still_on_the_state_from_before_
     assert detail == (
         "still not converged after 15s -- 1 app(s) not Synced/Healthy: "
         "kafka-dfe (last reconciled 2026-10-11T02:50:00Z, before this change)"
+    )
+    # A refused refresh is asked once, then the wait falls back to Argo's own reconcile.
+    assert capsys.readouterr().out == (
+        "  argo: could not ask kafka-dfe to refresh; waiting on Argo's periodic reconcile\n"
     )
 
 
