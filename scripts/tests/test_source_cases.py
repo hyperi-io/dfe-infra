@@ -44,7 +44,7 @@ import yaml
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from acceptance import clients  # noqa: E402
+from acceptance import clients, review  # noqa: E402
 from acceptance.source import cases, fetcher, steps, syslog  # noqa: E402
 from acceptance.source.run import build_parser, teardown, walk  # noqa: E402
 
@@ -83,38 +83,79 @@ def parse_ops(*argv: str):
 class FakeResponse:
     """One reply the browser saw, as Playwright hands it to a response predicate."""
 
-    def __init__(self, method: str, url: str, body: object) -> None:
+    def __init__(
+        self,
+        method: str,
+        url: str,
+        body: object,
+        status: int = 201,
+        headers: dict | None = None,
+    ) -> None:
         self.request = types.SimpleNamespace(method=method)
         self.url = url
         self.ok = True
+        self.status = status
+        self.headers = headers or {}
         self._body = body
 
     def json(self):
         return self._body
 
+    def text(self):
+        return str(self._body)
+
 
 class FakePage:
     """A console that answers every locator, so a case's create can be walked."""
 
-    #: Where the console's create goes, so a predicate keyed on it is exercised.
+    #: Where the console's writes go, so a predicate keyed on each is exercised.
     CREATE_URL = "https://dfe.example/api/v1/sources"
+    FILE_URL = (
+        "https://dfe.example/api/v1/apps/dfe-transform-vrl/fb1/files/transforms/x"
+    )
+    SCHEMA_URL = "https://dfe.example/api/v1/schemas/definitions/meta/aws/x"
 
     def __init__(
-        self, missing: tuple[str, ...] = (), created_reply: object = None
+        self,
+        missing: tuple[str, ...] = (),
+        created_reply: object = None,
+        held: str = "",
     ) -> None:
         self.missing = missing
         self.visited: list[str] = []
         self.typed: list[str] = []
         #: The engine's reply to the console's create, as the browser received it.
         self.created_reply = created_reply if created_reply is not None else {}
+        #: The review link every write this console makes is held for, or empty for a direct deployment.
+        self.held = held
+
+    def _answers(self) -> list[FakeResponse]:
+        """What the console saw for each write it can make."""
+        if self.held:
+            headers = {"x-dfe-review-required": "true", "x-dfe-pr-url": self.held}
+            body = {"review_required": True, "pr_url": self.held}
+            status = 202
+        else:
+            headers, body, status = {}, {"changed": True}, 200
+        return [
+            FakeResponse(
+                "POST",
+                self.CREATE_URL,
+                {**self.created_reply, **body} if self.held else self.created_reply,
+                status,
+                headers,
+            ),
+            FakeResponse("PUT", self.FILE_URL, body, status, headers),
+            FakeResponse("POST", self.SCHEMA_URL, body, status, headers),
+        ]
 
     @contextlib.contextmanager
     def expect_response(self, predicate, timeout=None):
-        """The console's own create reply, refused when the predicate would not match it."""
-        response = FakeResponse("POST", self.CREATE_URL, self.created_reply)
+        """The console's own reply to the write the predicate names, refused when none matches."""
         self.visited.append("expect_response")
+        response = next((r for r in self._answers() if predicate(r)), None)
         yield types.SimpleNamespace(value=response)
-        if not predicate(response):
+        if response is None:
             raise TimeoutError("no response matched the predicate")
 
     def _guard(self, what: str):
@@ -168,6 +209,9 @@ class FakePage:
 
     def insert_text(self, value):
         self.typed.append(value)
+
+    def set_input_files(self, path, **kwargs):
+        self.typed.append(path)
 
     def press(self, key):
         return None
@@ -943,6 +987,189 @@ class TestWhatTheCreateHandsTheRestartStep:
 
         assert detail.startswith("created cw1")
         assert hints == [FakeEngine.RECEIVER_HINT]
+
+
+class TestAConsoleWriteTheDeploymentHeld:
+    """A deployment that reviews writes answers the console with a review, which is merged here."""
+
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch):
+        monkeypatch.setattr(review, "POLL_SECONDS", 0.0)
+
+    def _create(self, page):
+        driver = FakeDriver(page)
+        case = cases.build(parse())
+        case.create(a_run(driver, FakeEngine(), parse(), case.name, Path("/")))
+        return driver
+
+    @pytest.mark.parametrize("held", [False, True], ids=["direct", "held"])
+    def test_the_create_is_merged_only_where_the_engine_held_it(self, forge, held):
+        link = forge.open_pull(7) if held else ""
+
+        driver = self._create(FakePage(held=link))
+
+        assert driver.status("add-source") == "done"
+        assert ("review-merge" in driver.rows) is held
+        assert (forge.merges() != []) is held
+        assert (forge.calls == []) is not held
+        if held:
+            assert driver.rows.index("review-merge") < driver.rows.index("add-source")
+            assert "after its review merged" in driver.detail("add-source")
+            assert forge.pulls[("dfe-admin", "deploy", 7)] == "merged"
+
+    def test_a_held_create_with_no_forge_named_fails_the_step_before_anything_builds_on_it(
+        self,
+    ):
+        with pytest.raises(review.ReviewError, match=review.FORGE_URL_VAR):
+            self._create(FakePage(held="http://forge/dfe-admin/deploy/pulls/7"))
+
+    def test_a_held_file_commit_is_merged_before_the_file_is_waited_for(
+        self, forge, transform_repo
+    ):
+        driver = FakeDriver(FakePage(held=forge.open_pull(7)))
+        case = cases.build(parse())
+
+        case.provision(a_run(driver, FakeEngine(), parse(), case.name, transform_repo))
+
+        assert driver.status("upload-program") == "done"
+        assert driver.rows.count("review-merge") == 2
+        assert forge.pulls[("dfe-admin", "deploy", 7)] == "merged"
+
+    @pytest.mark.parametrize("held", [False, True], ids=["direct", "held"])
+    def test_a_schema_authored_in_the_console_is_merged_only_where_held(
+        self, forge, tmp_path, held
+    ):
+        link = forge.open_pull(7) if held else ""
+        driver = FakeDriver(FakePage(held=link))
+        csv_file = tmp_path / "columns.csv"
+        csv_file.write_text(
+            fetcher.schema_csv(fetcher.CLOUDWATCH_LOGS), encoding="utf-8"
+        )
+
+        detail = fetcher.author_schema_in_console(
+            driver,
+            fetcher.CLOUDWATCH_LOGS,
+            "meta/aws/cloudwatch_logs_x",
+            csv_file,
+            1000,
+        )
+
+        assert ("after its review merged" in detail) is held
+        assert ("review-merge" in driver.rows) is held
+        assert (forge.calls == []) is not held
+
+    def test_a_fetched_source_the_engine_held_reads_as_created_once_merged(self):
+        settled = review.Settled(True, "merged")
+        engine = FakeEngine()
+        engine.call = lambda *_a, **_k: clients.Reply(
+            202, {"source": "cw1"}, settled=settled
+        )
+
+        detail, _ = fetcher.create_source(
+            engine,
+            {
+                "source": "cw1",
+                "fetcher": {"config": {"services": [{"name": "cloudtrail"}]}},
+            },
+        )
+
+        assert detail.startswith("created cw1")
+
+    def test_a_202_that_was_never_held_is_still_a_refusal(self):
+        engine = FakeEngine()
+        engine.call = lambda *_a, **_k: clients.Reply(
+            202, {"apps_sync_error": "the apps did not follow"}
+        )
+
+        with pytest.raises(RuntimeError, match="refused: 202"):
+            fetcher.create_source(
+                engine,
+                {
+                    "source": "cw1",
+                    "fetcher": {"config": {"services": [{"name": "cloudtrail"}]}},
+                },
+            )
+
+
+class TestADeployTheEngineHeld:
+    """A held deploy is applied by the engine's own tick once its review merges."""
+
+    NAME = "fb0123abcd"
+
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch):
+        monkeypatch.setattr(review, "POLL_SECONDS", 0.0)
+
+    def _held(self, forge, applied_after: int):
+        link = forge.open_pull(9)
+        engine = clients.Engine("https://dfe.example", "admin", "pw", rows=[])
+        engine.token = "t"
+        reads: list[str] = []
+        record = {
+            "applied": True,
+            "version": "1.0.0",
+            "topics_ensured": [f"{self.NAME}_land"],
+            "apps_synced": ["deploy instance"],
+        }
+
+        def request(method, path, body=None, *, auth=True):
+            if method == "POST":
+                return clients.Reply(
+                    200,
+                    {
+                        "version": "1.0.0",
+                        "applied": False,
+                        "review_required": True,
+                        "pr_url": link,
+                    },
+                    {"X-DFE-Review-Required": "true", "X-DFE-PR-Url": link},
+                )
+            reads.append(path)
+            shown = {**record, "applied": len(reads) >= applied_after}
+            return clients.Reply(
+                200, {"versions": {"1.0.0": {"source_deployment": shown}}}
+            )
+
+        engine._request = request
+        return engine, reads
+
+    def test_the_deploy_reads_the_record_the_engine_wrote_when_it_applied(self, forge):
+        engine, reads = self._held(forge, applied_after=3)
+
+        deployed = steps.deploy(engine, self.NAME)
+
+        assert deployed["applied"] is True
+        assert deployed["topics_ensured"] == [f"{self.NAME}_land"]
+        assert deployed["apps_synced"] == ["deploy instance"]
+        assert len(reads) == 4
+        assert forge.pulls[("dfe-admin", "deploy", 9)] == "merged"
+        assert [row.status for row in engine.rows] == ["done"]
+
+    def test_a_deploy_the_engine_never_applies_fails_the_step_naming_the_wait(
+        self, forge, monkeypatch
+    ):
+        engine, _ = self._held(forge, applied_after=10**9)
+        monkeypatch.setattr(review, "DEPLOY_DEADLINE", 0.0)
+
+        with pytest.raises(review.ReviewError, match="did not show it within 0s"):
+            steps.deploy(engine, self.NAME)
+
+    def test_a_deploy_applied_by_the_apps_that_could_not_follow_is_refused(self, forge):
+        engine, _ = self._held(forge, applied_after=1)
+        straight = engine._request
+
+        def request(method, path, body=None, *, auth=True):
+            reply = straight(method, path, body, auth=auth)
+            if method == "GET":
+                reply.body["versions"]["1.0.0"]["source_deployment"][
+                    "apps_sync_error"
+                ] = "argo could not render it"
+            return reply
+
+        engine._request = request
+
+        with pytest.raises(RuntimeError, match="argo could not render it"):
+            steps.deploy(engine, self.NAME)
 
 
 class TestTheArchiveIsAskedForWhereAnArchiverRuns:

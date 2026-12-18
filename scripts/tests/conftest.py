@@ -1,6 +1,7 @@
 #  Project:      dfe-infra
 #  File:         conftest.py
-#  Purpose:      Size pytest-xdist's `-n auto` to the cores and memory the host has free
+#  Purpose:      Size pytest-xdist's `-n auto` to the cores and memory the host has free,
+#                and name the fake forge the acceptance tests merge reviews through
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -14,9 +15,12 @@ load average, and half the free memory. An explicit `-n 4` never reaches this ho
 
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from _forge import FakeForge
 
 # Peak RSS of one worker on this suite, with headroom.
 WORKER_MEM_MB = 1024
@@ -103,3 +107,20 @@ def pytest_runtest_setup(item):
         gate = tool_gate(tool, shutil.which(tool), on_ci())
         if gate is not None:
             (pytest.fail if gate[0] == "fail" else pytest.skip)(gate[1])
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeForge]:
+    """A forgejo the acceptance suites merge reviews through, named by the DFE_E2E_FORGE_* env."""
+    with FakeForge() as server:
+        monkeypatch.setenv("DFE_E2E_FORGE_URL", server.url)
+        monkeypatch.setenv("DFE_E2E_FORGE_USER", server.USER)
+        monkeypatch.setenv("DFE_E2E_FORGE_PASSWORD", server.PASSWORD)
+        yield server
+
+
+@pytest.fixture(autouse=True)
+def _no_forge_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test starts with no forge named, so a held write is the failure it would be unprovisioned."""
+    for name in ("URL", "USER", "PASSWORD"):
+        monkeypatch.delenv(f"DFE_E2E_FORGE_{name}", raising=False)

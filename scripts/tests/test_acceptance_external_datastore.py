@@ -273,7 +273,8 @@ def test_an_external_datastore_is_dialled_directly_with_no_forward(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     did = _acceptance(monkeypatch, tmp_path, EXTERNAL)
-    assert [args[0] for args in did["forwards"]] == ["receiver", "engine"]
+    # No datastore forward. The deploy repo's forge is forwarded for every suite.
+    assert [args[0] for args in did["forwards"]] == ["receiver", "engine", "git"]
     assert did["probed"] == [f"https://{HOST}:8443/ping"]
     assert did["ch"] == {
         "DFE_E2E_CH_HOST": HOST,
@@ -285,7 +286,12 @@ def test_an_external_datastore_is_dialled_directly_with_no_forward(
         "DFE_E2E_CH_DB": "dfe",
     }
     # The copy clickhouse-cluster projects for the apps, never the server's own namespace.
-    assert did["secrets"] == [(APP_NAMESPACE, "clickhouse-admin-password", "password")]
+    # Beside the engine's push credential for the forge, which every suite merges reviews with.
+    assert did["secrets"] == [
+        (APP_NAMESPACE, "clickhouse-admin-password", "password"),
+        (APP_NAMESPACE, "dfe-deploy-repo-auth", "username"),
+        (APP_NAMESPACE, "dfe-deploy-repo-auth", "password"),
+    ]
     assert did["cluster_reads"] == [
         ["kubectl", "-n", "argocd", "get", "secret", "dfe-cluster"]
     ]

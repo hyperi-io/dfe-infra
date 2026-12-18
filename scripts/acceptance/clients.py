@@ -24,10 +24,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
+
+from acceptance import review
+from acceptance.onboarding import wizard
 
 
 def tls_context(verify: bool) -> ssl.SSLContext | None:
@@ -44,9 +47,47 @@ def tls_context(verify: bool) -> ssl.SSLContext | None:
 class Reply:
     status: int
     body: object
+    headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    #: What merging the review did, set once the engine held the write and it merged.
+    settled: review.Settled | None = None
 
     def __getitem__(self, key: str):
         return self.body[key]  # type: ignore[index]
+
+    @property
+    def held(self) -> review.Held | None:
+        """The review the engine sent this write to, or None when it went to main."""
+        return review.held_by(self.headers, self.body)
+
+
+#: The engine route the console's Add Source posts to, whatever origin serves it.
+SOURCES_ROUTE = "/api/v1/sources"
+
+
+def source_created(response) -> bool:
+    """Whether a reply the browser saw is the engine answering the console's Add Source."""
+    path = urllib.parse.urlsplit(response.url).path.rstrip("/")
+    return response.request.method == "POST" and path.endswith(SOURCES_ROUTE)
+
+
+def reply_from_response(response) -> Reply:
+    """A reply the browser saw, read as an API call's, so the console's write is judged the same way.
+
+    Args:
+        response: A Playwright response.
+
+    Returns:
+        The status, the headers and the JSON body, or the text where it is not JSON.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text()
+    return Reply(response.status, body, dict(response.headers))
+
+
+# The deploy route, whose merged review is shown by the engine's converge tick.
+_DEPLOY_ROUTE = re.compile(r"/sources/([^/]+)/deploy")
 
 
 @dataclass
@@ -64,6 +105,8 @@ class Engine:
     verify: bool = True
     token: str = field(default="", repr=False)
     new_password: str = field(default="", repr=False)
+    #: The run's step table, which each review a held write opened adds a row to.
+    rows: list[wizard.StepResult] | None = field(default=None, repr=False)
 
     def login(self) -> None:
         reply = self._request(
@@ -108,17 +151,88 @@ class Engine:
             raise RuntimeError(
                 f"forced password change failed: {changed.status} {changed.body}"
             )
+        held = changed.held
+        if held is not None:
+            # The live account already holds the password. The merge makes it survive a rebuild, so a
+            # failure is a row and does not stop the run.
+            self._record(
+                review.settle(held, f"the forced password change for '{self.user}'")
+            )
         # The change ends every session the account held, so call() signs in again on the next 401.
         self.password = self.new_password
 
     def call(self, method: str, path: str, body: object = None) -> Reply:
+        """One API call. A write the engine held for review is merged here and waited for.
+
+        In production with gitops mode team the engine answers a write with a review
+        and leaves main alone, so a caller that read the reply as applied would go on
+        against a deployment that has not changed. A direct write returns as it came.
+
+        Raises:
+            review.ReviewError: The engine held the write and it could not be merged,
+                or the engine did not show it once it was.
+        """
         if not self.token:
             self.login()
         reply = self._request(method, path, body)
         if reply.status == 401:
             self.login()
             reply = self._request(method, path, body)
+        held = reply.held if method != "GET" else None
+        if held is not None:
+            landed, deadline = self._landing(method, path, body, reply)
+            outcome = review.settle(held, f"{method} {path}", landed, deadline)
+            self._record(outcome)
+            if not outcome.ok:
+                raise review.ReviewError(outcome.detail)
+            reply.settled = outcome
         return reply
+
+    def _record(self, outcome: review.Settled) -> None:
+        if self.rows is not None:
+            self.rows.append(outcome.row())
+
+    def _landing(
+        self, method: str, path: str, body: object, reply: Reply
+    ) -> tuple[Callable[[], bool] | None, float]:
+        """The read that shows a merged write, and how long the engine gets to show it.
+
+        A create is shown by the source reading back. A deploy is shown by the
+        engine's converge tick applying it, which is the deploy record turning
+        applied. Every other write is covered by the wait of the step after it.
+        """
+        route = path.partition("?")[0]
+        answer = reply.body if isinstance(reply.body, dict) else {}
+        if method == "POST" and route == "/sources" and isinstance(body, dict):
+            if body.get("source"):
+                return self._sources_read([str(body["source"])]), review.CREATE_DEADLINE
+        if method == "POST" and route == "/sources/from-catalogue":
+            names = [str(name) for name in answer.get("awaiting_review") or []]
+            if names:
+                return self._sources_read(names), review.CREATE_DEADLINE
+        deploy = _DEPLOY_ROUTE.fullmatch(route)
+        if method == "POST" and deploy and answer.get("version"):
+            applied = self._deploy_applied(deploy[1], str(answer["version"]))
+            return applied, review.DEPLOY_DEADLINE
+        return None, review.CREATE_DEADLINE
+
+    def _sources_read(self, names: list[str]) -> Callable[[], bool]:
+        return lambda: all(
+            self.call("GET", f"/sources/{name}").status == 200 for name in names
+        )
+
+    def _deploy_applied(self, name: str, version: str) -> Callable[[], bool]:
+        def applied() -> bool:
+            current = self.call("GET", f"/sources/{name}")
+            versions = (
+                current.body.get("versions") if isinstance(current.body, dict) else None
+            )
+            record = ((versions or {}).get(version) or {}).get(
+                "source_deployment"
+            ) or {}
+            return current.status == 200 and record.get("applied") is True
+
+        return applied
 
     def _request(
         self, method: str, path: str, body: object = None, *, auth: bool = True
@@ -139,14 +253,16 @@ class Engine:
             ) as response:
                 raw = response.read()
                 status = response.status
+                answered = dict(response.headers.items())
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             status = exc.code
+            answered = dict(exc.headers.items())
         try:
             decoded = json.loads(raw) if raw else None
         except ValueError:
             decoded = raw.decode(errors="replace")
-        return Reply(status, decoded)
+        return Reply(status, decoded, answered)
 
 
 #: A stored row's record as JSON text. dfe-loader writes a JSON payload to ``_json`` alone and
@@ -309,22 +425,30 @@ def remove_source(
         method="DELETE",
         headers={"Authorization": f"Bearer {token}"},
     )
-    status = ""
+    status, held = "", None
     try:
         with urllib.request.urlopen(
             request, timeout=120, context=tls_context(verify)
         ) as response:
             status = str(response.status)
+            held = _held_delete(response.headers, response.read())
     except urllib.error.HTTPError as exc:
         status = str(exc.code)
     except (urllib.error.URLError, OSError) as exc:
         status = type(exc).__name__
 
+    reviewed = ""
+    if held is not None:
+        outcome = review.settle(held, f"DELETE /sources/{name}")
+        if not outcome.ok:
+            return f"could NOT remove {name}: {outcome.detail}"
+        reviewed = f"; {outcome.detail}"
+
     until = time.monotonic() + deadline
     while True:
         try:
             if name not in source_names(engine_url, verify, token):
-                return f"removed {name} (delete answered {status})"
+                return f"removed {name} (delete answered {status}{reviewed})"
         except urllib.error.URLError, OSError, ValueError, KeyError:
             pass
         if time.monotonic() >= until:
@@ -332,6 +456,15 @@ def remove_source(
                 f"could NOT remove {name}: still there {deadline:.0f}s after a {status}"
             )
         time.sleep(5)
+
+
+def _held_delete(headers: Mapping[str, str], raw: bytes) -> review.Held | None:
+    """The review a delete's reply names, or None when the delete went to main."""
+    try:
+        body = json.loads(raw) if raw else None
+    except ValueError:
+        body = None
+    return review.held_by(headers, body)
 
 
 def engine_token(engine_url: str, verify: bool, user: str, password: str) -> str:
@@ -364,8 +497,6 @@ def setup_status(engine_url: str, verify: bool) -> dict:
     Raises:
         OnboardingError: The engine would not answer.
     """
-    from acceptance.onboarding import wizard
-
     url = f"{engine_url.rstrip('/')}/api/v1/auth/setup-status"
     try:
         with urllib.request.urlopen(

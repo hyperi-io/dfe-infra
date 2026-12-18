@@ -612,12 +612,26 @@ def test_expected_fail_an_unknown_suite_is_refused_at_parse_time(
 
 
 def _acceptance(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *argv: str, expect: int = 0
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *argv: str,
+    expect: int = 0,
+    secrets: dict[tuple[str, str, str], str] | None = None,
+    down: tuple[str, ...] = (),
 ) -> tuple[list[tuple], dict[str, str]]:
     """Run cmd_acceptance --suite source with the cluster stubbed out.
 
-    Returns the forwards it started and the env the source runner was handed,
-    empty when the runner never started.
+    Args:
+        monkeypatch: The pytest patcher.
+        tmp_path: Where the run's screenshots go.
+        *argv: Further `acceptance` arguments.
+        expect: The exit code the run is meant to give.
+        secrets: What the cluster's Secrets hold, by (namespace, name, key).
+        down: Forwards whose endpoint never answers.
+
+    Returns:
+        The forwards it started and the env the source runner was handed,
+        empty when the runner never started.
     """
     forwards: list[tuple] = []
     seen: dict[str, dict[str, str]] = {}
@@ -631,10 +645,18 @@ def _acceptance(
         return Done()
 
     monkeypatch.setattr(dfeops, "_forward", lambda *args, **_k: forwards.append(args))
-    monkeypatch.setattr(dfeops, "_forward_ready", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        dfeops, "_forward_ready", lambda _url, label, *_a, **_k: label not in down
+    )
     monkeypatch.setattr(dfeops, "_external_datastore", lambda _kube: None)
     monkeypatch.setattr(dfeops, "_taken_ports", lambda _ports: [])
-    monkeypatch.setattr(dfeops, "_secret_value", lambda *_a, **_k: "")
+    monkeypatch.setattr(
+        dfeops,
+        "_secret_value",
+        lambda _kube, namespace, name, key: (secrets or {}).get(
+            (namespace, name, key), ""
+        ),
+    )
     monkeypatch.setattr(dfeops, "_pods_of", lambda *_a, **_k: [])
     monkeypatch.setattr(dfeops, "_resolves", lambda _host: True)
     monkeypatch.setattr(
@@ -685,6 +707,55 @@ def test_a_password_the_env_file_names_wins(
     )
     _forwards, env = _acceptance(monkeypatch, tmp_path, "--env-file", str(env_file))
     assert env[dfeops.NEW_ADMIN_PASSWORD_VAR] == "chosen-by-the-operator"
+
+
+# bootstrap.sh [4c] writes the engine's push credential in the app namespace, beside the engine.
+FORGE_LOGIN = {
+    ("dfe-local", "dfe-deploy-repo-auth", "username"): "dfe-admin",
+    ("dfe-local", "dfe-deploy-repo-auth", "password"): "forge-secret",
+}
+FORGE_ENV = (
+    dfeops.FORGE_URL_VAR,
+    dfeops.FORGE_USER_VAR,
+    dfeops.FORGE_PASSWORD_VAR,
+)
+
+
+def test_every_suite_forwards_the_deploy_repos_forge_and_hands_over_its_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The engine holds writes for review in production+team, and a suite merges what it holds."""
+    forwards, env = _acceptance(monkeypatch, tmp_path, secrets=FORGE_LOGIN)
+
+    git = next(args for args in forwards if args[0] == "git")
+    assert git[2:6] == ("forgejo", "svc/dfe-forgejo", 13000, 3000)
+    assert env[dfeops.FORGE_URL_VAR] == "http://localhost:13000"
+    assert env[dfeops.FORGE_USER_VAR] == "dfe-admin"
+    assert env[dfeops.FORGE_PASSWORD_VAR] == "forge-secret"
+
+
+@pytest.mark.parametrize(
+    ("secrets", "down", "named"),
+    [
+        pytest.param(FORGE_LOGIN, (), True, id="forwarded-and-signed-in"),
+        pytest.param({}, (), False, id="no-login-to-read"),
+        pytest.param(FORGE_LOGIN, ("git",), False, id="forge-never-answers"),
+    ],
+)
+def test_a_forge_the_suite_cannot_sign_in_to_is_left_unnamed_not_fatal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+    secrets: dict,
+    down: tuple[str, ...],
+    named: bool,
+) -> None:
+    """A deployment that commits to main never needs it, and one that does fails the write that held."""
+    _forwards, env = _acceptance(monkeypatch, tmp_path, secrets=secrets, down=down)
+
+    assert env["DFE_E2E_ADMIN_PASSWORD"] == "minted"
+    assert all((var in env) is named for var in FORGE_ENV)
+    assert "forge-secret" not in capsys.readouterr().err
 
 
 def test_terraform_outputs_name_the_namespace_the_forwards_open_in(

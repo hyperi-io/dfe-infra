@@ -28,7 +28,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from acceptance.clients import Datastore, Engine, remove_source, run_name, table_ref
+from acceptance.clients import (
+    Datastore,
+    Engine,
+    remove_source,
+    reply_from_response,
+    run_name,
+    source_created,
+    table_ref,
+)
 from acceptance.onboarding import run as onboarding
 from acceptance.onboarding import wizard
 from acceptance.source import beats, edgestream, fetcher, flow, steps, syslog
@@ -43,14 +51,12 @@ SHIPPED = ("logstash", "beats")
 # How long a committed file is waited for on the engine, since the console's own
 # notice is per panel and a panel the run has left keeps its copy.
 COMMIT_DEADLINE = 180.0
-# The engine route the console's Add Source posts to, whatever origin serves it.
-SOURCES_ROUTE = "/api/v1/sources"
 
 
-def source_created(response) -> bool:
-    """Whether a reply the browser saw is the engine answering the console's Add Source."""
-    path = urlsplit(response.url).path.rstrip("/")
-    return response.request.method == "POST" and path.endswith(SOURCES_ROUTE)
+def file_written(response) -> bool:
+    """Whether a reply the browser saw is the engine answering the console's Commit file."""
+    path = urlsplit(response.url).path
+    return response.request.method in ("PUT", "POST") and "/files/" in path
 
 
 def receiver_exposition(args: argparse.Namespace) -> list[str]:
@@ -283,13 +289,28 @@ class FilebeatCase(Case):
         # The console shows no restart hint, so the reply it was handed is read here.
         with page.expect_response(source_created, timeout=STEP_TIMEOUT_MS) as created:
             driver.button("Add Source").last.click(timeout=STEP_TIMEOUT_MS)
-        page.get_by_text("Source created successfully").wait_for(
-            timeout=STEP_TIMEOUT_MS
-        )
-        driver.record("add-source", "done", f"the console created {self.name}")
-        return steps.reply_hints(created.value.json()) + self._record_transform(
-            run, refused
-        )
+        reply = reply_from_response(created.value)
+        held = reply.held
+        if held is None:
+            page.get_by_text("Source created successfully").wait_for(
+                timeout=STEP_TIMEOUT_MS
+            )
+            driver.record("add-source", "done", f"the console created {self.name}")
+        else:
+            onboarding.settle_review(
+                driver,
+                held,
+                f"the console's create of {self.name}",
+                landed=lambda: (
+                    run.engine.call("GET", f"/sources/{self.name}").status == 200
+                ),
+            )
+            driver.record(
+                "add-source",
+                "done",
+                f"the console created {self.name}, after its review merged",
+            )
+        return steps.reply_hints(reply.body) + self._record_transform(run, refused)
 
     def _pick_transform(self, page) -> None:
         """Transform tab: Define Transform, then the engine the catalogue offers.
@@ -435,15 +456,22 @@ class FilebeatCase(Case):
         )
         landed = []
         for set_name, filename, content in wanted:
-            self._commit_file(page, set_name, filename, content)
+            self._commit_file(run, set_name, filename, content)
             size = self._wait_committed(run, set_name, filename, len(content))
             landed.append(f"{filename} {size} bytes")
         return (
             f"the console committed {', '.join(landed)} to {self.service}/{self.name}"
         )
 
-    def _commit_file(self, page, set_name: str, filename: str, content: str) -> None:
-        """New file, name it, put the content in the editor, Commit file."""
+    def _commit_file(
+        self, run: Run, set_name: str, filename: str, content: str
+    ) -> None:
+        """New file, name it, put the content in the editor, Commit file.
+
+        A deployment that reviews writes answers the commit with a review, which
+        is merged here so the wait on the engine that follows has a file to find.
+        """
+        page = run.driver.page
         tab = page.get_by_role("tab", name=set_name, exact=True)
         if tab.count():
             tab.first.click(timeout=STEP_TIMEOUT_MS)
@@ -458,9 +486,15 @@ class FilebeatCase(Case):
         page.keyboard.insert_text(content)
         # Live autocompletion opens on the insert and would swallow the click.
         page.keyboard.press("Escape")
-        page.get_by_role("button", name="Commit file").first.click(
-            timeout=EDITOR_TIMEOUT_MS
-        )
+        with page.expect_response(file_written, timeout=EDITOR_TIMEOUT_MS) as written:
+            page.get_by_role("button", name="Commit file").first.click(
+                timeout=EDITOR_TIMEOUT_MS
+            )
+        held = reply_from_response(written.value).held
+        if held is not None:
+            onboarding.settle_review(
+                run.driver, held, f"the console's commit of {set_name}/{filename}"
+            )
 
     def _wait_committed(self, run: Run, set_name: str, filename: str, size: int) -> int:
         """The file as the engine holds it, which is the proof the commit landed."""

@@ -2157,6 +2157,15 @@ SUITES = (ONBOARDING_SUITE, "flows", SOURCE_SUITE, EDGE_SUITE, "all")
 RECEIVER_INGEST_PORT = 8080
 # The receiver URL the hunt runner POSTs the alert-delivery flow's alert to.
 ALERT_SINK_VAR = "DFE_E2E_ALERT_SINK_URL"
+# The engine's push credential for the deploy repo, in the app namespace (bootstrap.sh [4c]). Every
+# suite merges the review a held write opens with it, through the forge's API.
+DEPLOY_REPO_AUTH_SECRET = "dfe-deploy-repo-auth"
+# The forgejo suites forward, and who they sign in as: read by the suites' acceptance/review.py.
+FORGE_URL_VAR = "DFE_E2E_FORGE_URL"
+FORGE_USER_VAR = "DFE_E2E_FORGE_USER"
+FORGE_PASSWORD_VAR = "DFE_E2E_FORGE_PASSWORD"
+# How long a suite that does not itself need the forge waits for its forward before running without it.
+FORGE_FORWARD_WAIT = 20.0
 
 
 def alert_sink_url(target: str, namespace: str) -> str:
@@ -2606,6 +2615,36 @@ def cmd_acceptance(args: argparse.Namespace) -> int:
     return rc
 
 
+def _forge_env(kube: list[str], namespace: str, git_port: int) -> dict[str, str]:
+    """The env that lets a suite merge the review a held write opens, or none when it cannot sign in.
+
+    A deployment that commits straight to main never needs it. One that reviews
+    writes fails the step that held one, saying the forge was not reachable.
+
+    Args:
+        kube: kubectl argv prefix.
+        namespace: The app namespace, where the engine's push credential lives.
+        git_port: The local port the deploy repo's forge is forwarded to.
+
+    Returns:
+        DFE_E2E_FORGE_URL, _USER and _PASSWORD, read from the cluster's own secret.
+    """
+    user = _secret_value(kube, namespace, DEPLOY_REPO_AUTH_SECRET, "username")
+    password = _secret_value(kube, namespace, DEPLOY_REPO_AUTH_SECRET, "password")
+    if not (user and password):
+        print(
+            f"  forge: the deploy repo's push login in {namespace} is empty, so a write "
+            "the engine holds for review cannot be merged here",
+            file=sys.stderr,
+        )
+        return {}
+    return {
+        FORGE_URL_VAR: f"http://localhost:{git_port}",
+        FORGE_USER_VAR: user,
+        FORGE_PASSWORD_VAR: password,
+    }
+
+
 def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> int:
     """cmd_acceptance's run, which adds the pod-log follower it starts to `followers`."""
     settings = dict(os.environ)
@@ -2723,11 +2762,9 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
                 f"  {host} does not resolve here: mapping {', '.join(mapped)} to the gateway at {address}",
                 file=sys.stderr,
             )
-    # The edge suite writes the ingest allow list through the deploy repo's own API.
-    if EDGE_SUITE in steps:
-        forwards.append(
-            ("git", args.git_namespace, args.git_target, args.git_port, 3000)
-        )
+    # The edge suite writes the ingest allow list through the deploy repo's own API, and every
+    # suite merges the review a write opens there when the engine holds writes for review.
+    forwards.append(("git", args.git_namespace, args.git_target, args.git_port, 3000))
     syslog_case = SOURCE_SUITE in steps and args.source_case == "syslog"
     if _refuse_taken_ports(local for _label, _ns, _target, local, _remote in forwards):
         return 1
@@ -2804,9 +2841,12 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             file=sys.stderr,
         )
         return 1
-    if EDGE_SUITE in steps and not _forward_ready(
-        f"http://localhost:{args.git_port}/api/healthz", "git", 45.0
-    ):
+    forge_up = _forward_ready(
+        f"http://localhost:{args.git_port}/api/healthz",
+        "git",
+        45.0 if EDGE_SUITE in steps else FORGE_FORWARD_WAIT,
+    )
+    if EDGE_SUITE in steps and not forge_up:
         stop.set()
         print(
             f"the edge suite writes the ingest allow list to the deploy repo's {INGEST_ALLOW_FILE}, and "
@@ -2847,6 +2887,7 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             "DFE_E2E_TRANSPORT": transport,
         }
     )
+    env.update(_forge_env(kube, namespace, args.git_port) if forge_up else {})
     # The hunt runner POSTs alerts from inside the cluster, where the receiver's
     # localhost forward does not exist. A caller's own value wins.
     sink = alert_sink_url(args.receiver_target, namespace)
@@ -7003,8 +7044,9 @@ def build_parser() -> argparse.ArgumentParser:
     ac.add_argument(
         "--git-target",
         default="svc/dfe-forgejo",
-        help="port-forward target for the bundled deploy repo, which the edge suite writes "
-        f"the ingest allow list to ({INGEST_ALLOW_FILE})",
+        help="port-forward target for the bundled deploy repo. Every suite merges the review "
+        "a held write opens there, and the edge suite writes the ingest allow list to it "
+        f"({INGEST_ALLOW_FILE})",
     )
     ac.add_argument(
         "--git-namespace",

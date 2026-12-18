@@ -43,13 +43,23 @@ import os
 import re
 import socket
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import access_summary as access_summary_file
 
-from acceptance.clients import engine_token, remove_source, run_name, setup_status
+from acceptance import review
+from acceptance.clients import (
+    Engine,
+    engine_token,
+    remove_source,
+    reply_from_response,
+    run_name,
+    setup_status,
+    source_created,
+)
 from acceptance.onboarding import wizard
 
 # The nav entries every role sees, so the check is a rendered console rather than
@@ -178,24 +188,65 @@ def first_user_password(issued: str, new_admin_password: str) -> str:
     return new_admin_password or issued
 
 
+def settle_review(
+    driver: Driver,
+    held: review.Held,
+    what: str,
+    landed: Callable[[], bool] | None = None,
+    deadline: float = review.CREATE_DEADLINE,
+    *,
+    required: bool = True,
+) -> review.Settled:
+    """Merge the review a write opened, record it in the step table, and say whether it landed.
+
+    Args:
+        driver: The session whose table the row joins.
+        held: The review the engine opened.
+        what: The write, as the row names it.
+        landed: A read that is true once the engine shows the write, or None.
+        deadline: Seconds the engine gets to show it once merged.
+        required: Whether a review that did not land ends the step.
+
+    Returns:
+        The outcome, already recorded.
+
+    Raises:
+        review.ReviewError: The review did not land and *required* is set.
+    """
+    outcome = review.settle(held, what, landed, deadline)
+    driver.record(review.SLUG, "done" if outcome.ok else "failed", outcome.detail)
+    if required and not outcome.ok:
+        raise review.ReviewError(outcome.detail)
+    return outcome
+
+
 def pass_account_review(driver: Driver, user: str) -> None:
-    """Record the review a reviewed deployment opened for a password change, then go past it.
+    """Merge the review a reviewed deployment opened for a password change, then go past it.
 
     A deployment that reviews account changes keeps the console on the change form,
     showing the review, until the admin continues. Continuing signs the admin out.
+    The live account already holds the new password, and the merge makes it survive
+    a rebuild, so a review that cannot be merged fails the run and the walk goes on.
 
     Args:
         driver: The browser session, on the review the change opened.
         user: The account whose password changed.
     """
     link = driver.page.get_by_role("link", name=REVIEW_LINK, exact=True)
-    review = link.get_attribute("href") if link.count() else ""
+    review_url = link.get_attribute("href") if link.count() else ""
     detail = (
-        f"'{user}' password change opened review {review}"
-        if review
+        f"'{user}' password change opened review {review_url}"
+        if review_url
         else f"'{user}' password change waits on a merge the console names, with no review link"
     )
     driver.record("account-review", "done", detail)
+    if review_url:
+        settle_review(
+            driver,
+            review.Held(review_url),
+            f"'{user}' password change",
+            required=False,
+        )
     driver.button("Continue").click(timeout=STEP_TIMEOUT_MS)
     driver.page.wait_for_url(
         lambda url: CHANGE_PASSWORD_PATH not in url, timeout=STEP_TIMEOUT_MS * 2
@@ -474,13 +525,68 @@ def fill_source_form(driver: Driver, name: str) -> None:
         shared.check(timeout=STEP_TIMEOUT_MS)
 
 
+def add_source(driver: Driver, engine: Engine | None = None) -> str:
+    """Add one source through the console's drawer, and say what it was called.
+
+    A deployment that reviews writes answers the create with a review. That is
+    merged through the forge, then waited for in *engine*'s reads when one is given.
+
+    Args:
+        driver: The session, on the Sources page.
+        engine: The client that reads the source back once its review merged.
+
+    Returns:
+        The source's name.
+
+    Raises:
+        review.ReviewError: The create was held and its review did not land.
+    """
+    name = run_name("onboard")
+    driver.button("Add Source").first.click(timeout=STEP_TIMEOUT_MS)
+    fill_source_form(driver, name)
+    with driver.page.expect_response(
+        source_created, timeout=STEP_TIMEOUT_MS
+    ) as created:
+        driver.button("Add Source").last.click(timeout=STEP_TIMEOUT_MS)
+    held = reply_from_response(created.value).held
+    if held is None:
+        driver.page.get_by_text("Source created successfully").wait_for(
+            timeout=STEP_TIMEOUT_MS
+        )
+        driver.record("create-source", "done", f"created {name} through the console")
+        return name
+    settle_review(
+        driver,
+        held,
+        f"the console's create of {name}",
+        landed=(
+            (lambda: engine.call("GET", f"/sources/{name}").status == 200)
+            if engine
+            else None
+        ),
+    )
+    driver.record(
+        "create-source",
+        "done",
+        f"created {name} through the console, after its review merged",
+    )
+    return name
+
+
 def check_console(
-    driver: Driver, user: str, password: str, new_password: str = ""
+    driver: Driver,
+    user: str,
+    password: str,
+    new_password: str = "",
+    engine: Engine | None = None,
 ) -> str:
     """Log in as the account the wizard made, and use the console once.
 
     ``new_password`` is for the admin, when no first user was made: a deployment
     set up by other means can still hold it on its issued password.
+
+    A deployment that reviews writes answers the create with a review, which is
+    merged through the forge and then waited for in *engine*'s reads.
 
     Returns:
         The source it created, for the caller to remove. Empty when it made none.
@@ -508,15 +614,7 @@ def check_console(
         "navigation", "done", f"the console renders {', '.join(CONSOLE_LANDMARKS)}"
     )
 
-    name = run_name("onboard")
-    driver.button("Add Source").first.click(timeout=STEP_TIMEOUT_MS)
-    fill_source_form(driver, name)
-    driver.button("Add Source").last.click(timeout=STEP_TIMEOUT_MS)
-    driver.page.get_by_text("Source created successfully").wait_for(
-        timeout=STEP_TIMEOUT_MS
-    )
-    driver.record("create-source", "done", f"created {name} through the console")
-    return name
+    return add_source(driver, engine)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -628,11 +726,22 @@ def run(args: argparse.Namespace) -> int:
             # The console session is the first user's when this run created one,
             # otherwise the admin's.
             made_first_user = not complete and wizard.FIRST_USER in expected
+            # Reads as the admin, for a create the deployment held for review.
+            engine = Engine(
+                args.engine_url,
+                admin_user,
+                admin_password,
+                not args.insecure,
+                new_password=new_admin_password,
+                rows=driver.results,
+            )
             if made_first_user:
-                created = check_console(driver, args.first_user, first_password)
+                created = check_console(
+                    driver, args.first_user, first_password, engine=engine
+                )
             else:
                 created = check_console(
-                    driver, admin_user, admin_password, new_admin_password
+                    driver, admin_user, admin_password, new_admin_password, engine
                 )
         except Exception as exc:  # a Playwright timeout IS the finding
             driver.record(
@@ -664,7 +773,14 @@ def run(args: argparse.Namespace) -> int:
             )
         )
 
-    held = (password, admin_password, first_password, new_admin_password, token)
+    held = (
+        password,
+        admin_password,
+        first_password,
+        new_admin_password,
+        token,
+        os.environ.get(review.FORGE_PASSWORD_VAR, ""),
+    )
     print()
     print(wizard.redact(wizard.report_table(driver.results), held))
     print(f"\nscreenshots: {shots}")
