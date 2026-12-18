@@ -1,0 +1,185 @@
+<!--
+Project:   dfe-infra
+File:      docs/threat-model-reference.md
+Purpose:   Per-hop transport detail and the accepted-risk register behind the exposure model
+Language:  Markdown
+
+License:   BUSL-1.1
+Copyright: (c) 2026 HYPERI PTY LIMITED
+-->
+
+# DFE exposure model reference
+
+The detail behind [the exposure model](threat-model.md): what each in-cluster hop speaks, and why each accepted risk is accepted. Read the model first, and come here to grade a finding against a specific hop or advisory.
+
+## In-cluster transport
+
+A deployment that has a CA runs its in-cluster hops over TLS with verification on. dfe-docker Compose stays on HTTP, because there's nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+
+### dfe-engine, its hunt runner and keda shim to ClickHouse
+
+HTTPS 8443, verified against the certificate's CA.
+
+### dfe-loader to ClickHouse
+
+HTTPS 8443, verified.
+
+### dfe-hyperdx to ClickHouse
+
+HTTPS on the connection the engine hands it, verified.
+
+### dfe-hyperdx to its DocumentDB store
+
+TLS on 10260, verified against the store's cert-manager CA, SCRAM-SHA-256. The gateway serves no plaintext.
+
+### OTel collector to ClickHouse
+
+Native TLS 9440, verified, under the same CA rule as the apps.
+
+### dfe-ops acceptance to ClickHouse
+
+HTTPS 8443 through its port-forward, verified against the CA copy in the app namespace.
+
+### Smoke tests and scripts run inside a ClickHouse pod
+
+Loopback in single mode, the operator's management port in cluster mode.
+
+### ClickHouse to Keeper, cluster mode
+
+TLS 2281, verified against the server certificate's CA. Keeper's raft port 9234 stays plaintext, which the operator offers no TLS for.
+
+### Clients to Strimzi Kafka, scale tier
+
+SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), P-384 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
+
+### Clients to the single-tier broker
+
+SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA.
+
+### KEDA's broker autoscaler to Strimzi Kafka
+
+SASL_SSL on 9093, verified against the internal CA.
+
+### Strimzi broker to broker
+
+mTLS on 9091, RSA from Strimzi's CA ([#1340](https://github.com/hyperi-io/dfe-infra/issues/1340)).
+
+### Kafbat to in-cluster Kafka
+
+SASL_SSL on 9093, verified against the internal CA as a PEM truststore, from the shared kafka values. An external broker needs an explicit `kafka.clusters` list.
+
+### Clients to a Redpanda cluster, scale tier
+
+SASL_SSL on 9093, the headless Service's Kafka listener, verified against the internal CA the kafka chart copies into the app namespace.
+
+### Kafka 9092
+
+No in-cluster client dials it. Strimzi and the single tier still bind SCRAM-SHA-512 over SASL_PLAINTEXT there until [#483](https://github.com/hyperi-io/dfe-infra/issues/483) closes it, and the Redpanda cluster's listeners are TLS only.
+
+### Sender to Push listener, direct transport
+
+The senders are the loader, archiver, transforms and the receiver's `pushgrpc`. The hop is plaintext gRPC.
+
+`inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. It's off by default: dfe-engine compiles every sender's endpoint as `http://`.
+
+### Edge gateway to engine, dfe-ui, dfe-hyperdx, Argo CD and receiver
+
+Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`.
+
+The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default.
+
+### dfe-ui to engine API, dfe-hyperdx to engine JWKS, engine to dfe-hyperdx API
+
+Plain HTTP. `https://` sits under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS.
+
+The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trusts the CA beside its own.
+
+### Apps and DaemonSet to OTel collector
+
+OTLP, plaintext, until scalo-rs adds `metrics.otel.tls` and `otel_tracing.tls`.
+
+## Accepted risks
+
+Each entry names the advisory or design, its package and component, and the decision with its revisit condition.
+
+### GHSA-qxc2-j82w-r537: faker in the docs-site build
+
+Package: `@faker-js/faker 5.5.3`. Component: the docs-site build, through docusaurus-plugin-openapi-docs and `postman-collection 5.3.1`. Decision: not reachable.
+
+postman-collection fills its dynamic variables from faker while CI generates the API reference pages, from the engine's own OpenAPI spec. No user input reaches it and nothing ships in the deployed stack.
+
+The fix is faker 10.x, and `postman-collection 5.3.1` calls faker 5's API, so it stays until postman-collection moves.
+
+### RUSTSEC-2024-0449: unsafe-libyaml in dfe-transform-vrl
+
+Package: `unsafe-libyaml 0.2.11`. Component: dfe-transform-vrl, through `vrl 0.35`'s serde_yaml_ng. Decision: accepted.
+
+It's an unmaintained notice, not a vulnerability, with no safe upgrade. `0.2.11` has no open memory-safety advisory: the one unsoundness advisory, RUSTSEC-2023-0075 (an unaligned write on 32-bit targets), was fixed in 0.2.10. No other Rust app's lock carries it.
+
+dfe-transform-vrl registers `vrl::stdlib::all()` (`src/engine/compiler.rs`), which includes VRL's `parse_yaml`, a `serde_yaml_ng::from_slice` call, so a transform program that calls `parse_yaml` hands libyaml whatever the event carries. Only a transform author writes that call. Ingested data cannot add one.
+
+Scanners are suppressed in dfe-transform-vrl's `deny.toml` and at the osv-scanner ignore in its `.hyperi-ci.yaml`. Revisit when vrl moves off serde_yaml_ng, or if a config path starts to accept YAML from an untrusted caller.
+
+### Design: VRL functions a transform author can call
+
+Package: `vrl 0.35`, with default-features off. Component: dfe-transform-vrl. Decision: accepted, narrowed.
+
+The build enables `compiler`, `stdlib-base`, `enable_crypto_functions` and `enable_system_functions`. Whoever can write a transform can run any VRL function the build includes, against every event it reads.
+
+The env and network functions (`get_env_var`, `http_request`, `dns_lookup`, `reverse_dns`) are not compiled in, so a transform cannot read the pod's environment or reach the network.
+
+The compiler refuses the functions that read a file (`parse_proto`, `encode_proto`, `validate_json_schema`, `parse_etld`'s `psl` argument) and the decoders with no output limit (`decode_gzip`, `decode_zlib`, `decode_zstd`, `decode_lz4`, `decode_snappy`), as undefined functions (`src/engine/compiler.rs`, `REFUSED_FUNCTIONS`).
+
+Only a user the engine authenticates and authorises for transform writes can author a program. Ingested data cannot. Revisit when a vrl upgrade adds a stdlib function that reads the host, or a bounded decoder lands.
+
+### Design: fetcher credential references
+
+Package: the `fetcher.config` credential fields. Component: dfe-fetcher and dfe-engine. Decision: accepted.
+
+The fields take `vault:`, `bao:`, `openbao:`, `env:` or `file:` references. The engine checks only that a fetcher credential is a reference, and the fetcher resolves it with the pod's own privileges (`crates/fetcher/src/config/builtin.rs`, `credential()`). The source author also sets the host the credential is sent to.
+
+So whoever holds `source:write` (`data_analyst`, `ingest_admin`) can reach any credential the fetcher pod can: the Kafka SASL credential in its environment, and every other source's credential. Where several orgs share one fetcher, that reach crosses the org fence.
+
+Only a user the engine authenticates and authorises can write a source, and every source is committed to the deploy repo's git history. Ingested data cannot set one. Grant `source:write` only to people trusted with the fetcher's credentials.
+
+Revisit if `source:write` goes to a role that should not hold platform credentials, or if one fetcher serves orgs that do not trust each other.
+
+### Design: no rate limit inside the dfe-hyperdx API
+
+Package: the dfe-hyperdx API routes. Component: dfe-hyperdx. Decision: accepted.
+
+The routes are `packages/api/src/api-app.ts`, `routers/api/*`, `routers/external-api/*`, `mcp/*` and `dfe/routers/*` (CodeQL js/missing-rate-limiting). Every route checks the engine's token before it does any work.
+
+The gateway rate-limits dfe-hyperdx's public route whenever `ui.public.hyperdx` publishes it (`ui.rate_limit`, on by default: a 6,000 a minute bucket the route's callers share and 1,200 a minute per client address, both per proxy replica). A limiter inside the fork would edit upstream Express files that every upstream merge has to carry.
+
+Not covered: the internal listener (private hostname, over the VPN) and dfe-docker, whose oauth2-proxy has no limiter. Both reach dfe-hyperdx only after login.
+
+Revisit if dfe-hyperdx takes a credential itself or stops checking the engine token per request.
+
+### zod v3 array walk in dfe-hyperdx
+
+Package: `zod 3.25.76`. Component: dfe-hyperdx. Decision: mitigated, not fixed.
+
+Any signed-in member reaches the v3 array walk through `/dashboards`, `/saved-search` and `/pinned-filters` request bodies, and the MCP SDK runs zod's v4 core on the engine-only `/mcp`. dfe-hyperdx's `security/patches/0004` answers 413 to a JSON body past 2,000 array elements or 20,000 object members before any route validates it. No 3.x release carries the fix.
+
+The 4.x copies in the repository are eslint, knip and Stryker tooling, not in the image. Scanners are suppressed with this reason in dfe-hyperdx's `osv-scanner.toml`. Revisit when a 3.x fix ships or the fork's routes move to zod 4.
+
+### Design: webhook URL guard in dfe-hyperdx
+
+Package: `packages/api/src/utils/validators.ts`. Component: dfe-hyperdx. Decision: not reachable in DFE.
+
+The guard fails open on a host that does not parse and checks no resolved address, so a name resolving to a cluster address passes.
+
+In DFE mode webhooks, the `/alerts` route, MCP and the external API are engine-only (`requireServicePrincipal`, `api-app.ts`), and the engine creates no webhooks. A member can still attach an alert to a dashboard tile, but it can notify only through a team webhook, so the guard is never reached. Revisit if webhooks open to users, or with DFE auth off.
+
+### Design: operator Keeper policy trusts a label anywhere
+
+Package: `clickhouse-operator 0.0.8`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
+
+The operator's managed Keeper NetworkPolicy (`networkpolicy.go` in its controller package) matches its label in any namespace. The policy the `KeeperCluster` turns on admits any pod labelled `clickhouse.com/role: operator`, from any namespace, to 2181, 2281 and 9123. So whoever can create a pod in any namespace can send Keeper four-letter words and create znodes at its root.
+
+The `KeeperCluster` holds the words to read-only ones (`clickhouse.keeper.fourLetterWords`), so `rcvr`, `rqld`, `ydld` and `csnp` are switched off, and znode creation at the root stays a denial-of-service route. They cannot read or write the znodes the servers create, which carry the servers' digest ACL.
+
+`data-ingress-policy` leaves the keepers out, so pods in the namespaces it lists need an operator or server role label, and raft 9234 takes keepers alone. A labelled pod in a namespace that policy never listed reaches the client ports as well. Policies are additive, so dfe-infra cannot narrow the operator's policy.
+
+Revisit when the operator scopes that peer to its own namespace, or if a deployment grants pod creation to anyone it does not trust with its data layer.
