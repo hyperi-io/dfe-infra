@@ -207,7 +207,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -291,6 +291,7 @@ KAFKA_VERSION_KEY = "services.kafka-version"
 # The Argo cluster secret bootstrap writes (bootstrap/templates/cluster-secret.yaml.tpl).
 ARGO_CLUSTER = "dfe-cluster"
 TARGET_REVISION_ANNOTATION = "dfe.hyperi.io/target_revision"
+ARGO_REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
 STACK_VERSION_ANNOTATION = "dfe.hyperi.io/stack_version"
 DFE_NAMESPACE_ANNOTATION = "dfe.hyperi.io/dfe_namespace"
 DOMAIN_ANNOTATION = "dfe.hyperi.io/domain"
@@ -1091,6 +1092,7 @@ def check_argo_apps(
     reconciled_after: datetime | None = None,
     start_stalled_syncs: bool = False,
     accept_unsynced: Collection[str] = (),
+    refreshed: set[str] | None = None,
 ) -> tuple[bool, str]:
     """Every Argo Application in `namespace` is Synced and Healthy.
 
@@ -1099,6 +1101,10 @@ def check_argo_apps(
 
     With `start_stalled_syncs` and `reconciled_after`, an Application auto-sync
     compared since then and left OutOfSync gets one sync started first.
+
+    With `refreshed` and `reconciled_after`, each Application last reconciled
+    before the change and not yet in `refreshed` gets a hard refresh and joins
+    it, so the wait is not held to Argo's periodic reconcile.
 
     Reads kubectl directly (`applications.argoproj.io`), the same path
     dfe-ops refresh/cycle already use -- no second CLI (argocd) dependency.
@@ -1128,6 +1134,7 @@ def check_argo_apps(
     if not items:
         return False, f"no Argo Applications found in {namespace}"
     bad = []
+    behind: list[str] = []
     unmoved: list[str] = []
     accepted: list[str] = []
     for app in items:
@@ -1153,10 +1160,22 @@ def check_argo_apps(
         elif before_change:
             seen = status.get("reconciledAt") or "never"
             bad.append(f"{name} (last reconciled {seen}, before this change)")
+            behind.append(name)
         elif sync != "Synced" and health == "Healthy" and name in accept_unsynced:
             accepted.append(f"{name} (sync {sync})")
         elif sync != "Synced" or health != "Healthy":
             bad.append(f"{name} (sync {sync}, health {health})")
+    if refreshed is not None and reconciled_after is not None:
+        ask = [name for name in behind if name not in refreshed]
+        if ask:
+            refreshed.update(ask)
+            if request_refreshes(kubeconfig, namespace, ask):
+                print(f"  argo: asked {', '.join(ask)} to refresh against this change")
+            else:
+                print(
+                    f"  argo: could not ask {', '.join(ask)} to refresh; "
+                    "waiting on Argo's periodic reconcile"
+                )
     if bad:
         extra = f", +{len(bad) - 6} more" if len(bad) > 6 else ""
         return (
@@ -3475,6 +3494,23 @@ def request_stalled_syncs(
     return started
 
 
+def request_refreshes(
+    kubeconfig: str | None, namespace: str, names: Sequence[str]
+) -> bool:
+    """Ask Argo for a hard refresh of each named Application, and say whether kubectl took it."""
+    result = _kubectl(
+        kubeconfig,
+        "-n",
+        namespace,
+        "annotate",
+        "applications.argoproj.io",
+        *names,
+        f"{ARGO_REFRESH_ANNOTATION}=hard",
+        "--overwrite",
+    )
+    return result.returncode == 0
+
+
 def release_storage_class_ownership(kubeconfig: str | None) -> tuple[bool, str]:
     """Drop Argo CD's ownership of spec.storageClassName on every PVC that has it.
 
@@ -3540,12 +3576,14 @@ def wait_for_argo(
     An Application in `accept_unsynced` counts while Healthy whatever its sync.
 
     With `reconciled_after`, an Application auto-sync compared since then and
-    left OutOfSync gets one sync started.
+    left OutOfSync gets one sync started, and one last reconciled before it
+    gets one hard refresh.
 
     With `rollout_namespace`, every rollout there must also have finished,
     inside the same `timeout`; the timeout detail names each Application not
     yet reconciled and each rollout that had not finished.
     """
+    refreshed: set[str] = set()
 
     def settled() -> tuple[bool, str]:
         ok, detail = check_argo_apps(
@@ -3555,6 +3593,7 @@ def wait_for_argo(
             reconciled_after=reconciled_after,
             start_stalled_syncs=True,
             accept_unsynced=accept_unsynced,
+            refreshed=refreshed,
         )
         if not ok or not rollout_namespace:
             return ok, detail
