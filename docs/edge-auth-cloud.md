@@ -27,6 +27,7 @@ One Service holds every listener, so the load balancer can't tell the groups apa
 - Set `exposure.groups.console.allow` (and `api.allow`, `admin.allow` as needed) in the deploy repo's `infra/common.yaml` before upgrading. An internet-facing Gateway with an empty list answers 403 on that group's routes from the first sync.
 - `ui.allowed_cidrs`, `exposure.infraUisExternal` and `ui.public.<admin UI>` are retired and refuse to render, each naming its replacement.
 - The trusted ranges a deployment runs with live on its Argo CD cluster secret, in `dfe.hyperi.io/edge_trusted_proxy_cidrs`, and stay trusted until `bootstrap.sh` runs again. Bootstrap alone writes that annotation, and `dfe-ops refresh` and `dfe-ops upgrade` leave it alone. Re-run bootstrap after upgrading, or remove the annotation, so a load balancer's subnets stop being believed.
+- The cluster's own egress, the NAT gateways' addresses, lives in `dfe.hyperi.io/edge_self_ranges` and becomes `exposure.selfRanges`. Every web group and the load balancer's source ranges admit it. Bootstrap writes it from `DFE_EDGE_SELF_RANGES` (the aws root's output), so set that and `DFE_EDGE_TRUSTED_PROXY_CIDRS` when you re-run it, or the cluster's callers on the public hostname are refused.
 
 ## The client address the fence judges
 

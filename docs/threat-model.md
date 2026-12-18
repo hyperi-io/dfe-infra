@@ -84,9 +84,9 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-A deployment that has a CA runs its in-cluster hops over TLS with verification on. Every Kubernetes deployment has one: bootstrap.sh detects or installs cert-manager, and the internal-ca chart's `dfe-internal-ca` ClusterIssuer signs, edge module or not. dfe-docker Compose stays on HTTP, because there's nothing to verify against.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It puts the ClickHouse, Keeper, DocumentDB and Kafka hops on verified TLS. The `inClusterTls` hops (Push gRPC, engine, hyperdx) use it only when switched on, and the gateway's backends and the OTel export stay plain, as the plain-hop table lists. dfe-docker Compose stays on HTTP, with nothing to verify against.
 
-Each hop and its transport, in brief. For the detail behind each one, see [the transport reference](threat-model-reference.md#in-cluster-transport).
+Each hop in brief, with [the detail](threat-model-reference.md#in-cluster-transport).
 
 | Hop | Transport |
 |---|---|
@@ -143,7 +143,7 @@ Where an advisory has no fixed release, marking it is the ONE resolution availab
 
 ## Accepted risks
 
-Each risk is accepted or mitigated for a stated reason, with a revisit condition. For the reasoning behind each, see [the accepted-risk register](threat-model-reference.md#accepted-risks).
+Each risk has a decision and a revisit condition in [the register](threat-model-reference.md#accepted-risks).
 
 | Advisory or design | Component | Decision |
 |---|---|---|

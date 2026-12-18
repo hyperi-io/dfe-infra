@@ -6,7 +6,7 @@ sidebar_label: TLS profile
 
 Every TLS connection a DFE app makes or takes runs the `cnsa2` profile by default: TLS 1.3, AES-256-GCM, ML-KEM-1024 key exchange first, and P-384 or ML-DSA-87 certificates. `cnsa2-strict` is the IETF CNSA 2.0 TLS profile: ML-KEM-1024 alone and ML-DSA-87 certificates alone. We took CNSA 2.0 as the baseline because cryptanalysis keeps finding weaknesses in the algorithms it drops, not because a quantum computer is near.
 
-On `cnsa2` a peer with no ML-KEM still connects, on a classical P-384 key exchange, and a server counts it in `tls_handshakes_total{key_exchange="classical"}`. On `cnsa2-strict` a peer that can't do ML-KEM-1024 on its own or present an ML-DSA-87 certificate is refused. Each entry below comes from the supplier's own documentation or a probe. Entries we couldn't confirm from a primary source are left out.
+On `cnsa2` a peer with no ML-KEM still connects, on a classical P-384 key exchange, and a server counts it in `tls_handshakes_total{key_exchange="classical"}`. On `cnsa2-strict` a peer that can't do ML-KEM-1024 on its own or present an ML-DSA-87 certificate is refused. Each entry below comes from the supplier's own documentation or a probe, and unconfirmed entries are left out.
 
 Peers connect post-quantum, connect classical or need a named exception:
 
@@ -19,4 +19,4 @@ The browser-facing edge is the one hop that offers X25519MLKEM768, because Chrom
 
 The cost is small. scalo-rs's `benches/tls_profiles.rs` measures it with rustls on aws-lc-rs, on one performance core of an x86 laptop CPU with AES-NI, as the median of 2,000 full handshakes. A handshake costs the server 137 us and the client 453 us, because the client verifies two signatures to the server's one. That's about 0.14 of a core for 1,000 new connections a second, and 4,510 bytes on the wire. Bulk AES-256-GCM ran at 1.90 GiB/s.
 
-Inside the cluster every hop runs `cnsa2`. `cnsa2-strict` fails the render, because cert-manager issues no ML-DSA-87 certificates yet. Turn on the hops you want (`grpc`, `engine`, `hyperdx`), and each takes a certificate from `inClusterTls.issuerRef` or the internal CA. The threat model reference lists [every hop and what it speaks](threat-model-reference.md#in-cluster-transport).
+Inside the cluster every TLS hop uses `cnsa2`, and `cnsa2-strict` fails the render because cert-manager issues no ML-DSA-87 certificates. The `inClusterTls` hops (`grpc`, `engine`, `hyperdx`) are plain until switched on, then take a certificate from `inClusterTls.issuerRef` or the internal CA. The gateway's backends, the OTel export and Kafka 9092 are plain. Strimzi, Redpanda and the collector's key exchange are [recorded exceptions](cnsa-standard.md#recorded-exceptions). Every hop is listed in the [threat model reference](threat-model-reference.md#in-cluster-transport).
