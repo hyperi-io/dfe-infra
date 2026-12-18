@@ -10,18 +10,13 @@ The `JSON` type stores semi-structured data column-wise. Every JSON path is infe
 
 ## Why it replaced `Object('json')`
 
-Earlier DFE releases ran the old `Object('json')` on HyperI's ClickHouse fork, with hardening of ours around it. DFE now uses the upstream native `JSON` type this page describes.
+Earlier DFE releases ran the old `Object('json')` on HyperI's ClickHouse fork, with hardening of ours around it. DFE uses the upstream native `JSON` type this page describes.
 
 The old `Object('json')` unified every value seen for a path into a single **least-common-type** for the whole column. A path that saw both `42` and `"hello"` collapsed to `String`, and an incompatible value could force a whole-column rewrite. It had known bugs that won't be fixed.
 
 The native `JSON` type stores **each path as a sub-column of its own**. Paths without a type hint are backed by the `Dynamic` type, which allows values with different data types for the same path **without unification into a least common type**. One path can hold an `Int64` in one row and a `String` in another, each stored natively and read back typed.
 
-How the type got here:
-
-- The native `JSON` type started as experimental (behind `allow_experimental_json_type`), then beta, then GA.
-- `Object('json')` is fully removed, which is backward-incompatible. A table or query still referencing it must be migrated (`ALTER TABLE ... MODIFY COLUMN ... JSON`) before the server upgrades past the removal.
-
-The server version DFE runs is the `services.clickhouse-version` pin in `versions.yaml`. It is well past both changes.
+DFE requires ClickHouse 26.2 or later, the floor stated in [Which ClickHouse to run](deployment/clickhouse.md#which-clickhouse-to-run). On a server at that floor the native `JSON` type is GA and needs no `allow_experimental_json_type`, `Object('json')` is gone, and the `json_type_escape_dots_in_keys=1` setting is available. The server version DFE runs is the `services.clickhouse-version` pin in `versions.yaml`.
 
 ## Declaration syntax
 

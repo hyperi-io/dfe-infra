@@ -18,7 +18,7 @@ This page walks through one model. For every mode and model across both data sto
 
 In `tiered-block` the fast tier holds recent parts. In `cached-object` the cache sits on the data PVC by default, or on node-local NVMe with `clickhouse.objectStore.cache.volume: instance-store` (see [clickhouse-object-store.md](clickhouse-object-store.md)).
 
-The constraint that decides between the two non-default models: **ClickHouse can't cache one local disk on another.** The `cache` disk type wraps object storage alone, so over plain block storage the supported setup is a ranked storage policy, not a cache. Try it any other way and the server fails at startup with "cached disk is allowed only on top of object storage". That's why `cached-block` is a cell the chart doesn't build.
+One constraint decides between the two non-default models: **ClickHouse can't cache one local disk on another.** The `cache` disk type wraps object storage alone, so plain block storage gets a ranked storage policy instead of a cache. Try it any other way and the server fails at startup with "cached disk is allowed only on top of object storage". That's why `cached-block` is a cell the chart doesn't build.
 
 In `tiered-block` a part lives on one of two volumes and moves down as the hot one fills. In `cached-object` the object store holds every part and the cache holds copies.
 
@@ -142,7 +142,7 @@ Both `mode: cluster` and `mode: single` render it. In cluster mode the operator 
 
 Age-based demotion (`TTL ts + INTERVAL 7 DAY TO VOLUME 'slow'`) is a separate, optional refinement. It's per-table DDL, so it belongs to dfe-engine's governance rather than to this chart.
 
-**Volume order sets tier priority, and the order is alphabetical.** The Kubernetes API server re-serialises `settings.extraConfig` with sorted keys, so the order written in the chart isn't the order ClickHouse sees. Name the volumes `hot` and `cold` and `cold` comes first, which makes the bulk disk the hot tier. There's no error, and every insert lands on the wrong device. So `clickhouse.tieredBlock.coldName` must sort after `default`, and the chart fails the render if it doesn't:
+**Volume order sets tier priority, and the order is alphabetical.** The Kubernetes API server re-serialises `settings.extraConfig` with sorted keys, so the chart's order isn't the order ClickHouse sees. Name the volumes `hot` and `cold` and `cold` comes first, which makes the bulk disk the hot tier. There's no error, and every insert lands on the wrong device. So `clickhouse.tieredBlock.coldName` must sort after `default`, and the chart fails the render if it doesn't:
 
 ```console
 clickhouse.tieredBlock.coldName "cold" sorts before "default", which silently
@@ -154,7 +154,7 @@ The same ordering rule is why the `cached-object` cache disk is named `s3_object
 
 ## moveFactor needs two separate devices
 
-Demotion triggers on the hot volume's free space as a fraction of its total, so the two tiers must be separate devices. We tested it on a cluster whose hot tier was an SSD root with 55.7 GiB free of 61 (a free ratio of 0.91) and whose cold tier was a separate 491 GiB spinning disk. One node, one dataset, changing nothing but the value:
+Demotion triggers on the hot volume's free space as a fraction of its total, so the two tiers must be separate devices. We tested it on a cluster whose hot tier was an SSD root with 55.7 GiB free of 61 (a free ratio of 0.91). Its cold tier was a separate 491 GiB spinning disk. One node, one dataset, changing nothing but the value:
 
 | `moveFactor` | New parts on |
 | ---: | --- |
@@ -183,7 +183,7 @@ FROM system.parts WHERE active GROUP BY disk_name;
 
 `cached-object` covers S3, GCS and any S3-compatible on-prem store through its endpoint. Its dials live under `clickhouse.objectStore` (see [clickhouse-object-store.md](clickhouse-object-store.md)). The one worth setting deliberately is the request bound.
 
-Left at the server defaults, a read against an unreachable store blocked for over nine minutes before failing. `retryAttempts: 1`, `connectTimeoutMs: 2000` and `requestTimeoutMs: 5000` brought the same failure down to 10.4 seconds. Those numbers are a demonstration, not a recommendation. One retry is aggressive against S3, which returns transient 5xx routinely, so pick production values against the store you run. Don't leave them unbounded, because a nine-minute stall on a dashboard is indistinguishable from an outage.
+Left at the server defaults, a read against an unreachable store blocked for over nine minutes before failing. `retryAttempts: 1`, `connectTimeoutMs: 2000` and `requestTimeoutMs: 5000` brought the same failure down to 10.4 seconds. Treat those numbers as a demonstration. One retry is aggressive against S3, which returns transient 5xx routinely, so pick production values against the store you run. Don't leave them unbounded, because a nine-minute stall on a dashboard is indistinguishable from an outage.
 
 Against GCS, set `supportBatchDelete: false`. GCS rejects the batch-delete call ClickHouse otherwise makes.
 

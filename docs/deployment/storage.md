@@ -2,19 +2,19 @@
 
 Where DFE's data physically lives isn't one choice but several independent ones. Look up the service, deployment mode and storage model below. Each combination lists its status and its evidence.
 
-**The storage model is fixed at the first deploy.** Changing it on a live deployment means recreating resources and migrating data, so choose before you deploy ([why, and what enforces it](#locked-at-first-deploy)).
+**The storage model is fixed at the first deploy.** Changing it on a live deployment means recreating resources and migrating data. Choose before you deploy ([why, and what enforces it](#locked-at-first-deploy)).
 
-Deep dives: [clickhouse.md](clickhouse.md) for the target matrix, [clickhouse-tiering.md](clickhouse-tiering.md) for the hot/cold walkthrough, [clickhouse-object-store.md](clickhouse-object-store.md) for the object store and its cache, [kafka/README.md](kafka/README.md) for the broker defaults.
+See [clickhouse.md](clickhouse.md) for the target matrix and [kafka/README.md](kafka/README.md) for the broker defaults.
 
 ## Locked at first deploy
 
-The mechanisms: the ClickHouse operator takes no new disk on an existing `ClickHouseCluster`, so a model that adds a volume claim can't be reached later. And `volumeClaimTemplates` are immutable, so a size or class change needs every PVC patched and the StatefulSet recreated. `local-path` can't resize at all.
+Two mechanisms hold it. The ClickHouse operator takes no new disk on an existing `ClickHouseCluster`, so a model that adds a volume claim can't be reached later. And `volumeClaimTemplates` are immutable, so a size or class change needs every PVC patched and the StatefulSet recreated. `local-path` can't resize at all.
 
-The enforcement: dfe-engine seeds a `storage-layout` policy holding `clickhouse.mode`, `clickhouse.storageModel`, `clickhouse.objectStore.*`, `clickhouse.tieredBlock.*`, `clickhouse.storage.size`, `clickhouse.storage.storageClass` and the five matching `kafka.*` patterns as protected vars. The API rejects a post-deploy edit and names the pattern that blocked it. A holder of `helmvars:override` can still make a deliberate exception, and a direct git commit still gets through. The policy governs the API, not the repo.
+dfe-engine enforces it. It seeds a `storage-layout` policy holding `clickhouse.mode`, `clickhouse.storageModel`, `clickhouse.objectStore.*`, `clickhouse.tieredBlock.*`, `clickhouse.storage.size`, `clickhouse.storage.storageClass` and the six matching `kafka.*` patterns (`kafka.tieredObject.*` in place of `tieredBlock.*`) as protected vars. The API rejects a post-deploy edit and names the pattern that blocked it. A holder of `helmvars:override` can still make a deliberate exception, and a direct git commit still gets through. The policy governs API writes alone.
 
 The API also reports what syncing a write would do, and the verdict differs by service. Writing `kafka.storageModel` is a `roll`, because Strimzi reconciles `tieredStorage` onto the running CR. `clickhouse.storageModel` is a `recreate`.
 
-Some names in the rendered output aren't labels. They're what the running server resolves its data through. Renaming one is a rebuild and a restore, not a values edit, so they stay fixed while the values vocabulary changes.
+Some names in the rendered output aren't labels. They're what the running server resolves its data through. Renaming one means a rebuild and a restore, so they stay fixed while the values vocabulary changes.
 
 | Identifier | Why |
 | --- | --- |
@@ -47,7 +47,7 @@ Two cells the vocabulary names have no chart, and asking for either fails the re
 - `tiered-object` (ClickHouse): parts MOVED to an object store, matching Kafka's tiering. Blocked on a ranked policy whose cold volume is an object disk, with no evidence gathered.
 - `cached-block` (ClickHouse): an SSD cache over a cheap local volume. Needs `local_blob_storage`, which is proven on a rig and not surfaced.
 
-Every cell in the matrices below has one status and one proof level, from two closed lists. Status:
+Every cell below has one status and one proof level, from two closed lists. Status:
 
 - `default`: what a deployment gets at that tier with no override.
 - `opt-in`: shipped and supported, inert unless the deployer sets it.
@@ -77,11 +77,11 @@ The key is `clickhouse.storageModel` in `helm/charts/clickhouse-cluster`. The ce
 
 `local` is the `default` on the scale tier for `cluster` and the single tier for `single`. On `external` the supplied ClickHouse owns its storage, so the model is forced. The disk-ordering constraint of `cached-object` is `live-proven` on `cluster`. So is `tiered-block` demotion, in the [two-device test](clickhouse-tiering.md#movefactor-needs-two-separate-devices).
 
-**Preference order.** ClickHouse Cloud runs SharedMergeTree by default and is the reference setup. `cached-object` is our best-effort equivalent of it, and is the preferred model wherever an object store exists: always on Kubernetes in a cloud, and on-prem whenever an S3-compatible store such as MinIO is supplied. `local` is the last resort: on-prem with no object store, and the slim and single tiers, where one volume is the point. A deployment migrating off the retired private-cloud ClickHouse fork lands here as well. See [Migrating from DFE/XDR 2.1.x and earlier](migrating-from-2.1.md).
+**Preference order.** ClickHouse Cloud runs SharedMergeTree by default and is the reference setup. `cached-object` is our best-effort equivalent of it. It is the preferred model wherever an object store exists: always on Kubernetes in a cloud, and on-prem whenever an S3-compatible store such as MinIO is supplied. `local` is the last resort: on-prem with no object store, and the slim and single tiers, where one volume is the point. A deployment [migrating off the retired fork](migrating-from-2.1.md) lands here as well.
 
-The `cluster` row reads `local` as default because `cached-object` is `render-verified` and no more. How a deployment resolves the model, through the `sizing.storage_model` dial, is in [clickhouse-object-store.md](clickhouse-object-store.md#how-a-deployment-gets-the-model).
+How a deployment resolves the model, through the `sizing.storage_model` dial, is in [clickhouse-object-store.md](clickhouse-object-store.md#how-a-deployment-gets-the-model).
 
-**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, not `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. A deployment that wants `local` on AWS has to say so before that deploy: `sizing.storage_model: local` in the deployment dial (the wizard asks for it), or `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay (dfe-deploy `infra/README.md` describes it) for a deployment resolve_sizing.py never sizes.
+**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, short of `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. To stay on `local` on AWS, say so before that deploy. Set `sizing.storage_model: local` in the deployment dial (the wizard asks for it). For a deployment resolve_sizing.py never sizes, set `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay (dfe-deploy `infra/README.md` describes it).
 
 The two refusals share one guard in `dfe-clickhouse.validateStorageModel`:
 
@@ -114,7 +114,7 @@ The opt-in cell has two more guards. `kafka.tieredObject.className` is required,
 
 **Dimension 4: object-store flavour.** S3 is `opt-in` and `render-verified`. GCS through its S3-compatible endpoint is `opt-in` and `unverified`, and GCS rejects the batch-delete call, so set `clickhouse.objectStore.supportBatchDelete: false`. Azure Blob and `local_blob_storage` are `follow-up` with no value surfaced, and their evidence is in [clickhouse-object-store.md](clickhouse-object-store.md#azure-blob-and-local-blob-storage). Kafka's flavour isn't a chart dimension: `kafka.tieredObject.config` passes plugin keys through verbatim, so the plugin owns the addressing.
 
-**Dimension 4: request bounds** (`cached-object`, ClickHouse). `clickhouse.objectStore.retryAttempts`, `.connectTimeoutMs` and `.requestTimeoutMs` are `opt-in` and unset by default, leaving the server's behaviour alone. It is `live-proven`: a read against an unreachable store blocked for over nine minutes, and `1 / 2000 / 5000` brought the same failure down to 10.4 seconds. Those numbers are a demonstration, so pick production values against the actual store. Don't leave them unbounded, because a nine-minute stall on a dashboard is indistinguishable from an outage.
+**Dimension 4: request bounds** (`cached-object`, ClickHouse). `clickhouse.objectStore.retryAttempts`, `.connectTimeoutMs` and `.requestTimeoutMs` are `opt-in` and unset by default, leaving the server's behaviour alone. That is `live-proven`: a read against an unreachable store blocked for over nine minutes, and `1 / 2000 / 5000` brought the same failure down to 10.4 seconds. Those numbers are a demonstration, so pick production values against the actual store. Don't leave them unbounded, because a nine-minute stall on a dashboard is indistinguishable from an outage.
 
 Request count is the other bound: a JSON column with hundreds of paths means thousands of PUTs per part on every replica. `clickhouse.objectStoreTuning` holds the dials, outside `objectStore` so the storage-layout lock leaves them changeable after deploy. They are in [clickhouse-object-store.md](clickhouse-object-store.md#request-bounds-on-the-object-disk).
 
@@ -122,19 +122,18 @@ Request count is the other bound: a JSON column with hundreds of paths means tho
 
 **Dimension 4: credential binding** (both services). The derived path `<project>/<env>/clickhouse/s3` and `<project>/<env>/kafka/tiered` is the `default` and `render-verified`. You rebind it with `objectStore.remoteKey`, `.accessKeyProperty`, `.secretKeyProperty` and `.secretStoreName` (`opt-in`). A credential literal in a values file is `refused` by construction.
 
-Both charts read the credential from the environment, wired from a Secret the secrets store materialises. Nothing is inline in the CR or the ConfigMap, both of which live in git. On AWS, `clickhouse.objectStore.usePodIdentity: true` renders neither the ClickHouse Secret nor its environment variables, and the disk's `use_environment_credentials` resolves through EKS Pod Identity alone. A static `AWS_ACCESS_KEY_ID` in the pod's environment would shadow the credentials the Pod Identity Agent injects, because the AWS SDK checks environment variables first.
+Both charts read the credential from the environment, wired from a materialised Secret. Nothing is inline in the CR or the ConfigMap, both of which live in git. On AWS, `clickhouse.objectStore.usePodIdentity: true` renders neither the ClickHouse Secret nor its environment variables, and the disk's `use_environment_credentials` resolves through EKS Pod Identity alone. A static `AWS_ACCESS_KEY_ID` in the pod's environment would shadow the credentials the Pod Identity Agent injects, because the AWS SDK checks environment variables first.
 
-**Dimension 4: granularity of the opt-in.** On Kafka the landing topic gets `remote.storage.enable: true` and DLQ topics don't. That is the `default` under `tiered-object` and `render-verified`. Without the per-topic switch the brokers hold the plugin and move nothing. On ClickHouse, per-table is `follow-up`: the policy is server-wide, so no table DDL is needed. Age-based demotion (`TTL ts + INTERVAL 7 DAY TO VOLUME 'slow'`) is per-table DDL and belongs to dfe-engine's governance, not to this chart.
+**Dimension 4: granularity of the opt-in.** The Kafka chart sets only the broker-wide `remote.log.storage.system.enable: "true"` switch (`render-verified`). dfe-engine creates every topic. It applies the per-topic half, `remote.storage.enable: true` on the landing topic and not on DLQ topics, only when `DFE_ENGINE_KAFKA_TIERED_STORAGE=true` is set on the engine (`opt-in`, `unverified`, and `kafka.storageModel` doesn't set it in this repo). Without it the brokers hold the plugin and move nothing. On ClickHouse, per-table is `follow-up`: the policy is server-wide, so no table DDL is needed. Age-based demotion (`TTL ts + INTERVAL 7 DAY TO VOLUME 'slow'`) is per-table DDL owned by dfe-engine's governance.
 
 ## The docker path is a different axis
 
-`dfe-docker` has no storage models and no size dial. It has ONE storage choice and it's a LOCATION: set `DFE_DATA_ROOT` and every named volume becomes a bind onto `${DFE_DATA_ROOT}/<name>`.
+`dfe-docker` has no storage models and no size dial. Its one storage choice is a LOCATION. Set `DFE_DATA_ROOT` and the ten stateful volumes in `compose/storage.yml` become bind mounts under it (such as `${DFE_DATA_ROOT}/clickhouse` for `clickhouse-data`), while the remaining named volumes stay Docker-managed.
 
-Kubernetes locks size and class. Docker locks which disk. Two consequences carry over from `dfe-docker/docs/operating.md`. Switching an existing deployment doesn't migrate data between locations. And `make clean` removes the volume objects while the bind directories keep their contents, so reclaiming the space is an explicit delete of `${DFE_DATA_ROOT}`.
+Kubernetes locks size and class. Docker locks which disk. Two consequences carry over from `dfe-docker/docs/secrets-and-storage.md`. Switching an existing deployment doesn't migrate data between locations. And `make clean` removes the volume objects while the bind directories keep their contents, so reclaiming the space is an explicit delete of `${DFE_DATA_ROOT}`.
 
 Where the pieces live:
 
-- ClickHouse chart: `helm/charts/clickhouse-cluster`, models in `templates/_storage.tpl`.
-- Kafka chart: `helm/charts/kafka`, models in `templates/_storage.tpl`.
-- Assertions: `scripts/tests/test_storage_model.py`, run with `python3 scripts/tests/test_storage_model.py`.
-- The protected-var lock: dfe-engine `src/dfe_engine/governance/resources/policies/storage-layout.yaml`.
+- The ClickHouse chart is `helm/charts/clickhouse-cluster` and the Kafka chart is `helm/charts/kafka`. Each holds its models in `templates/_storage.tpl`.
+- `scripts/tests/test_storage_model.py` holds the assertions.
+- The protected-var lock is dfe-engine `src/dfe_engine/governance/resources/policies/storage-layout.yaml`.

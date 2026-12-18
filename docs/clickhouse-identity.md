@@ -39,22 +39,22 @@ Each app runs in a separate pod and can't read the engine's secrets store, so it
 |---|---|---|---|---|
 | hunt runner | `dfe_hunt_runner` | `DFE_ENGINE_CLICKHOUSE_HUNT_RUNNER_PASSWORD` | `hunt-runner-clickhouse` (`huntRunner.clickhouse`) | `DFE_HUNT_RUNNER_CLICKHOUSE_PASSWORD` |
 | dfe-loader | `dfe_loader` | `DFE_ENGINE_CLICKHOUSE_LOADER_PASSWORD` | `loader-clickhouse` | `DFE_LOADER_CLICKHOUSE_PASSWORD` |
-| keda shim, header-dev dfe-hyperdx | `dfe_query_reader` | `DFE_ENGINE_CLICKHOUSE_QUERY_READER_PASSWORD` | `query-reader-clickhouse` | `DFE_QUERY_READER_CLICKHOUSE_PASSWORD` |
+| keda shim, platform dfe-hyperdx connection | `dfe_query_reader` | `DFE_ENGINE_CLICKHOUSE_QUERY_READER_PASSWORD` | `query-reader-clickhouse` | `DFE_QUERY_READER_CLICKHOUSE_PASSWORD` |
 | OTel collector | `dfe_otel_writer` | `DFE_ENGINE_CLICKHOUSE_OTEL_WRITER_PASSWORD` | `otel-writer-clickhouse` | `DFE_OTEL_WRITER_CLICKHOUSE_PASSWORD` |
 
 The collector's Secret is copied into its own namespace. On k8s dfe-extras mints each Secret once beside the engine, with ESO's Password generator, from `clickhouse.serviceUsers` in `argocd/values/common.yaml` (the hunt runner's from `huntRunner.clickhouse`). They render with the engine, a wave before every app that reads one. `passwordSecretCreate: false` on an entry hands the Secret to the deployment under the same name and key, and mints nothing. On docker `make init` mints each into `.env`.
 
-dfe-hyperdx never holds the admin password. Under `oidc-proxy` the engine hands each team the connection it reads as, and on k8s dfe-hyperdx is given no ClickHouse password. On docker `DEFAULT_CONNECTIONS` holds the query reader's password in every mode, and `header-dev` alone reads it.
+dfe-hyperdx never holds the admin password and is given no ClickHouse password on k8s or docker. Under `oidc-proxy` the engine hands each team the connection it reads as, and the platform team's is `dfe_query_reader`.
 
 The hunt runner's worker runs `INSERT ... SELECT` built from rule text, so its user is the identity a crafted rule runs as: no `url()`, `s3()`, `remote()` or `file()`, and no DDL.
 
-Each app needs an engine whose contract names its password and a dfe-schemas role catalogue that mints `otel_writer`. On an older pair the user never exists and the app can't connect. The apps and the keda shim wait for the engine to answer ready, and the engine reconciles its service users before it does.
+Each app needs an engine whose contract names its password and a dfe-schemas role catalogue that mints `otel_writer` (1.2.0 or later). On an older pair the user never exists and the app can't connect. The apps and the keda shim wait for the engine to answer ready, and the engine reconciles its service users before it does.
 
 The collector's gateway waits as well, on busybox's `wget`, because the collector image has no shell. It reads the logs table's columns once, at start, so a gateway that started before its user existed would write every log row without `EventName` until the pod restarted.
 
 ## The always-deployed set
 
-dfe-engine seeds these on every deployment. Seeding is non-destructive and operators can edit them. Definitions: dfe-schemas `roles/clickhouse.yaml`, where each name derives from a catalogue entry as `dfe_<name>_role`, `dfe_<name>_profile` and `dfe_<name>_quota`.
+dfe-engine seeds these on every deployment from dfe-schemas `roles/clickhouse.yaml`. Seeding is non-destructive and operators can edit them. A service role takes the name `dfe_<name>_role`, plus `dfe_<name>_profile` when its catalogue entry sets settings. Quota tiers take a role, a profile and a quota, below.
 
 - `dfe_loader`: a user, `dfe_loader_role` and `dfe_loader_profile`, used by dfe-loader. It holds `INSERT ON dfe.*`, `SELECT ON system.columns` and `system.tables`, and the async-insert settings.
 - `dfe_query_reader`: a user, `dfe_query_reader_role` and a profile, used by the platform team's dfe-hyperdx connection, the engine's parameterised views and the keda shim. It holds `SELECT ON dfe.*` plus `system` introspection, with `readonly=2`.
@@ -64,13 +64,13 @@ dfe-engine seeds these on every deployment. Seeding is non-destructive and opera
 - `dfe_tenant_role`: a role and a row policy, for org-bound OIDC users. It holds `SELECT` fenced by `_org_id`.
 - `dfe_org_<org>`: one user per org, for `org_viewer` users. It pins one org's `_org_id`.
 
-A role with `mint_user` set in the dfe-schemas catalogue gets a user as well, with a secret the engine mints through the scalo secrets backend unless the deploy layer supplies the password. The rest are granted to an identity that exists. The service users are reconciled whether or not tenant isolation is on.
+A role with `mint_user` set in the dfe-schemas catalogue gets a user as well. The engine mints its secret through the scalo secrets backend unless the deploy layer supplies the password. The rest are granted to an identity that exists. The service users are reconciled whether or not tenant isolation is on.
 
-`readonly=2` on the reader is deliberate, not a slack setting. dfe-hyperdx sends `date_time_output_format` with every query, and `readonly=1` rejects the whole request. `allow_ddl=0` still bars DDL.
+The reader needs `readonly=2` because dfe-hyperdx sends `date_time_output_format` with every query, and `readonly=1` rejects the whole request. `allow_ddl=0` still bars DDL.
 
 The writer's `SELECT ON dfe.otel_traces` is there because ClickHouse runs a materialised view's query as the user whose insert fired it, and `otel_traces_trace_id_ts_mv` (a dfe-schemas table, `tables/otel/traces_trace_id_ts.yaml`) reads `otel_traces`. Without it every traces batch fails with code 497. Its `SHOW TABLES` reads no rows. `system.parts` lists the tables a user can see and no others, and the collector reports every table's size.
 
-Accepted privilege: each of these is wider than the app's queries need, and stays.
+Each of these privileges is wider than the app's queries need, and stays.
 
 | Who | Holds | Why |
 |---|---|---|
@@ -107,4 +107,4 @@ Each row says which repo defines a part, and where it applies.
 
 Don't declare a user in the `ClickHouseCluster` CR. A user there needs an authentication method inline or ClickHouse rejects `users.yaml` outright and every server crashloops (`CANNOT_LOAD_CONFIG`), and the result would apply on k8s alone.
 
-Shared-fact mechanics between dfe-infra and dfe-docker: [ci-maintenance-design.md](ci-maintenance-design.md).
+[ci-maintenance-design.md](ci-maintenance-design.md) covers how dfe-infra and dfe-docker share facts.
