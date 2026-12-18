@@ -31,6 +31,7 @@ Start here to deploy, test and secure the DFE suite with dfe-infra. It covers th
 ## Secure it
 
 - [DFE exposure model](threat-model.md)
+- [DFE exposure model reference](threat-model-reference.md)
 - [DFE cryptographic standard](cnsa-standard.md)
 - [TLS profile](tls-profile.md)
 - [It's always DNS](its-always-dns.md)
@@ -39,10 +40,12 @@ Start here to deploy, test and secure the DFE suite with dfe-infra. It covers th
 ## Test a stack
 
 - [The validation cycle: create -> test e2e -> destroy](testing-cycle.md)
+- [Cycle stages, one by one](testing-cycle-stages-reference.md)
 - [The attended acceptance cycle](acceptance-cycle.md)
 - [Verification tiers -- T0 / T1 / T2](verification-tiers.md)
 - [Cloud cycles](cloud-cycle.md)
 - [The post-deploy source tests (`acceptance --suite source`)](source-suite.md)
+- [Source suite cases](source-suite-reference.md)
 - [Auth testing -- where the identities come from](auth-testing.md)
 - [Readiness and failure evidence](failure-evidence.md)
 
@@ -50,6 +53,7 @@ Start here to deploy, test and secure the DFE suite with dfe-infra. It covers th
 
 - [Release rounds](release-rounds.md)
 - [Cutting a stack version](cutting-a-stack.md)
+- [Hotfix stacks and recorded gates](stack-release-gates.md)
 - [Release + deploy helpers](deploy-helpers.md)
 - [Keeping shared facts current](ci-maintenance-design.md)
 - [The DFE suite graph](suite-graph.md)

@@ -294,7 +294,7 @@ In the cluster on AWS:
 - The node pool is a local-NVMe family, `r*d`, generation floor 8, chosen by the resolver.
 - The cache disk is the node's NVMe as one RAID0 array under the kubelet, of which the cache takes 0.8. The resolver sizes it and points the cache at `instance-store`, so it doesn't share the data PVC. The keys are `clickhouse.objectStore.cache.volume` in the chart and `clickhouse.instance_store_cache_share` in `sizing/sizing.yaml`.
 
-The Karpenter pool assembles the RAID0 array through `instanceStorePolicy`, the managed node group through a nodeadm NodeConfig in its launch template. The mechanism, and the default for a node type with no such NVMe (`pvc`, bounded at 60% of the data PVC's space), are in [storage.md](storage.md).
+The Karpenter pool assembles the RAID0 array through `instanceStorePolicy`, the managed node group through a nodeadm NodeConfig in its launch template. The mechanism, and the default for a node type with no such NVMe (`pvc`, bounded at 60% of the data PVC's space), are in [the cache on instance store](clickhouse-object-store.md#the-cache-on-instance-store).
 
 `clickhouse.mode: external` connects to a server you brought, ClickHouse Cloud first, and deploys none.
 

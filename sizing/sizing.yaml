@@ -1006,7 +1006,7 @@ retention:
     value: 72
     unit: hours
     applies_to: all-providers
-    source: docs/deployment/kafka/README.md:49
+    source: docs/deployment/kafka/README.md#sizing-dials
     read: 2026-09-13
     confidence: rule-of-thumb
     spot_test: None -- a dial, shown with its storage cost per band in the sizing report.
@@ -1033,7 +1033,7 @@ partitions:
     value: 12
     unit: partitions
     applies_to: all-providers
-    source: docs/deployment/kafka/README.md:47
+    source: docs/deployment/kafka/README.md#sizing-dials
     read: 2026-09-13
     confidence: rule-of-thumb
     spot_test: None -- divisibility is arithmetic; the consumer-parallelism headroom is deliberate.
@@ -1041,7 +1041,7 @@ partitions:
     value: partitions % brokers == 0
     unit: formula
     applies_to: all-providers
-    source: docs/deployment/kafka/README.md:47
+    source: docs/deployment/kafka/README.md#sizing-dials
     read: 2026-09-13
     confidence: rule-of-thumb
     spot_test: Scale 3 to 6 brokers and confirm the rebalancer spreads leadership evenly.
@@ -1058,7 +1058,7 @@ partitions:
     value: increase-only
     unit: policy
     applies_to: all-providers
-    source: docs/deployment/kafka/README.md:47
+    source: docs/deployment/kafka/README.md#sizing-dials
     read: 2026-09-13
     confidence: vendor-documented
     spot_test: None -- a keyed topic cannot be repartitioned without a full replay.
