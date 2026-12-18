@@ -10,7 +10,7 @@
 
 # Design principles
 
-These are the rules every DFE app follows, with a link to the long version where there is one.
+The rules every DFE app follows, each linked to its long version where there is one.
 
 ## Land it all, then tune what pays
 
@@ -25,13 +25,13 @@ So schema work happens in two steps, and every DFE app and doc follows them:
 
 Schema work makes things faster. It never decides what gets in, and nothing that works breaks as you tune.
 
-That's how you move to DFE. Point your existing feeds at it, dfe-transform-elastic takes Elastic feeds as they are, and you have "it works" on day one. Improve from there. More in [coming from Splunk, Elastic or a Lakehouse](../docs-site/content-root/coming-from.md#nothing-breaks-when-a-source-changes).
+That's how you move to DFE. Point your existing feeds at it, dfe-transform-elastic takes Elastic feeds as they are, and you have "it works" on day one. Improve from there. More in [coming from Splunk or Elastic](../docs-site/content-root/coming-from.md#nothing-breaks-when-a-source-changes).
 
 ## Your cluster, your choice of parts
 
 DFE runs on any standard (CNCF-conformant) Kubernetes and assumes nothing special about it. Whatever the stack needs, it brings. With no cluster, the design is RKE2, which dfe-infra doesn't build yet ([rke2.md](deployment/rke2.md), https://github.com/hyperi-io/dfe-infra/issues/1123).
 
-Every big piece is a config choice, not a code change: DNS, the certificate authority, the secrets store, Kafka, ClickHouse, the document store, the load balancer, the deploy repo. Want MSK instead of in-cluster Kafka, or ClickHouse Cloud instead of ours? Change the config. We never fork a chart to do it, and a part one provider alone can supply is a bug. The full list is in [architecture](architecture.md#external-dependencies). A dependency goes in that table before it merges.
+Every big piece is a config choice: DNS, the certificate authority, the secrets store, Kafka, ClickHouse, the document store, the load balancer, the deploy repo. Want MSK instead of in-cluster Kafka, or ClickHouse Cloud instead of ours? Change the config. We never fork a chart to do it, and a part one provider alone can supply is a bug. The full list is in [architecture](architecture.md#external-dependencies). A dependency goes in that table before it merges.
 
 Nothing about your deployment is baked in. No hostnames, credentials or cluster ids in the product. No instance types, counts, volume sizes or retention as literals in OpenTofu either. They come from tfvars, and `scripts/check_tofu_literals.py` fails the build if one sneaks in ([terraform/README.md](../terraform/README.md)).
 
@@ -133,7 +133,7 @@ flowchart TB
   style body fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
 ```
 
-*Figure 1. L4 Detail -- Where parsing happens. The first hop parses the transport, the transform parses the body.* Up: [dfe-infra documentation](README.md).
+*Figure 1. L4 Detail -- Where parsing happens.* Up: [dfe-infra documentation](README.md).
 
 If the first hop gets a record wrong, fix it there. Turning on raw capture downstream to work round it isn't a fix.
 
@@ -150,21 +150,21 @@ The original bytes go in `_raw`, and that's off by default, always. Keeping them
 - evidence has to be byte-exact
 - a fixed parser needs the original to re-parse
 
-It's never the normal input to a transform, and never on in a demo.
+It's never a transform's normal input, or on in a demo.
 
-| Inbound | `_raw` offered? | Why | What `_raw` holds |
-|---|---|---|---|
-| syslog RFC 3164 | yes | No fixed format, so parsers guess, and a corrected parser needs the original. | the whole line, PRI and header included |
-| syslog RFC 5424 | yes | Device payloads vary and the header gets normalised. | the whole line |
-| CEF / LEEF over syslog | yes | Sentinel, QRadar and Google SecOps work from the original line. Parsing loses unmapped extensions. | the whole line |
-| Splunk HEC `/raw` | yes | The body is the event, and Splunk TAs parse `_raw`. | the request body as sent |
-| Splunk HEC `/event` | no | The JSON envelope is the data. | |
-| lumberjack / beats | no | The source line is parsed into `message`. `event.original` is not kept. | |
-| OTLP | no | The JSON holds the same data as the protobuf. | |
-| GELF, Fluent forward, HTTP JSON | no | JSON, or msgpack of the same structure. | |
-| NetFlow v5, v9, IPFIX, sFlow | yes, `flow.raw_capture` | Raw packets decode with the exporter's template state alone, so the decoded record is what's worth keeping. | the decoder's rendering of the record, every record of the packet in `canonical` mode |
-| fetcher: M365, Entra, Okta, GitHub, CloudWatch | no | The APIs return JSON with no publisher digest to check bytes against. | |
-| fetcher: CloudTrail | not per event | Integrity validation hashes the whole log file, so evidence lives at file level in the S3 trail. | |
+| Inbound | `_raw` offered | Why | What `_raw` holds |
+| --- | --- | --- | --- |
+| syslog RFC 3164 | yes | No fixed format, so parsers guess, and a corrected parser needs the original | the whole line, PRI and header included |
+| syslog RFC 5424 | yes | Device payloads vary and the header gets normalised | the whole line |
+| CEF / LEEF over syslog | yes | Sentinel, QRadar and Google SecOps work from the original line. Parsing loses unmapped extensions | the whole line |
+| Splunk HEC `/raw` | yes | The body is the event, and Splunk TAs parse `_raw` | the request body as sent |
+| Splunk HEC `/event` | no | The JSON envelope is the data | - |
+| lumberjack / beats | no | The source line is parsed into `message`. `event.original` is not kept | - |
+| OTLP | no | The JSON holds the same data as the protobuf | - |
+| GELF, Fluent forward, HTTP JSON | no | JSON, or msgpack of the same structure | - |
+| NetFlow v5, v9, IPFIX, sFlow | yes, `flow.raw_capture` | Raw packets decode with the exporter's template state alone, so the decoded record is what's worth keeping | the decoder's rendering of the record, every record of the packet in `canonical` mode |
+| fetcher: M365, Entra, Okta, GitHub, CloudWatch | no | The APIs return JSON with no publisher digest to check bytes against | - |
+| fetcher: CloudTrail | not per event | Integrity validation hashes the whole log file, so evidence lives at file level in the S3 trail | - |
 
 Where the table comes from:
 
@@ -184,42 +184,38 @@ So three things are core design in every app that touches records, not tuning do
 - SIMD. Find delimiters, quotes and newlines with vectorised byte search (memchr and friends), never a regex or a byte-at-a-time loop.
 - Batches. Per-call overhead is paid once per batch, buffers are reused across it, and SIMD gets long runs to work on.
 
-Other people's parsers give us ideas, not code or patterns. Most open source parsers we've looked at, GPL and LGPL ones included, don't work this way. They don't need to. They're built for one host's stream or one analyst's file, where a regex or a clone per event costs nothing anyone notices. At mega scale those same patterns are the bottleneck. GPL and LGPL code can't go into a BUSL app anyway, and a permissive parser gets rebuilt to the rules above before it touches the hot path.
+Other people's parsers give us ideas, not code or patterns. Most open source parsers, GPL and LGPL ones included, don't work this way, and don't need to. They're built for one host's stream or one analyst's file, where a regex or a clone per event costs nothing anyone notices. At mega scale those same patterns are the bottleneck. GPL and LGPL code can't go into a BUSL app anyway, and a permissive parser gets rebuilt to the rules above before it touches the hot path.
 
-Example: dfe-receiver #238 (auditd, open) plans its edge cases from Laurel and its design from here.
+Example: the dfe-receiver auditd issue (#238) draws its edge cases from Laurel and its design from here.
 
 ## Break the parser down by usage pattern
 
-> If you want to spot an at scale amateur, look for a regex or grok on the hot path. -- Derek
+> If you want to spot an at scale amateur, look for a regex or grok on the hot path. -- Derek <!-- prose-disable-line DOC-AUTH-1 -->
 
 Most people speed up parsing with a faster regex engine, or one parser per log format. We don't. We look at which patterns production data uses, then pull each one apart.
 
-1. Count. Rank every pattern in a corpus by how often it's hit. In dfe-transform-elastic one `%{GREEDYDATA}` form is 202 of the 4,299 grok call sites, so one native parser covers 4.7% of them.
+1. Count. Rank every pattern in a corpus by how often it's hit, so the first native parsers cover the forms that dominate. In dfe-transform-elastic, count the `cached_grok!` and `cached_grok_mapped!` call sites in its generated tree and group them by pattern.
 2. Break it down. Go through each pattern a capture at a time. Every capture has a native parser? Use them. Some of them? Chain those with the literal text in between. Whatever's left goes to a DFA ('the regex compiled ahead of time into a state machine').
 3. Test it. Every native form ships with a test that it gives the same answer as the regex, and a benchmark that it's faster.
 
-dfe-transform-elastic's dispatch wires three whole-pattern forms. The same approach goes for every hot-path parser in the suite: receiver, fetcher, auditd, the lot.
+[grippo](https://github.com/hyperi-io/grippo-rs) is where this lives: grok and regex on typed primitives, and dfe-transform-elastic's grok runs on it. The same approach goes for every hot-path parser in the suite: receiver, fetcher, the lot.
 
 The lessons are in the detail, because a regex and its fast version don't line up one-to-one:
 
-- `%{GREEDYDATA}` looks like "the rest of the line". Under joni's line anchoring it is the FIRST line, so its native form is a newline scan. 11 ns against 1,098 ns.
+- `%{GREEDYDATA}` looks like "the rest of the line". Under joni's line anchoring it is the FIRST line, so its native form is a newline scan.
 - `%{DATA}` reads the same but is lazy. On a `\r\n` ending it stops before the `\r` where greedy keeps it, so it can't share that native form.
 - A near-miss stays on the regex. Literal text around the captures is what the regex engine is good at, so the native dispatch declines rather than guesses.
 - Every native form ships with an equivalence test that runs both paths over the same inputs. The native path is an optimisation over the regex, never a rewrite of its meaning.
 - "Fast" crates get benchmarked, not trusted. simd-json lost to serde_json on this workload.
 
-Where it lives in dfe-transform-elastic:
+How dfe-transform-elastic's grok runs on grippo is on its [parsers](https://github.com/hyperi-io/dfe-transform-elastic/blob/main/docs/parsers.md) page, and its hot path and benches on [performance](https://github.com/hyperi-io/dfe-transform-elastic/blob/main/docs/performance.md).
 
-- `docs/parsers.md`: the three layers, and what is wired against what exists.
-- `docs/performance.md`: the techniques, the targets and the libraries.
-- `crates/dfe-parse/`: the parsers. `crates/dfe-parse/benches/parsers.rs`: each one against its regex.
-
-A hot-path parser gets benchmarked against a regex baseline before it merges. A native parser that more than one app needs moves into scalo-rs.
+A hot-path parser gets benchmarked against a regex baseline before it merges. A native parser that more than one app needs moves into [grippo](https://github.com/hyperi-io/grippo-rs), which scalo-rs re-exports.
 
 ## Put the work close to what it's working on
 
 Every job runs at the layer that does it cheapest, so nothing pays twice.
 
-Bad records go at the first layer that can catch them: Edge Stream Hub at the edge, then dfe-receiver, the transforms and dfe-loader. ClickHouse stores what survives. Index engines and ELT are the worst offenders. They dump everything into the engine and fix it there, so every bad record, parse and transform lands on the most expensive part of the stack. ETL does better, working in stream on the way in, but it's still one general-purpose step for everything.
+Bad records go at the first layer that can catch them: the Edge Stream Hub collector at the edge, then dfe-receiver, the transforms and dfe-loader. ClickHouse stores what survives. Index engines and ELT are the worst offenders. They dump everything into the engine and fix it there, so every bad record, parse and transform lands on the most expensive part of the stack. ETL does better, working in stream on the way in, but it's still one general-purpose step for everything.
 
 dfe-receiver benchmarks its syslog parse per line (`cargo bench --bench syslog`, https://github.com/hyperi-io/dfe-receiver/blob/main/docs/performance.md). dfe-transform-elastic parses message bodies in compiled Rust. dfe-loader reflects the destination schema from `system.columns` and coerces types against the column it finds, not a guess made upstream (https://github.com/hyperi-io/dfe-loader/blob/main/docs/README.md). Common remaps and renames run in the loader as the data loads, in bulk, with no separate ETL hop.
