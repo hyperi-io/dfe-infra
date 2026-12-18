@@ -100,7 +100,8 @@ flowchart TB
 *Figure 1. L4 Detail -- Deployment layers.* Up: [L3 Components -- Argo CD](../argo-cd.md).
 
 - Bootstrap (`bootstrap/bootstrap.sh`) probes each dependency: StorageClass, cert-manager, External Secrets and Argo CD. A healthy controller on the cluster is adopted, otherwise we install our copy. What we installed is upgraded in place on every re-run, so a chart pin or an install flag reaches a live cluster. Argo CD is recognised by its release values, the Valkey cache by its labels, and cert-manager, External Secrets and MetalLB by the `dfe.hyperi.io/installed-by-bootstrap` annotation on their namespace. An adopted one is never reconfigured.
-- Layer 1 (`argocd/appsets/layer1-addons.yaml`, `layer2-data.yaml` and, on `scale`, `layer-scale.yaml`) is the addons and the backing services: ClickHouse, DocumentDB and Kafka where the tier has one, from base charts plus the deploy repo's `infra/` overlay.
+- Layer 1 (`argocd/appsets/layer1-addons.yaml`, `layer2-data.yaml` and, on `scale`, `layer-scale.yaml`) is the addons and the backing services: ClickHouse, DocumentDB and Kafka where the tier has one. Only `layer2-data.yaml` adds the deploy repo's `infra/` overlay to its base charts.
+- `layer2-platform.yaml` adds the platform charts (`internal-ca`, `network-policies`, the Gateway config) with the same `infra/` overlay.
 - Layer 2 (`argocd/appsets/layer2-apps.yaml`) is one Application per deploy-repo `values/*-values.yaml`, dfe-hyperdx included. Each is the component's thin chart over OCI, pinned by digest, beside `helm/charts/dfe-extras`, with the `$values` overlay layered last.
 
 The reasoning behind each ApplicationSet is in [ApplicationSets](appsets.md).
@@ -115,14 +116,15 @@ The cluster secret's `dfe.hyperi.io/profile` picks the tier. Values merge in thi
 | 2 | dfe-infra | `argocd/values/common.yaml` | fleet-wide overrides |
 | 3 | dfe-infra | `argocd/values/<cloud or site>.yaml` | per-target overrides |
 | 4 | dfe-infra | `argocd/values/profile-<tier>.yaml` | tier composition |
-| 5 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data only |
-| 6 | deploy repo | `infra/common.yaml` | deployment-wide, every appset |
-| 7 | deploy repo | `infra/<chart>.yaml` | one data-layer or platform chart |
-| 8 | deploy repo | `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |
+| 5 | dfe-infra | `argocd/values/apps/` (`_common.yaml`, `<app>/`) | per-app defaults, Layer 2 apps |
+| 6 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data |
+| 7 | deploy repo | `infra/common.yaml` | deployment-wide, data, platform, edge, apps |
+| 8 | deploy repo | `infra/<chart>.yaml` | one data-layer or platform chart |
+| 9 | deploy repo | `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |
 
 Charts live in `helm/charts/` or are the app's thin chart. The profile file picks slim, single or scale, plus mesh, which can't be selected.
 
-Everything from `infra/` down is yours, and it merges last. So `clickhouse.mode`, `kafka.mode` and the storage models are reachable without editing this repo. The profile file is a tier default, not a lock.
+The edge appset also layers `edge-<flavour>.yaml`, and layer2-platform reads `sizing/<overlay>.values.yaml`. Everything from `infra/` down is yours and merges after the files above, though the few values an appset sets inline from cluster-secret annotations beat it. So `clickhouse.mode`, `kafka.mode` and the storage models are reachable without editing this repo. The profile file is a tier default, not a lock.
 
 That makes the data layer depend on the deploy repo resolving. On a bundled deploy (no external git) the git host is `layer2-deploy-repo`'s single-source Application. The data-layer and platform Applications report ComparisonError until it's up, then converge.
 
@@ -142,31 +144,29 @@ Which apps a tier deploys comes from `apps.yaml`, not the profile file. The tabl
 
 Only `scale` reads the secrets store by default:
 
-- `slim` and `single` read nothing from the secrets store. Set nothing: `DFE_SECRETS_BACKEND` resolves to `none` and no ClusterSecretStore is created.
+- `slim` and `single` read nothing from the secrets store. Set nothing: under `stack-deploy` `DFE_SECRETS_BACKEND` resolves to `none` and no ClusterSecretStore is created.
 - `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`.
 
-`dfe-ops stack-deploy` checks each store-referencing template's render condition and rejects `none` where one fires. `DFE_CA_PERSIST=true`, gateway OIDC (on in `aws.yaml`), an external or managed broker, an external ClickHouse and object storage each add a consumer on any tier. So can a deploy-repo overlay, and `stack-deploy` can't see that one before the deploy. On AWS the backend is `aws-sm` and `openbao` is rejected. Elsewhere an unnamed backend is `openbao`, as is any OpenBao value ([managed-backends.md](managed-backends.md)).
+`dfe-ops stack-deploy` checks each store-referencing template's render condition and rejects `none` where one fires. `DFE_CA_PERSIST=true`, gateway OIDC (on in `aws.yaml`), an external or managed broker, an external ClickHouse and object storage each add a consumer on any tier. So can a deploy-repo overlay, and `stack-deploy` can't see that one before the deploy. On AWS the backend is `aws-sm` and `openbao` is rejected. Elsewhere an unnamed backend is `openbao`, as is any OpenBao value, and a bare `bootstrap.sh` run defaults to `openbao` off AWS ([managed-backends.md](managed-backends.md)).
 
-By default every DFE image and thin chart pulls anonymously from `DFE_REGISTRY`, so no pod names a pull secret. A private mirror that needs a login takes `DFE_PULL_SECRET_TOKEN`, with `DFE_PULL_SECRET_USER` (default `token`) and `DFE_PULL_SECRET_SERVER` (default `DFE_REGISTRY`'s host). Bootstrap then creates `ghcr-pull-secret` in every DFE namespace, records it on the cluster secret (`dfe.hyperi.io/image_pull_secret`) for the appsets to hand their charts, and registers the token as Argo CD's read credential for each thin chart.
+By default every DFE image and thin chart pulls anonymously from `DFE_REGISTRY`, so no pod names a pull secret. A private mirror that needs a login takes `DFE_PULL_SECRET_TOKEN`, with `DFE_PULL_SECRET_USER` (default `token`) and `DFE_PULL_SECRET_SERVER` (default `DFE_REGISTRY`'s host). Bootstrap then creates `ghcr-pull-secret` in the namespaces it creates (`argocd`, the DFE namespace, `strimzi`, `clickhouse`, `otel`, `hyperdx` and `forgejo`), records it on the cluster secret (`dfe.hyperi.io/image_pull_secret`) for the appsets to hand their charts, and registers the token as Argo CD's read credential for each thin chart.
 
-The stack mints its own secrets in-cluster where nothing outside needs the value: the engine's JWT signing key, the admin and break-glass passwords, each app's ClickHouse password, HyperDX's session and token keys and dfe-ui's NextAuth secret. dfe-extras renders an ESO Password generator and an ExternalSecret with `refreshPolicy: CreatedOnce` for each. Argo renders with `helm template`, so a value minted in a template would change on every sync, and Reloader would roll pods onto a value another pod hadn't been handed yet. `refreshInterval: "0"` alone doesn't hold it, because any spec-generation bump (an Argo re-label is one) makes ESO try the generator again.
-
-The ExternalSecret carries `helm.sh/resource-policy: keep` and the Secret carries ESO's ownerReference, so deleting the ExternalSecret by hand garbage-collects the value with it. A pinned value (`auth.jwtSecret`, `auth.adminPassword`, `auth.breakglassPassword`, `huntRunner.clickhouse.password`) renders a plain Secret instead.
+The stack mints the secrets nothing outside needs, such as the engine's JWT signing key and the admin passwords. [state-and-repos.md](state-and-repos.md#secrets-the-stack-generates) says how and what keeps them.
 
 ## Storage model - decided at deploy, not after
 
 > **Coming from Splunk or Elastic?** Retention capacity and hot-disk capacity are separate choices here. `tiered-block` moves older parts to a second volume, and `cached-object` keeps them in object storage behind a local cache. The model is fixed at deploy because a PVC can't grow in place without a StatefulSet recreate.
 
-Both data stores take a `storageModel`, and it fixes the on-disk layout for the life of the deployment. It defaults to `local`, which changes nothing. Models are named `<family>-<bulk>`. The family says whether data moves to the bulk store or is copied to it, and the bulk half says what that store is.
+Both data stores take a `storageModel`, and it fixes the on-disk layout for the life of the deployment. Kafka defaults to `local`, which changes nothing. `clickhouse-cluster` defaults to `auto`, which picks `cached-object` when an object-store endpoint is set and `local` otherwise. Models are named `<family>-<bulk>`. The family says whether data moves to the bulk store or is copied to it, and the bulk half says what that store is.
 
-Each chart's models, with `local` the default:
+Each chart's models:
 
 - `clickhouse-cluster` keeps parts on the PVC under `local`. `cached-object` puts parts on an object-store disk behind a local read-through cache. `tiered-block` uses a hot SSD volume and a cold bulk volume, and demotes parts as the hot one fills.
 - `kafka` keeps every segment on the PVC under `local`. `tiered-object` moves closed segments to object storage (KIP-405 tiered storage), with the PVC sizing the hot window.
 
 The alternative is growing a PVC later. That needs `allowVolumeExpansion: true` on the StorageClass and a StatefulSet recreate, because `volumeClaimTemplates` are immutable. `local-path` can't resize at all. Choose the storage model before deploying.
 
-Every model with an object bulk store reads its credentials from the environment. ESO materialises them from `<project>/<env>/clickhouse/s3` and `<project>/<env>/kafka/tiered`, never inline in a values file.
+Every model with an object bulk store reads its credentials from the environment. ESO materialises them from `<project>/<env>/clickhouse/s3` and `<project>/<env>/kafka/tiered`, never inline in a values file. On AWS the ClickHouse bucket needs none, because `clickhouse.objectStore.usePodIdentity` reaches it through EKS Pod Identity.
 
 The engine holds the models and the modes as protected vars, so the API rejects a post-deploy edit. See the deploy repo's `infra/README.md`.
 
@@ -188,7 +188,7 @@ A dfe-infra release tag certifies the whole set as one stack version (`stack:` m
 
 `content.dfe-docker` records the dfe-docker release tag that runs the stack. To reproduce an old stack's docker path, check dfe-docker out at that stack's recorded tag.
 
-The engine serves authored files an app ships: the reference transform pipelines and each app's config contract. The engine chart's `content.entries` turns each into one init container that fills `/etc/dfe-engine/content` from the pinned app image. The engine reads that directory through `DFE_ENGINE_LIBRARY_SEED_DIR` and `DFE_ENGINE_APP_CONTRACT_DIR`. The files never travel through a value or a ConfigMap, because either form re-serialises them into etcd on every Argo sync. The source catalogue the console offers isn't one of them. It's dfe-schemas package data, installed with the engine.
+The engine serves authored files an app ships: each app's config contract and any reference transform pipelines. `argocd/values/apps/dfe-engine/values.yaml` pairs each `content.entries` item with a `content-<name>` init container that fills `/etc/dfe-engine/content` from the pinned app image. The engine reads that directory through `DFE_ENGINE_LIBRARY_SEED_DIR` and `DFE_ENGINE_APP_CONTRACT_DIR`. The files never travel through a value or a ConfigMap, because either form re-serialises them into etcd on every Argo sync. The source catalogue the console offers isn't one of them. It's dfe-schemas package data, installed with the engine.
 
 Every DFE service boots with a release check you can turn off. It's one POST of `{product, current_version, os, arch, instance_id}` to the HyperI releases endpoint, and it logs whether a newer version exists. The id is a one-way UUIDv5 derived from the platform. Deployment names are never sent. Any failure costs one WARN line and nothing else.
 

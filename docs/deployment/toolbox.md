@@ -6,17 +6,17 @@ You need a shell inside the cluster's network to curl a Service by its internal 
 
 `docker/dfe-toolbox/` builds four images (`linux/amd64` and `linux/arm64`), pushed by `.github/workflows/toolbox-build.yml` to `ghcr.io/hyperi-io/dfe-toolbox-{base,aws,gcp,azure}`. All four are Debian `trixie-slim` (pinned by digest, `toolbox.debian`) and run as uid/gid 1000. `-aws`, `-gcp` and `-azure` each build `FROM` the base and add one cloud's CLI, because gcloud and az add close to 1 GB each.
 
-Base: kubectl, helm, argocd (pinned to the app version `bootstrap.argocd`'s chart deploys, inside its supported skew), tofu, clickhouse-client (pinned to `services.clickhouse-version`, never a separate pin), psql, kcat (it covers Kafka and Redpanda without a full Kafka install or a JVM), and jq/yq/openssl/curl/dig/nc. There's no `tcpdump`, because the unprivileged pod has no `CAP_NET_RAW` or `CAP_NET_ADMIN`.
+Base: kubectl, helm, argocd (pinned to the app version of `bootstrap.argocd`'s chart), tofu, clickhouse-client (pinned to `services.clickhouse-version`, never a separate pin), psql, kcat (it covers Kafka and Redpanda without a full Kafka install or a JVM), and jq/yq/openssl/curl/dig/nc. There's no `tcpdump`, because the unprivileged pod has no `CAP_NET_RAW` or `CAP_NET_ADMIN`.
 
 Per cloud: `-aws` adds the AWS CLI v2 and the Session Manager plugin, both at the pinned version. `-gcp` adds gcloud. `-azure` adds az from Microsoft's apt repo pinned to `bookworm`, because `packages.microsoft.com` has no `trixie` suite and the build is a self-contained venv that runs on trixie regardless.
 
-Every version is a build ARG defaulting to a `versions.yaml` `toolbox.*` pin, and a published family tag (`toolbox.dfe-toolbox`) never moves, under the rules in the docstring of `scripts/toolbox_inputs.py`. Every download is verified before it installs, from a signed apt repo, a digest-pinned official image or a signature key pinned by fingerprint, and a failed check fails the build. Each Dockerfile holds its own checks.
+Every version is a build ARG defaulting to a `versions.yaml` `toolbox.*` pin, which `scripts/check_versions_drift.py` enforces. A published family tag (`toolbox.dfe-toolbox`) never moves, under the rules in the docstring of `scripts/toolbox_inputs.py`. A stack block with no `toolbox.*` pins skips the build with a notice instead of failing. Every download is verified before it installs, from a signed apt repo, a digest-pinned official image or a signature key pinned by fingerprint, and a failed check fails the build.
 
-Writable paths: `$HOME` (`/home/toolbox`) and `/tmp`, nothing else. The kubeconfig cache, helm's cache, `~/.aws`, `~/.config/gcloud` and `~/.azure` all land under `$HOME`. The root filesystem is read-only wherever this image runs, and the in-cluster pod's `/work` mount, below, covers neither path.
+The tools write under `$HOME` (`/home/toolbox`) and `/tmp`: the kubeconfig cache, helm's cache, `~/.aws`, `~/.config/gcloud` and `~/.azure` all land under `$HOME`. The root filesystem is read-only wherever this image runs, so those paths need a writable mount. The in-cluster pod, below, leaves `$HOME` read-only.
 
 ## Bastion on AWS
 
-Use the AWS bastion when the in-cluster pod (below) can't help: the fault IS the Kubernetes API, or the API and brokers are reachable from inside the VPC alone. It's an EC2 instance that exists only while someone uses it, reached over Systems Manager Session Manager, never SSH. The module is `terraform/modules/toolbox/aws`, whose `CONTRACT.md` holds the detail, and the operator surface is `dfe-ops bastion`.
+Use the AWS bastion when the in-cluster pod (below) can't help: the fault IS the Kubernetes API, or the API and brokers are reachable from inside the VPC alone. It's an EC2 instance that exists only while someone uses it, reached over Systems Manager Session Manager, never SSH. The module is `terraform/modules/toolbox/aws` (detail in its `CONTRACT.md`) and the operator surface is `dfe-ops bastion`.
 
 The instance is the resolver's `toolbox` entry in `shapes/compute-shapes.yaml` (the newest Graviton generation in the region), AL2023, in a private subnet, with no public IP and no inbound security-group rule at all. A different type goes in `sizing.overrides.toolbox.instance_type`, never in the dial. User-data installs the image's tool list at the same pins. `bastion up` creates the instance and `bastion down` TERMINATES it (never stops it). A systemd timer on the instance counts active SSM sessions and self-terminates after `toolbox.ttl_minutes` (15-480, default 60) with none.
 
@@ -37,17 +37,18 @@ dfe-ops bastion hub <peer>          # reach one appliance through the tunnel
 dfe-ops bastion shell               # a logged interactive shell
 dfe-ops bastion forward <t> <port>  # a tunnel to a named target
 dfe-ops bastion down                # revoke anything joined, then terminate
+dfe-ops bastion status              # the toolbox's current state
 ```
 
-The four tunnel verbs exist where a deployment runs the edge-fleet VPN, and nowhere else. `hub` is the way to reach an appliance, and it routes the client range at the culvert pod rather than dialling in. `join` is not available in this release, because culvert drops an admin peer before any rule naming it is reached (https://github.com/hyperi-io/culvert/issues/40), so `down` has nothing to revoke. The mechanism, and what the appliance has to accept, are in [edge.md](edge.md#the-tunnels-inbound-and-reaching-one-appliance). What bounds the route is in [edge-vpn.md](edge-vpn.md#reaching-an-appliance-from-the-bastion).
+The tunnel verbs exist where a deployment runs the edge-fleet VPN, and nowhere else. `hub` is the way to reach an appliance, and it routes the client range at the culvert pod rather than dialling in. `join` is not available in this release, because culvert drops an admin peer before any rule naming it is reached (https://github.com/hyperi-io/culvert/issues/40), so `down` has nothing to revoke. The mechanism, and what the appliance has to accept, are in [edge.md](edge.md#the-tunnels-inbound-and-reaching-one-appliance). What bounds the route is in [edge-vpn.md](edge-vpn.md#reaching-an-appliance-from-the-bastion).
 
 ## Forward targets
 
-`forward` reaches a named target `bastion status` lists: the EKS API, one `kafka` target reaching a single bootstrap broker, `kafka-iam` on MSK's SASL/IAM listener, and ClickHouse when the dial names a host OUTSIDE the cluster. A Kubernetes Service name is never a target, because it resolves through CoreDNS and the instance sits outside the cluster, so reach an in-cluster ClickHouse with `kubectl port-forward` from `bastion shell`, over the EKS API grant below.
+`forward` reaches a named target `bastion status` lists: the EKS API, on a managed Kafka provider, one `kafka` target reaching a single bootstrap broker, `kafka-iam` on MSK's SASL/IAM listener, and ClickHouse when the dial names a host OUTSIDE the cluster. A Kubernetes Service name is never a target, because it resolves through CoreDNS and the instance sits outside the cluster, so reach an in-cluster ClickHouse with `kubectl port-forward` from `bastion shell`, over the EKS API grant below.
 
-A target the deployment didn't create inside the VPC (a ClickHouse Cloud host, a Confluent Cloud or Redpanda Cloud bootstrap) is opened to `0.0.0.0/0` on its port rather than to the VPC CIDR, because a rule aimed inside the VPC leaves the forward hanging with nothing to report it. Each target's key and port are known at plan time, so you can enable the toolbox in the dial before the first apply. Reaching a broker tests reachability, TLS and SASL.
+A target the deployment didn't create inside the VPC (a ClickHouse Cloud host, a Confluent Cloud or Redpanda Cloud bootstrap) is opened to `0.0.0.0/0` on its port rather than to the VPC CIDR, because a rule aimed inside the VPC leaves the forward hanging with nothing to report it. Each target's key and port are known at plan time, so you can enable the toolbox in the dial before the first apply.
 
-A client that must follow metadata to the other brokers (most Kafka clients do) runs on the instance via `bastion shell`, because the advertised hostnames resolve inside the VPC alone. AL2023 publishes no `kcat` package, so the instance has the Apache Kafka project's console scripts instead (`kafka-console-producer.sh`, `kafka-console-consumer.sh`, `kafka-topics.sh`, `kafka-consumer-groups.sh`, `kafka-broker-api-versions.sh`), pinned to the SAME broker version this deployment runs, plus the Java runtime they need (`terraform/modules/toolbox/aws/CONTRACT.md`, "Kafka CLI on the EC2 instance").
+A client that must follow metadata to the other brokers (most Kafka clients do) runs on the instance via `bastion shell`, because the advertised hostnames resolve inside the VPC alone. AL2023 publishes no `kcat` package, so the instance has the Apache Kafka project's console scripts instead (`kafka-console-producer.sh`, `kafka-console-consumer.sh`, `kafka-topics.sh`, `kafka-consumer-groups.sh`, `kafka-broker-api-versions.sh`), pinned to `services.kafka-version`, the in-cluster broker's version (on MSK, `kafka.msk.broker_version` may differ), plus the Java runtime they need (`terraform/modules/toolbox/aws/CONTRACT.md`, "Kafka CLI on the EC2 instance").
 
 Each target has a Session document of its OWN with the host and port fixed in the body, so `--parameters host=...` fails and a forward can't reach the instance's metadata service or an arbitrary external host. Forwarding to the EKS API also writes a scratch kubeconfig (`.tmp/toolbox-eks-api.kubeconfig`, mode `0600`, deleted on `down`, never merged into `~/.kube/config`).
 
@@ -72,7 +73,7 @@ toolbox:
     ttlSeconds: ""        # hard ceiling from the pod's start, whatever the activity
 ```
 
-The dial (`deployment.yaml`'s `toolbox.pod.*`) turns it on. It reaches the chart through `argocd/appsets/layer2-platform.yaml` and wins over `argocd/values/common.yaml`'s fleet-wide default. With `enabled: true` the Deployment runs one replica, and you reach it with `kubectl exec -it -n default deploy/dfe-toolbox -- /bin/sh`. It runs non-root, with a read-only root filesystem and no capabilities. `/work` is an `emptyDir` for anything written to disk, on top of the image's `$HOME`/`/tmp` (above).
+The dial (`deployment.yaml`'s `toolbox.pod.*`) turns it on. It reaches the chart through `argocd/appsets/layer2-platform.yaml` and wins over `argocd/values/common.yaml`'s fleet-wide default. With `enabled: true` the Deployment runs one replica, and you reach it with `kubectl exec -it -n default deploy/dfe-toolbox -- /bin/sh`. `/work` is an `emptyDir` and the one path an operator can write by default. `/tmp` is mounted only when `idleSeconds` or `ttlSeconds` is set.
 
 `kubeApiAccess: true` (rejected unless `enabled` is true as well) adds a dedicated ServiceAccount and ClusterRole, bound into the DFE app namespace, the data namespaces (`cnpg`, `strimzi`, `clickhouse`) and `otel`. It is never cluster-wide and never grants `pods/exec`, because exec is how an operator gets INTO a pod, on the operator's identity and never the toolbox pod's.
 
@@ -87,7 +88,7 @@ With `idleSeconds` or `ttlSeconds` set, the `dfe-toolbox-ttl` CronJob checks the
 - `idleWarnSeconds`: one notice into every open terminal this long before either scale-down. `0` skips it.
 - `idleDryRun`: the check logs `would scale ... to zero` or `would warn ...` and does neither, repeating `would warn` on every check in the window. Read the log with `kubectl logs -n default -l app.kubernetes.io/name=dfe-toolbox-ttl`.
 
-The image is unchanged. A ConfigMap mounts five scripts at `/opt/dfe-idle`, and an interactive `sh` or `bash` writes the epoch to `/tmp/.dfe-toolbox-activity` at start and at each prompt. The CronJob reads that file with `kubectl exec` and scans `/proc`: a live process that is not PID 1, a shell (`sh`, `bash`, `dash`) or the probe's own exec chain is a running command, and seeing one refreshes the file. So a command that has just finished leaves the pod a full `idleSeconds`, a shell loop that runs no command looks idle, and a `tmux` or `screen` server counts as a command that holds the pod until `ttlSeconds`.
+The image is unchanged. A ConfigMap mounts five scripts at `/opt/dfe-idle`, and the pod's `ENV` and `PROMPT_COMMAND` make an interactive `sh` or `bash` write the epoch to `/tmp/.dfe-toolbox-activity` at start and at each prompt. The CronJob reads that file with `kubectl exec` and scans `/proc`: a live process that is not PID 1, a shell (`sh`, `bash`, `dash`) or the probe's own exec chain is a running command, and seeing one refreshes the file. So a command that has just finished leaves the pod a full `idleSeconds`, a shell loop that runs no command looks idle, and a `tmux` or `screen` server counts as a command that holds the pod until `ttlSeconds`.
 
 The CronJob's ServiceAccount holds `pods/exec` on the namespace's pods, since the pod name carries a ReplicaSet hash, and the toolbox pod's own credential never gets exec. A pod that can't be probed counts as busy, so only `ttlSeconds` scales it.
 
@@ -99,7 +100,7 @@ To run the toolbox again, patch the Deployment as the default field manager, nev
 kubectl patch deployment/dfe-toolbox -n default --type=merge -p '{"spec":{"replicas":1}}'
 ```
 
-That hands the field back to Argo CD, so a later `toolbox.pod.enabled: false` still scales it down. Setting `enabled` to false and then true also works, because the Deployment carries the value in the `dfe.hyperi.io/toolbox-enabled` annotation. Any other sync, such as a chart upgrade, puts the replicas back to what the dial says.
+That hands the field back to Argo CD, so a later `toolbox.pod.enabled: false` still scales it down. Any other sync, such as a chart upgrade, puts the replicas back to what the dial says.
 
 ## What is recorded, and what is not
 

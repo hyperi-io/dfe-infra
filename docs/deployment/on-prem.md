@@ -159,7 +159,7 @@ flowchart TB
 
 *Figure 1. L4 Detail -- Argo CD sync waves.* Up: [Deploying DFE with dfe-infra](README.md).
 
-Bootstrap applies the AppProjects before any wave.
+Bootstrap applies the AppProjects before any wave. Waves 1 and 2 also carry the platform charts (`internal-ca`, `network-policies`, the Gateway config and the toolbox pod), and wave 6 also carries Kafbat and the links page.
 
 Transform services (vrl, vector, elastic) sync on any tier where the deploy repo has a values file for one.
 
@@ -173,7 +173,7 @@ To check the stack again later:
 python3 scripts/dfe-ops verify --mode single --env-file bootstrap/local.env
 ```
 
-It runs the smoke tests (`bootstrap/run-all-smoke-tests.sh`) against the namespaces the deploy used. They cover namespaces, pod readiness, CRDs, and the Gateway, HTTPRoute and network policies. `--readiness-only` runs the readiness gate alone. After `deploy.sh`, pass `--from-terraform terraform/environments/local` in place of the env file.
+It runs the smoke tests (`bootstrap/run-all-smoke-tests.sh`) against the namespaces the deploy used. They cover namespaces, pod readiness, CRDs, the Gateway, HTTPRoute and network policies, and live data and auth checks. They also run a KEDA scale test that changes the cluster and is slow, unless `DFE_KEDA_SCALE_TEST=0` is set. `--readiness-only` runs the readiness gate alone. After `deploy.sh`, pass `--from-terraform terraform/environments/local` in place of the env file.
 
 ## DNS and ingress
 
@@ -217,7 +217,7 @@ sequenceDiagram
 
 Every UI and the engine API answer through the Envoy Gateway (`helm/edge/gateway/`) on the wildcard `*.<DFE_DOMAIN>`. The console is `dfe.<DFE_DOMAIN>`. cert-manager issues the TLS, and [deploy-tls-trust.md](../deploy-tls-trust.md) covers trusting it.
 
-Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB. `DFE_GATEWAY_IP` fixes the Gateway's address and `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer, so a rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
+Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending. `DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
 
 ## Tear down
 
@@ -225,9 +225,9 @@ Point a wildcard record at the Gateway's address. Where nothing on the cluster p
 python3 scripts/dfe-ops teardown
 ```
 
-It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data CRDs, the DFE namespaces and the platform Helm releases.
+It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place.
 
-After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`, which removes the OpenBao KV mount and AppRoles. Skip that flag and they stay in OpenBao.
+After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount carries `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy refuses the mount until you deal with it in the state or in OpenBao. Skip the flag and the mount and AppRoles stay in OpenBao.
 
 Then check by hand:
 

@@ -1,17 +1,17 @@
 # Shared values
 
-`argocd/values/common.yaml` and its helpers hold the facts that more than one chart reads. The files point here and say little else, so this page is the reasoning behind the keys that aren't obvious from the key. The merge order is in [README.md](README.md#tiers-and-the-values-cascade). Cloud, edge and tier files are in [values-clouds-edge.md](values-clouds-edge.md) and [values-tiers-apps.md](values-tiers-apps.md).
+`argocd/values/common.yaml` and its helpers hold the facts that more than one chart reads. The files point here and say little else, so this page is the reasoning behind the keys that aren't obvious from the key. The merge order is in [README.md](README.md#tiers-and-the-values-cascade).
 
 ## Shared facts
 
 `common.yaml` defines every fact that more than one chart reads: hostnames, the telemetry destination, admin groups, the exposure dial, network ranges and the ClickHouse and Kafka endpoints. Defining one anywhere else is config sprawl, and pins live in `versions.yaml`.
 
 - `hostnames` names each surface `{hostname}.{domain}` by role, not by product. `dfe` serves dfe-ui at `/` and the engine API at `/api/v1`. `receiver` is read with `exposure.groups.ingest.door: gateway`. `vpn` is culvert's server certificate CN.
-- `global.registry` is written by bootstrap from `DFE_REGISTRY` onto the `dfe.hyperi.io/registry` cluster-secret annotation, and the layer 2 appsets pass it back as a parameter. No values file sets it.
-- `adminGroups` are the OIDC groups that administer the ops surfaces. The gateway admits exactly these to every infra route, and Kafbat grants them its admin role unless an overlay names one. Argo CD gives them `role:admin`. An empty list fails to render.
-- `exposure` holds the product defaults, where an empty allow list means no fence. Each `edge-<flavour>.yaml` has an internet-facing gateway, so there an empty list rejects every address and admin is off. Each field is documented in `helm/edge/gateway/values.yaml`, and the doors in [edge.md](edge.md) and [ingest-edge.md](../ingest-edge.md). `deny` reaches the gateway routes, not the receiver's load balancer. `admin.tools` is the canonical admin list, one key per class-infra gateway route. `selfRanges` is written from the cluster secret, never by hand.
-- `operatorNamespaces` drives network-policies' data-namespace ingress and the collector's operator scrapes. A name that matches no namespace fails silently, because a `namespaceSelector` on a missing namespace selects no pod. The names must match the destinations in `argocd/appsets/layer-scale.yaml`.
-- `nodeScheduling` and `nodeSelector` plus `tolerations` are one placement under two key sets, the second being what the scalo-service thin charts read. A test (`scripts/tests/test_apps_common.py`) checks that a file sets them equal.
+- `global.registry` is written by bootstrap from `DFE_REGISTRY` onto the `dfe.hyperi.io/registry` cluster-secret annotation, and the layer 2 appsets pass it back as a parameter.
+- `adminGroups` are the OIDC groups that administer the ops surfaces. The gateway admits exactly these to every infra route with an edge policy, and Kafbat grants them its admin role unless an overlay names one. Argo CD gives them `role:admin`. An empty list fails to render.
+- `exposure` holds the product defaults, where an empty allow list means no fence. Each cloud flavour file (`edge-aws.yaml`, `edge-azure.yaml`, `edge-gcp.yaml`) has an internet-facing gateway, so there an empty list rejects every address and admin is off. `edge-onprem.yaml` keeps the product defaults. Each field is documented in `helm/edge/gateway/values.yaml`, and the doors in [edge.md](edge.md) and [ingest-edge.md](../ingest-edge.md). `deny` reaches the gateway routes, not the receiver's load balancer. `admin.tools` is the canonical admin list, one key per class-infra gateway route. `selfRanges` is written from the cluster secret, never by hand.
+- `operatorNamespaces` drives network-policies' data-namespace ingress and the collector's operator scrapes. A name that matches no namespace fails silently, because a `namespaceSelector` on a missing namespace selects no pod. The names must match the destinations in `argocd/appsets/layer-scale.yaml` and `layer1-addons.yaml`.
+- `nodeScheduling` and `nodeSelector` plus `tolerations` are one placement under two key sets, the second being what the scalo-service thin charts read. A file must set them equal.
 - `ingestBearer` and `alertDestinations` name Secrets that dfe-engine writes into, while it keeps what it mints on a volume no receiver or hunt-runner pod can mount. dfe-extras renders each empty beside the engine with a Role granting the engine get and update on it alone.
 - `api.docsEnabled` is `"true"`, `"false"` or empty. Empty serves Swagger UI and ReDoc in development environments (dev, development, local, test, ci). Both pages load scripts from a public CDN into the engine's origin.
 
@@ -38,9 +38,9 @@ Every service boots with an opt-out release check, described under [version pins
 
 - `kafka.bootstrapServers` defaults to the single tier's broker Service, and `profile-scale.yaml` overrides it because the cluster tier's operator-owned broker is named differently.
 - `kafka.securityProtocol` is `SASL_PLAINTEXT` because the shipped broker authenticates with SCRAM over its plain listener. A TLS listener moves it to `SASL_SSL` with `bootstrapServers`. Every app, dfe-engine and the collector's `kafka_metrics` scrape dial `kafka.tls`: the broker's 9093, verified against the internal CA, on every in-cluster tier. Redpanda on scale dials its headless Service's 9093. The SASL mechanism derives from `kafka.provider` (`dfe-common.kafkaSaslMechanism`), so there is no `sasl:` block.
-- `user.password.extraAppNamespaces` is read by the kafka chart, which projects the SCRAM credential into those namespaces, and `kafka.tls.caSecretName` with it where the TLS listener is on. The collector's `kafka_metrics` receiver authenticates as the same user, so `otel` belongs there, or the gateway pod can't resolve `dfe-kafka-user` and never starts. Kafbat's namespace belongs there once its overlay names a cluster.
-- `clickhouse.host` defaults to the single-mode Service. Cluster mode names the operator's headless Service, and external mode takes the supplied endpoint. `nativePort` serves clients on the native protocol, which dfe-loader defaults to.
-- `clickhouse.user: default` is the admin account dfe-engine uses to create every other user, and the one credential the deploy layer owns. It is `default` because the ClickHouse operator can password that account alone from a Secret, and docker and single mode start with it.
+- `user.password.extraAppNamespaces` is read by the kafka chart, which projects the SCRAM credential into those namespaces, and `kafka.tls.caSecretName` with it where the TLS listener is on. The collector's `kafka_metrics` receiver authenticates as the same user, so `otel` belongs there, or the gateway pod can't resolve `dfe-kafka-user` and never starts. The default list holds `otel` and `kafka`, Kafbat's namespace.
+- `clickhouse.host` defaults to the single-mode Service. Cluster mode names the operator's headless Service, and external mode takes the supplied endpoint. `nativePort` serves native-protocol clients such as the otel collector, and dfe-loader uses HTTP.
+- `clickhouse.user: default` is the admin account dfe-engine uses to create every other user, and the one credential the deploy layer owns. Its name and Secret match clickhouse-cluster's `users.admin`. It is `default` because the ClickHouse operator can password that account alone from a Secret, and docker and single mode start with it.
 - `clickhouse.serviceUsers` are each app's user. dfe-extras mints the password into a Secret beside the engine, the engine creates the user, and the app connects with it ([clickhouse-identity.md](../clickhouse-identity.md)).
 
 ## ClickHouse TLS
@@ -48,7 +48,7 @@ Every service boots with an opt-out release check, described under [version pins
 `clickhouse.tls` is HTTPS between the apps and ClickHouse. clickhouse-cluster serves it, and dfe-engine, dfe-loader and HyperDX dial it from this one block. Each applies one rule: on when `enabled` and there is a CA to sign with, meaning an `issuerRef` or the internal CA the internal-ca chart deploys on every cluster.
 
 - `required: true` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback, and a deployment with no CA stays on them.
-- There is no `verify` key. Every client verifies the server certificate, and a chart rendering with `clickhouse.tls.verify` or `clickhouse.verify` set fails.
+- There is no `verify` key. Every client verifies the server certificate, and dfe-engine, dfe-loader and the otel collector fail to render with `clickhouse.tls.verify` set (dfe-engine also with `clickhouse.verify`).
 - `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME can't. Empty signs with the internal CA.
 - `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
@@ -67,7 +67,7 @@ AWS carves out the link-local range and nothing else. Pods take VPC addresses fr
 
 ## Mesh pool balancer
 
-`mesh.enabled` puts a Gateway API listener in front of every pool so a sender doesn't pin itself to one pod ([the mesh tier](composition.md#the-mesh-tier)). The mesh profile alone turns it on: single-replica tiers have nothing to spread, and brokered tiers balance through the consumer group.
+`mesh.enabled` puts a Gateway API listener in front of every pool so a sender doesn't pin itself to one pod ([the mesh tier](composition.md#the-mesh-tier)). Only the mesh profile turns it on, because brokered tiers balance through the consumer group.
 
 - The mesh Gateway is a second one, because the edge Gateway terminates TLS for browsers under OIDC policies and the mesh carries cleartext HTTP/2 between pods. It has one hostname-less listener, since each pool's route has its own, and accepts GRPCRoute alone. Its proxy is ClusterIP, because the edge class's LoadBalancer would put a public address in front of the data plane, and runs `mesh.proxy.replicas` replicas because every record crosses it.
 - `mesh.loadBalancer.type` is round robin, because every push is one unary RPC of about one batch. `mesh.keepalive` is an HTTP/2 PING on both sides of the proxy, because one connection carries every request and a silently dead one (a conntrack expiry, a node dropping out) has to be found by PING and not the next batch.

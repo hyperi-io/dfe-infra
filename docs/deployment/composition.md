@@ -20,9 +20,9 @@ Each cell says whether the app runs in that profile by default (`yes`), is offer
 
 `python3 scripts/composition.py` prints the same sets from the manifest, one list per profile.
 
-A fetcher instance is a source's processing step, so it arrives when the engine writes the source, not with the tier. Each transform declares `idle_when` instead. A tier seeds one of each, stood up empty and Ready, and the first source fills it rather than creating it. `per_config` multiplies them from there. Seeding places the first and doesn't cap the count. culvert is offered on the two HA tiers and enabled by an operator adding its values file.
+A fetcher instance is a source's processing step, so it arrives when the engine writes the source, not with the tier. The fetcher and each transform declare `idle_when` and `per_config`. A transform instance exists while a source binds it, and the engine removes any instance no active, deployed source binds, so a tier that lists a transform runs none until its first source does. culvert is offered on the two HA tiers and enabled by an operator adding its values file.
 
-On Compose the fetcher and the transforms start one container per source when the engine binds a source to one, and nothing starts idle. dfe-docker's `single-kafka` profile runs one archiver as well. `docker-slim` runs the core data path alone.
+On Compose one fetcher container serves every fetcher source and `docker-single` starts it idle. A transform starts one container per source when the engine binds a source to one, and none starts idle. dfe-docker's `single-kafka` profile runs one archiver as well. `docker-slim` runs the core data path alone.
 
 The six profile names come from `scripts/profiles.py`: four Kubernetes tiers and two Compose ones. An app can be default on a cluster and opt-in on a laptop.
 
