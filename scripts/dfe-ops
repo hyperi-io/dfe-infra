@@ -1905,6 +1905,17 @@ def _companion_checkouts_gate(
     return 0
 
 
+def _case_reads_transform_repo(source_case: str) -> bool:
+    """Whether the source runner may be handed the vrl checkout for *source_case*.
+
+    A case whose corpus lives in another checkout (flow reads dfe-receiver's)
+    would have that checkout overridden by --transform-repo.
+    """
+    from acceptance.source import cases
+
+    return cases.CASES[source_case].companion_repo in ("", "dfe-transform-vrl")
+
+
 def _acceptance_transport(args: argparse.Namespace) -> str:
     """The data path the flow suite must prove: explicit, else derived from the mode."""
     if args.transport:
@@ -3009,7 +3020,7 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             transform_repo = _sibling_repo(
                 "dfe-transform-vrl", "DFE_TRANSFORM_VRL_REPO"
             )
-            if transform_repo:
+            if transform_repo and _case_reads_transform_repo(args.source_case):
                 runner += ["--transform-repo", str(transform_repo)]
             # The vector case grades against that same corpus but uploads its own
             # app's pipeline, so its program comes from a second checkout.
@@ -6015,8 +6026,9 @@ def _diagnostics(
 
 
 def cmd_cycle(args: argparse.Namespace) -> int:
-    """THE validation cycle this repo owns: preflight -> deploy+E2E -> smoke -> destroy.
+    """THE validation cycle this repo owns: capacity-check -> preflight -> deploy+E2E -> smoke -> destroy.
 
+    capacity-check runs first unless --skip-capacity-check is passed.
     --acceptance-suite adds an `acceptance` stage after smoke, and --ui-repo a
     `ui` stage after that; a failed stage skips every later one but destroy,
     and `failure-evidence` writes the cluster's node, pod and CNI state first.
@@ -6621,7 +6633,7 @@ def build_parser() -> argparse.ArgumentParser:
     # cycle
     cy = sub.add_parser(
         "cycle",
-        help="THE validation cycle: preflight -> stack-deploy+E2E -> smoke suite -> destroy",
+        help="THE validation cycle: capacity-check -> preflight -> stack-deploy+E2E -> smoke suite -> destroy",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     cy.add_argument(
