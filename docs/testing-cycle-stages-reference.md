@@ -1,6 +1,6 @@
 # Cycle stages, one by one
 
-What each stage of the [validation cycle](testing-cycle.md) wraps, and what it gates on. The stages run in this order, and each is also a `dfe-ops` subcommand.
+What each stage of the [validation cycle](testing-cycle.md) wraps, and what it gates on. The cycle runs `capacity-check`, `preflight`, `stack-deploy`, `verify` and `teardown` in this order, and each is also a `dfe-ops` subcommand. `--skip-capacity-check` and `--skip-preflight` turn off the first two. `acceptance` runs only with `--acceptance-suite <suite>`, and `ui` only with `--ui-repo`, which needs `--e2e`. `--keep` skips `teardown`. `refresh` is a standalone command and not a cycle stage.
 
 ## `capacity-check`
 
@@ -26,7 +26,7 @@ The scale proof injects pressure through the shim twice:
 
 - Phase 1 takes a throwaway Deployment from 1 to 2 and back to 1.
 - Phase 2 takes every app whose ScaledObject has the shim trigger from its floor to one above and back, all at once.
-- A ScaledObject with no shim trigger, or whose Deployment the profile does not run, is a reported SKIP. Slim, where `apps/dfe-receiver/profile-slim.yaml` clears the trigger, therefore skips phase 2.
+- A ScaledObject with no shim trigger, or whose Deployment the profile does not run, is a reported SKIP. Slim skips phase 2 because `argocd/values/apps/dfe-receiver/profile-slim.yaml` clears the trigger.
 - At scale-out the HPA's pressure reading must be at or over target, and each app must have written `scaling_pressure` rows.
 
 UNPROVEN fails the stage like FAIL, and `DFE_KEDA_SCALE_TEST=0` skips the proof.
@@ -34,7 +34,7 @@ UNPROVEN fails the stage like FAIL, and `DFE_KEDA_SCALE_TEST=0` skips the proof.
 ## `acceptance`
 
 - Wraps: `onboarding` drives the setup wizard and first console session in Chrome (`--console-only` on a deploy that is set up). `flows` is the engine repo's live pytest suite over port-forwards. `source` is covered in [source-suite.md](source-suite.md). A suite needing a source the deployment has goes through the pytest passthrough.
-- Gate: `all` runs onboarding FIRST and stops on it, because a deployment nobody could have onboarded has failed whatever the data path then does. The wizard's screens come from the engine's `auth/setup-status`, so a screen the deployment no longer asks for is a failure, not a variation.
+- Gate: `all` runs onboarding FIRST and stops on it, because a deployment nobody could have onboarded has failed whatever the data path then does. The wizard's screens come from the engine's `auth/setup-status`. A screen the deployment no longer asks for fails the stage.
 
 ## `ui`
 

@@ -15,7 +15,7 @@ A bot alone raises a pull request and has no opinion about whether anyone merges
 
 dfe-schemas was once consumed as a git submodule by dfe-engine, dfe-loader and dfe-fetcher. Renovate ships its `git-submodules` manager DISABLED (it's opt-in beta), so no bot watched those pins and nothing reported the silence. The three consumers drifted to three different commits, engine current, loader 26 behind and fetcher 27, and two apps built against a schema definition the third had corrected, with nothing failing or warning. dfe-schemas ships as a pinned wheel and no suite repo has a submodule, so `check_submodule_drift.py` keeps an empty table for the next one.
 
-The bot is Renovate. It's configured once in the org preset (`github>hyperi-io/renovate-config`), so a repo joins by having a dependency, not by remembering to opt in. It raises a PR under the standing policy: `fix(deps):` so merging ships, a 7-day cooldown for external dependencies, PR-only with no automerge.
+The bot is Renovate. It's configured once in the org preset (`github>hyperi-io/renovate-config`), so a repo joins as soon as it declares a dependency and has nothing to opt in to. It raises a PR under the standing policy: `fix(deps):` so merging ships, a 7-day cooldown for external dependencies, PR-only with no automerge.
 
 The gate is a `check_*` script in `scripts/`. Each one asserts that a fact resolved in more than one place still agrees, and fails CI when it doesn't. They all work the same way: read the SSoT, read every mirror, report each disagreement by name, exit non-zero.
 
@@ -86,7 +86,7 @@ A literal that restates a fact defined elsewhere is the same failure as a stale 
 
 When you find one, replace it with the value's source, in this order:
 
-1. Derive it from the shared fact in scope. The otel endpoint became `printf "tcp://%s:%v" .Values.clickhouse.host .Values.clickhouse.nativePort`.
+1. Derive it from the shared fact in scope. The otel collector chart builds its ClickHouse endpoint from `.Values.clickhouse.host` and its `otel-collector.clickhouseNativePort` and `otel-collector.clickhouseQuery` helpers.
 2. Read it from the thing being tested. A smoke test asks the pod what it's configured with instead of asserting what it should be, so it tests the deployment and not its own assumptions.
 3. Take it from the config cascade. For a scalo service, the terminal default belongs in the binary and every layer above it overrides. For a chart, the SSoT is `argocd/values/common.yaml` and the chart default is the standalone-render fallback and nothing more.
 

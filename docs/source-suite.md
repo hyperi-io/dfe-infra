@@ -10,23 +10,23 @@ python3 scripts/dfe-ops acceptance --suite source --source-case <case>
 
 `--source-case` picks one, and `filebeat` is the default. What each case sends and what proves it is in [source-suite-reference.md](source-suite-reference.md).
 
-- [`filebeat`](source-suite-reference.md#filebeat-the-default-case) -- an Elastic Agent envelope, through the bundled VRL
-- [`elastic`](source-suite-reference.md#elastic) -- the same envelope, to a compiled-in transform
-- [`vector`](source-suite-reference.md#vector) -- the filebeat program, run by a supervised Vector
-- [`syslog`](source-suite-reference.md#syslog) -- raw RFC 3164 at the receiver's syslog listeners
-- [`edgestream-hub`](source-suite-reference.md#edgestream-hub) -- an EdgeStream Hub's syslog feed, as a gzip JSON array
-- [`flow`](source-suite-reference.md#flow) -- NetFlow, IPFIX and sFlow datagrams at the UDP listener
-- [`cloudwatch`](source-suite-reference.md#cloudwatch-and-cloudtrail) -- CloudWatch Logs or CloudTrail, polled by a fetcher
+- <a name="filebeat-the-default-case"></a>[`filebeat`](source-suite-reference.md#filebeat-the-default-case) -- an Elastic Agent envelope, through the bundled VRL
+- <a name="elastic"></a>[`elastic`](source-suite-reference.md#elastic) -- the same envelope, to a compiled-in transform
+- <a name="vector"></a>[`vector`](source-suite-reference.md#vector) -- the filebeat program, run by a supervised Vector
+- <a name="syslog"></a>[`syslog`](source-suite-reference.md#syslog) -- raw RFC 3164 at the receiver's syslog listeners (<a name="syslog-transports-and-counts"></a>[transports and counts](source-suite-reference.md#syslog-transports-and-counts))
+- <a name="edgestream-hub"></a>[`edgestream-hub`](source-suite-reference.md#edgestream-hub) -- an EdgeStream Hub's syslog feed, as a gzip JSON array
+- <a name="flow"></a>[`flow`](source-suite-reference.md#flow) -- NetFlow, IPFIX and sFlow datagrams at the UDP listener
+- <a name="cloudwatch-and-cloudtrail"></a>[`cloudwatch`](source-suite-reference.md#cloudwatch-and-cloudtrail) -- CloudWatch Logs or CloudTrail, polled by a fetcher
 
-dfe-docker's `make test-source` takes `filebeat`, `cloudwatch`, `elastic` and `vector`. The other three run through `dfe-ops acceptance`. The `filebeat` case and the cases built on it can also push through a real filebeat agent (`--via logstash`, `--via beats`), described under [Through a filebeat agent](source-suite-reference.md#through-a-filebeat-agent).
+dfe-docker's `make test-source` takes `filebeat`, `cloudwatch`, `elastic` and `vector`. `syslog`, `edgestream-hub` and `flow` run through `scripts/acceptance/source/run.py` or `dfe-ops acceptance`, and the `flow` section says what to watch for there. The `filebeat` case and the cases built on it can also push through a real filebeat agent (`--via logstash`, `--via beats`), described under <a name="through-a-filebeat-agent"></a>[Through a filebeat agent](source-suite-reference.md#through-a-filebeat-agent).
 
-## What runs it, and the record ceiling
+## <a name="what-runs-it"></a>What runs it, and the record ceiling
 
 The code is in `scripts/acceptance/source/`. `run.py` is the order the steps happen in, `steps.py` what every source shares, `cases.py` the kinds, and `fetcher.py` the AWS upstreams. They sit over `acceptance/clients.py`, the engine and datastore both suites use. dfe-ops supplies the port-forwards, the `DFE_E2E_*` env, the archiver exec prefix (`--archive-selector` names the pods, one exec per replica since each archives only its own partitions) and the restart prefix.
 
 Every step lands a screenshot under `--shots-dir`, and the run removes the source it made (`--keep` leaves it). A step the console can't do goes through the API and is recorded as `api-fallback`, so the report says which half of the product was driven.
 
-Every case ends with the `record-ceiling` step. After the case's proof it probes the receiver's request body limit. One record 1 KiB over the limit must be answered 413 and never land. One 1 KiB under must be accepted and land in `main`, which proves every hop behind the receiver, the broker topic included, takes what the receiver admits.
+<a name="the-record-ceiling-record-ceiling-every-case"></a>Every case ends with the `record-ceiling` step. After the case's proof it probes the receiver's request body limit. One record 1 KiB over the limit must be answered 413 and never land. One 1 KiB under must be accepted and land in `main`, which proves every hop behind the receiver, the broker topic included, takes what the receiver admits.
 
 The limit is the DFE-wide record cap, 8,000,000 bytes, which the dfe-extras chart sets on every receiver whatever the broker. So the step sends a 7,998,976-byte record that must land and an 8,001,024-byte record that must be refused. `--receiver-door-bytes` names another limit, and `--receiver-door-bytes 0` records the step `skipped`.
 

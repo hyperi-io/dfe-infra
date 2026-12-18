@@ -6,9 +6,9 @@ What the cycle's readiness gate rejects, and what a failed stage leaves behind t
 
 Beyond pod readiness and replica counts, the gate asks the engine's `/api/v1/auth/setup-status` whether the deployment is running the shipped admin password. It FAILS when it is and `DFE_ENGINE_ENV` isn't one of the dev values (`dev`, `development`, `local`, `test`, `ci`). Ready isn't the same as safe: the deploy mints `admin` and `breakglass` through ESO Password generators, so a stack still on the default hasn't taken them.
 
-An engine too old to serve `default_credentials` answers without the field, and that warns and no more. The probe reached the engine and the field alone is missing. A probe that could not RUN at all (an RBAC denial on `kubectl exec`, a wrong `READINESS_ENGINE_TARGET`, a non-200 from setup-status) leaves the gate unable to say whether the shipped password is in use, so it FAILS outside the dev values and warns inside them.
+An engine too old to serve `default_credentials` answers without the field, and that warns and no more. The probe reached the engine and the field alone is missing. A probe that could not RUN at all (an RBAC denial on `kubectl exec`, a wrong `READINESS_ENGINE_TARGET`, a non-200 from setup-status) cannot rule out the shipped password. That FAILS outside the dev values and warns inside them.
 
-It then runs `dfe-ops admin-probe`, which fetches every admin UI in the `dfe-admin-links` ConfigMap through the gateway address under its hostname, following redirects. The verdicts:
+Last, after the credential check and the [APP_ENV check](#the-readiness-gates-app_env-check), it runs `dfe-ops admin-probe`, which fetches every admin UI in the `dfe-admin-links` ConfigMap through the gateway address under its hostname, following redirects. The verdicts:
 
 - FAIL in every environment: a redirect loop, a 5xx or no answer, because a Ready pod behind a looping route is still a UI nobody can open. So does a 4xx other than 401, 403 or 404 at the end of the chain, such as an IdP answering 400 to a redirect URI it hasn't registered.
 - Pass: a redirect off the deployment's domain, which is a login handed to an IdP.
@@ -32,7 +32,7 @@ The cycle runs `dfe-ops failure-evidence` once before the destroy, so the eviden
 - Every namespace's Warning events oldest first, and kube-system events oldest first.
 - Services and Gateways `-A -o wide` (a load balancer never programmed shows as a Service with no address), and the cert-manager Certificates in kube-system with a summary.
 - The events and container logs of each kube-system pod not Running and Ready.
-- The same for up to 40 pods in any namespace with a container waiting on `ImagePullBackOff`, `ErrImagePull`, `CrashLoopBackOff` or `CreateContainerConfigError`, or with an init container not yet finished, then each pod that is Running but not Ready, such as one whose readiness probe fails (the events carry the kubelet's pull or config error, and a not-Ready pod past the 40 is named on a closing `+N more not-Ready pods` line).
+- The same for up to 40 pods in any namespace with a container waiting on `ImagePullBackOff`, `ErrImagePull`, `CrashLoopBackOff` or `CreateContainerConfigError`, or with an init container not yet finished. Then each pod that is Running but not Ready, such as one whose readiness probe fails. The events carry the kubelet's pull or config error, and a not-Ready pod past the 40 is named on a closing `+N more not-Ready pods` line.
 - The AWS Load Balancer Controller's webhook configurations with each `caBundle` reduced to a digest, and its containers' newest log lines.
 - The events of each node reporting `InvalidDiskCapacity`, every aws-node container's newest log lines, and the CNI's `ipamd.log`, `plugin.log` and `network-policy-agent.log`.
 - What an ESO re-mint leaves behind: every ExternalSecret's sync status, their Normal events, the external-secrets controller's newest log lines, and the creation time, `resourceVersion` and `immutable` flag of each Secret a generator writes, read by those field names alone.
@@ -47,7 +47,7 @@ Each of those pod reports has the containers' logs as well: the previous run of 
 
 ## Diagnostics bundle
 
-With `--diagnostics-dir DIR`, a failed stage from `deploy+e2e` on runs `dfe-ops diagnostics` before the destroy, as does the source suite before it removes its source and that source's transform pods. Each run writes `DIR/<UTC time>-<label>/`:
+With `--diagnostics-dir DIR`, the cycle runs `dfe-ops diagnostics` before the destroy on a failed stage from `deploy+e2e` on, and on a passing cycle under the label `passed`. The source suite runs it too, before it removes its source and that source's transform pods. Each run writes `DIR/<UTC time>-<label>/`:
 
 - `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
 - `workloads.txt`, `events/` and `argo-applications.txt`.

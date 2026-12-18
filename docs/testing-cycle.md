@@ -87,9 +87,9 @@ flowchart TB
   style prove fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
 ```
 
-*Figure 1. L4 Detail -- The validation cycle. Teardown leads into the next run, and `--keep` skips the teardown.* Up: [dfe-infra documentation](README.md).
+*Figure 1. L4 Detail -- The validation cycle. Optional acceptance and ui stages run between verify and teardown, and `--keep` skips the teardown.* Up: [dfe-infra documentation](README.md).
 
-One command runs the whole loop: preflight, deploy with the E2E tests, smoke, then destroy. The mode defaults to `scale` on Kubernetes and `slim` on Compose.
+One command runs the whole loop: capacity check, preflight, deploy with the E2E tests, smoke, then destroy. `--skip-capacity-check` and `--skip-preflight` leave out the first two, and the mode defaults to `scale`.
 
 ```bash
 python3 scripts/dfe-ops cycle --mode single \
@@ -110,7 +110,7 @@ The rest of the cycle's detail sits in these pages:
 
 ## Upgrading a persistent deploy instead of cycling it
 
-A reference deploy isn't cycled. Destroying it is the whole thing we don't want. Argo tracks a git ref there, so a `git push` to that ref IS the upgrade, and `refresh` is the other half. It hard-refreshes every Application so the pushed commit lands at once instead of at the next poll, waits for every tracked Application to report Synced and Healthy with no operation still running, then re-tests the deploy with the [readiness gate](failure-evidence.md#what-the-readiness-gate-refuses) and the `verify` smoke suite. Without that wait the gate exits on its first clean poll, which is the old revision's pods.
+A reference deploy isn't cycled. Destroying it is the whole thing we don't want. Argo tracks a git ref there, so a `git push` to that ref IS the upgrade, and `refresh` is the other half. It hard-refreshes every Application so the pushed commit lands at once instead of at the next poll. It waits until every tracked Application is Synced and Healthy with no operation still running. Then it re-tests the deploy with the [readiness gate](failure-evidence.md#what-the-readiness-gate-refuses) and the `verify` smoke suite. Without that wait the gate exits on its first clean poll, which is the old revision's pods.
 
 ```bash
 python3 scripts/dfe-ops refresh --mode slim \
@@ -167,7 +167,7 @@ On a shared cluster with nodes that lack the workload label, preflight fails tha
 The cycle is target-neutral: the target is (kubeconfig + env file), nothing else.
 
 - On-prem Rancher/RKE2 (the baseline we start from): as above.
-- AWS (and other clouds): `tofu apply` the environment first, then either `--from-terraform terraform/environments/aws` (reads the outputs) or an `.env` exported from them. Cloud deltas live in the env file (`DFE_STORAGE_CLASS=gp3`, cloud LB, workload-identity annotations), and the cycle itself is identical. **A cloud test deployment is destroyed the same day, no exceptions.** The cycle destroys by default, and when it was provisioned via `--from-terraform` the destroy stage runs the IaC destroy as well (`teardown --with-terraform`), so the control plane and nodes die with the test, not the DFE workloads alone.
+- AWS (and other clouds): `tofu apply` the environment first, then either `--from-terraform terraform/environments/aws` (reads the outputs) or an `.env` exported from them. Cloud deltas live in the env file (`DFE_STORAGE_CLASS=gp3`, cloud LB, workload-identity annotations), and the cycle itself is identical. **A cloud test deployment is destroyed the same day, no exceptions.** The cycle destroys by default. When it was provisioned via `--from-terraform` the destroy stage runs the IaC destroy as well (`teardown --with-terraform`), so the control plane and nodes are destroyed along with the DFE workloads.
 
 A throwaway cluster on the machine you run it from comes from `dfe-ops kind up --ref <ref> --mode single --env-file bootstrap/.env`. In order, it:
 
@@ -186,7 +186,7 @@ What every stage wraps and the gate it must clear is in [testing-cycle-stages-re
 
 | Stage | What it does |
 | --- | --- |
-| `capacity-check` | Rejects a lane the host has no room for |
+| `capacity-check` | Rejects a lane the host has no room for, on by default |
 | `preflight` | Read-only kubectl check of the cluster contract |
 | `stack-deploy` | Bootstraps, syncs, then runs readiness and 2 E2E tests |
 | `verify` | Runs the smoke suite |

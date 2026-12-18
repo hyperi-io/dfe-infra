@@ -23,7 +23,7 @@ services, and dfe-engine never does.** The engine is the config control plane --
 decides what components are configured to do and writes that to git. Anything
 that creates a broker, a datastore or a cluster object belongs here.
 
-Design and the repo-by-repo map: [docs/architecture.md](docs/architecture.md).
+See [the architecture guide](docs/architecture.md) for the design and the repo-by-repo map.
 
 ### Where things live
 

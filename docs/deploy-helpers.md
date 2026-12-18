@@ -46,7 +46,7 @@ Read both with the access you deployed with: the kubeconfig for the two Secrets 
 
     python3 scripts/dfe-ops access-summary --kubeconfig .tmp/dfe.kubeconfig
 
-`stack-deploy`, `cycle` and `bootstrap/bootstrap.sh` all end here, so a deploy started any of the three ways writes `.tmp/<stack>-<mode>/access-summary.md` on the machine that ran it, mode 0600. Unlike everything above it, this file holds the two passwords in PLAINTEXT, because a fetch command is no use to someone who hasn't logged in yet. It names the console, the engine API, and the three things to do next. Record the values and delete the file. It's gitignored and must never be committed or copied into the cluster.
+`stack-deploy`, `cycle` and `bootstrap/bootstrap.sh` all end here. `stack-deploy` and `cycle` write `.tmp/<stack>-<mode>/access-summary.md` on the machine that ran them, and a direct `bootstrap/bootstrap.sh` run writes `<repo>/.tmp/access-summary.md` unless `DFE_ACCESS_SUMMARY_OUT` names another path. The file is mode 0600. Unlike everything above it, this file holds the two passwords in PLAINTEXT, because a fetch command is no use to someone who hasn't logged in yet. It names the console, the engine API, and the three things to do next. Record the values and delete the file. It's gitignored and must never be committed or copied into the cluster.
 
 ### Getting off the minted admin
 

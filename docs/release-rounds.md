@@ -45,7 +45,7 @@ The figures below are durations from the reference runs, not estimates. Cloud ti
 
 Teardown is the long pole. Destroying the workloads, `tofu destroy` and the sweep of leftovers add up to a median 35 min, about a third of every cloud cycle. The KEDA scale proof is 13.6 of the 19.5 min smoke stage. The two Confluent Cloud sweeps were about 4 min longer than the Redpanda Cloud and ClickHouse Cloud ones.
 
-A cloud cycle from setup to the smoke suite, in the order it runs:
+A cloud cycle from setup to the smoke suite, in the order it runs. A row starting `of which` sits inside the row above it, so its minutes are already counted there:
 
 | Step | Median [min] | Range [min] | Runs |
 | --- | ---: | --- | ---: |
@@ -53,11 +53,11 @@ A cloud cycle from setup to the smoke suite, in the order it runs:
 | Guard preflight | 9.8 | 5.9-14.7 | 8 |
 | `tofu apply` (cluster and backends) | 14.7 | 13.4-16.5 | 8 |
 | Deploy plus the 2 default E2E tests | 18.0 | 16.4-24.3 | 8 |
-| Deploy: bootstrap | 6.3 | 6.2-7.8 | 8 |
-| Deploy: readiness gate | 7.4 | 7.1-8.1 | 8 |
-| Deploy: vertical-integration test | 2.6 | 1.9-7.7 | 8 |
+| of which bootstrap | 6.3 | 6.2-7.8 | 8 |
+| of which readiness gate | 7.4 | 7.1-8.1 | 8 |
+| of which vertical-integration test | 2.6 | 1.9-7.7 | 8 |
 | Smoke suite | 19.5 | 18.4-21.9 | 8 |
-| Smoke: KEDA scale proof | 13.6 | 13.4-13.8 | 8 |
+| of which KEDA scale proof | 13.6 | 13.4-13.8 | 8 |
 
 A cloud cycle from acceptance to the end of teardown:
 

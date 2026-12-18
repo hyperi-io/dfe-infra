@@ -9,13 +9,13 @@
 
 # Hotfix stacks and recorded gates
 
-A hotfix stack moves one app and skips the rc round, and every stack records the gates it passed before it is tagged. The cut itself, the maturity ladder and `release-gate` are in [cutting-a-stack.md](cutting-a-stack.md).
+A hotfix stack moves only the apps named with `--hotfix` (one or more) and holds every other pin, the content images and every other chart. Gates are recorded against a stack before its tag, and `release-gate` requires the ones that apply. The cut itself, the maturity ladder and `release-gate` are in [cutting-a-stack.md](cutting-a-stack.md).
 
 For a critical security or stability fix, the app publishes a direct `vX.Y.Z` hotfix release, and a patch stack pins it beside every other app's current pin:
 
     python3 scripts/dfe-stack cut <version> --from <previous> --hotfix dfe-engine=<tag> --reason <CVE or incident id>
 
-Only the hotfix apps move, and each one's tag and reason go into the stack's `hotfix:` block. The cut refuses an rc tag, a missing `--reason`, `--apps` alongside it, or a maturity below `release`.
+Only the hotfix apps and their charts move, and each app's tag and reason go into the stack's `hotfix:` block. The cut refuses an rc tag, a missing `--reason`, `--apps` alongside it, or a maturity below `release`.
 
 ## Recording a gate before the tag
 
@@ -36,12 +36,12 @@ The four kinds of gate:
 
 `--cloud-baseline <version>` names a baseline by hand and needs no `cloud` entry.
 
-An `upgrade` gate runs before the tag too. Run the upgrade from the cut PR's branch with `dfe-ops upgrade apply --to <stack> --target-revision <the PR's head commit>`, because Argo can't resolve a stack tag that doesn't exist yet. Record the result on the branch, then merge:
+An `upgrade` gate runs before the tag too. Run the upgrade from the cut PR's branch with `dfe-ops upgrade apply --deploy <dir> --to <stack> --target-revision <the PR's head commit> --push`, because Argo can't resolve a stack tag that doesn't exist yet. Record the result on the branch, then merge:
 
     python3 scripts/dfe-stack record-gate --stack <version> --kind upgrade --from <previous> --run <run URL or cycle id> --result pass
 
 The release cutter records a `cloud` gate the same way, `--kind cloud` on the branch, once the cloud test cycle passes on the cut. A tagged stack takes no entry.
 
-Once the tag exists, run `dfe-ops upgrade apply --to <stack> --target-revision <stack>` again to move the cluster secret onto the tag. A secret left on a commit makes the next upgrade refuse until `--target-revision` names a ref.
+Once the tag exists, run `dfe-ops upgrade apply --deploy <dir> --to <stack> --target-revision <stack> --push` again to move the cluster secret onto the tag. A secret left on a commit makes the next upgrade refuse until `--target-revision` names a ref.
 
 The release workflow passes `--require-ga-gate` once the repository variable `DFE_REQUIRE_GA_GATE` is `true`. A cut never carries `gates:` or `hotfix:` forward, because both describe the stack they were written for.

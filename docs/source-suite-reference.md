@@ -21,9 +21,9 @@ The proof:
 - A zstd file appears under `<name>_land` in the archiver.
 - The engine lists a dfe-hyperdx source for it.
 
-`reporting` isn't taken at face value. The engine answers it off the otel tables, and on Compose one container serves the app and every instance of it. So the step looks for the instance's series and for scalo's `pipeline_idle` (which an app publishes when it holds no work, and not otherwise), and records `unproven` where an idle app's telemetry can't be told from a working instance's (dfe-infra #327). An `unproven` row is neither a pass nor a failure and is repeated under the table, so a long report can't be read as a pass.
+`reporting` isn't taken at face value. The engine answers it off the otel tables, and on Compose one container serves the app and every instance of it. So the step looks for the instance's series and for scalo's `pipeline_idle`, which an app publishes only when it holds no work. It records `unproven` where an idle app's telemetry can't be told from a working instance's (dfe-infra #327). An `unproven` row is neither a pass nor a failure and is repeated under the table, so a long report can't be read as a pass.
 
-Last, for every case, the `observe` step opens the console's Observe search, picks the source in the embedded dfe-hyperdx and reads a non-zero results line. The console iframes dfe-hyperdx from a second origin, so this step meets what a tester meets: the embed's frame-ancestors, the login shared across the two origins and the source's view. A frame the browser refused fails the step with the console's error line.
+Last, for the console cases (`filebeat`, `elastic`, `vector` and `cloudwatch`), the `observe` step opens the console's Observe search, picks the source in the embedded dfe-hyperdx and reads a non-zero results line. The console iframes dfe-hyperdx from a second origin, so this step meets what a tester meets: the embed's frame-ancestors, the login shared across the two origins and the source's view. A frame the browser refused fails the step with the console's error line.
 
 ## `elastic`
 
@@ -41,7 +41,7 @@ The cisco_ios lines the filebeat case posts are the entry the variant names as w
 
 This is the filebeat case with the program run by dfe-transform-vector, a supervised Vector. Its bundled `pipelines/filebeat/filebeat.yaml` embeds dfe-transform-vrl's `filebeat.vrl` byte-identical in a Vector `remap`, with the same `timezones.csv`. So the proof is the same `source_ip` column from a second runtime.
 
-The program comes from dfe-transform-vector, through `--program-repo`, which defaults to the checkout beside the engine repo. dfe-ops reads the second from `DFE_TRANSFORM_VECTOR_REPO`, as dfe-docker's `make test-source` does.
+The program comes from dfe-transform-vector, through `--program-repo`, which defaults to the checkout beside the engine repo. dfe-ops reads that checkout from `DFE_TRANSFORM_VECTOR_REPO`, as dfe-docker's `make test-source` does.
 
 The docker single seeds one idle dfe-transform-vector, so Compose can reach the case. dfe-docker's `make proof` runs it after `filebeat` on every stack version, with dfe-transform-vector cloned at the tag the stack pins.
 
@@ -52,7 +52,7 @@ The docker single seeds one idle dfe-transform-vector, so Compose can reach the 
 - Filebeat ships lumberjack to Logstash and Logstash's http output posts the event at the receiver (`--via logstash`).
 - Filebeat ships lumberjack straight to the receiver's listener (`--via beats`).
 
-The Elastic ingest pipelines dfe-transform-elastic compiles in were written against that envelope. Both are variations of the two pushed cases.
+The Elastic ingest pipelines dfe-transform-elastic compiles in were written against that envelope. Both are variations of the three pushed cases: `filebeat`, `elastic` and `vector`.
 
 Both stand containers on the stack's docker network (`--beats-network`), write this run's corpus slice to a file filebeat tails, and wait for routing over HTTP before it ships. The shippers run at `SHIPPER_VERSION` in `scripts/acceptance/source/beats.py`, newer than the Elastic release dfe-transform-elastic compiles its pipelines from (its `docs/compat.md`). Teardown removes every container the run started (`beats-removed`).
 
@@ -73,7 +73,7 @@ dfe-docker publishes no beats port by default, so the stack's network alone reac
 - `envelope` names the fields one arrived with, plus `log.file.path`, which a Beats agent alone sets.
 - `envelope-kept` holds every row off the agent to `agent.type` `filebeat`, which filebeat sets, and `data_stream.namespace` `acceptance`, which the operator stamped. Elastic stores both as they arrived, and the beats meta schema makes a column of `agent.type`.
 
-Both variations run on Compose only.
+Both variations run on Compose only. A Kubernetes run records the step as skipped, because the shippers are docker containers on the stack's network and a Job would be a second wiring (dfe-infra #326).
 
 ## `syslog`
 
@@ -95,7 +95,7 @@ Each transport sends the whole corpus: TCP newline framed, TCP octet counted (RF
 Per transport (`syslog-tcp-lf`, `syslog-tcp-octet`, `syslog-udp`) the step checks the tables:
 
 - Each device-type table must gain exactly what was sent to it. The detail ends on the hop at fault: lines sent, lines the receiver accepted, rows the device-type tables got, rows in the intake, run-tagged rows that reached `main`.
-- It counts the transport's run tag (the syslog header's hostname) in each device-type table, the intake and `main`, and fails unless every tagged row sits in the table its device type maps to, so a row in the wrong table is named.
+- It counts the transport's run tag (the syslog header's hostname) in each device-type table, the intake and `main`. It fails unless every tagged row sits in the table its device type maps to, and names a row in the wrong table.
 - Every count is read on each replica through `clusterAllReplicas` and the fullest one counts, because a part reaches the other replicas after the one that took the INSERT. A datastore with no cluster is counted directly.
 - The detail names the replica that held a device type's rows first and when every replica had them, so a slow fetch shows without failing the step.
 - A transport waits up to 180 s, and stops at 30 s when no new row reached any replica.
@@ -120,7 +120,7 @@ An EdgeStream Hub's syslog feed, posted the way the hub posts it: a gzip JSON ar
 
 The engine API creates the source from the dfe-schemas catalogue entry `edgestream-hub-syslog`. There is no console form to drive, no transform, no archive and no app instance, so those steps are left out. A source of that name on the stack when the run starts is read as it stands and left deployed.
 
-`fixtures/edgestream/hub-syslog.json` holds six events in the hub's format with made-up values. Each run stamps them a second apart, adds the `_e2e` marker and posts them as two arrays. A seventh event with `src_type` `vector` goes in a third.
+`scripts/acceptance/source/fixtures/edgestream/hub-syslog.json` holds six events in the hub's format with made-up values. Each run stamps them a second apart, adds the `_e2e` marker and posts them as two arrays. A seventh event with `src_type` `vector` goes in a third.
 
 The proof:
 
@@ -146,13 +146,13 @@ Each fixture is sent in order, a datagram apiece. Template state is per exporter
 
 The proof is rows gained, not rows held, so a table that already has flows does not fool it:
 
-- `flow-netflow-landed`, `flow-sflow-landed`: the table gained as many rows as dfe-receiver's `flow_exploded` test says the fixtures yield, and no record of that protocol reached `main`.
+- `flow-netflow-landed`, `flow-sflow-landed`: the table gained the row count `FIXTURES` in `scripts/acceptance/source/flow.py` lists for that protocol's captures, and no record of that protocol reached `main`.
 - `flow-netflow-typed`, `flow-sflow-typed`: the rows carry `exporter_ip` and `flow_version`, and the flow records that have a source address carry `src_ip`.
 
-Run it with `--case flow`, or `dfe-ops acceptance --suite source --source-case flow`.
+Run `scripts/acceptance/source/run.py --case flow` directly. Through `dfe-ops acceptance --suite source --source-case flow`, `dfe-ops` passes `--transform-repo` with the dfe-transform-vrl checkout whenever one sits beside this repo or `DFE_TRANSFORM_VRL_REPO` names one. That flag overrides the case's dfe-receiver default, so the run looks for the flow captures in the wrong checkout.
 
 ## `cloudwatch` and CloudTrail
 
 The case runs as `--aws-service cloudwatch_logs` (the default) or `--aws-service cloudtrail`. The meta schema is authored by hand in the console. The console has no fetcher origin control, so the fetcher stanza goes through the API (dfe-ui #286). The proof is rows arriving on their own within a poll interval.
 
-`--aws-region` and `--aws-log-group` (or `DFE_E2E_AWS_REGION` and `DFE_E2E_AWS_LOG_GROUP`) name the upstream. `--fetcher-credentials-vault-path kv/<path>` reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` out of the secrets store into the Secret the fetcher reads (`argocd/values/apps/dfe-fetcher` `credentials.secretName`) before the source is created, so no run mints it by hand. Nothing is written to AWS. The test account's CloudWatch Logs group is empty by construction, so CloudTrail is the service that shows anything.
+`--aws-region` and `--aws-log-group` (or `DFE_E2E_AWS_REGION` and `DFE_E2E_AWS_LOG_GROUP`) name the upstream. `--fetcher-credentials-vault-path kv/<path>` reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` out of the secrets store into the Secret the fetcher reads (`credentials.secretName` in `argocd/values/apps/dfe-fetcher/values.yaml`) before the source is created, so no run mints it by hand. Nothing is written to AWS. The test account's CloudWatch Logs group is empty by construction, so CloudTrail is the service that shows anything.
