@@ -6,11 +6,9 @@
 #                the producer's package with a version range, every package a
 #                member's lock file resolves from a producer backed by an
 #                edge, every chart and app pin matched to a member or to a
-#                declared non-member, and docs/suite-graph.md carrying the
-#                diagrams the file generates. The docs check is MARKERS-DRIVEN
-#                -- it renders the blocks the page already carries -- so a
-#                block the graph expects and the page lacks is an advisory
-#                rather than a failure.
+#                declared non-member, and docs/suite-graph.md and the pages in
+#                docs/suite-graph/ equal to what the file generates, so a page
+#                that is missing, stale or written for no producer fails.
 #                Cross-repo citations and lock files are read from each member
 #                clone's fetched `--ref` (default origin/main), never the
 #                clone's working tree, so a clone sitting on a feature branch
@@ -31,11 +29,12 @@ producer's package with a version range, a member whose Cargo.lock or uv.lock
 resolves a producer's `package` with no edge from that producer to it, an
 image-pin edge into dfe-infra whose producer the current versions.yaml stack no
 longer pins, a `non_members` entry that is also a node or that names nothing,
-or a docs diagram that differs from what the file generates.
+a docs page that is missing or differs from what the file generates, or a page
+in docs/suite-graph/ that the file generates for no producer.
 
 WARN (exit 0): a chart in the tree, a thin chart the stack pins, or a
-versions.yaml app pin with no member, a producer with out-edges and no
-diagram block on the docs page, or a node carrying an `unconsumed` note whose
+versions.yaml app pin with no member, an overview block the suite-graph page
+doesn't carry, or a node carrying an `unconsumed` note whose
 package a member's lock file resolves anyway -- advisory, because a repo joins
 the suite when it tags and its chart may exist first, and a stale note is a
 documentation fault rather than a broken edge. A name listed under
@@ -84,7 +83,7 @@ import manifest_deps
 import suite_graph
 
 REPO_ROOT = suite_graph.REPO_ROOT
-DOCS_PAGE = REPO_ROOT / "docs" / "suite-graph.md"
+DOCS_PAGE = suite_graph.DOCS_PAGE
 CHARTS = REPO_ROOT / "helm" / "charts"
 VERSIONS = REPO_ROOT / "versions.yaml"
 
@@ -228,15 +227,30 @@ def _working_tree(path: Path) -> tuple[bool, str]:
     return True, path.read_text(encoding="utf-8", errors="replace")
 
 
+def _squash(text: str) -> str:
+    """Lower case without the separators of a name, so dfe-engine meets dfe_engine."""
+    return re.sub(r"[-_.\s]", "", text).lower()
+
+
+def _needle(graph: dict, edge: dict) -> str:
+    """What a cited line range must hold: the edge's `token`, else its producer's package or name."""
+    producer = edge["from"]
+    return (
+        edge.get("token")
+        or (graph["nodes"].get(producer) or {}).get("package")
+        or producer
+    )
+
+
 def check_citations(graph: dict, clones: Clones) -> list[str]:
-    """Every cited file is there, long enough, and for a package edge still declares the package."""
+    """Every cited file is there, long enough, holds its needle, and for a package edge still declares the package."""
     fails: list[str] = []
     for edge in graph["edges"] + graph.get("runtime_edges", []):
         for side in ("evidence", "source"):
             citation = edge.get(side)
             if not citation:
                 continue
-            repo, rel, _start, end = _cited(citation)
+            repo, rel, start, end = _cited(citation)
             read = clones.read(repo, rel)
             if read is None:
                 continue
@@ -248,6 +262,17 @@ def check_citations(graph: dict, clones: Clones) -> list[str]:
             if end is not None and len(_split_lines(content)) < end:
                 fails.append(f"{where}: file has fewer than {end} lines")
                 continue
+            if start is not None:
+                needle = _needle(graph, edge)
+                cited = "\n".join(_split_lines(content)[start - 1 : end])
+                if _squash(needle) not in _squash(cited):
+                    span = (
+                        f"line {start} doesn't"
+                        if start == end
+                        else f"lines {start}-{end} don't"
+                    )
+                    fails.append(f"{where}: {span} hold {needle!r}")
+                    continue
             kind = edge.get("kind")
             if side != "evidence" or kind not in (
                 *manifest_deps.PACKAGE_KINDS,
@@ -455,12 +480,12 @@ def check_non_members(graph: dict, named: set[str]) -> list[str]:
     return fails
 
 
-def check_producer_diagrams(graph: dict) -> list[str]:
-    """Blocks the page should carry and does not -- advisory.
+def check_overview_blocks() -> list[str]:
+    """Overview blocks the suite-graph page never asked for -- advisory.
 
-    That is a producer with out-edges and no diagram, or an overview half the
-    page never asked for. The docs check renders the blocks the page already
-    carries, so a block nobody added is invisible to it rather than wrong.
+    The page is hand-written and render-docs fills only the marker pairs it
+    holds, so a block with no pair is a gap the render can't close. A missing
+    generated page is not this: check_docs fails it.
     """
     if not DOCS_PAGE.exists():
         return []
@@ -468,28 +493,39 @@ def check_producer_diagrams(graph: dict) -> list[str]:
     drawn = set(suite_graph.doc_block_names(text))
     page = DOCS_PAGE.relative_to(REPO_ROOT)
     return [
-        f"producer {name.split(':', 1)[1]} has out-edges and no diagram block in {page}"
-        if name.startswith("producer:")
-        else f"overview block {name} is not in {page}"
-        for name in suite_graph.block_names(graph)
+        f"overview block {name} is not in {page}"
+        for name in suite_graph.OVERVIEW_BLOCKS
         if name not in drawn
     ]
 
 
 def check_docs(graph: dict) -> tuple[list[str], list[str]]:
-    """The page's diagrams match the file, and pass the diagram checker's source pass where it is installed."""
+    """The suite-graph pages match the file, and pass the diagram checker's source pass where it is installed."""
     rel = DOCS_PAGE.relative_to(REPO_ROOT)
     if not DOCS_PAGE.exists():
         return [f"{rel} is missing"], []
     text = DOCS_PAGE.read_text(encoding="utf-8", errors="replace")
     try:
-        fresh = suite_graph.render_docs(graph, text)
+        fresh = suite_graph.render_site(graph, text)
     except ValueError as exc:
         return [f"{rel}: {exc}"], []
-    if fresh != text:
-        return [
-            f"{rel} diagrams differ from suite.yaml -- run `dfe-stack suite --render-docs`"
-        ], []
+    fix = "run `dfe-stack suite --render-docs`"
+    fails: list[str] = []
+    present: list[Path] = []
+    for path, want in fresh.items():
+        shown = path.relative_to(REPO_ROOT)
+        if not path.exists():
+            fails.append(f"{shown} is missing -- {fix}")
+            continue
+        present.append(path)
+        if path.read_text(encoding="utf-8", errors="replace") != want:
+            fails.append(f"{shown} differs from suite.yaml -- {fix}")
+    fails += [
+        f"{path.relative_to(REPO_ROOT)} is generated for no producer -- {fix} to delete it"
+        for path in suite_graph.stale_pages(fresh)
+    ]
+    if fails:
+        return fails, []
     checker = Path(
         os.environ.get("DIAGRAM_CHECK")
         or Path.home() / ".local/share/hyperi-ai/tools/diagram_check.py"
@@ -497,7 +533,7 @@ def check_docs(graph: dict) -> tuple[list[str], list[str]]:
     if not checker.is_file():
         return [], [f"diagram source pass: {checker} is not installed"]
     proc = subprocess.run(
-        [sys.executable, str(checker), "--no-render", str(DOCS_PAGE)],
+        [sys.executable, str(checker), "--no-render", *map(str, present)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -513,7 +549,7 @@ def check_docs(graph: dict) -> tuple[list[str], list[str]]:
             if fail is not None
             else "see its output"
         )
-        return [f"{rel}: diagram_check rejects a diagram -- {detail}"], []
+        return [f"suite-graph pages: diagram_check rejects a diagram -- {detail}"], []
     return [], []
 
 
@@ -559,7 +595,7 @@ def main() -> int:
             warns += w
             fails += check_image_pins(graph, stack)
             fails += check_non_members(graph, charts | pins)
-        warns += check_producer_diagrams(graph)
+        warns += check_overview_blocks()
         f, s = check_docs(graph)
         fails += f
         tool_skipped += s

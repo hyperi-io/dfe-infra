@@ -105,7 +105,7 @@ flowchart LR
   style OUT fill:none,stroke:#0072B2,stroke-width:1.5px,stroke-dasharray:6 4
 ```
 
-*Figure 1. L2 Services -- DFE suite.* The dotted arrows are optional, and direct gRPC replaces Kafka on tiers that have none. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), and each repo's architecture page in [Components](#components).
+*Figure 1. L2 Services -- DFE suite.* The dotted arrows are optional, and direct gRPC replaces Kafka on tiers that have none. Up: top of the DFE docs. Down: [L4 Detail -- DFE suite control path](#the-control-path), the three [L4 Detail -- Suite overview](suite-graph.md#the-members) diagrams, and each repo's architecture page in [Components](#components).
 
 ### The control path
 

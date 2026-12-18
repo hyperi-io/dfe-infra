@@ -48,6 +48,9 @@
 # Where the producer keeps its own copy of the same content, that copy is the
 # edge's `source`, and it is the only second reference an edge ever carries.
 #
+# A cited line range must hold the producer's `package` or node name, or the
+# edge's `token` where the lines say something else.
+#
 # The cycle table the tooling walks is `edges` grouped by `from`, joined to
 # `edge_kinds` for the check text and the gates: `dfe-stack suite --cycles`.
 #
@@ -98,6 +101,10 @@ tags:
 
   unconsumed: "Why no suite member consumes this node's package, in one sentence. The drift check warns when a member's lock file resolves the package anyway, because the note is then false."
 
+  build_note: "One paragraph on a producer's page in docs/suite-graph/, set above its diagram: what a release of the member puts in motion, in sentences that state the claim the diagram backs. Only a node with an out-edge has a page, and one with no `build_note` gets a one-sentence default."
+
+  build_caption: "The sentence after the figure title in the caption of that diagram, naming which arrows are lockstep, potential or derived. Optional."
+
   classification_source: "Which rung answered `classification`: in-repo for a marker in the repo itself (.hyperi-ci.yaml or .hyperi-classification), org-property for the hyperi-io custom property that answers when the repo declares nothing."
 
   local_gate_exclude_features: "Cargo features, as package/feature, that the dfe-fleet local gate leaves out because building them links a system library the host may lack. Every feature that turns one on is left out with it. Name the feature that pulls the library in, not the app feature that forwards to it."
@@ -147,8 +154,8 @@ edge_kinds:
     gates: [blob-hashes-equal, consumer-build]
 
   mirrored-logic:
-    means: "The consumer reimplements producer logic by hand. No file is copied, so no mechanical comparison is possible."
-    check: "Read the producer function named on the edge and confirm the consumer's copy still agrees. This is the only check on this list a script cannot perform."
+    means: "The consumer reimplements producer logic by hand. No file is copied, so no hash or diff can compare it."
+    check: "Read the producer function named on the edge and confirm the consumer's copy still agrees. A consumer test that reads the producer's source narrows the read to what that test leaves out. This is the only check on this list that file hashes cannot perform."
     gates: [human-read]
 
   image-pin:
@@ -204,6 +211,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "The app catalogue goes OUT to dfe-engine before any library moves, which is why dfe-infra opens a pass as well as closing it. dfe-deploy pins the certified stack. dfe-docker renders and holds nothing."
+    build_caption: "dfe-docker's `derived-pins` edge holds no copy, the `vendored-file` edge is lockstep and the `version-pin` edge is potential."
     artefacts:
       - kind: git-tag
         registry: github
@@ -277,6 +286,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "The certified stack's own tag comes back the other way. dfe-deploy is pinned in this repo's content block as well as pinning this repo. dfe-engine packages a copy of its governance library."
+    build_caption: "The version pin is lockstep."
     artefacts:
       - kind: git-tag
         registry: github
@@ -304,6 +315,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "Its image tag sits in two places in this repo (versions.yaml and the dfe-hyperdx thin chart's init container), and the drift check holds both. dfe-ui keeps a copy of the engine's API spec and generates its scopes file from that copy."
+    build_caption: "The image pin is lockstep, and the generated and copied files are potential."
     artefacts:
       - kind: container
         registry: ghcr
@@ -324,6 +337,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-loader release moves its image pin in dfe-infra and puts two copies in dfe-engine in motion. The engine commits the loader's config schema. It writes the loader's routing config from a hand-written copy of RoutingConfig and TableColumn, and of every ExternalTopic field except autoparse. Its parity test reads RoutingConfig only, checking the keys the engine emits and the defaults the loader declares as plain literals."
+    build_caption: "The image pin is lockstep and the mirrored logic is potential."
     artefacts:
       - kind: container
         registry: ghcr
@@ -340,6 +355,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-receiver release moves its image pin in dfe-infra and puts two copies in dfe-engine in motion. The engine commits the receiver's config schema. It writes the receiver's routing config from a hand-written copy of RoutingConfig and DestinationsConfig, with the refusals that go with them."
+    build_caption: "The image pin is lockstep and the mirrored logic is potential."
     artefacts:
       - kind: container
         registry: ghcr
@@ -356,6 +373,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-fetcher release moves one image pin in dfe-infra, and dfe-engine commits a copy of its config schema."
+    build_caption: "The image pin is lockstep."
     # Links unixODBC (libodbc); db-odbc and full turn it on and are left out with it.
     local_gate_exclude_features: [dfe-fetcher-db/odbc]
     # Cloud auth: SigV4 and the GCE metadata server.
@@ -377,6 +396,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-archiver release moves one image pin in dfe-infra, and dfe-engine commits a copy of its config schema."
+    build_caption: "The image pin is lockstep."
     artefacts:
       - kind: container
         registry: ghcr
@@ -398,6 +419,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-transform-vrl release moves one image pin in dfe-infra, and dfe-engine commits a copy of its config schema."
+    build_caption: "The image pin is lockstep."
     artefacts:
       - kind: container
         registry: ghcr
@@ -414,6 +437,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-transform-vector release moves one image pin in dfe-infra, and dfe-engine commits a copy of its config schema."
+    build_caption: "The image pin is lockstep."
     artefacts:
       - kind: container
         registry: ghcr
@@ -430,6 +455,8 @@ nodes:
     classification: product
     classification_source: in-repo
     default_in_pass: true
+    build_note: "A dfe-transform-elastic release moves one image pin in dfe-infra, and dfe-engine commits a copy of its config schema."
+    build_caption: "The image pin is lockstep."
     # A release ran 4h16m on 2026-10-11, and its build job alone may run 360 minutes.
     release_timeout_minutes: "420"
     artefacts:
@@ -453,6 +480,8 @@ nodes:
     classification: product
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-ui release moves one image pin in dfe-infra."
+    build_caption: "The image pin is lockstep."
     artefacts:
       - kind: container
         registry: ghcr
@@ -470,6 +499,8 @@ nodes:
     classification: fork
     classification_source: org-property
     default_in_pass: true
+    build_note: "A dfe-hyperdx release moves one image pin in dfe-infra, and its tag sits in the content block rather than under apps."
+    build_caption: "The image pin is lockstep."
     artefacts:
       - kind: container
         registry: ghcr
@@ -494,6 +525,8 @@ nodes:
     classification: oss
     classification_source: in-repo
     default_in_pass: true
+    build_note: "Two edges run from scalo-rs to each Rust service. One is the crate range. The other is that scalo GENERATES each Rust service's Dockerfile and supplies the runtime base image inside it, so a scalo-rs release can change a consumer's image with no Cargo range moving. The tooling walks both. dfe-engine commits a copy of the CEL classifier corpus that scalo-rs holds."
+    build_caption: "The crate range is potential and the generated file is lockstep."
     artefacts:
       - kind: crate
         registry: crates.io
@@ -536,6 +569,8 @@ nodes:
     classification: oss
     classification_source: in-repo
     default_in_pass: true
+    build_note: "dfe-engine, culvert, vector-vrl, logreducer and dfe-schemas each declare it by range. vector-vrl does it in its build system, and logreducer and dfe-schemas as a dev dependency, rather than in the published wheel. dfe-engine also pins the runtime base image it inherits from scalo and guards that with its own test, which is the lockstep half."
+    build_caption: "The range declarations are potential and the contract guard is lockstep."
     artefacts:
       - kind: package
         registry: pypi
@@ -555,6 +590,8 @@ nodes:
     classification: general-oss
     classification_source: org-property
     default_in_pass: true
+    build_note: "dfe-engine takes it as a package dependency by range, with the `enhanced` extra, and imports it lazily for the sampler's smart and anomaly modes."
+    build_caption: "The package range is potential."
     artefacts:
       - kind: package
         registry: pypi
@@ -573,6 +610,8 @@ nodes:
     classification: product
     classification_source: in-repo
     default_in_pass: true
+    build_note: "dfe-engine takes it as a package dependency by range. The one version pin is lockstep by policy, not by a gate: the content block in `versions.yaml` is tagged with the stack release. dfe-deploy pins none, because the wheel rides inside the dfe-engine image."
+    build_caption: "The package range is potential and the version pin is lockstep."
     artefacts:
       - kind: package
         registry: pypi
@@ -637,6 +676,8 @@ nodes:
     classification: oss
     classification_source: in-repo
     default_in_pass: false
+    build_note: "The crate is `dfe-clickhouse`. dfe-loader declares it by range with the ext, tls and dynamic features, beside the upstream clickhouse crate. dfe-fetcher takes it as an optional dependency, behind its db crate's `clickhouse` feature, for the ping and the typed server exception."
+    build_caption: "The crate range is potential."
     artefacts:
       - kind: crate
         registry: crates.io
@@ -657,6 +698,8 @@ nodes:
     classification: oss
     classification_source: in-repo
     default_in_pass: false
+    build_note: "scalo-rs and scalo-py declare grippo's range. Each Rust service takes grippo through scalo-rs features, so its own Cargo.lock is the only place the version shows. A grippo release inside scalo-rs's range moves with `cargo update -p grippo`, and one outside it waits for a scalo-rs release."
+    build_caption: "The two range declarations and the seven lock files are all potential."
     artefacts:
       - kind: crate
         registry: crates.io
@@ -848,7 +891,8 @@ edges:
     to: dfe-engine
     kind: contract-guard
     type: lockstep
-    evidence: "dfe-engine/src/dfe_engine/deployment_contract.py:92-97"
+    evidence: "dfe-engine/src/dfe_engine/deployment_contract.py:93-99"
+    token: "base_image"
     note: "dfe-engine overrides scalo's runtime base image with its own literal, and its own test fails when the committed Dockerfile stops matching."
   - from: scalo-py
     to: culvert
@@ -929,7 +973,8 @@ edges:
     kind: generated-file
     type: potential
     evidence: "dfe-ui/packages/dfe-engine-types/scopes/index.ts:1"
-    note: "The file header names the engine module it was generated from."
+    token: "RbacScope"
+    note: "The file header says it is written from the RbacScope enum in dfe-ui's own copy of openapi.json, so it changes when the engine's spec does."
   - from: dfe-engine
     to: dfe-infra
     kind: image-pin
@@ -939,7 +984,7 @@ edges:
     to: dfe-infra
     kind: image-pin
     type: lockstep
-    evidence: "dfe-infra/argocd/values/apps/dfe-hyperdx/values.yaml:105"
+    evidence: "dfe-infra/argocd/values/apps/dfe-hyperdx/values.yaml:163-164"
     note: "A second copy of the engine tag: dfe-hyperdx's thin chart runs the engine image as the dashboards init container."
 
   # --- dfe-infra -----------------------------------------------------------
@@ -975,11 +1020,27 @@ edges:
     kind: image-pin
     type: lockstep
     evidence: "dfe-infra/versions.yaml"
+  - from: dfe-loader
+    to: dfe-engine
+    kind: mirrored-logic
+    type: potential
+    evidence: "dfe-engine/src/dfe_engine/services/routing_models.py:252-345"
+    source: "dfe-loader/src/config/pipeline.rs:105"
+    token: "RoutingConfig"
+    note: "The engine restates the loader's RoutingConfig and TableColumn by hand, and every ExternalTopic field except autoparse. serde drops an unknown key, so a field the engine adds that the struct lacks never takes effect. The engine's TestLoaderRoutingAgainstRustContract reads pipeline.rs from a checkout or the release producer_contract.py pins. It reads RoutingConfig only. It checks that every key the engine emits is a field of the struct and that the defaults the loader declares as plain literals agree. It doesn't check types, a field the engine lacks, or the other two structs."
   - from: dfe-receiver
     to: dfe-infra
     kind: image-pin
     type: lockstep
     evidence: "dfe-infra/versions.yaml"
+  - from: dfe-receiver
+    to: dfe-engine
+    kind: mirrored-logic
+    type: potential
+    evidence: "dfe-engine/src/dfe_engine/services/routing_models.py:125-249"
+    source: "dfe-receiver/src/config/mod.rs:2378"
+    token: "RoutingConfig"
+    note: "The engine restates the receiver's RoutingConfig and DestinationsConfig, and its validators refuse a destination the receiver could not resolve. The receiver's RoutingConfig refuses an unknown key, and its DestinationsConfig reads any other key as a named destination."
   - from: dfe-fetcher
     to: dfe-infra
     kind: image-pin
@@ -1022,6 +1083,74 @@ edges:
     type: lockstep
     evidence: "dfe-infra/versions.yaml"
     note: "The pin is content.dfe-deploy in the current stack. Lockstep by the same content-block policy."
+
+# ---------------------------------------------------------------------------
+# dfe-engine's COMMITTED COPIES of other members' files. Its tests hold some
+# to the releases tests/support/producer_contract.py pins.
+# ---------------------------------------------------------------------------
+  - from: dfe-loader
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-loader/config-schema.json"
+    source: "dfe-loader/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. test_written_keys_match_apps.py holds it to the release producer_contract.py pins."
+  - from: dfe-receiver
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-receiver/config-schema.json"
+    source: "dfe-receiver/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. test_written_keys_match_apps.py holds it to the release producer_contract.py pins."
+  - from: dfe-transform-vrl
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-transform-vrl/config-schema.json"
+    source: "dfe-transform-vrl/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. test_written_keys_match_apps.py holds it to the release producer_contract.py pins."
+  - from: dfe-transform-vector
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-transform-vector/config-schema.json"
+    source: "dfe-transform-vector/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. test_written_keys_match_apps.py holds it to the release producer_contract.py pins."
+  - from: dfe-fetcher
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-fetcher/config-schema.json"
+    source: "dfe-fetcher/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. No pin in producer_contract.py covers it, so no test compares it to a release."
+  - from: dfe-archiver
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/contract/dfe-archiver/config-schema.json"
+    source: "dfe-archiver/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. No pin in producer_contract.py covers it, so no test compares it to a release."
+  - from: dfe-transform-elastic
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/catalogue/contract/dfe-transform-elastic/config-schema.json"
+    source: "dfe-transform-elastic/docs/config-schema.json"
+    note: "The engine's contract fixture is this app's generated config schema. No pin in producer_contract.py covers it, so no test compares it to a release."
+  - from: scalo-rs
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/tests/fixtures/cel_classifier_parity.json"
+    source: "scalo-rs/tests/fixtures/cel_classifier_parity.json"
+    note: "The corpus the engine's Python CEL classifier and scalo-rs's Rust one must agree on. tests/unit/test_cel/test_parity.py holds the engine's copy to the release producer_contract.py pins."
+  - from: dfe-deploy
+    to: dfe-engine
+    kind: vendored-file
+    type: potential
+    evidence: "dfe-engine/src/dfe_engine/governance/resources/policies/baseline.yaml"
+    source: "dfe-deploy/governance/policies/baseline.yaml"
+    note: "One of eight governance files, the five actions and the three policies, that the engine packages and seeds an empty deploy repo from. tests/governance/test_seed.py holds the packaged set to the release producer_contract.py pins."
 
 # ---------------------------------------------------------------------------
 # RUNTIME EDGES -- real dependencies between members at run time, recorded so

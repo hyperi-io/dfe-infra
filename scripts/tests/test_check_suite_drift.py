@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from _expect import expect, standalone, summary
@@ -322,7 +323,6 @@ def build(
     cargo: str = CARGO,
     clones: bool = True,
     orphan_chart: bool = True,
-    stale_docs: bool = False,
     worktree_cargo: str | None = None,
     with_ref: bool = True,
     clone_files: dict[str, str] | None = None,
@@ -350,23 +350,12 @@ def build(
         _write(infra / "helm/charts/dfe-orphan/Chart.yaml", CHART)
 
     graph = suite_graph.load(infra / "suite.yaml")
-    body = "stale\n" if stale_docs else None
-    page = PAGE_HEAD + (
-        "<!-- suite-graph:begin overview:services -->\n"
-        "<!-- suite-graph:end overview:services -->\n"
-        "<!-- suite-graph:begin overview:libraries -->\n"
-        "<!-- suite-graph:end overview:libraries -->\n"
-        "<!-- suite-graph:begin overview:platform -->\n"
-        "<!-- suite-graph:end overview:platform -->\n"
-        "<!-- suite-graph:begin producer:lib-a -->\n"
-        + (body or "")
-        + "<!-- suite-graph:end producer:lib-a -->\n"
-        "<!-- suite-graph:begin producer:app-b -->\n"
-        "<!-- suite-graph:end producer:app-b -->\n"
+    page = PAGE_HEAD + "".join(
+        f"{suite_graph.BEGIN.format(name=name)}\n{suite_graph.END.format(name=name)}\n"
+        for name in suite_graph.OVERVIEW_BLOCKS
     )
-    if not stale_docs:
-        page = suite_graph.render_docs(graph, page)
-    _write(infra / "docs/suite-graph.md", page)
+    for path, text in suite_graph.render_site(graph, page).items():
+        _write(infra / path.relative_to(REPO_ROOT), text)
 
     if clones:
         _make_clone(
@@ -425,6 +414,31 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def _replace_in(relative: str, old: str, new: str) -> Callable[[Path], None]:
+    """An edit that swaps the first `old` in a tree's file for `new`, and fails if `old` is absent."""
+
+    def edit(infra: Path) -> None:
+        text = (infra / relative).read_text(encoding="utf-8")
+        assert old in text, f"{relative} has no {old!r}"
+        _write(infra / relative, text.replace(old, new, 1))
+
+    return edit
+
+
+def _add_page(relative: str, text: str) -> Callable[[Path], None]:
+    def edit(infra: Path) -> None:
+        _write(infra / relative, text)
+
+    return edit
+
+
+def _remove(relative: str) -> Callable[[Path], None]:
+    def edit(infra: Path) -> None:
+        (infra / relative).unlink()
+
+    return edit
+
+
 def check(
     infra: Path, *args: str, diagram_check: Path | None = None
 ) -> tuple[int, str]:
@@ -457,18 +471,15 @@ def _one_case(
     needle: str,
     *,
     extra_args: tuple[str, ...] = (),
+    edit: Callable[[Path], None] | None = None,
     **kwargs,
 ) -> None:
-    """One built tree, one check run, one verdict."""
-    no_app_b_block = kwargs.pop("no_app_b_block", False)
+    """One built tree, optionally edited, one check run, one verdict."""
     with tempfile.TemporaryDirectory(prefix="suite-drift-") as tmp:
         root = Path(tmp)
         infra = build(root, **kwargs)
-        if no_app_b_block:
-            page = infra / "docs" / "suite-graph.md"
-            text = page.read_text(encoding="utf-8", errors="replace")
-            head, _, _ = text.partition("<!-- suite-graph:begin producer:app-b -->")
-            page.write_text(head, encoding="utf-8", newline="\n")
+        if edit:
+            edit(infra)
         code, output = check(infra, "--repos", str(root / "repos"), *extra_args)
         expect(name, code == expect_code and needle in output, f"exit {code}\n{output}")
 
@@ -513,6 +524,35 @@ def main() -> int:
                     code == want_code and needle in output,
                     f"exit {code}\n{output}",
                 )
+
+            recorder = root / "recording-diagram-check.py"
+            recorder.write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "Path(__file__).with_suffix('.seen').write_text("
+                "'\\n'.join(sys.argv[1:]), encoding='utf-8')\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            code, output = check(infra, "--repos", repos, diagram_check=recorder)
+            seen = sorted(
+                Path(arg).resolve().relative_to(infra.resolve()).as_posix()
+                for arg in recorder.with_suffix(".seen")
+                .read_text(encoding="utf-8")
+                .split()
+                if arg.endswith(".md")
+            )
+            expect(
+                "the diagram source pass reads the suite-graph page, the index and every producer's page",
+                code == 0
+                and seen
+                == [
+                    "docs/suite-graph.md",
+                    "docs/suite-graph/README.md",
+                    "docs/suite-graph/app-b.md",
+                    "docs/suite-graph/lib-a.md",
+                ],
+                f"exit {code}, saw {seen}\n{output}",
+            )
 
             code, output = check(infra, "--repos", repos, "--strict")
             expect(
@@ -622,6 +662,73 @@ def main() -> int:
             "fewer than 99 lines",
             suite=SUITE.replace(
                 '"dfe-infra/versions.yaml"', '"dfe-infra/versions.yaml:99"'
+            ),
+        )
+        # An image-pin edge from app-b cites versions.yaml: line 5 is the apps: entry
+        # for app-b, line 6 is `digests:`, line 2 is `stacks:`.
+        for label, code, needle, cite, extra in (
+            (
+                "a cited line holding the producer's name is sound",
+                0,
+                "OK -- suite.yaml",
+                "5",
+                "",
+            ),
+            (
+                "a cited range holding it on one line is sound",
+                0,
+                "OK -- suite.yaml",
+                "4-5",
+                "",
+            ),
+            (
+                "a cited line that does not hold it FAILs, naming the line and the needle",
+                1,
+                "app-b -> dfe-infra evidence dfe-infra/versions.yaml:2: line 2 doesn't hold 'app-b'",
+                "2",
+                "",
+            ),
+            (
+                "a cited range that does not hold it FAILs, naming the range",
+                1,
+                "lines 2-3 don't hold 'app-b'",
+                "2-3",
+                "",
+            ),
+            (
+                "an edge token on the cited line is what the line must hold",
+                0,
+                "OK -- suite.yaml",
+                "6",
+                '    token: "digests"\n',
+            ),
+            (
+                "a cited line that lacks the edge token FAILs, naming the token",
+                1,
+                "line 5 doesn't hold 'digests'",
+                "5",
+                '    token: "digests"\n',
+            ),
+        ):
+            _one_case(
+                label,
+                code,
+                needle,
+                suite=SUITE.replace(
+                    '    evidence: "dfe-infra/versions.yaml"\n',
+                    f'    evidence: "dfe-infra/versions.yaml:{cite}"\n{extra}',
+                ),
+            )
+        _one_case(
+            "a producer's package is what a cited line holds when the edge has no token",
+            1,
+            "line 5 doesn't hold 'appb-pkg'",
+            suite=SUITE.replace(
+                '    evidence: "dfe-infra/versions.yaml"\n',
+                '    evidence: "dfe-infra/versions.yaml:5"\n',
+            ).replace(
+                "  app-b:\n    repo: org/app-b\n",
+                "  app-b:\n    repo: org/app-b\n    package: appb-pkg\n",
             ),
         )
         _one_case(
@@ -807,12 +914,65 @@ def main() -> int:
             "declares no `package`",
             suite=SUITE.replace("    package: liba\n", ""),
         )
-        _one_case(
-            "docs diagrams out of sync FAIL",
-            1,
-            "diagrams differ from suite.yaml",
-            stale_docs=True,
-        )
+        for label, code, needle, edit in (
+            (
+                "a stale block on the suite-graph page FAILs",
+                1,
+                "docs/suite-graph.md differs from suite.yaml",
+                _replace_in(
+                    "docs/suite-graph.md", "```mermaid\n", "```mermaid\n%% stale\n"
+                ),
+            ),
+            (
+                "a stale producer page FAILs",
+                1,
+                "docs/suite-graph/lib-a.md differs from suite.yaml",
+                _replace_in(
+                    "docs/suite-graph/lib-a.md", "A lib-a release", "A lib-x release"
+                ),
+            ),
+            (
+                "a stale index FAILs",
+                1,
+                "docs/suite-graph/README.md differs from suite.yaml",
+                _replace_in(
+                    "docs/suite-graph/README.md",
+                    "- [app-b](app-b.md)",
+                    "- [app-x](app-b.md)",
+                ),
+            ),
+            (
+                "a missing index FAILs",
+                1,
+                "docs/suite-graph/README.md is missing",
+                _remove("docs/suite-graph/README.md"),
+            ),
+            (
+                "a missing suite-graph page FAILs",
+                1,
+                "docs/suite-graph.md is missing",
+                _remove("docs/suite-graph.md"),
+            ),
+            (
+                "a page written for no producer FAILs",
+                1,
+                "docs/suite-graph/ghost.md is generated for no producer",
+                _add_page("docs/suite-graph/ghost.md", "# ghost\n"),
+            ),
+            (
+                "a producer with out-edges and no page FAILs",
+                1,
+                "docs/suite-graph/app-b.md is missing -- run `dfe-stack suite --render-docs`",
+                _remove("docs/suite-graph/app-b.md"),
+            ),
+            (
+                "an overview block the suite-graph page lacks is advisory",
+                0,
+                "WARN  overview block overview:services is not in docs/suite-graph.md",
+                _add_page("docs/suite-graph.md", "# page\n\n"),
+            ),
+        ):
+            _one_case(label, code, needle, edit=edit)
         _one_case(
             "a versions.yaml with no apps block is a failure, not an advisory",
             1,
@@ -826,13 +986,6 @@ def main() -> int:
             versions=VERSIONS.replace(
                 '      app-b: "v1"\n', '      app-b: "v1"\n      ghost: "v1"\n'
             ),
-        )
-        _one_case(
-            "a producer with no diagram block is advisory",
-            0,
-            "has out-edges and no diagram block",
-            stale_docs=False,
-            no_app_b_block=True,
         )
         _one_case(
             "a chart declared a non-member raises no advisory",

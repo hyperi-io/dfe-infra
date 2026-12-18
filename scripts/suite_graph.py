@@ -4,7 +4,8 @@
 #                standard library and answer the questions the tooling asks:
 #                out-edges of a producer, in-edges of a consumer, the
 #                build-cycle table, a lane / producer / consumer slice, and
-#                the Mermaid blocks docs/suite-graph.md carries.
+#                the Mermaid blocks docs/suite-graph.md and docs/suite-graph/
+#                carry.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -31,6 +32,10 @@ from manifest_deps import PACKAGE_KINDS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUITE_FILE = REPO_ROOT / "suite.yaml"
+DOCS_PAGE = REPO_ROOT / "docs" / "suite-graph.md"
+# Every *.md in this directory is written by render_site, so one that is not is stale.
+PAGES_DIR = REPO_ROOT / "docs" / "suite-graph"
+INDEX_PAGE = PAGES_DIR / "README.md"
 
 EDGE_TYPES = ("potential", "lockstep", "derived")
 AUDIENCES = ("general", "suite")
@@ -52,6 +57,10 @@ NODE_REQUIRED = (
 # and is named rather than silently taken for truth.
 NODE_FLAGS = ("default_in_pass", "optional")
 ARTEFACT_FLAGS = ("public", "published")
+# The prose a producer's generated page carries, one string each.
+NODE_BUILD_TEXT = ("build_note", "build_caption")
+# A page puts that prose in raw: a star ends a caption's italics and a comment opener reads as a marker.
+BUILD_TEXT_MARKUP = ("*", "<!--")
 
 # The `:<line>` or `:<start>-<end>` a citation may end in.
 _CITED_LINE = re.compile(r":\d+(?:-\d+)?$")
@@ -205,6 +214,7 @@ def validate(graph: dict) -> list[str]:
     kinds = graph.get("edge_kinds", {})
     runtime_kinds = graph.get("runtime_kinds", {})
     in_a_lane = {m for lane in graph.get("lanes", []) for m in lane.get("members", [])}
+    drawn = set(producers(graph))
     for name, node in nodes.items():
         for field in NODE_REQUIRED:
             if field not in node:
@@ -223,6 +233,21 @@ def validate(graph: dict) -> list[str]:
             elif not node.get("package"):
                 problems.append(
                     f"node {name}: `unconsumed` needs a `package`, or no lock can contradict it"
+                )
+        for field in NODE_BUILD_TEXT:
+            if field not in node:
+                continue
+            if not isinstance(node[field], str) or not node[field].strip():
+                problems.append(
+                    f"node {name}: `{field}` is empty or not a string, so a page can't show it"
+                )
+            elif any(mark in node[field] for mark in BUILD_TEXT_MARKUP):
+                problems.append(
+                    f"node {name}: `{field}` holds `*` or `<!--`, which a page reads as markup"
+                )
+            elif name not in drawn:
+                problems.append(
+                    f"node {name}: `{field}` has no out-edge to draw, so no page shows it"
                 )
         for artefact in node.get("artefacts", []) or []:
             if not isinstance(artefact, dict):
@@ -256,6 +281,15 @@ def validate(graph: dict) -> list[str]:
             problems.append(f"{where}: kind {edge.get('kind')!r} is not in edge_kinds")
         if edge.get("type") not in EDGE_TYPES:
             problems.append(f"{where}: type must be one of {', '.join(EDGE_TYPES)}")
+        if "token" in edge:
+            cites_a_line = any(
+                _CITED_LINE.search(str(edge.get(side) or ""))
+                for side in ("evidence", "source")
+            )
+            if not isinstance(edge["token"], str) or not edge["token"].strip():
+                problems.append(f"{where}: `token` is empty or not a string")
+            elif not cites_a_line:
+                problems.append(f"{where}: `token` needs a cited line to look in")
         if not edge.get("evidence"):
             problems.append(f"{where}: no evidence cited")
         elif edge.get("kind") in PACKAGE_KINDS and _CITED_LINE.search(
@@ -318,6 +352,11 @@ def _waiver_problems(waivers: object, nodes: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # Queries
 # ---------------------------------------------------------------------------
+
+
+def producers(graph: dict) -> list[str]:
+    """Every node with an out-edge, sorted: each has a diagram and a generated page."""
+    return sorted({e["from"] for e in graph.get("edges", []) if e.get("from")})
 
 
 def out_edges(graph: dict, producer: str) -> list[dict]:
@@ -404,7 +443,7 @@ def slice_graph(
 
 
 # ---------------------------------------------------------------------------
-# Mermaid -- the blocks docs/suite-graph.md carries between markers
+# Mermaid -- the blocks docs/suite-graph.md and docs/suite-graph/ carry between markers
 # ---------------------------------------------------------------------------
 
 # merrow writes each block's frontmatter, classDef lines and boundary styles
@@ -490,6 +529,11 @@ def _names(names: list[str]) -> str:
     if len(names) < 2:
         return "".join(names)
     return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _counted(count: int, one: str, many: str) -> str:
+    """`1 box`, `2 boxes`."""
+    return f"{count} {one if count == 1 else many}"
 
 
 def _slug(title: str) -> str:
@@ -583,14 +627,17 @@ def mermaid_overview(graph: dict, block: str) -> str:
         key, titles = "language", _LANGUAGE
         picked = [n for n in nodes if nodes[n]["role"] == "service"]
         scope = "Suite overview, services"
+        what = ("service", "services")
     elif block == "libraries":
         key, titles = "role", _ROLE_TITLE
         picked = [n for n in nodes if nodes[n]["role"] == "library"]
         scope = "Suite overview, libraries"
+        what = ("library", "libraries")
     else:
         key, titles = "role", _ROLE_TITLE
         picked = [n for n in nodes if nodes[n]["role"] not in ("service", "library")]
         scope = "Suite overview, platform"
+        what = ("platform member", "platform members")
     picked_sorted = sorted(picked)
     boxes: dict[str, list[str]] = {}
     for name in picked_sorted:
@@ -610,44 +657,51 @@ def mermaid_overview(graph: dict, block: str) -> str:
     # The largest box takes the top row and the rest share the row under it, so
     # four boxes stay under the page's 600 px height.
     body += [f"{ids[0]} ~~~ {gid}" for gid in ids[1:]]
-    what = "services" if key == "language" else "members that are not services"
     return _block(
         scope,
-        f"The suite has {len(picked)} {what}, in {len(order)} boxes. {' '.join(descr)}",
+        f"The suite has {_counted(len(picked), *what)}, in "
+        f"{_counted(len(order), 'box', 'boxes')}. {' '.join(descr)}",
         body,
         classes=_class_lines(picked_sorted, graph),
         groups=ids,
     )
 
 
-def _edge_label(edges: list[dict]) -> tuple[str, str]:
-    """The arrow for the edges between one producer and one consumer.
+def _edge_arrows(edges: list[dict]) -> tuple[tuple[str, str], ...]:
+    """One (label, arrow) per kind among the edges between a producer and a consumer.
 
-    The label is the kinds alone, with a count for a repeat. Pipe labels take
-    neither quotes nor parentheses, so it is plain words. The arrow is dotted
-    only when every edge is derived: a consumer holding no copy at all.
+    The label is the kind, with a count for a repeat. Pipe labels take neither
+    quotes nor parentheses, so it is plain words. The arrow is dotted only
+    when every edge of that kind is derived: a consumer holding no copy at all.
     """
-    counts: dict[str, int] = {}
+    by_kind: dict[str, list[dict]] = {}
     for edge in edges:
-        counts[edge["kind"]] = counts.get(edge["kind"], 0) + 1
-    label = ", ".join(
-        kind + (f" x{n}" if n > 1 else "") for kind, n in sorted(counts.items())
+        by_kind.setdefault(edge["kind"], []).append(edge)
+    return tuple(
+        (
+            kind + (f" x{len(same)}" if len(same) > 1 else ""),
+            "-.->" if all(edge["type"] == "derived" for edge in same) else "-->",
+        )
+        for kind, same in sorted(by_kind.items())
     )
-    dotted = all(edge["type"] == "derived" for edge in edges)
-    return label, "-.->" if dotted else "-->"
+
+
+def _in_motion(producer: str, consumers: int) -> str:
+    return f"A {producer} release puts {consumers} consumer{'s' * (consumers != 1)} in motion."
 
 
 def mermaid_producer(graph: dict, producer: str) -> str:
     """One producer and everything a release there puts in motion.
 
-    Consumers that get the same arrow merge into one box, with one arrow to it.
+    Consumers that get the same arrows merge into one box, with one arrow per
+    kind to it.
     """
     nodes = graph["nodes"]
-    arrows: dict[str, tuple[str, str]] = {}
+    arrows: dict[str, tuple[tuple[str, str], ...]] = {}
     for consumer in sorted({e["to"] for e in out_edges(graph, producer)}):
         edges = [e for e in out_edges(graph, producer) if e["to"] == consumer]
-        arrows[consumer] = _edge_label(edges)
-    shared: dict[tuple[str, str], list[str]] = {}
+        arrows[consumer] = _edge_arrows(edges)
+    shared: dict[tuple[tuple[str, str], ...], list[str]] = {}
     for consumer, arrow in arrows.items():
         shared.setdefault(arrow, []).append(consumer)
     items = sorted(shared.items(), key=lambda item: item[1][0])
@@ -657,7 +711,7 @@ def mermaid_producer(graph: dict, producer: str) -> str:
     groups: list[str] = []
     taken = {_mid(n) for n in nodes}
     descr = []
-    for (label, arrow), members in items:
+    for pairs, members in items:
         if len(members) == 1:
             target = _mid(members[0])
             body.append(_node(members[0], nodes[members[0]]))
@@ -670,15 +724,17 @@ def mermaid_producer(graph: dict, producer: str) -> str:
             groups.append(target)
             body += _subgraph(target, title, members, graph)
         named += members
-        links.append(f"{_mid(producer)} {arrow}|{label}| {target}")
+        links += [
+            f"{_mid(producer)} {arrow}|{label}| {target}" for label, arrow in pairs
+        ]
         listed = [_label(m, nodes[m]) for m in members]
         take = "takes" if len(members) == 1 else "take"
-        descr.append(f"{_names(listed)} {take} {label.replace(', ', ' and ')}.")
-    consumers = len(arrows)
+        descr.append(
+            f"{_names(listed)} {take} {_names([label for label, _ in pairs])}."
+        )
     return _block(
         f"{producer} build cycle",
-        f"A {producer} release puts {consumers} consumer{'s' * (consumers != 1)} "
-        f"in motion. {' '.join(descr)}",
+        f"{_in_motion(producer, len(arrows))} {' '.join(descr)}",
         [*body, "", *links],
         classes=_class_lines(named, graph),
         groups=groups,
@@ -686,9 +742,8 @@ def mermaid_producer(graph: dict, producer: str) -> str:
 
 
 def block_names(graph: dict) -> list[str]:
-    """Every block the page can carry: the three overviews, then one per producer."""
-    producers = sorted({e["from"] for e in graph.get("edges", [])})
-    return [*OVERVIEW_BLOCKS, *(f"producer:{p}" for p in producers)]
+    """Every block the graph can draw: the three overviews, then one per producer."""
+    return [*OVERVIEW_BLOCKS, *(f"producer:{p}" for p in producers(graph))]
 
 
 def _bare_block(graph: dict, name: str) -> str:
@@ -790,3 +845,154 @@ def render_docs(graph: dict, text: str) -> str:
 
 def doc_block_names(text: str) -> list[str]:
     return re.findall(r"<!-- suite-graph:begin ([A-Za-z0-9_:.-]+) -->", text)
+
+
+# ---------------------------------------------------------------------------
+# Generated pages -- one per producer, and the index that lists them
+# ---------------------------------------------------------------------------
+
+_PAGE_HEADER = """\
+<!--
+  Project:      dfe-infra
+  File:         docs/suite-graph/{file}
+  Purpose:      {purpose}
+  Language:     Markdown
+  License:      BUSL-1.1
+  Copyright:    (c) 2026 HYPERI PTY LIMITED
+-->
+<!-- Generated by `scripts/dfe-stack suite --render-docs` from suite.yaml. Do not edit by hand. -->
+"""
+INDEX_TITLE = "The suite graph build cycles"
+# The overview figure a producer sits in: its role picks the box, as in mermaid_overview.
+_OVERVIEW_OF_ROLE = {"service": "services", "library": "libraries"}
+# Joins pages into one text so merrow runs once, and cuts the result back apart.
+_PAGE_BREAK = "\n<!-- suite-graph:page-break -->\n\n"
+
+
+def producer_page_path(producer: str) -> Path:
+    return PAGES_DIR / f"{producer}.md"
+
+
+def _consumers(graph: dict, producer: str) -> list[str]:
+    return sorted({e["to"] for e in out_edges(graph, producer)})
+
+
+def _types_sentence(graph: dict, producer: str) -> str:
+    """``Lockstep: `image-pin`. Potential: `mirrored-logic`, `vendored-file`.``, from the edges drawn."""
+    kinds: dict[str, set[str]] = {}
+    for edge in out_edges(graph, producer):
+        kinds.setdefault(edge["type"], set()).add(edge["kind"])
+    return " ".join(
+        f"{kind_type.capitalize()}: {', '.join(f'`{k}`' for k in sorted(kinds[kind_type]))}."
+        for kind_type in EDGE_TYPES
+        if kind_type in kinds
+    )
+
+
+def _producer_page(graph: dict, producer: str) -> str:
+    """One producer's page, its diagram block empty for render_docs to fill."""
+    node = graph["nodes"][producer]
+    note = node.get("build_note") or _in_motion(
+        producer, len(_consumers(graph, producer))
+    )
+    caption = " ".join(
+        [_types_sentence(graph, producer), *filter(None, [node.get("build_caption")])]
+    )
+    overview = _OVERVIEW_OF_ROLE.get(node["role"], "platform")
+    up = f"[{LEVEL} -- Suite overview, {overview}](../suite-graph.md#the-members)"
+    block = f"producer:{producer}"
+    header = _PAGE_HEADER.format(
+        file=f"{producer}.md",
+        purpose=f"The {producer} build cycle: what a release there puts in motion.",
+    )
+    return (
+        f"{header}\n# {producer} build cycle\n\n{note}\n\n"
+        f"{BEGIN.format(name=block)}\n{END.format(name=block)}\n\n"
+        f"*Figure 1. {LEVEL} -- {producer} build cycle. {caption}* "
+        f"Up: {up} and [{INDEX_TITLE}]({INDEX_PAGE.name}).\n"
+    )
+
+
+def _index_page(graph: dict) -> str:
+    """The page that links every producer's page, one line each."""
+    items = "\n".join(
+        f"- [{name}]({name}.md) puts {_names(_consumers(graph, name))} in motion."
+        for name in producers(graph)
+    )
+    used = sorted({edge["kind"] for edge in graph.get("edges", [])})
+    meanings = "\n\n".join(
+        f"`{kind}` -- {graph['edge_kinds'][kind].get('means', '')}"
+        for kind in used
+        if kind in graph.get("edge_kinds", {})
+    )
+    header = _PAGE_HEADER.format(
+        file=INDEX_PAGE.name,
+        purpose="Every producer's build-cycle page, one line each, and the edge kinds their arrows name.",
+    )
+    return (
+        f"{header}\n# {INDEX_TITLE}\n\n"
+        "One page per producer draws what a release there puts in motion. "
+        "The members and what each edge type means are on [the suite graph](../suite-graph.md).\n\n"
+        f"{items}\n\n"
+        "## Edge kinds\n\n"
+        "Each arrow on a producer's page is labelled with the kind of edge it draws.\n\n"
+        f"{meanings}\n"
+    )
+
+
+def render_texts(graph: dict, texts: list[str]) -> list[str]:
+    """`render_docs` over several pages, with one merrow run between them."""
+    return render_docs(graph, _PAGE_BREAK.join(texts)).split(_PAGE_BREAK)
+
+
+def render_site(graph: dict, page: str) -> dict[Path, str]:
+    """Every docs page the graph writes, by path.
+
+    That is `page`, the hand-written suite-graph page, with its marked blocks
+    filled, then one page per producer and the index that lists them.
+
+    Raises:
+        ValueError: As `render_docs` does, for a marker with no partner.
+    """
+    names = producers(graph)
+    texts = render_texts(
+        graph, [page, *(_producer_page(graph, name) for name in names)]
+    )
+    return {
+        DOCS_PAGE: texts[0],
+        INDEX_PAGE: _index_page(graph),
+        **{
+            producer_page_path(name): text
+            for name, text in zip(names, texts[1:], strict=True)
+        },
+    }
+
+
+def stale_pages(pages: dict[Path, str], directory: Path = PAGES_DIR) -> list[Path]:
+    """The *.md files in `directory` that `pages` does not write."""
+    return sorted(path for path in directory.glob("*.md") if path not in pages)
+
+
+def write_site(
+    pages: dict[Path, str], directory: Path = PAGES_DIR
+) -> tuple[list[Path], list[Path]]:
+    """Write each page that differs from disk, and delete the stale ones in `directory`.
+
+    Returns:
+        The paths written and the paths deleted.
+    """
+    written = []
+    for path, text in pages.items():
+        on_disk = (
+            path.read_text(encoding="utf-8", errors="replace")
+            if path.exists()
+            else None
+        )
+        if on_disk != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+            written.append(path)
+    removed = stale_pages(pages, directory)
+    for path in removed:
+        path.unlink()
+    return written, removed
