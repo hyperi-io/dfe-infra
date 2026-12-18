@@ -58,17 +58,19 @@ A missing or `/0` allow address is rejected before it costs a cluster: `dfe-ops 
 
 `scripts/cycle_backend.py --dial <file> --backend <name>` picks what a run deploys against without editing the one dial. `default` runs the dial as written. Any other name applies `scripts/cycle-backends/<name>.yaml` over it, so it has to run before the tofu render and the sizing read the dial. An overlay commits the settings alone (`msk` sets `kafka.provider: msk` and the `kafka.msk` block), and a value written `env:<NAME>` is read from the environment, so no host or cluster id reaches the repository or its logs.
 
-| Backend | What the run deploys against | Read by the overlay |
+| Backend | Deploys against | Env vars |
 |---|---|---|
-| `msk` | AWS MSK brokers the run creates | nothing |
-| `confluent-cloud` | a Confluent Cloud Basic cluster per run, public endpoint, in a standing environment, topics capped at 8388608 bytes | `DFE_CYCLE_CONFLUENT_ENVIRONMENT_ID` |
-| `redpanda-cloud` | a Redpanda Cloud Serverless cluster per run, public endpoint, in a standing resource group | `DFE_CYCLE_REDPANDA_RESOURCE_GROUP_ID` |
-| `clickhouse-cloud` | the standing ClickHouse Cloud service, beside the dial's broker | `DFE_CYCLE_CH_HOST`, `DFE_CYCLE_CH_USER` |
+| `msk` | AWS MSK brokers the run creates | - |
+| `confluent-cloud` | a Confluent Cloud Basic cluster per run | `DFE_CYCLE_CONFLUENT_ENVIRONMENT_ID` |
+| `redpanda-cloud` | a Redpanda Cloud Serverless cluster per run | `DFE_CYCLE_REDPANDA_RESOURCE_GROUP_ID` |
+| `clickhouse-cloud` | the standing ClickHouse Cloud service | `DFE_CYCLE_CH_HOST`, `DFE_CYCLE_CH_USER` |
+
+The Confluent Cloud and Redpanda Cloud clusters use a public endpoint, in a standing environment and a standing resource group. Confluent Cloud topics are capped at 8388608 bytes. `clickhouse-cloud` runs beside the broker the dial names.
 
 Every backend a run names is its AWS instance, and the plan rejects one on another cloud ([deployment/managed-backends.md](deployment/managed-backends.md)).
 
 ### MSK runs last, and rarely
 
-An MSK cluster is the slowest thing a run builds: one took 41m14s to create on 2026-10-14, and the EKS cluster sat built and idle for about 27 minutes of that wait. Brokers bill by the broker-hour and the cluster, nodes and NAT gateways bill by the hour through all of it, for no test value. So iterate on `confluent-cloud` or `redpanda-cloud`, and run `msk` once, after the shared external-Kafka changes have passed on one of them.
+An MSK cluster is the slowest thing a run builds: one run took 41m14s to create, and the EKS cluster sat built and idle for about 27 minutes of that wait. Brokers bill by the broker-hour and the cluster, nodes and NAT gateways bill by the hour through all of it, for no test value. So iterate on `confluent-cloud` or `redpanda-cloud`, and run `msk` once, after the shared external-Kafka changes have passed on one of them.
 
-An MSK cluster can't be paused either, so it bills from create to delete whether a test is running or not. MSK was tested once, with 2.2.1, and is re-tested on explicit approval alone, for a change that needs a live MSK cluster to test.
+An MSK cluster can't be paused either, so it bills from create to delete whether a test is running or not. MSK is re-tested on explicit approval alone, for a change that needs a live MSK cluster to test.

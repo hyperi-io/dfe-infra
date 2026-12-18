@@ -8,7 +8,13 @@ Beyond pod readiness and replica counts, the gate asks the engine's `/api/v1/aut
 
 An engine too old to serve `default_credentials` answers without the field, and that warns and no more. The probe reached the engine and the field alone is missing. A probe that could not RUN at all (an RBAC denial on `kubectl exec`, a wrong `READINESS_ENGINE_TARGET`, a non-200 from setup-status) leaves the gate unable to say whether the shipped password is in use, so it FAILS outside the dev values and warns inside them.
 
-It then runs `dfe-ops admin-probe`, which fetches every admin UI in the `dfe-admin-links` ConfigMap through the gateway address under its hostname, following redirects. A redirect loop, a 5xx or no answer FAILS in every environment, because a Ready pod behind a looping route is still a UI nobody can open. So does a 4xx other than 401, 403 or 404 at the end of the chain, such as an IdP answering 400 to a redirect URI it hasn't registered. A redirect off the deployment's domain is a login handed to an IdP and passes. No ConfigMap, no Gateway address, or a gateway this machine can't reach is a named SKIP. A failing UI is re-probed for `READINESS_ADMIN_UI_WAIT` seconds (default 120) before it fails the gate.
+It then runs `dfe-ops admin-probe`, which fetches every admin UI in the `dfe-admin-links` ConfigMap through the gateway address under its hostname, following redirects. The verdicts:
+
+- FAIL in every environment: a redirect loop, a 5xx or no answer, because a Ready pod behind a looping route is still a UI nobody can open. So does a 4xx other than 401, 403 or 404 at the end of the chain, such as an IdP answering 400 to a redirect URI it hasn't registered.
+- Pass: a redirect off the deployment's domain, which is a login handed to an IdP.
+- A named SKIP: no ConfigMap, no Gateway address, or a gateway this machine can't reach.
+
+A failing UI is re-probed for `READINESS_ADMIN_UI_WAIT` seconds (default 120) before it fails the gate.
 
 When the gate times out it runs `dfe-ops readiness-report` once, because a ready count can't tell a pod with nowhere to schedule from one that can't pull its image. For every pod not Ready in a judged namespace or kube-system, the report prints the scheduler's verdict and each container's wait. Then it prints the newest Warning events, every node's placement labels, taints and requested-against-allocatable CPU and memory, Karpenter's NodePools, NodeClaims, EC2NodeClasses and controller errors, unbound volume claims, and Argo Applications not Synced and Healthy. It reads and never writes, and it never changes the gate's exit code.
 
@@ -33,7 +39,11 @@ The cycle runs `dfe-ops failure-evidence` once before the destroy, so the eviden
 
 ## What a pod report holds
 
-A pod summary comes from the pod list read before: node, phase, conditions, and for every init and main container its image, state, restart count and last termination. It leaves out every container's env, envFrom, args and command, the pod's volumes and its annotations. Nothing runs `kubectl describe`, because that prints literal env values into an artefact CI uploads. Each of those pod reports has the containers' logs as well: the previous run of one that restarted or sits in `CrashLoopBackOff`, a running or failed init container, and a running container that isn't ready. A read keeps the newest 200 lines within 64 KiB, and all pod logs of a run stop at 8 MiB. Every log passes through a redactor first, which masks values under credential-named keys, URL userinfo, bearer tokens, private key blocks and common token formats. `index.txt` names the command behind each file and how it ended. Each call is capped at 30 seconds and 1 MiB and the whole capture at 300 seconds. A failing call never stops the rest, nothing reads a Secret's data, and the cycle's verdict doesn't change.
+A pod summary comes from the pod list read before: node, phase, conditions, and for every init and main container its image, state, restart count and last termination. It leaves out every container's env, envFrom, args and command, the pod's volumes and its annotations. Nothing runs `kubectl describe`, because that prints literal env values into an artefact CI uploads.
+
+Each of those pod reports has the containers' logs as well: the previous run of one that restarted or sits in `CrashLoopBackOff`, a running or failed init container, and a running container that isn't ready. A read keeps the newest 200 lines within 64 KiB, and all pod logs of a run stop at 8 MiB. Every log passes through a redactor first, which masks values under credential-named keys, URL userinfo, bearer tokens, private key blocks and common token formats.
+
+`index.txt` names the command behind each file and how it ended. Each call is capped at 30 seconds and 1 MiB and the whole capture at 300 seconds. A failing call never stops the rest, nothing reads a Secret's data, and the cycle's verdict doesn't change.
 
 ## Diagnostics bundle
 

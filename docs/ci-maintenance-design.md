@@ -22,11 +22,11 @@ The gate is a `check_*` script in `scripts/`. Each one asserts that a fact resol
 | guard | asserts |
 |---|---|
 | `check_versions_drift.py` | every pin mirror matches `versions.yaml` |
-| `check_namespace_drift.py` | the operator-namespace SSoT matches where the appsets install |
-| `check_submodule_drift.py` | every consumer of a shared submodule pins the same commit (none listed) |
+| `check_namespace_drift.py` | operator namespaces match where the appsets install |
+| `check_submodule_drift.py` | consumers of a shared submodule pin one commit |
 | `check_governance_drift.py` | governance actions resolve to chart values that exist |
-| `test_governance_actions.py` | the thin path rendered with each governance action leaves no pod reading a Secret nothing mints |
-| `check_image_pins.py` | every app pin's tag exists in the registry and its digest equals the pinned one |
+| `test_governance_actions.py` | no pod reads a Secret nothing mints, per governance action |
+| `check_image_pins.py` | each app pin's tag exists and its digest matches |
 
 All but `check_image_pins.py` run in `helm-lint.yml` on every PR, and the deploy-affecting ones run again in the `dfe-ops stack-deploy` pre-flight. `check_image_pins.py` reads the registry, so it runs by hand when pins change.
 
@@ -60,7 +60,9 @@ Jobs run on a named runner image (`ubuntu-26.04`), not `ubuntu-latest`, so a mov
 
 `helm-lint.yml` has two narrower filters, `images` and `published`, for the third-party arch check, `release-gate` and the published-chart renders. Both read public registries, which rate-limit a shared runner, so they run only where their verdict can change. `test_helm_lint_triggers.py` holds each list to what its job reads. Every test step's module docstring says what it guards, so the workflow doesn't repeat it.
 
-**Stack Release (`release.yml`).** The stack version is `current` in `versions.yaml`, a curated decision and not derived from commits. On a push to main the workflow:
+## Stack Release (`release.yml`)
+
+The stack version is `current` in `versions.yaml`, a curated decision and not derived from commits. On a push to main the workflow:
 
 1. Gates the stack with the drift check, `dfe-stack compat-check --strict`, `release-gate` (which compares every pinned DFE image and chart digest with the registry) and the third-party amd64/arm64 check. All of them read anonymously, because every pinned image is public.
 2. Reads `current` and stops if its tag exists, so editing pins without bumping `current` re-runs the gate and nothing else.
@@ -69,18 +71,18 @@ Jobs run on a named runner image (`ubuntu-26.04`), not `ubuntu-latest`, so a mov
 
 Runs are serialised and never cancelled, so two quick pushes can't cut or advance `latest` at once and a publish in flight finishes. `check_versions_drift.py` holds the Helm version equal to `helm-lint.yml`'s, so the gate resolves chart appVersions with the Helm the pull request check used.
 
-**Stack pin propagate (`stack-pin-propagate.yml`).** `versions.yaml` is the SSoT for both deploy targets, but only dfe-infra reads it live, through GitOps. dfe-docker holds a committed dial, so a `current` move reaches it only when someone edits that number by hand. The workflow carries the move across as a pull request, through an App token scoped to dfe-docker. It moves one number. What that number selects still comes from the signed stack manifest, so nothing here is a second copy of a pin, and config that differs between the docker and k8s topologies isn't synced. It also runs after Stack Release, because a `current` move lands before its tag exists and `propagate_stack_pin.py` skips until the tag is on origin.
+## Stack pin propagate (`stack-pin-propagate.yml`)
+
+`versions.yaml` is the SSoT for both deploy targets, but only dfe-infra reads it live, through GitOps. dfe-docker holds a committed dial, so a `current` move reaches it only when someone edits that number by hand. The workflow carries the move across as a pull request, through an App token scoped to dfe-docker. It moves one number. What that number selects still comes from the signed stack manifest, so nothing here is a second copy of a pin, and config that differs between the docker and k8s topologies isn't synced. It also runs after Stack Release, because a `current` move lands before its tag exists and `propagate_stack_pin.py` skips until the tag is on origin.
 
 ## Hard-coding a shared fact is a defect
 
 A literal that restates a fact defined elsewhere is the same failure as a stale mirror, minus the guard. Every one found reported a broken pipeline against a healthy one:
 
-| literal | what it broke |
-|---|---|
-| otel exporter's ClickHouse endpoint | collector crashlooped on `no such host` -- single mode emits `dfe-clickhouse`, the operator a headless Service alone |
-| smoke-test pod selector `app.kubernetes.io/name=dfe-clickhouse` | reported a dead datastore against three healthy servers |
-| the same selector in the KEDA scale proof | `no ClickHouse pod found` |
-| smoke-test `CH_URL` | built from a literal, ignoring the correct host resolved nine lines above it |
+- The otel exporter's ClickHouse endpoint: the collector crashlooped on `no such host`, because single mode emits `dfe-clickhouse` and the operator creates a headless Service alone.
+- The smoke-test pod selector `app.kubernetes.io/name=dfe-clickhouse`: it reported a dead datastore against three healthy servers.
+- The same selector in the KEDA scale proof: it failed with `no ClickHouse pod found`.
+- The smoke-test `CH_URL`: it was built from a literal, ignoring the correct host resolved nine lines above it.
 
 When you find one, replace it with the value's source, in this order:
 

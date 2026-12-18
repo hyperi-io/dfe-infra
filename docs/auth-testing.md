@@ -23,14 +23,14 @@ Two files, and the group NAMES are the link between them:
 
 The engine seeds its four default groups into an empty group store alone, so the map repeats them. Every user is a row in `tests/e2e-ui/specs/engine/oidc-rba.spec.ts`, and `scripts/tests/test_tester_idp.py` fails if the two files stop granting what that spec asserts.
 
-| Fixture user | Groups | Tests |
-|---|---|---|
-| `dfe-test` | `dfe-admins` and `dfe-viewers` | A multi-group claim resolves to the union of the roles |
-| `dfe-admin` | `dfe-admins` | The allow-everything baseline |
-| `dfe-test-org-viewer` | `dfe-test-org-viewers`, scoped to `test_org` | An org-scoped role binds at that org and names it in `org_ids` |
-| `dfe-multi-viewer` | `dfe-multi-viewers`, system scope over `test_org` and `test_org_2` | One group confers two orgs, and an org role held at system scope does not over-grant |
-| `dfe-nobody` | `dfe-nogroup`, which maps to no role | The IdP authenticates the user and the engine rejects the login with 401 `no_role_granted`, creating no account |
-| `dfe-nested-member` | `dfe-nested-child`, which nests `dfe-nested-parent` | Nested membership never reaches the groups claim and `dfe-nested-child` grants nothing, so the login is refused like `dfe-nobody`'s |
+Each fixture user tests one login outcome:
+
+- `dfe-test`: groups `dfe-admins` and `dfe-viewers`. A multi-group claim resolves to the union of the roles.
+- `dfe-admin`: group `dfe-admins`. The allow-everything baseline.
+- `dfe-test-org-viewer`: group `dfe-test-org-viewers`, scoped to `test_org`. An org-scoped role binds at that org and names it in `org_ids`.
+- `dfe-multi-viewer`: group `dfe-multi-viewers`, system scope over `test_org` and `test_org_2`. One group confers two orgs, and an org role held at system scope does not over-grant.
+- `dfe-nobody`: group `dfe-nogroup`, which maps to no role. The IdP authenticates the user and the engine rejects the login with 401 `no_role_granted`, creating no account.
+- `dfe-nested-member`: group `dfe-nested-child`, which nests `dfe-nested-parent`. Nested membership never reaches the groups claim and `dfe-nested-child` grants nothing, so the login is refused like `dfe-nobody`'s.
 
 `dfe-infra-admin`, `dfe-infra-viewer`, `dfe-analyst`, `dfe-analyst-viewer`, `dfe-viewer` and `dfe-operator` hold one role group each.
 

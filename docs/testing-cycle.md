@@ -89,7 +89,7 @@ flowchart TB
 
 *Figure 1. L4 Detail -- The validation cycle. Teardown leads into the next run, and `--keep` skips the teardown.* Up: [dfe-infra documentation](README.md).
 
-One command runs the whole loop (mode defaults: `scale` on Kubernetes, `slim` on Compose):
+One command runs the whole loop: preflight, deploy with the E2E tests, smoke, then destroy. The mode defaults to `scale` on Kubernetes and `slim` on Compose.
 
 ```bash
 python3 scripts/dfe-ops cycle --mode single \
@@ -100,8 +100,10 @@ A dev/test deployment is ephemeral by design. Create it, test it, destroy it, re
 
 Each stage is a `dfe-ops` subcommand, so the cycle and the hand-run commands can't drift. The cycle exports `--kubeconfig` as `KUBECONFIG` to every stage so they all aim at the SAME cluster (by hand they use your current context, so check it first). A failed deploy still destroys, because a broken cycle mustn't strand a half-stack. `--keep` skips the destroy, on a dev cluster alone.
 
-The rest of the cycle's detail sits in three pages:
+The rest of the cycle's detail sits in these pages:
 
+- [testing-cycle-stages-reference.md](testing-cycle-stages-reference.md): what each stage wraps and gates on.
+- [source-suite.md](source-suite.md): the post-deploy source tests.
 - [release-rounds.md](release-rounds.md): how a release candidate is proven, and how long each proof takes.
 - [cloud-cycle.md](cloud-cycle.md): batching, unattended cloud runs, the edge stage and the managed backends.
 - [failure-evidence.md](failure-evidence.md): what the readiness gate rejects, and what a failed stage leaves to read.
@@ -146,8 +148,10 @@ What the cluster must supply:
 | The workload node label, when the overlay selects on one | pods sit Pending forever without it -- looks like a chart fault, is the wrong cluster | FAIL if no Ready node has it |
 | A default StorageClass -- or none at all | PVCs. Bootstrap falls back to local-path when absent | WARN/FAIL as applicable |
 | A LoadBalancer path on cloud targets | on-prem gets MetalLB from bootstrap, pooled on `DFE_GATEWAY_IP`/`DFE_RECEIVER_IP` | WARN |
-| No Strimzi CRD storing a version the 1.x operator no longer serves (`status.storedVersions` other than `v1`, e.g. `v1beta2`) | the 1.x operator chart cannot apply over it, so no Kafka broker starts and the readiness gate times out | FAIL naming each CRD and the `kubectl delete crd <name>` that clears it. Runs in `preflight` and again in `stack-deploy` just before `bootstrap.sh`, so a deploy without the cycle is rejected as well. A cluster with a live Kafka needs `dfe-ops upgrade preflight` instead. `stack-deploy --check-only` contacts no cluster and skips it, and a CRD list that cannot be read is a WARN |
+| No Strimzi CRD storing a version the 1.x operator no longer serves (`status.storedVersions` other than `v1`, e.g. `v1beta2`) | the 1.x operator chart cannot apply over it, so no Kafka broker starts and the readiness gate times out | FAIL naming each CRD and the `kubectl delete crd <name>` that clears it |
 | Pull access to the image registry | image supply | WARN (from the operator's machine) |
+
+The Strimzi check runs in `preflight` and again in `stack-deploy` just before `bootstrap.sh`, so a deploy without the cycle is rejected as well. A cluster with a live Kafka needs `dfe-ops upgrade preflight` instead. `stack-deploy --check-only` contacts no cluster and skips it, and a CRD list that cannot be read is a WARN.
 
 Check any cluster read-only before touching it:
 
@@ -164,19 +168,31 @@ The cycle is target-neutral: the target is (kubeconfig + env file), nothing else
 
 - On-prem Rancher/RKE2 (the baseline we start from): as above.
 - AWS (and other clouds): `tofu apply` the environment first, then either `--from-terraform terraform/environments/aws` (reads the outputs) or an `.env` exported from them. Cloud deltas live in the env file (`DFE_STORAGE_CLASS=gp3`, cloud LB, workload-identity annotations), and the cycle itself is identical. **A cloud test deployment is destroyed the same day, no exceptions.** The cycle destroys by default, and when it was provisioned via `--from-terraform` the destroy stage runs the IaC destroy as well (`teardown --with-terraform`), so the control plane and nodes die with the test, not the DFE workloads alone.
-- Local kind (a throwaway cluster on the machine you run it from): `dfe-ops kind up --ref <ref> --mode single --env-file bootstrap/.env` creates the cluster on a docker network of its own, has the cluster CA sign each kubelet's serving certificate (kind's default has no IP SAN, which metrics-server rejects), adds the StorageClass the `local-dfe` overlay asks for and two front-door addresses from that network for bootstrap's MetalLB, then runs the ref's `stack-deploy` from a checkout of it, with Argo pinned to the resolved commit. `DFE_*` comes from the env files alone. DNS, an external deploy repo and CA persistence are forced off. single and slim need no env file at all, because the published images pull anonymously and nothing those tiers deploy reads a secrets store. Pass one for a private chart repo, scale's store, or a private mirror. On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health, and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone.
+
+A throwaway cluster on the machine you run it from comes from `dfe-ops kind up --ref <ref> --mode single --env-file bootstrap/.env`. In order, it:
+
+- creates the cluster on a docker network of its own
+- has the cluster CA sign each kubelet's serving certificate (kind's default has no IP SAN, which metrics-server rejects)
+- adds the StorageClass the `local-dfe` overlay asks for, and two front-door addresses from that network for bootstrap's MetalLB
+- runs the ref's `stack-deploy` from a checkout of it, with Argo pinned to the resolved commit
+
+`DFE_*` comes from the env files alone. DNS, an external deploy repo and CA persistence are forced off. single and slim need no env file at all, because the published images pull anonymously and nothing those tiers deploy reads a secrets store. Pass one for a private chart repo, scale's store, or a private mirror.
+
+On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health, and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone.
 
 ## What the stages run
 
-| Stage | Wraps | Gate |
-| --- | --- | --- |
-| `capacity-check` | `--lane k8s` reads allocatable minus scheduled requests, `--lane docker` the daemon host's available memory | the mode's `lane_floor` in `scripts/profiles.py`. A breach REJECTS the lane, and `--watch` keeps checking as a lane runs so the newer lane aborts instead of the host swapping |
-| `preflight` | read-only kubectl against the target | cluster contract above |
-| `stack-deploy` | offline pin/drift/render preflight, the Strimzi stored-version read of the target cluster, then `bootstrap/bootstrap.sh` (Layer 0/1 + Argo profile sync at the pinned stack) | bounded readiness + the 2 default E2E tests (receiver->CH data path, self-monitoring OTel) |
-| `verify` | `bootstrap/run-all-smoke-tests.sh` | readiness, auth, data, KEDA, integration. The scale proof injects pressure through the shim twice: phase 1 takes a throwaway Deployment 1->2->1, and phase 2 takes every app whose ScaledObject has the shim trigger from its floor to one above and back, all at once. A ScaledObject with no shim trigger, or whose Deployment the profile does not run, is a reported SKIP, so slim, where `apps/dfe-receiver/profile-slim.yaml` clears the trigger, skips phase 2. At scale-out the HPA's pressure reading must be at or over target, and each app must have written `scaling_pressure` rows. UNPROVEN fails the stage like FAIL, and `DFE_KEDA_SCALE_TEST=0` skips the proof |
-| `acceptance` | `onboarding` drives the setup wizard and first console session in Chrome (`--console-only` on a deploy that is set up). `flows` is the engine repo's live pytest suite over port-forwards. `source` is the section below. A suite needing a source the deployment has goes through the pytest passthrough | `all` runs onboarding FIRST and stops on it: a deployment nobody could have onboarded has failed whatever the data path then does. The wizard's screens come from the engine's `auth/setup-status`, so a screen the deployment no longer asks for is a failure, not a variation |
-| `ui` (opt-in: `--ui-repo`, needs `--e2e`) | the onboarding runner signs in with the minted admin password, makes the forced password change and completes the wizard, then every dfe-ui spec not tagged `@docker-only` runs over the gateway URL, with the suite's time budgets raised for a deployed stack (`--test-timeout-ms` 120000, `--expect-timeout-ms` 30000, `--nav-timeout-ms` 30000) | a failed onboarding stops the run, and an engine serving no `/api/e2e` is rejected |
-| `teardown` | `bootstrap/destroy.sh` (`--with-terraform` destroys IaC state as well) | leaves the cluster as preflight found it |
-| `refresh` (not a cycle stage) | the section above | the tracked ref landed and every tracked Application is Synced + Healthy, then bounded readiness + the full smoke suite |
+What every stage wraps and the gate it must clear is in [testing-cycle-stages-reference.md](testing-cycle-stages-reference.md).
 
-The post-deploy source tests, `acceptance --suite source`, test that an operator can add a source and watch it work, on demand after a deploy, here and on docker through dfe-docker's `make test-source`. `--source-case` picks one of five cases: `filebeat` (the default), `elastic`, `vector`, `syslog` and `cloudwatch`, which polls CloudWatch Logs or, with `--aws-service cloudtrail`, CloudTrail. The cloudwatch case names its upstream with `--aws-region` and `--aws-log-group` (or `DFE_E2E_AWS_REGION` and `DFE_E2E_AWS_LOG_GROUP`), and `--fetcher-credentials-vault-path kv/<path>` puts the AWS keys in the Secret the fetcher chart names before the source is created. What each case does and what proves it: [source-suite.md](source-suite.md).
+| Stage | What it does |
+| --- | --- |
+| `capacity-check` | Rejects a lane the host has no room for |
+| `preflight` | Read-only kubectl check of the cluster contract |
+| `stack-deploy` | Bootstraps, syncs, then runs readiness and 2 E2E tests |
+| `verify` | Runs the smoke suite |
+| `acceptance` | Onboarding, flows and source suites on the deploy |
+| `ui` | Opt-in dfe-ui specs over the gateway URL |
+| `teardown` | Destroys the stack, and the IaC state on request |
+| `refresh` | Not a cycle stage: upgrades a persistent deploy |
+
+The post-deploy source tests, `acceptance --suite source`, test that an operator can add a source and watch it work. Run them on demand after a deploy, here and on docker through dfe-docker's `make test-source`. `--source-case` picks the case, and [source-suite.md](source-suite.md) says what each one does and what proves it.
