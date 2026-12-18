@@ -35,7 +35,7 @@ This account exists for dfe-engine to create every other identity with, and to b
 
 Each app runs in a separate pod and can't read the engine's secrets store, so its password comes from the deploy layer. The engine creates the user, adopts the supplied password from `DFE_ENGINE_CLICKHOUSE_<ROLE>_PASSWORD`, and re-asserts it on every reconcile. The app connects with the same value.
 
-| app | user | engine reads | k8s Secret | docker `.env` |
+| app | user | engine reads | k8s Secret | dfe-docker `.env` |
 |---|---|---|---|---|
 | hunt runner | `dfe_hunt_runner` | `DFE_ENGINE_CLICKHOUSE_HUNT_RUNNER_PASSWORD` | `hunt-runner-clickhouse` (`huntRunner.clickhouse`) | `DFE_HUNT_RUNNER_CLICKHOUSE_PASSWORD` |
 | dfe-loader | `dfe_loader` | `DFE_ENGINE_CLICKHOUSE_LOADER_PASSWORD` | `loader-clickhouse` | `DFE_LOADER_CLICKHOUSE_PASSWORD` |
@@ -54,21 +54,21 @@ The collector's gateway waits as well, on busybox's `wget`, because the collecto
 
 ## The always-deployed set
 
-dfe-engine seeds these on every deployment. Seeding is non-destructive and operators can edit them. Definitions: dfe-schemas `roles/clickhouse.yaml`.
+dfe-engine seeds these on every deployment. Seeding is non-destructive and operators can edit them. Definitions: dfe-schemas `roles/clickhouse.yaml`, where each name derives from a catalogue entry as `dfe_<name>_role`, `dfe_<name>_profile` and `dfe_<name>_quota`.
 
 - `dfe_loader`: a user, `dfe_loader_role` and `dfe_loader_profile`, used by dfe-loader. It holds `INSERT ON dfe.*`, `SELECT ON system.columns` and `system.tables`, and the async-insert settings.
 - `dfe_query_reader`: a user, `dfe_query_reader_role` and a profile, used by the platform team's dfe-hyperdx connection, the engine's parameterised views and the keda shim. It holds `SELECT ON dfe.*` plus `system` introspection, with `readonly=2`.
-- `dfe_hunt_runner`: a user and `dfe_hunt_runner_role`, used by hunt-runner. It holds `SELECT` and `INSERT ON dfe.*`.
+- `dfe_hunt_runner`: a user and `dfe_hunt_runner_role`, used by hunt-runner. It holds `SELECT` and `INSERT ON dfe.*`, and `SELECT ON system.replicas` to read how far behind each replica is.
 - `dfe_otel_writer`: a user and `dfe_otel_writer_role`, used by the OTel collector's gateway. It holds `INSERT ON dfe.otel_*`, `SELECT ON dfe.otel_traces`, `SELECT ON system.metrics`, `system.events` and `system.parts`, and `SHOW TABLES ON dfe.*` and `system.*`.
 - `dfe_otel_reader_role`: a role alone, for admin and infra-admin group users. It holds `SELECT ON dfe.*`.
 - `dfe_tenant_role`: a role and a row policy, for org-bound OIDC users. It holds `SELECT` fenced by `_org_id`.
 - `dfe_org_<org>`: one user per org, for `org_viewer` users. It pins one org's `_org_id`.
 
-A role with `mint_user` set gets a user as well, with a secret the engine mints through the scalo secrets backend unless the deploy layer supplies the password. The rest are granted to an identity that exists. The service users are reconciled whether or not tenant isolation is on.
+A role with `mint_user` set in the dfe-schemas catalogue gets a user as well, with a secret the engine mints through the scalo secrets backend unless the deploy layer supplies the password. The rest are granted to an identity that exists. The service users are reconciled whether or not tenant isolation is on.
 
 `readonly=2` on the reader is deliberate, not a slack setting. dfe-hyperdx sends `date_time_output_format` with every query, and `readonly=1` rejects the whole request. `allow_ddl=0` still bars DDL.
 
-The writer's `SELECT ON dfe.otel_traces` is there because ClickHouse runs a materialised view's query as the user whose insert fired it, and `otel_traces_trace_id_ts_mv` reads `otel_traces`. Without it every traces batch fails with code 497. Its `SHOW TABLES` reads no rows. `system.parts` lists the tables a user can see and no others, and the collector reports every table's size.
+The writer's `SELECT ON dfe.otel_traces` is there because ClickHouse runs a materialised view's query as the user whose insert fired it, and `otel_traces_trace_id_ts_mv` (a dfe-schemas table, `tables/otel/traces_trace_id_ts.yaml`) reads `otel_traces`. Without it every traces batch fails with code 497. Its `SHOW TABLES` reads no rows. `system.parts` lists the tables a user can see and no others, and the collector reports every table's size.
 
 Accepted privilege: each of these is wider than the app's queries need, and stays.
 
@@ -77,7 +77,7 @@ Accepted privilege: each of these is wider than the app's queries need, and stay
 | keda shim | the all-orgs reader, with `system.query_log`, `text_log` and `processes` | it shares the platform reader's role, and no caller sends it SQL: it runs its catalogued queries with identifier-checked binds |
 | OTel collector | `otel_traces` rows, and every `dfe` and `system` table's DDL through `SHOW TABLES` | the traces view needs the rows, the size report needs the tables listed, and no source table's rows are readable |
 | dfe-loader | `INSERT ON dfe.*` | a source's table is created with the source, and the loader has no listener an outsider reaches |
-| OTel collector | `INSERT ON dfe.otel_*` | a source table is named for its source, and a source name cannot hold `_` (dfe-engine `source/models.py`) |
+| OTel collector | `INSERT ON dfe.otel_*` | a source table is named for its source, and a source name cannot hold `_` (dfe-engine `src/dfe_engine/source/models.py`) |
 
 ## Quotas ride the tiers
 

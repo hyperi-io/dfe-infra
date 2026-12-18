@@ -81,7 +81,7 @@ The key is `clickhouse.storageModel` in `helm/charts/clickhouse-cluster`. The ce
 
 The `cluster` row reads `local` as default because `cached-object` is `render-verified` and no more. How a deployment resolves the model, through the `sizing.storage_model` dial, is in [clickhouse-object-store.md](clickhouse-object-store.md#how-a-deployment-gets-the-model).
 
-**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, not `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. A deployment that wants `local` on AWS has to say so before that deploy: `sizing.storage_model: local` in the deployment dial (the wizard asks for it), or `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay for a deployment resolve_sizing.py never sizes.
+**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, not `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. A deployment that wants `local` on AWS has to say so before that deploy: `sizing.storage_model: local` in the deployment dial (the wizard asks for it), or `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay (dfe-deploy `infra/README.md` describes it) for a deployment resolve_sizing.py never sizes.
 
 The two refusals share one guard in `dfe-clickhouse.validateStorageModel`:
 
