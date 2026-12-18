@@ -68,8 +68,8 @@ Subcommands:
                  AWS-only.
   suite          Read suite.yaml (membership + build-cycle edges): the whole
                  graph as JSON, the build-cycle table, a --producer,
-                 --consumer or --lane slice, or (re)render the Mermaid blocks
-                 in docs/suite-graph.md.
+                 --consumer or --lane slice, or (re)render docs/suite-graph.md's
+                 Mermaid blocks and the pages in docs/suite-graph/.
 
 Examples:
     python3 scripts/dfe-stack render
@@ -1045,7 +1045,7 @@ def cmd_suite(args: argparse.Namespace) -> int:
         for p in problems:
             print(f"error: {p}", file=sys.stderr)
         return 1
-    page = suite_graph.REPO_ROOT / "docs" / "suite-graph.md"
+    page = suite_graph.DOCS_PAGE
     if args.check_docs:
         # One docs check, in check_suite_drift.py: it also runs the Mermaid
         # linter where the host has one, and it survives a missing page.
@@ -1055,25 +1055,25 @@ def cmd_suite(args: argparse.Namespace) -> int:
         fails, skipped = check_suite_drift.check_docs(graph)
         for line in skipped:
             print(f"skipped: {line}")
+        for line in check_suite_drift.check_overview_blocks():
+            print(f"warning: {line}")
         for line in fails:
             print(f"error: {line}", file=sys.stderr)
         if fails:
             return 1
-        text = page.read_text(encoding="utf-8", errors="replace")
-        print(
-            f"{page.name}: {len(suite_graph.doc_block_names(text))} diagram(s) in sync"
-        )
+        print(f"{page.name} and {suite_graph.PAGES_DIR.name}/ in sync")
         return 0
     if args.render_docs:
         text = page.read_text(encoding="utf-8", errors="replace")
         try:
-            fresh = suite_graph.render_docs(graph, text)
+            pages = suite_graph.render_site(graph, text)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        page.write_text(fresh, encoding="utf-8", newline="\n")
+        written, removed = suite_graph.write_site(pages)
         print(
-            f"{page.name}: {len(suite_graph.doc_block_names(text))} diagram(s) rendered"
+            f"{len(pages)} page(s) rendered, {len(written)} written, "
+            f"{len(removed)} removed"
         )
         return 0
     if args.cycles:
@@ -3304,12 +3304,12 @@ def main() -> int:
     p.add_argument(
         "--render-docs",
         action="store_true",
-        help="rewrite the marked diagram blocks in docs/suite-graph.md",
+        help="rewrite the marked blocks in docs/suite-graph.md and every page in docs/suite-graph/",
     )
     p.add_argument(
         "--check-docs",
         action="store_true",
-        help="exit 1 if those blocks differ from suite.yaml",
+        help="exit 1 if those pages differ from suite.yaml",
     )
     p.set_defaults(func=cmd_suite)
 

@@ -25,7 +25,10 @@ from __future__ import annotations
 
 import datetime
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from _expect import expect, standalone, summary
@@ -372,6 +375,71 @@ def test_validate_negative_cases() -> None:
             )
         ),
     )
+    for field in suite_graph.NODE_BUILD_TEXT:
+        for label, node, value, needle in (
+            ("text on a producer is sound", "lib-a", "A sentence.", ""),
+            ("an empty string is named", "lib-a", "  ", "empty or not a string"),
+            ("a list is named", "lib-a", ["one", "two"], "empty or not a string"),
+            (
+                "text on a node with no out-edge is named",
+                "app-b",
+                "A sentence.",
+                "no out-edge",
+            ),
+        ):
+            problems = [
+                p
+                for p in broken(
+                    lambda g, node=node, field=field, value=value: g["nodes"][
+                        node
+                    ].__setitem__(field, value)
+                )
+                if f"`{field}`" in p
+            ]
+            expect(
+                f"{field}: {label}",
+                bool(problems) == bool(needle) and all(needle in p for p in problems),
+                str(problems),
+            )
+    for mark in suite_graph.BUILD_TEXT_MARKUP:
+        for field in suite_graph.NODE_BUILD_TEXT:
+            problems = broken(
+                lambda g, field=field, mark=mark: g["nodes"]["lib-a"].__setitem__(
+                    field, f"A sentence {mark} more."
+                )
+            )
+            expect(
+                f"{field} holding {mark!r} is named",
+                any("reads as markup" in p for p in problems),
+                str(problems),
+            )
+    for label, edit, needle in (
+        (
+            "a token on a cited line is sound",
+            {"evidence": "app-b/src/x.rs:3", "token": "Config"},
+            "",
+        ),
+        (
+            "an empty token is named",
+            {"evidence": "app-b/src/x.rs:3", "token": " "},
+            "`token` is empty",
+        ),
+        (
+            "a token with no cited line is named",
+            {"token": "Config"},
+            "needs a cited line",
+        ),
+    ):
+        problems = [
+            p
+            for p in broken(lambda g, edit=edit: g["edges"][0].update(edit))
+            if "`token`" in p
+        ]
+        expect(
+            f"edge {label}",
+            bool(problems) == bool(needle) and all(needle in p for p in problems),
+            str(problems),
+        )
     expect(
         "an unconsumed note on a node with a package is sound",
         not any(
@@ -553,10 +621,13 @@ def test_consumers_with_the_same_arrow_share_one_box() -> None:
             ["subgraph"],
         ),
         (
-            "two kinds to every consumer give one arrow labelled with both",
+            "two kinds to every consumer give one arrow per kind",
             [edge(to, *kind) for to in ("a-1", "a-2") for kind in (cargo, pin)],
-            ["lib_a -->|cargo-dep, image-pin| rust_services"],
-            ["potential", "lockstep"],
+            [
+                "lib_a -->|cargo-dep| rust_services",
+                "lib_a -->|image-pin| rust_services",
+            ],
+            ["cargo-dep, image-pin", "potential", "lockstep"],
         ),
         (
             "a derived edge is dotted and no other is",
@@ -731,23 +802,275 @@ def test_generated_blocks_follow_the_standard() -> None:
     )
 
 
-def test_live_page_is_in_sync() -> None:
-    """The committed page equals a fresh render, and carries every block."""
+def _header_lines(text: str) -> list[str]:
+    return [
+        ln.strip()
+        for ln in text.splitlines()[:12]
+        if ln.strip().startswith(("License:", "Copyright:"))
+    ]
+
+
+def test_live_pages_are_in_sync() -> None:
+    """Every committed page equals a fresh render, and each diagram sits on the page that owns it."""
     g = suite_graph.load()
-    page = (REPO_ROOT / "docs" / "suite-graph.md").read_text(
-        encoding="utf-8", errors="replace"
+    page = suite_graph.DOCS_PAGE.read_text(encoding="utf-8", errors="replace")
+    fresh = suite_graph.render_site(g, page)
+    for path, want in fresh.items():
+        shown = str(path.relative_to(REPO_ROOT))
+        got = (
+            path.read_text(encoding="utf-8", errors="replace")
+            if path.is_file()
+            else None
+        )
+        expect(
+            f"{shown} equals a fresh render of suite.yaml",
+            got == want,
+            "run `scripts/dfe-stack suite --render-docs`",
+        )
+        if path != suite_graph.DOCS_PAGE:
+            expect(
+                f"{shown} carries the licence lines of the suite-graph page",
+                _header_lines(want) == _header_lines(page) != [],
+                str(_header_lines(want)),
+            )
+    expect(
+        "no page in docs/suite-graph/ is written for no producer",
+        suite_graph.stale_pages(fresh) == [],
+        str(suite_graph.stale_pages(fresh)),
     )
     expect(
-        "docs/suite-graph.md equals a fresh render of suite.yaml",
-        suite_graph.render_docs(g, page) == page,
-        "run `scripts/dfe-stack suite --render-docs`",
+        "the suite-graph page carries the overview blocks and no producer block",
+        sorted(suite_graph.doc_block_names(page))
+        == sorted(suite_graph.OVERVIEW_BLOCKS),
+        str(suite_graph.doc_block_names(page)),
     )
-    carried = suite_graph.doc_block_names(page)
+    for name in suite_graph.producers(g):
+        text = suite_graph.producer_page_path(name).read_text(encoding="utf-8")
+        expect(
+            f"the {name} page carries its own block and no other",
+            suite_graph.doc_block_names(text) == [f"producer:{name}"],
+            str(suite_graph.doc_block_names(text)),
+        )
+
+
+def test_dfe_stack_check_docs_fails_on_a_missing_producer_page() -> None:
+    """The `dfe-stack suite --check-docs` path, run on a copy of the tree, fails the way the drift check does."""
+    with tempfile.TemporaryDirectory(prefix="suite-docs-") as tmp:
+        tree = Path(tmp)
+        shutil.copytree(
+            REPO_ROOT / "scripts",
+            tree / "scripts",
+            ignore=shutil.ignore_patterns("tests", "acceptance", "__pycache__"),
+        )
+        shutil.copy(REPO_ROOT / "suite.yaml", tree / "suite.yaml")
+        shutil.copytree(
+            REPO_ROOT / "docs" / "suite-graph", tree / "docs" / "suite-graph"
+        )
+        shutil.copy(
+            REPO_ROOT / "docs" / "suite-graph.md", tree / "docs" / "suite-graph.md"
+        )
+
+        def run() -> tuple[int, str]:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(tree / "scripts" / "dfe-stack"),
+                    "suite",
+                    "--check-docs",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            return proc.returncode, proc.stdout + proc.stderr
+
+        code, output = run()
+        expect("the copied tree is in sync", code == 0 and "in sync" in output, output)
+        (tree / "docs" / "suite-graph" / "dfe-loader.md").unlink()
+        code, output = run()
+        expect(
+            "a missing producer page fails and names the render command",
+            code == 1
+            and "docs/suite-graph/dfe-loader.md is missing" in output
+            and "dfe-stack suite --render-docs" in output,
+            output,
+        )
+
+
+def test_live_page_names_every_general_member_and_every_cycle_runs_through_dfe_infra() -> (
+    None
+):
+    """Two claims the page states by hand, held to the file."""
+    g = suite_graph.load()
+    page = suite_graph.DOCS_PAGE.read_text(encoding="utf-8", errors="replace")
+    general = next(ln for ln in page.splitlines() if ln.startswith("- `general`"))
+    missing = [
+        n
+        for n, v in g["nodes"].items()
+        if v["audience"] == "general" and n not in general
+    ]
+    expect("the general bullet names every general node", missing == [], str(missing))
+    onward: dict[str, set[str]] = {}
+    for edge in g["edges"]:
+        onward.setdefault(edge["from"], set()).add(edge["to"])
+    cycles: list[list[str]] = []
+
+    def walk(start: str, path: list[str]) -> None:
+        for nxt in sorted(onward.get(path[-1], ())):
+            if nxt == start:
+                cycles.append(path)
+            elif nxt not in path and nxt > start:
+                walk(start, [*path, nxt])
+
+    for node in sorted(onward):
+        walk(node, [node])
+    expect("the live graph has cycles to resolve", cycles != [], "")
+    off = [c for c in cycles if "dfe-infra" not in c]
+    expect("every cycle in the live graph runs through dfe-infra", off == [], str(off))
+
+
+def test_overview_descriptions_say_what_each_block_holds() -> None:
+    """Each block counts its own members and boxes, singular where there is one."""
+    g = suite_graph.parse_block_yaml(SAMPLE)
+    for block, want in (
+        ("services", "The suite has 2 services, in 2 boxes."),
+        ("libraries", "The suite has 1 library, in 1 box."),
+        ("platform", "The suite has 0 platform members, in 0 boxes."),
+    ):
+        descr = next(
+            ln
+            for ln in block_lines(suite_graph.mermaid_overview(g, block))
+            if ln.startswith("accDescr: ")
+        )
+        expect(f"the {block} overview says what it holds", want in descr, descr)
+
+
+def test_producer_pages_and_the_index() -> None:
+    """A producer's page is its note, its diagram and its caption, and nothing else."""
+    g = suite_graph.parse_block_yaml(SAMPLE)
+    page = "# page\n\n"
+    plain = suite_graph.render_site(g, page)
+    lib_path = suite_graph.producer_page_path("lib-a")
     expect(
-        "the page carries each block once",
-        sorted(carried) == sorted(suite_graph.block_names(g)),
-        str(sorted(set(suite_graph.block_names(g)) ^ set(carried))),
+        "the pages are the suite-graph page, the index and one page per producer",
+        set(plain) == {suite_graph.DOCS_PAGE, suite_graph.INDEX_PAGE, lib_path},
+        str(sorted(plain)),
     )
+    written = dict(
+        g,
+        nodes=dict(
+            g["nodes"],
+            **{
+                "lib-a": dict(
+                    g["nodes"]["lib-a"],
+                    build_note="A lib-a release moves the range in app-b.",
+                    build_caption="The range stops below 2.",
+                )
+            },
+        ),
+    )
+    link = "[L4 Detail -- Suite overview, libraries](../suite-graph.md#the-members)"
+    for label, graph, note, caption in (
+        (
+            "a node with no build text gets the default sentence and the edge types",
+            g,
+            "A lib-a release puts 1 consumer in motion.",
+            "*Figure 1. L4 Detail -- lib-a build cycle. Potential: `cargo-dep`.* Up: "
+            + link,
+        ),
+        (
+            "a node with build text shows it above the diagram and after the types",
+            written,
+            "A lib-a release moves the range in app-b.",
+            "*Figure 1. L4 Detail -- lib-a build cycle. Potential: `cargo-dep`. "
+            "The range stops below 2.* Up: " + link,
+        ),
+    ):
+        text = suite_graph.render_site(graph, page)[lib_path]
+        lines = text.splitlines()
+        begin = lines.index("<!-- suite-graph:begin producer:lib-a -->")
+        expect(
+            f"{label}: the note is the paragraph above the diagram",
+            lines[begin - 2] == note and lines[begin - 1] == "",
+            text[:600],
+        )
+        expect(
+            f"{label}: the caption links the suite-graph page and the index",
+            any(
+                ln.startswith(caption)
+                and ln.endswith("and [The suite graph build cycles](README.md).")
+                for ln in lines
+            ),
+            text[-400:],
+        )
+        expect(
+            f"{label}: the page opens on the licence header, a generated notice and an H1",
+            lines[0] == "<!--"
+            and "File:         docs/suite-graph/lib-a.md" in lines[2]
+            and any("Do not edit by hand" in ln for ln in lines[:12])
+            and "# lib-a build cycle" in lines[:14],
+            text[:600],
+        )
+        expect(
+            f"{label}: the page holds one diagram, filled by merrow",
+            text.count("```mermaid") == 1 and "%% merrow:begin" in text,
+        )
+    for role, overview in (
+        ("library", "libraries"),
+        ("service", "services"),
+        ("content", "platform"),
+    ):
+        node = dict(g["nodes"]["lib-a"], role=role)
+        text = suite_graph.render_site(
+            dict(g, nodes=dict(g["nodes"], **{"lib-a": node})), page
+        )[lib_path]
+        expect(
+            f"a {role} producer's caption goes Up to the {overview} overview",
+            f"[L4 Detail -- Suite overview, {overview}](" in text,
+            text[-300:],
+        )
+    index = plain[suite_graph.INDEX_PAGE]
+    expect(
+        "the index links each producer's page with what its release puts in motion",
+        "- [lib-a](lib-a.md) puts app-b in motion.\n" in index
+        and "# The suite graph build cycles" in index,
+        index,
+    )
+    expect(
+        "the index defines each kind a producer's arrows use, from edge_kinds",
+        "## Edge kinds" in index and "`cargo-dep` -- range\n" in index,
+        index,
+    )
+    expect(
+        "a second render of the rendered pages changes nothing",
+        suite_graph.render_site(g, plain[suite_graph.DOCS_PAGE]) == plain,
+    )
+
+
+def test_write_site_writes_what_changed_and_deletes_the_stale() -> None:
+    """A page that already matches is left alone, one the graph stopped writing goes, a non-page file stays."""
+    with tempfile.TemporaryDirectory(prefix="suite-pages-") as tmp:
+        folder = Path(tmp)
+        a, b = folder / "a.md", folder / "b.md"
+        (folder / "notes.txt").write_text("keep\n", encoding="utf-8", newline="\n")
+        for label, pages, want_written, want_removed in (
+            ("a first write creates both pages", {a: "a\n", b: "b\n"}, {a, b}, set()),
+            ("a second write changes nothing", {a: "a\n", b: "b\n"}, set(), set()),
+            ("a changed page is rewritten", {a: "a2\n", b: "b\n"}, {a}, set()),
+            ("a page the graph stopped writing is deleted", {a: "a2\n"}, set(), {b}),
+        ):
+            written, removed = suite_graph.write_site(pages, folder)
+            on_disk = {p: p.read_text(encoding="utf-8") for p in folder.glob("*.md")}
+            expect(
+                label,
+                set(written) == want_written
+                and set(removed) == want_removed
+                and on_disk == pages
+                and (folder / "notes.txt").is_file(),
+                f"written {written}, removed {removed}, on disk {sorted(on_disk)}",
+            )
 
 
 def test_an_unmatched_marker_is_refused() -> None:
@@ -833,7 +1156,12 @@ def main() -> int:
         test_an_unpartnered_merrow_marker_is_refused()
         test_class_lines_are_the_house_style()
         test_generated_blocks_follow_the_standard()
-        test_live_page_is_in_sync()
+        test_dfe_stack_check_docs_fails_on_a_missing_producer_page()
+        test_live_page_names_every_general_member_and_every_cycle_runs_through_dfe_infra()
+        test_overview_descriptions_say_what_each_block_holds()
+        test_producer_pages_and_the_index()
+        test_write_site_writes_what_changed_and_deletes_the_stale()
+        test_live_pages_are_in_sync()
         test_an_unmatched_marker_is_refused()
         test_live_file()
         test_no_version_literal_in_the_live_file()
