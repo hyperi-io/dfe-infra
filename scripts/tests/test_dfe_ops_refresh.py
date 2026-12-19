@@ -2,7 +2,8 @@
 #  Project:      dfe-infra
 #  File:         test_dfe_ops_refresh.py
 #  Purpose:      Prove `dfe-ops refresh` waits for the syncs it triggered and
-#                refuses a smoke run with no namespace to run it in.
+#                refuses a smoke run with no namespace to run it in, and that the
+#                Argo wait it shares with the source suite judges the Applications.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -16,7 +17,9 @@ And with no --env-file the smoke stage ran with an empty namespace, where every
 dfe-namespace suite fails on `namespaces "dfe" not found`.
 
 A fake `kubectl` first on PATH answers from a canned reading, so no cluster is
-involved and the flip from OutOfSync to Synced is scripted.
+involved and the flip from OutOfSync to Synced is scripted. The wait lives in
+scripts/argo_sync.py, which the source acceptance suite also calls before it
+reads its baseline.
 
     python3 scripts/tests/test_dfe_ops_refresh.py
 
@@ -48,6 +51,8 @@ _spec = importlib.util.spec_from_loader("dfeops", _loader)
 dfeops = importlib.util.module_from_spec(_spec)
 sys.modules["dfeops"] = dfeops
 _loader.exec_module(dfeops)
+# dfe-ops put scripts/ on sys.path and imported the module, so this is the one it runs.
+argo_sync = dfeops.argo_sync
 
 TRACKED = "https://git.example.com/dfe/deploy.git"
 # The dfe-cluster secret a normal deploy carries; None makes the fake read fail.
@@ -67,11 +72,15 @@ with open(calls, "a", encoding="utf-8") as fh:
 with open(calls, encoding="utf-8") as fh:
     nth = len([ln for ln in fh if "applications" in ln and "annotate" not in ln])
 
-if "annotate" in args:
-    print("application.argoproj.io/dfe-engine annotated")
-    sys.exit(0)
 with open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8") as fh:
     fixture = json.load(fh)
+if "annotate" in args:
+    if os.environ.get("FAKE_KUBECTL_ANNOTATE_FAILS"):
+        print("Error from server (Forbidden): applications is forbidden", file=sys.stderr)
+        sys.exit(1)
+    for item in fixture["before"]:
+        print(f"application.argoproj.io/{item['metadata']['name']} annotated")
+    sys.exit(0)
 if "secret" in args:
     if fixture["secret"] is None:
         print('Error from server (Forbidden): secrets "dfe-cluster" is forbidden', file=sys.stderr)
@@ -90,9 +99,11 @@ def app(
     sync: str = "Synced",
     health: str = "Healthy",
     phase: str = "Succeeded",
+    refresh_pending: bool = False,
 ) -> dict:
+    annotations = {argo_sync.REFRESH_ANNOTATION: "hard"} if refresh_pending else {}
     return {
-        "metadata": {"name": name},
+        "metadata": {"name": name, "annotations": annotations},
         "spec": {"source": {"repoURL": repo}},
         "status": {
             "sync": {"status": sync},
@@ -111,6 +122,7 @@ class FakeCluster:
         after: list[dict] | None = None,
         flip_at: int = 0,
         secret: dict | None = TRACKED_SECRET,
+        annotate_fails: bool = False,
     ) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
@@ -135,6 +147,8 @@ class FakeCluster:
         self.env["FAKE_KUBECTL_CALLS"] = str(self.calls)
         self.env["FAKE_KUBECTL_FIXTURE"] = str(fixture)
         self.env["FAKE_KUBECTL_FLIP_AT"] = str(flip_at)
+        if annotate_fails:
+            self.env["FAKE_KUBECTL_ANNOTATE_FAILS"] = "1"
 
     def called(self) -> list[str]:
         if not self.calls.exists():
@@ -151,12 +165,12 @@ class FakeCluster:
 @contextlib.contextmanager
 def no_poll_wait() -> Iterator[None]:
     """Poll the fake cluster without sleeping, and put the interval back after."""
-    saved = dfeops._SYNC_POLL_INTERVAL
-    dfeops._SYNC_POLL_INTERVAL = 0
+    saved = argo_sync.POLL_INTERVAL
+    argo_sync.POLL_INTERVAL = 0
     try:
         yield
     finally:
-        dfeops._SYNC_POLL_INTERVAL = saved
+        argo_sync.POLL_INTERVAL = saved
 
 
 def refresh_args(**overrides) -> argparse.Namespace:
@@ -287,11 +301,11 @@ def test_the_wait_returns_once_the_applications_report_synced() -> None:
     before = [app("dfe-engine", TRACKED, sync="OutOfSync", phase="Running")]
     after = [app("dfe-engine", TRACKED)]
     with FakeCluster(before, after, flip_at=2) as cluster, no_poll_wait():
-        rc = dfeops._wait_for_sync(
-            ["kubectl"], "argocd", [dfeops._normalise_repo(TRACKED)], 30, cluster.env
+        settled, detail = argo_sync.wait_until_settled(
+            ["kubectl"], "argocd", [argo_sync.normalise_repo(TRACKED)], 30, cluster.env
         )
         reads = [c for c in cluster.called() if "applications" in c]
-        expect("the wait succeeds", rc == 0, f"rc={rc}")
+        expect("the wait succeeds", settled, detail)
         expect("only after a second reading", len(reads) == 2, f"{reads}")
 
 
@@ -299,10 +313,15 @@ def test_the_wait_fails_loudly_on_timeout() -> None:
     """A refresh that never syncs must not hand the gate the old pods."""
     stuck = [app("dfe-engine", TRACKED, sync="OutOfSync")]
     with FakeCluster(stuck) as cluster, no_poll_wait():
-        rc = dfeops._wait_for_sync(
-            ["kubectl"], "argocd", [dfeops._normalise_repo(TRACKED)], 0, cluster.env
+        settled, detail = argo_sync.wait_until_settled(
+            ["kubectl"], "argocd", [argo_sync.normalise_repo(TRACKED)], 0, cluster.env
         )
-        expect("the wait fails", rc == 1, f"rc={rc}")
+        expect("the wait fails", not settled, detail)
+        expect(
+            "naming how long it waited and what held it",
+            detail == "still converging after 0s -- dfe-engine (sync OutOfSync)",
+            detail,
+        )
 
 
 def test_an_application_on_another_repo_is_not_waited_on() -> None:
@@ -312,22 +331,24 @@ def test_an_application_on_another_repo_is_not_waited_on() -> None:
         app("dfe-engine", TRACKED),
     ]
     with FakeCluster(apps) as cluster, no_poll_wait():
-        rc = dfeops._wait_for_sync(
-            ["kubectl"], "argocd", [dfeops._normalise_repo(TRACKED)], 0, cluster.env
+        settled, detail = argo_sync.wait_until_settled(
+            ["kubectl"], "argocd", [argo_sync.normalise_repo(TRACKED)], 0, cluster.env
         )
-        expect("an untracked Application does not hold the wait", rc == 0, f"rc={rc}")
+        expect("an untracked Application does not hold the wait", settled, detail)
 
 
 def test_a_running_operation_is_not_settled() -> None:
     """Synced plus Healthy while an operation runs is the previous revision's state."""
-    tracked = [dfeops._normalise_repo(TRACKED)]
-    running = dfeops._converging([app("dfe-engine", TRACKED, phase="Running")], tracked)
+    tracked = [argo_sync.normalise_repo(TRACKED)]
+    running = argo_sync.converging(
+        [app("dfe-engine", TRACKED, phase="Running")], tracked
+    )
     expect(
         "a Running operation is still converging",
         running == ["dfe-engine (operation Running)"],
         f"{running}",
     )
-    degraded = dfeops._converging(
+    degraded = argo_sync.converging(
         [app("dfe-engine", TRACKED, health="Degraded")], tracked
     )
     expect(
@@ -335,10 +356,100 @@ def test_a_running_operation_is_not_settled() -> None:
         degraded == ["dfe-engine (health Degraded)"],
         f"{degraded}",
     )
-    settled = dfeops._converging([app("dfe-engine", TRACKED)], tracked)
+    settled = argo_sync.converging([app("dfe-engine", TRACKED)], tracked)
     expect(
         "a Synced, Healthy, idle Application is settled", settled == [], f"{settled}"
     )
+
+
+def test_an_application_that_has_not_taken_the_refresh_is_not_settled() -> None:
+    """Right after the annotate an Application still reports the state from before the push.
+
+    The controller removes the annotation once it has compared the Application
+    against the repo, so one that still carries it is Synced to the old commit.
+    """
+    tracked = [argo_sync.normalise_repo(TRACKED)]
+    waiting = argo_sync.converging(
+        [app("dfe-engine", TRACKED, refresh_pending=True)], tracked
+    )
+    expect(
+        "a Synced, Healthy Application still holding the refresh is converging",
+        waiting == ["dfe-engine (refresh pending)"],
+        f"{waiting}",
+    )
+
+
+def test_settle_refreshes_first_then_waits_for_the_refresh_to_be_taken() -> None:
+    """The source suite's baseline: read the cluster only after Argo applied the push."""
+    before = [app("dfe-engine", TRACKED, refresh_pending=True)]
+    with FakeCluster(before, [app("dfe-engine", TRACKED)], flip_at=2) as cluster:
+        with no_poll_wait():
+            settled, detail = argo_sync.settle(["kubectl"], "argocd", 30, cluster.env)
+        calls = cluster.called()
+        reads = [c for c in calls if "applications" in c and "annotate" not in c]
+        expect("it settles", settled, detail)
+        expect(
+            "the hard refresh is the first thing it asks",
+            "annotate" in calls[0] and "argocd.argoproj.io/refresh=hard" in calls[0],
+            f"{calls}",
+        )
+        expect(
+            "and it reads the Applications twice, the first still holding the refresh",
+            len(reads) == 2,
+            f"{reads}",
+        )
+
+
+def test_settle_that_times_out_names_each_application_still_converging() -> None:
+    """The row the source suite fails with has to say which Applications held it."""
+    stuck = [
+        app("dfe-engine", TRACKED, sync="OutOfSync"),
+        app("dfe-receiver", TRACKED, refresh_pending=True),
+    ]
+    with FakeCluster(stuck) as cluster, no_poll_wait():
+        settled, detail = argo_sync.settle(["kubectl"], "argocd", 0, cluster.env)
+        expect("it does not settle", not settled, detail)
+        expect(
+            "and names both Applications and why",
+            detail == "still converging after 0s -- dfe-engine (sync OutOfSync), "
+            "dfe-receiver (refresh pending)",
+            detail,
+        )
+
+
+def test_settle_says_why_when_kubectl_cannot_refresh_or_read_the_secret() -> None:
+    """A cluster it cannot ask is a failed settle, never a pass."""
+    one = [app("dfe-engine", TRACKED)]
+    cases = [
+        (
+            "a refused annotate",
+            FakeCluster(one, annotate_fails=True),
+            "could not hard-refresh the Applications in argocd: "
+            "Error from server (Forbidden)",
+        ),
+        (
+            "an unreadable dfe-cluster secret",
+            FakeCluster(one, secret=None),
+            "cannot read the dfe-cluster secret: ",
+        ),
+    ]
+    for label, cluster, expected in cases:
+        with cluster:
+            settled, detail = argo_sync.settle(["kubectl"], "argocd", 0, cluster.env)
+            expect(f"{label} fails the settle", not settled, detail)
+            expect(f"{label} is named", detail.startswith(expected), f"{detail!r}")
+
+
+def test_settle_with_no_applications_has_nothing_to_wait_for() -> None:
+    """A cluster with no Application is judged as it stands, as refresh judges it."""
+    with FakeCluster([]) as cluster:
+        settled, detail = argo_sync.settle(["kubectl"], "argocd", 0, cluster.env)
+        expect("it settles", settled, detail)
+        expect(
+            "on zero Applications",
+            detail == "0 Application(s) Synced and Healthy",
+            detail,
+        )
 
 
 def test_a_multi_source_application_matches_on_any_of_its_repos() -> None:
@@ -353,7 +464,7 @@ def test_a_multi_source_application_matches_on_any_of_its_repos() -> None:
         },
         "status": {"sync": {"status": "OutOfSync"}},
     }
-    pending = dfeops._converging([multi], [dfeops._normalise_repo(TRACKED)])
+    pending = argo_sync.converging([multi], [argo_sync.normalise_repo(TRACKED)])
     expect(
         "the multi-source Application is tracked",
         pending == ["layer2-apps (sync OutOfSync)"],
@@ -365,19 +476,19 @@ def test_two_spellings_of_one_repo_are_the_same_repo() -> None:
     """The annotation and the Application need not agree on .git or a slash."""
     expect(
         "trailing .git, slash and case are normalised away",
-        dfeops._normalise_repo("https://Git.example.com/dfe/deploy.git/")
-        == dfeops._normalise_repo("https://git.example.com/dfe/deploy"),
-        dfeops._normalise_repo("https://Git.example.com/dfe/deploy.git/"),
+        argo_sync.normalise_repo("https://Git.example.com/dfe/deploy.git/")
+        == argo_sync.normalise_repo("https://git.example.com/dfe/deploy"),
+        argo_sync.normalise_repo("https://Git.example.com/dfe/deploy.git/"),
     )
 
 
 def test_the_tracked_repos_come_off_the_cluster_secret() -> None:
     """The deploy's repos are annotations, not a flag an operator has to remember."""
     with FakeCluster([]) as cluster:
-        repos, err = dfeops._tracked_repos(["kubectl"], "argocd", cluster.env)
+        repos, err = argo_sync.tracked_repos(["kubectl"], "argocd", cluster.env)
         expect(
             "the config repo annotation is read",
-            repos == [dfeops._normalise_repo(TRACKED)] and err == "",
+            repos == [argo_sync.normalise_repo(TRACKED)] and err == "",
             f"{repos} / {err}",
         )
 
@@ -389,7 +500,7 @@ def test_an_unreadable_cluster_secret_is_an_error_not_an_empty_list() -> None:
     stopping on the one thing it could not see.
     """
     with FakeCluster([app("dfe-engine", TRACKED)], secret=None) as cluster:
-        repos, err = dfeops._tracked_repos(["kubectl"], "argocd", cluster.env)
+        repos, err = argo_sync.tracked_repos(["kubectl"], "argocd", cluster.env)
         expect("no repos come back", repos == [], f"{repos}")
         expect("and kubectl's own message does", "forbidden" in err, f"{err}")
         rc, stages = run_refresh(
@@ -402,7 +513,7 @@ def test_an_unreadable_cluster_secret_is_an_error_not_an_empty_list() -> None:
 def test_a_secret_with_no_annotations_only_warns() -> None:
     """A deploy that never annotated is judged whole, which is the wider wait."""
     with FakeCluster([app("dfe-engine", TRACKED)], secret={"metadata": {}}) as cluster:
-        repos, err = dfeops._tracked_repos(["kubectl"], "argocd", cluster.env)
+        repos, err = argo_sync.tracked_repos(["kubectl"], "argocd", cluster.env)
         expect("no repos and no error", repos == [] and err == "", f"{repos} / {err}")
         rc, stages = run_refresh(
             cluster, refresh_args(readiness_timeout=1, namespace="dfe-local")

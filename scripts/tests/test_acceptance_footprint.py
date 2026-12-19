@@ -20,6 +20,7 @@ at feed, at prove and in the edge rows, and the cluster is read before and after
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import types
 from pathlib import Path
@@ -410,6 +411,250 @@ def test_a_source_the_delete_leaves_behind_fails_by_name(
     _, rows = _drive(monkeypatch, cluster, case, removes=False)
     failed = {r.slug for r in rows if r.status == "failed"}
     assert {"no-trace-sources", "no-trace-deployments"} <= failed
+
+
+# --- the source runner's settles, before the baseline and before the final reading ----------------
+
+REQUIRED_FLAGS = ["--ui-url", "u", "--engine-url", "e", "--engine-repo", "r"]
+STILL_CONVERGING = "still converging after 600s -- dfe-receiver (sync OutOfSync)"
+
+
+def _attempt_recording(
+    monkeypatch: pytest.MonkeyPatch,
+    cluster: Cluster,
+    settled: object,
+) -> tuple[footprint.Footprint | None, list[str], list[wizard.StepResult]]:
+    """Run the source runner's attempt and return the baseline, the order things happened in, and the rows."""
+    events: list[str] = []
+
+    def prepare() -> None:
+        events.append("prepare")
+
+    def read() -> footprint.Footprint:
+        events.append("read")
+        return cluster.read()
+
+    def wait() -> str:
+        events.append("settle")
+        return settled() if callable(settled) else settled
+
+    monkeypatch.setattr(source_run, "walk", lambda *_a: events.append("walk"))
+    driver = RecordingDriver()
+    run = types.SimpleNamespace(driver=driver)
+    taken = source_run.attempt(
+        run, FakeCase(cluster, "never"), [], [], prepare, read, wait
+    )
+    return taken, events, driver.results
+
+
+def test_the_baseline_is_read_after_argo_has_settled_what_the_sign_in_wrote(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    taken, events, rows = _attempt_recording(monkeypatch, cluster, "")
+    assert events == ["prepare", "settle", "read", "walk"]
+    assert taken == cluster.read()
+    assert rows == []
+
+
+def test_argo_that_never_settles_is_a_failed_no_trace_row_naming_the_applications(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    taken, events, rows = _attempt_recording(monkeypatch, cluster, STILL_CONVERGING)
+    assert taken is None, "a deployment that was still changing gives no baseline"
+    assert events == ["prepare", "settle", "walk"], "nothing was read before the walk"
+    (row,) = rows
+    assert (row.slug, row.status) == ("no-trace", "failed")
+    assert "dfe-receiver (sync OutOfSync)" in row.detail
+    assert wizard.exit_code(rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("kube", "outcome", "wants"),
+    [
+        ([], (True, "ignored"), None),
+        (["kubectl", "--kubeconfig", "k"], (True, "2 Application(s)"), ""),
+        (["kubectl", "--kubeconfig", "k"], (False, STILL_CONVERGING), STILL_CONVERGING),
+    ],
+    ids=["no-kubectl-skips-the-wait", "settled", "timed-out"],
+)
+def test_the_wait_is_built_from_the_flags_and_skipped_without_a_cluster(
+    monkeypatch: pytest.MonkeyPatch,
+    kube: list[str],
+    outcome: tuple[bool, str],
+    wants: str | None,
+) -> None:
+    asked: list[tuple[list[str], str, float]] = []
+
+    def settle(
+        k: list[str], namespace: str, timeout: float, env: object = None
+    ) -> tuple[bool, str]:
+        asked.append((k, namespace, timeout))
+        return outcome
+
+    monkeypatch.setattr(source_run.argo_sync, "settle", settle)
+    args = source_run.build_parser().parse_args(
+        [*REQUIRED_FLAGS, "--argocd-namespace", "gitops", "--argo-settle-timeout", "90"]
+    )
+    wait = source_run.argo_settler(args, kube)
+    if wants is None:
+        assert wait is None
+        assert asked == []
+        return
+    assert wait is not None
+    assert wait() == wants
+    assert asked == [(kube, "gitops", 90.0)]
+
+
+def test_the_argo_flags_default_to_what_dfe_ops_refresh_uses() -> None:
+    args = source_run.build_parser().parse_args(REQUIRED_FLAGS)
+    assert (args.argocd_namespace, args.argo_settle_timeout) == ("argocd", 600.0)
+
+
+def _conclude_recording(
+    monkeypatch: pytest.MonkeyPatch,
+    cluster: Cluster,
+    settled: str | None,
+    *,
+    before: footprint.Footprint | None,
+) -> tuple[list[str], list[wizard.StepResult]]:
+    """Run the source runner's conclude and return the order things happened in, and the rows.
+
+    *settled* is what the wait returns, or None for a run with no wait at all.
+    """
+    events: list[str] = []
+
+    def read() -> footprint.Footprint:
+        events.append("read")
+        return cluster.read()
+
+    def wait() -> str:
+        events.append("settle")
+        return settled or ""
+
+    monkeypatch.setattr(source_run, "close_out", lambda *_a: events.append("close_out"))
+    driver = RecordingDriver()
+    run = types.SimpleNamespace(driver=driver, args=types.SimpleNamespace(keep=False))
+    source_run.conclude(
+        run,
+        FakeCase(cluster, "never"),
+        "https://engine",
+        before,
+        read,
+        None if settled is None else wait,
+    )
+    return events, driver.results
+
+
+def test_the_final_reading_is_taken_after_the_teardown_and_after_argo_has_settled(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    events, rows = _conclude_recording(monkeypatch, cluster, "", before=cluster.read())
+    assert events == ["close_out", "settle", "read"]
+    assert [(r.slug, r.status) for r in rows] == [("no-trace", "done")]
+
+
+def test_argo_that_never_settles_after_the_teardown_is_a_failed_no_trace_row(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    events, rows = _conclude_recording(
+        monkeypatch, cluster, STILL_CONVERGING, before=cluster.read()
+    )
+    assert events == ["close_out", "settle"], (
+        "no reading is taken of a moving deployment"
+    )
+    (row,) = rows
+    assert (row.slug, row.status) == ("no-trace", "failed")
+    assert "after the run" in row.detail
+    assert "dfe-receiver (sync OutOfSync)" in row.detail
+    assert wizard.exit_code(rows) == 1
+
+
+def test_a_run_with_no_wait_reads_the_final_state_as_it_stands(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    events, rows = _conclude_recording(
+        monkeypatch, cluster, None, before=cluster.read()
+    )
+    assert events == ["close_out", "read"]
+    assert [(r.slug, r.status) for r in rows] == [("no-trace", "done")]
+
+
+def test_there_is_nothing_to_settle_when_no_baseline_was_taken(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    events, rows = _conclude_recording(monkeypatch, cluster, "", before=None)
+    assert events == ["close_out"]
+    assert rows == []
+
+
+@pytest.mark.parametrize(
+    ("kubectl", "waits"),
+    [("", False), ("kubectl --kubeconfig k", True)],
+    ids=["no-kubectl", "kubectl"],
+)
+def test_run_hands_one_wait_to_the_baseline_and_to_the_final_reading(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cluster: Cluster,
+    kubectl: str,
+    waits: bool,
+) -> None:
+    """The wait exists only if run() passes it to both: a fake browser and engine, attempt and conclude recorded."""
+
+    @contextlib.contextmanager
+    def sync_playwright():
+        browser = types.SimpleNamespace(
+            new_context=lambda **_k: types.SimpleNamespace(
+                new_page=lambda: None, close=lambda: None
+            ),
+            close=lambda: None,
+        )
+        yield types.SimpleNamespace(
+            chromium=types.SimpleNamespace(launch=lambda **_k: browser)
+        )
+
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(
+        sys.modules,
+        "playwright.sync_api",
+        types.SimpleNamespace(sync_playwright=sync_playwright),
+    )
+    monkeypatch.setenv("DFE_E2E_ADMIN_PASSWORD", "pw")
+    monkeypatch.setattr(
+        source_run.Datastore,
+        "from_env",
+        classmethod(lambda cls, _env: types.SimpleNamespace(password="")),
+    )
+    monkeypatch.setattr(
+        source_run,
+        "Engine",
+        lambda *_a, **_k: types.SimpleNamespace(
+            call=cluster.call, password="", token="", rows=None
+        ),
+    )
+    monkeypatch.setattr(
+        source_run.onboarding,
+        "Driver",
+        lambda *_a: types.SimpleNamespace(results=[]),
+    )
+    case = types.SimpleNamespace(name=NAME, companion_repo="", program_repo="")
+    monkeypatch.setattr(source_run.cases, "build", lambda _args: case)
+    handed: dict[str, object] = {}
+
+    def attempt(*args: object) -> None:
+        handed["attempt"] = args[-1]
+
+    def conclude(*args: object) -> None:
+        handed["conclude"] = args[-1]
+
+    monkeypatch.setattr(source_run, "attempt", attempt)
+    monkeypatch.setattr(source_run, "conclude", conclude)
+    args = source_run.build_parser().parse_args(
+        [*REQUIRED_FLAGS, "--kubectl", kubectl, "--shots-dir", str(tmp_path / "shots")]
+    )
+    assert source_run.run(args) == 0
+    assert handed["attempt"] is handed["conclude"]
+    assert (handed["attempt"] is not None) is waits
 
 
 # --- the edge runner ---------------------------------------------------------------------------
