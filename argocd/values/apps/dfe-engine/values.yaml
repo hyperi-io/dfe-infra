@@ -385,22 +385,22 @@ content:
       kind: emit
       role: contract
       app: dfe-receiver
-      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.5@sha256:d81576d71bbbab2bee002265069c9263fbeafd1c6931728937819aa17cfb08e8"
+      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.6@sha256:9e1abc5a4bacd6503c5b9c7fedc5e14ddabdeb18b6f71cf989c9948b5cd1ff5a"
     - name: dfe-loader-contract
       kind: emit
       role: contract
       app: dfe-loader
-      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.4@sha256:4473208bf1d1d1cf35e430b301df1c0a1cf2e2506dff9795b4d668104e266954"
+      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.5@sha256:3072130ba927b7fea40fb3f6fdda135eda7e8e02fe66fa0d687a1b61f9b99e7c"
     - name: dfe-archiver-contract
       kind: emit
       role: contract
       app: dfe-archiver
-      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.4@sha256:2d22328fb2c85e956ed936477b4b4dc9107776fb94fa9ac8c6368c09c43c0516"
+      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.5@sha256:8ee10ee7e4115594a5289470a4646ee228e3d2e2b22557b9cd477bdbad889824"
     - name: dfe-fetcher-contract
       kind: emit
       role: contract
       app: dfe-fetcher
-      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.4@sha256:58ea0a45e31ee9dde29f3d8fd6c74776c1fdde2abbee260ccc4a16aa767e731e"
+      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.5@sha256:8024dd02122254227983be25533938e1a803b4dedd61817319f358d1fdccf43e"
     - name: dfe-transform-vrl-contract
       kind: emit
       role: contract
