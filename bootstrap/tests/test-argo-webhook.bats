@@ -56,6 +56,15 @@ STUB
     [[ "${output}" == *"webhook.gogs.secret is wrong"* ]]
 }
 
+@test "a missed delivery prints both ends' webhook log lines" {
+    echo 'level=info msg="HMAC mismatch on webhook"' > "${STUB_DIR}/argo-log"
+    run env DFE_WEBHOOK_WAIT=2 bash "${SMOKE}"
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"argocd-server log"* ]]
+    [[ "${output}" == *"HMAC mismatch on webhook"* ]]
+    [[ "${output}" == *"forgejo/dfe-forgejo log"* ]]
+}
+
 @test "a repo with no Argo hook fails" {
     echo '[]' > "${STUB_DIR}/hooks"
     run bash "${SMOKE}"
