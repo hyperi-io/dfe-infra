@@ -7,11 +7,9 @@ sidebar_label: Day to day
 
 Start with the target you run.
 
-| Target | Run it | Fix it |
-|---|---|---|
-| Docker Compose | [Operating the stack](../dfe-docker/operating.md): exposure, resource limits, secrets, what survives `make clean` | [Troubleshooting](../dfe-docker/troubleshooting.md) |
-| Kubernetes | [Upgrades](../dfe-infra/deployment/upgrades.md), [autoscaling](../dfe-infra/autoscaling.md) | [The troubleshooting toolbox](../dfe-infra/deployment/toolbox.md): an opt-in shell inside the cluster's network |
-| AWS | [DFE on AWS, operations](../dfe-infra/deployment/aws-operations.md) | The toolbox again, on an on-demand bastion |
+- Docker Compose: [operating the stack](../dfe-docker/operating.md) covers exposure, resource limits, secrets and what survives `make clean`. When it breaks, start at [troubleshooting](../dfe-docker/troubleshooting.md).
+- Kubernetes: run it with [upgrades](../dfe-infra/deployment/upgrades.md) and [autoscaling](../dfe-infra/autoscaling.md). When it breaks, [the troubleshooting toolbox](../dfe-infra/deployment/toolbox.md) is an opt-in shell inside the cluster's network.
+- AWS: run it with [DFE on AWS, operations](../dfe-infra/deployment/aws-operations.md). When it breaks, the same toolbox runs on an on-demand bastion.
 
 ## When events are accepted and nothing lands
 

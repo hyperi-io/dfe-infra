@@ -9,9 +9,11 @@ Three questions, three places.
 
 | Question | Where |
 |---|---|
-| Is this process alive, and can it work right now? | `/livez`, `/readyz` and `/metrics` on every DFE service. The console's search service keeps its own `/health` |
+| Is this process alive, and can it take work? | `/livez`, `/readyz` and `/metrics` on every DFE service |
 | What has the stack been doing? | The `dfe.otel_*` tables in ClickHouse, read in the console |
-| Did an event actually get through? | `make post` on Docker. On Kubernetes, `dfe-ops stack-deploy` ends by sending an event through to ClickHouse and checking the stack's own telemetry landed |
+| Did an event get through? | `make post` on Docker, `dfe-ops stack-deploy` on Kubernetes |
+
+The console's search service keeps its own `/health`. On Kubernetes, `dfe-ops stack-deploy` ends by sending an event through to ClickHouse and checking the stack's telemetry landed.
 
 ## Where the telemetry goes
 

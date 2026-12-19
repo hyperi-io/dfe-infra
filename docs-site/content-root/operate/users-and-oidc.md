@@ -11,7 +11,7 @@ Two local accounts work from the first minute, `admin` and `breakglass`. Your id
 
 Each guide is written for your IdP administrator. Send them the guide for your provider, the DFE console host and a provider name. They follow it once and send back the client ID, the client secret, the issuer and the group identifiers.
 
-| IdP | Guide | Provider type | A group links on |
+| IdP | Guide | Provider type | Group identifier |
 |---|---|---|---|
 | Google Workspace | [Google](../dfe-engine/control-plane/idp-setup/google.md) | `google` | The Cloud Identity group id, the part after `groups/` |
 | Microsoft Entra ID | [Entra](../dfe-engine/control-plane/idp-setup/entra.md) | `entra_id` | The group's object id (a GUID) |
@@ -27,14 +27,12 @@ Any other OIDC provider registers as `generic`. It has no directory API, so its 
 
 ## 2. First login and break-glass
 
-The deploy mints both passwords. Outside a dev setup the engine refuses to start on a default admin password.
+The deploy mints both passwords. Outside a dev setup the engine won't start on a default admin password.
 
-| Target | Where the logins are |
-|---|---|
-| Docker | `make up` prints the access summary and `make creds` prints it again. A pipe or a log gets the `.env` key name in place of the password |
-| Kubernetes | `dfe-ops stack-deploy` writes `.tmp/<stack>-<mode>/access-summary.md` in your dfe-infra checkout, readable by you only. `dfe-ops creds` prints the command that fetches each login |
+- On Docker, `make up` prints the access summary and `make creds` prints it again. A pipe or a log gets the `.env` key name in place of the password.
+- On Kubernetes, `dfe-ops stack-deploy` writes `.tmp/<stack>-<mode>/access-summary.md` in your dfe-infra checkout, readable by you only. `dfe-ops creds` prints the command that fetches each login.
 
-Sign in as `admin`. The engine forces a password change at the first login. The console then takes you through a setup wizard: an organisation, a sign-in step for your IdP that you can skip for now, and your own account. The `admin` account stays after that as your local way in, and you reset its password under Settings.
+Sign in as `admin`. The engine forces a password change at the first login. The console then takes you through a setup wizard: an organisation, a sign-in step for your IdP that you can skip and do later, and your own account. The `admin` account stays after that as your local way in, and you reset its password under Settings.
 
 `breakglass` is the recovery admin for when the IdP, the secret store or the engine's own state is gone. Its bcrypt hash is committed to your deploy repo at `governance/settings/auth.yaml`, so it survives a rebuild. Keep its password somewhere safe. With gitops off there is nowhere durable for the hash, and no `breakglass` account. Once your IdP sign-in works, `enabled: false` in that file switches it off, and a login attempt then says why it was refused.
 
@@ -64,7 +62,7 @@ A fresh install seeds four groups:
 | `dfe-viewers` | `data_viewer` | Dashboards and queries |
 | `dfe-infra` | `infra_admin` | Services and deployments |
 
-Roles sit on two planes. Control-plane roles decide what a person can do. `org_viewer` is the data-plane role that holds a person to the rows of their own organisations. [The vocabulary](../dfe-engine/control-plane/rbac-vocabulary.md) lists every role and the group names that carry them.
+Roles sit on two planes. Control-plane roles decide what a person can do. `org_viewer` is the data-plane role that holds a person to the rows of their own organisations. Every role, and the group names that hold it, is in [the RBAC vocabulary](../dfe-engine/control-plane/rbac-vocabulary.md).
 
 A provider in `api` mode lists your directory's groups on a schedule. A synced group arrives linked and with no roles. You assign them by hand.
 
@@ -73,7 +71,7 @@ A provider in `api` mode lists your directory's groups on a schedule. A synced g
 - [Organisations and `_org_id`](organisations.md): how a record gets its org, and how ClickHouse holds each org to its rows.
 - [RBAC vocabulary](../dfe-engine/control-plane/rbac-vocabulary.md): every role, every default group, the naming rules.
 - [Identity resolution and first login](../dfe-engine/control-plane/rbac-sign-in.md): the sign-in allowlist, local accounts, rotating the two passwords.
-- [IdP group sync and links](../dfe-engine/control-plane/rbac-groups.md): the sync, and what the groups API refuses.
+- [IdP group sync and links](../dfe-engine/control-plane/rbac-groups.md): the sync, and what the groups API rejects.
 - [OIDC and RBAC architecture](../dfe-engine/control-plane/oidc-rbac-architecture.md): the provider model and the three group modes.
 - [RBAC, multi-tenant ClickHouse and auth](../dfe-engine/control-plane/rbac.md): the full reference, with the ClickHouse isolation model.
 - [The engine's own reads](../dfe-engine/control-plane/rbac-engine-reads.md): what the engine reads as itself.

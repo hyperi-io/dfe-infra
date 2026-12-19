@@ -24,12 +24,14 @@ If `docker compose version` shows a release below 2.34, as Debian's own packages
 
 The default stack idles at about 2.5 GB of RAM, and its memory limits are sized for a 16 GB box.
 
+Every profile runs the core path: receiver, loader and ClickHouse, with the engine and the console. Only `single-kafka` runs the fetcher and the transforms, and it's the default.
+
 | Profile | Transport | Runs |
 |---|---|---|
-| `slim-grpc` | gRPC, low latency | The core path alone: receiver, loader and ClickHouse, with the engine and the console. |
-| `slim-kafka` | Kafka message bus | The same core path over Kafka, plus a Kafka UI. |
-| `single-grpc` | gRPC, low latency | The core path plus the fetcher and the transforms. |
-| `single-kafka` | Kafka message bus | The core path over Kafka, plus the archiver, the fetcher and the transforms. The default. |
+| `slim-grpc` | gRPC, low latency | The core path alone |
+| `slim-kafka` | Kafka message bus | The core path and a Kafka UI |
+| `single-grpc` | gRPC, low latency | The core path, with the engine on the `single` tier |
+| `single-kafka` | Kafka message bus | The core path, Kafka UI, archiver, fetcher and transforms |
 
 Then send it an event of your own:
 

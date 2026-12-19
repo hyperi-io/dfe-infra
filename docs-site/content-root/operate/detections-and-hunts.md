@@ -85,7 +85,7 @@ flowchart LR
 
 The `alerts` table is itself a source. It has the same schema management, retention and query surface as any other, and a rule written against it is how you express correlation.
 
-> **Coming from Splunk?** Rules are ClickHouse SQL, so there's no separate correlation language to learn. A rule can join `alerts` or any source against another table, such as an asset inventory. [Detections on a source](../dfe-engine/data-plane/source-detections.md) has the rule file, the hunt, which organisations a hunt reads, and the lookup databases a rule condition may read.
+> **Coming from Splunk?** Rules are ClickHouse SQL, so there's no separate correlation language to learn. A rule can join `alerts` or any source against another table, such as an asset inventory. See [detections on a source](../dfe-engine/data-plane/source-detections.md) for the rule file, the hunt, which organisations a hunt reads, and the lookup databases a rule condition may read.
 
 ## In the console
 
@@ -93,7 +93,7 @@ Rules and Hunts sit under Detect. Matches are under Observe, in Hunt Results. A 
 
 ## Sigma
 
-Sigma is off by default in this release. Every path under `/api/v1/sigma` answers 404 until `sigma.enabled` is set (`DFE_ENGINE_SIGMA_ENABLED=true`). A `sigma` entry in a source's `views` is a field-map view and deploys either way. Turned on, [the Sigma pipeline](../dfe-engine/data-plane/sigma.md) pulls community rule feeds into a catalogue you curate, and each rule you select becomes a DFE rule and a hunt. [Field mapping](../dfe-engine/data-plane/field-mapping.md) says how Sigma's field names reach your columns.
+Sigma is off by default. Every path under `/api/v1/sigma` answers 404 until `sigma.enabled` is set (`DFE_ENGINE_SIGMA_ENABLED=true`). A `sigma` entry in a source's `views` is a field-map view and deploys either way. Turned on, [the Sigma pipeline](../dfe-engine/data-plane/sigma.md) pulls community rule feeds into a catalogue you curate, and each rule you select becomes a DFE rule and a hunt. [Field mapping](../dfe-engine/data-plane/field-mapping.md) says how Sigma's field names reach your columns.
 
 ## Running the hunts
 
@@ -101,4 +101,4 @@ The hunt runner is one pod by default. Autoscaling is opt-in, through `huntRunne
 
 ## Conditions
 
-Match conditions use [CEL](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md), Google's Common Expression Language. [The expression language](../dfe-engine/data-plane/expressions-cel.md) says why we chose CEL.
+Match conditions use [CEL](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md), Google's Common Expression Language. See [the expression language](../dfe-engine/data-plane/expressions-cel.md) for the subset DFE accepts and where it applies.

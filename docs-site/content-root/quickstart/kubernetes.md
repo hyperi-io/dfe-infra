@@ -25,11 +25,13 @@ The preflight is read-only. It checks the cluster is fit for the tier before any
 
 `--mode` picks the tier:
 
-| Tier | Transport | Shape |
+| Tier | Transport | Runs |
 |---|---|---|
-| `slim` | gRPC, low latency | One replica of each stage, no broker. |
-| `single` | Kafka message bus | One replica of each, with a single Kafka broker in the cluster. |
-| `scale` | Kafka message bus | Replicas, a ClickHouse cluster and Strimzi Kafka. Reads its broker credential from a secrets store, OpenBao or AWS Secrets Manager. |
+| `slim` | gRPC, low latency | One replica of each stage, no broker |
+| `single` | Kafka message bus | One replica of each, one Kafka broker in the cluster |
+| `scale` | Kafka message bus | Replicas, a ClickHouse cluster and Strimzi Kafka |
+
+`scale` reads its broker credential from a secrets store, OpenBao or AWS Secrets Manager.
 
 Next:
 
