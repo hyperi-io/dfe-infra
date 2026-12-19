@@ -43,6 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import access_summary as access_summary_file
+import argo_sync
 
 from acceptance import footprint, review
 from acceptance.clients import Datastore, Engine, companion, remove_source
@@ -226,6 +227,7 @@ def attempt(
     restart_exec: list[str],
     prepare: Callable[[], None],
     read: Callable[[], footprint.Footprint],
+    settled: Callable[[], str] | None = None,
 ) -> footprint.Footprint | None:
     """Sign in, read the deployment, then walk the case, turning any exception into a failed row.
 
@@ -236,6 +238,8 @@ def attempt(
         restart_exec: The restart command prefix.
         prepare: Signs in and sweeps strays, before anything is read.
         read: Takes a footprint reading.
+        settled: Waits for the writes `prepare` made to land, returning why not when they
+            did not. None reads the deployment as it stands.
 
     Returns:
         The reading taken before the walk, or None when the run never got that far.
@@ -244,7 +248,7 @@ def attempt(
     before = None
     try:
         prepare()
-        before, rows = footprint.baseline(read)
+        before, rows = footprint.baseline(read, settled)
         driver.results.extend(rows)
         walk(current, case, archive_exec, restart_exec)
     except Exception as exc:  # a Playwright timeout IS the finding
@@ -264,6 +268,31 @@ def conclude(
     if before is not None:
         keep = case.name if current.args.keep else ""
         current.driver.results.extend(footprint.settle(before, read, keep_name=keep))
+
+
+def argo_settler(args: argparse.Namespace, kube: list[str]) -> Callable[[], str] | None:
+    """The wait that lets Argo CD apply what the sign-in wrote, or None where no cluster is read.
+
+    A fresh deployment's first sign-in runs onboarding, whose routing Argo applies at its next
+    poll, so a baseline read straight after it is the deployment from before.
+
+    Args:
+        args: The run's flags.
+        kube: kubectl and the flags aiming it at the cluster. Empty on a target where nothing is captured.
+
+    Returns:
+        A function returning an empty string once the Applications settled, else why not.
+    """
+    if not kube:
+        return None
+
+    def settled() -> str:
+        ok, detail = argo_sync.settle(
+            kube, args.argocd_namespace, args.argo_settle_timeout
+        )
+        return "" if ok else detail
+
+    return settled
 
 
 def run(args: argparse.Namespace) -> int:
@@ -367,7 +396,15 @@ def run(args: argparse.Namespace) -> int:
             driver.record("sweep", "done", steps.sweep_strays(engine, verify))
 
         try:
-            before = attempt(current, case, archive_exec, restart_exec, prepare, read)
+            before = attempt(
+                current,
+                case,
+                archive_exec,
+                restart_exec,
+                prepare,
+                read,
+                argo_settler(args, kube),
+            )
         finally:
             context.close()
             browser.close()
@@ -646,6 +683,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--namespace", default="dfe", help="the app namespace --kubectl reads"
+    )
+    parser.add_argument(
+        "--argocd-namespace",
+        default="argocd",
+        help="namespace holding the Argo Applications --kubectl hard-refreshes before the "
+        "baseline is read, so what the sign-in wrote has landed",
+    )
+    parser.add_argument(
+        "--argo-settle-timeout",
+        type=float,
+        default=600.0,
+        metavar="SECONDS",
+        help="seconds the Applications have to settle before the baseline; a run that "
+        "outlasts it fails its no-trace row",
     )
     parser.add_argument(
         "--diagnostics-exec",

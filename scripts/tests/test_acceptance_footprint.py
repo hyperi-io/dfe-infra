@@ -412,6 +412,103 @@ def test_a_source_the_delete_leaves_behind_fails_by_name(
     assert {"no-trace-sources", "no-trace-deployments"} <= failed
 
 
+# --- the source runner's baseline settle -----------------------------------------------------------
+
+REQUIRED_FLAGS = ["--ui-url", "u", "--engine-url", "e", "--engine-repo", "r"]
+STILL_CONVERGING = "still converging after 600s -- dfe-receiver (sync OutOfSync)"
+
+
+def _attempt_recording(
+    monkeypatch: pytest.MonkeyPatch,
+    cluster: Cluster,
+    settled: object,
+) -> tuple[footprint.Footprint | None, list[str], list[wizard.StepResult]]:
+    """Run the source runner's attempt and return the baseline, the order things happened in, and the rows."""
+    events: list[str] = []
+
+    def prepare() -> None:
+        events.append("prepare")
+
+    def read() -> footprint.Footprint:
+        events.append("read")
+        return cluster.read()
+
+    def wait() -> str:
+        events.append("settle")
+        return settled() if callable(settled) else settled
+
+    monkeypatch.setattr(source_run, "walk", lambda *_a: events.append("walk"))
+    driver = RecordingDriver()
+    run = types.SimpleNamespace(driver=driver)
+    taken = source_run.attempt(
+        run, FakeCase(cluster, "never"), [], [], prepare, read, wait
+    )
+    return taken, events, driver.results
+
+
+def test_the_baseline_is_read_after_argo_has_settled_what_the_sign_in_wrote(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    taken, events, rows = _attempt_recording(monkeypatch, cluster, "")
+    assert events == ["prepare", "settle", "read", "walk"]
+    assert taken == cluster.read()
+    assert rows == []
+
+
+def test_argo_that_never_settles_is_a_failed_no_trace_row_naming_the_applications(
+    monkeypatch: pytest.MonkeyPatch, cluster: Cluster
+) -> None:
+    taken, events, rows = _attempt_recording(monkeypatch, cluster, STILL_CONVERGING)
+    assert taken is None, "a deployment that was still changing gives no baseline"
+    assert events == ["prepare", "settle", "walk"], "nothing was read before the walk"
+    (row,) = rows
+    assert (row.slug, row.status) == ("no-trace", "failed")
+    assert "dfe-receiver (sync OutOfSync)" in row.detail
+    assert wizard.exit_code(rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("kube", "outcome", "wants"),
+    [
+        ([], (True, "ignored"), None),
+        (["kubectl", "--kubeconfig", "k"], (True, "2 Application(s)"), ""),
+        (["kubectl", "--kubeconfig", "k"], (False, STILL_CONVERGING), STILL_CONVERGING),
+    ],
+    ids=["no-kubectl-skips-the-wait", "settled", "timed-out"],
+)
+def test_the_wait_is_built_from_the_flags_and_skipped_without_a_cluster(
+    monkeypatch: pytest.MonkeyPatch,
+    kube: list[str],
+    outcome: tuple[bool, str],
+    wants: str | None,
+) -> None:
+    asked: list[tuple[list[str], str, float]] = []
+
+    def settle(
+        k: list[str], namespace: str, timeout: float, env: object = None
+    ) -> tuple[bool, str]:
+        asked.append((k, namespace, timeout))
+        return outcome
+
+    monkeypatch.setattr(source_run.argo_sync, "settle", settle)
+    args = source_run.build_parser().parse_args(
+        [*REQUIRED_FLAGS, "--argocd-namespace", "gitops", "--argo-settle-timeout", "90"]
+    )
+    wait = source_run.argo_settler(args, kube)
+    if wants is None:
+        assert wait is None
+        assert asked == []
+        return
+    assert wait is not None
+    assert wait() == wants
+    assert asked == [(kube, "gitops", 90.0)]
+
+
+def test_the_argo_flags_default_to_what_dfe_ops_refresh_uses() -> None:
+    args = source_run.build_parser().parse_args(REQUIRED_FLAGS)
+    assert (args.argocd_namespace, args.argo_settle_timeout) == ("argocd", 600.0)
+
+
 # --- the edge runner ---------------------------------------------------------------------------
 
 

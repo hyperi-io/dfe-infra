@@ -363,13 +363,27 @@ def settle(
 
 
 def baseline(
-    read: Callable[[], Footprint],
+    read: Callable[[], Footprint], settled: Callable[[], str] | None = None
 ) -> tuple[Footprint | None, list[wizard.StepResult]]:
     """The reading taken before a run, or a failed row saying why there is none.
+
+    Args:
+        read: Takes a reading now.
+        settled: Brings the deployment to rest first, returning an empty string when it
+            did and why it did not otherwise. None takes the reading as the deployment stands.
 
     Returns:
         (the reading, no rows) or (None, one failed ``no-trace`` row).
     """
+    if settled is not None:
+        unsettled = settled()
+        if unsettled:
+            row = wizard.StepResult(
+                CLEAN_ROW,
+                "failed",
+                f"could not settle the deployment before the run: {unsettled}",
+            )
+            return None, [row]
     try:
         return read(), []
     except FootprintError as exc:

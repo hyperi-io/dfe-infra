@@ -462,3 +462,19 @@ def test_the_vrl_checkout_goes_only_to_the_cases_that_read_it(
     assert ("--transform-repo" in runner) is passed
     if passed:
         assert runner[runner.index("--transform-repo") + 1] == str(vrl)
+
+
+@pytest.mark.parametrize(
+    ("argv", "namespace"),
+    [((), "argocd"), (("--argocd-namespace", "gitops"), "gitops")],
+    ids=["default", "named"],
+)
+def test_the_source_runner_is_told_which_namespace_holds_argo(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    argv: tuple[str, ...],
+    namespace: str,
+) -> None:
+    """The runner hard-refreshes those Applications before it reads its baseline."""
+    runner = _acceptance(monkeypatch, tmp_path, IN_CLUSTER, *argv)["runner"]
+    assert runner[runner.index("--argocd-namespace") + 1] == namespace
