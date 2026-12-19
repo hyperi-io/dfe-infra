@@ -392,7 +392,8 @@ BROWSER_TOTAL=$(( ${#BROWSER_PREFIXES[@]} + 1 ))
 CLI_PREFIXES=(
   /api/v1/queries /api/v1/sigma /api/v1/cel /api/v1/pipeline
   /api/v1/authoring /api/v1/app-contracts /api/v1/tasks /api/v1/synthetic-data
-  /api/v1/sample /api/v1/samples /api/v1/hyperdx /api/v1/kafka/topics /openapi.json
+  /api/v1/sample /api/v1/samples /api/v1/hyperdx /api/v1/kafka/topics
+  /api/v1/operations /api/v1/rules-v2 /openapi.json
 )
 # Never on a public route, whatever the two opt-ins say.
 NEVER_PUBLIC=(/api/e2e /docs /redoc /livez /readyz)
@@ -418,8 +419,8 @@ P="$(route_paths dfe-engine-cli-public --set ui.engine_api.cli_families_public=t
 for p in "${CLI_PREFIXES[@]}"; do
   assert_has "engine-cli" "${p}" "${P}"
 done
-# 12 families plus the spec, the browser ones unchanged.
-assert_count "engine-cli-total" 13 "$(printf '%s\n' "${P}" | grep -c .)"
+# 14 families plus the spec, the browser ones unchanged.
+assert_count "engine-cli-total" 15 "$(printf '%s\n' "${P}" | grep -c .)"
 for p in "${BROWSER_PREFIXES[@]}" /.well-known /api/v1/scim/v2; do
   assert_absent "engine-cli" "${p}" "${P}"
 done

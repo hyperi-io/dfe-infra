@@ -368,6 +368,8 @@ routes:
       - samples
       - hyperdx
       - kafka/topics
+      - operations
+      - rules-v2
     # The CLI is generated from the live spec, so a CLI run from outside needs it.
     cliPaths:
       - /openapi.json

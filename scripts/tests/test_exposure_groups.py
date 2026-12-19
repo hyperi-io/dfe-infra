@@ -218,6 +218,19 @@ def test_the_browser_route_carries_what_dfe_ui_calls(family: str) -> None:
     assert family in routes()["dfeEngine"]["browserFamilies"]
 
 
+# Engine /api/v1 families with CLI-visible routes that dfe-ui doesn't call. The `dfe`
+# CLI is generated from the spec, so one left out answers nowhere behind the gateway.
+DFE_CLI_FAMILIES = (
+    "operations",
+    "rules-v2",
+)
+
+
+@pytest.mark.parametrize("family", DFE_CLI_FAMILIES)
+def test_the_cli_route_carries_what_the_cli_calls(family: str) -> None:
+    assert family in routes()["dfeEngineCli"]["cliFamilies"]
+
+
 # --- no tracked values file carries a retired key --------------------------------------
 
 
