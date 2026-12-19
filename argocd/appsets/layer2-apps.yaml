@@ -62,7 +62,7 @@ spec:
             {{- $pins := dict
                 "culvert" "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
                 "dfe-archiver" "sha256:f0e5a747a4073945d9b2e5b1fe53416e9e86e0ca4300d54a6b086f17f65e34c1"
-                "dfe-engine" "sha256:ffcd78988d3eefa21ded01ecb6377821d5bf574759d7a6d782464296c2bcfed1"
+                "dfe-engine" "sha256:cbe06cf2cb49fc18e437c209178ec0b92f9f68c392822c7f4bf5b91694c5a282"
                 "dfe-fetcher" "sha256:6c030078e0816e625089213bcacae221bb360fd6db1697d1411c16098819e082"
                 "dfe-hyperdx" "sha256:379a02e14c19abe4abd690de502814f5b208f43c5c3c7cb62b243225e73d3c9d"
                 "dfe-loader" "sha256:d6560bda7fba136cf18b2bb33ec3bdac8d887e1ba47f2a5eb32fa47a0503bcd9"
