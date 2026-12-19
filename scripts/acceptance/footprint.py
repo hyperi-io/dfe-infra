@@ -306,6 +306,7 @@ def settle(
     read: Callable[[], Footprint],
     *,
     keep_name: str = "",
+    settled: Callable[[], str] | None = None,
     deadline: float | None = None,
     interval: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -321,6 +322,8 @@ def settle(
         before: The reading taken before the run.
         read: Takes a reading now.
         keep_name: The source left deployed on ``--keep``, else empty.
+        settled: Brings the deployment to rest before the first reading, returning an empty
+            string when it did and why it did not otherwise. None reads it as it stands.
         deadline: Seconds to wait for a diff to clear, SETTLE_DEADLINE when unset.
         interval: Seconds between readings, SETTLE_INTERVAL when unset.
         sleep: Pauses between readings.
@@ -328,8 +331,19 @@ def settle(
 
     Returns:
         ``no-trace`` done when nothing differs, else one failed row per differing part,
-        named ``no-trace-<part>``. A reading that fails is one failed ``no-trace`` row.
+        named ``no-trace-<part>``. A reading that fails is one failed ``no-trace`` row,
+        and so is a *settled* that reports a deployment still changing, which takes no reading.
     """
+    if settled is not None:
+        unsettled = settled()
+        if unsettled:
+            return [
+                wizard.StepResult(
+                    CLEAN_ROW,
+                    "failed",
+                    f"could not settle the deployment after the run: {unsettled}",
+                )
+            ]
     deadline = SETTLE_DEADLINE if deadline is None else deadline
     interval = SETTLE_INTERVAL if interval is None else interval
     until = clock() + deadline

@@ -262,19 +262,32 @@ def conclude(
     api_url: str,
     before: footprint.Footprint | None,
     read: Callable[[], footprint.Footprint],
+    settled: Callable[[], str] | None = None,
 ) -> None:
-    """Capture and remove what the run made, then diff the deployment against its state before the run."""
+    """Capture and remove what the run made, then diff the deployment against its state before the run.
+
+    Args:
+        current: The run.
+        case: The case that was walked.
+        api_url: The engine API the teardown deletes through.
+        before: The reading taken before the walk, or None when there was none to diff against.
+        read: Takes a footprint reading.
+        settled: Waits for the teardown's writes to land before the diff, returning why not
+            when they did not. None reads the deployment as it stands.
+    """
     close_out(current, case, api_url)
     if before is not None:
         keep = case.name if current.args.keep else ""
-        current.driver.results.extend(footprint.settle(before, read, keep_name=keep))
+        rows = footprint.settle(before, read, keep_name=keep, settled=settled)
+        current.driver.results.extend(rows)
 
 
 def argo_settler(args: argparse.Namespace, kube: list[str]) -> Callable[[], str] | None:
-    """The wait that lets Argo CD apply what the sign-in wrote, or None where no cluster is read.
+    """The wait that lets Argo CD apply what the run wrote, or None where no cluster is read.
 
-    A fresh deployment's first sign-in runs onboarding, whose routing Argo applies at its next
-    poll, so a baseline read straight after it is the deployment from before.
+    A fresh deployment's first sign-in runs onboarding, and deleting a source removes its routing.
+    Argo applies both at its next poll, so a reading taken straight after either is the deployment
+    from before it.
 
     Args:
         args: The run's flags.
@@ -345,6 +358,7 @@ def run(args: argparse.Namespace) -> int:
 
     shots = Path(args.shots_dir)
     kube = shlex.split(args.kubectl)
+    settled = argo_settler(args, kube)
 
     def read() -> footprint.Footprint:
         return footprint.capture(kube, args.namespace, engine)
@@ -397,19 +411,13 @@ def run(args: argparse.Namespace) -> int:
 
         try:
             before = attempt(
-                current,
-                case,
-                archive_exec,
-                restart_exec,
-                prepare,
-                read,
-                argo_settler(args, kube),
+                current, case, archive_exec, restart_exec, prepare, read, settled
             )
         finally:
             context.close()
             browser.close()
 
-    conclude(current, case, api_url, before, read)
+    conclude(current, case, api_url, before, read, settled)
 
     held = (
         password,
@@ -688,14 +696,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--argocd-namespace",
         default="argocd",
         help="namespace holding the Argo Applications --kubectl hard-refreshes before the "
-        "baseline is read, so what the sign-in wrote has landed",
+        "baseline and the final reading are taken, so what the run wrote has landed",
     )
     parser.add_argument(
         "--argo-settle-timeout",
         type=float,
         default=600.0,
         metavar="SECONDS",
-        help="seconds the Applications have to settle before the baseline; a run that "
+        help="seconds the Applications have to settle before each reading; a run that "
         "outlasts it fails its no-trace row",
     )
     parser.add_argument(
