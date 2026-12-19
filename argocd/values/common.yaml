@@ -191,7 +191,7 @@ inClusterTls:
   issuerRef:
     name: ""
     kind: ClusterIssuer
-  # Each hop turns on once both its ends speak TLS. grpc waits on dfe-engine compiling https:// Push endpoints.
+  # Each hop turns on once both its ends speak TLS. grpc: the engine compiles https:// Push endpoints, and the chart still has to wire all five listeners and the senders that dial them.
   grpc: false
   # The engine API and dfe-hyperdx API listeners.
   engine: false

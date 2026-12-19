@@ -203,3 +203,39 @@ The `KeeperCluster` holds the words to read-only ones (`clickhouse.keeper.fourLe
 `data-ingress-policy` leaves the keepers out, so pods in the namespaces it lists need an operator or server role label, and raft 9234 takes keepers alone. A labelled pod in a namespace that policy never listed reaches the client ports as well. Policies are additive, so dfe-infra cannot narrow the operator's policy.
 
 Revisit when the operator scopes that peer to its own namespace, or if a deployment grants pod creation to anyone it does not trust with its data layer.
+
+### Design: plaintext Push gRPC on the direct transport
+
+Package: the Push gRPC listeners. Component: dfe-receiver, dfe-loader, dfe-archiver and dfe-transform-*. Decision: accepted.
+
+The Push hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+
+### Design: engine and dfe-hyperdx APIs plain inside the cluster
+
+Package: the engine and dfe-hyperdx API listeners. Component: dfe-engine, dfe-ui, dfe-hyperdx and the gateway. Decision: accepted.
+
+The API hops are plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt them just in case in 2.2.7, so every hop is encrypted.
+
+### Design: Kafka's plaintext 9092 listener
+
+Package: Kafka's SASL_PLAINTEXT listener. Component: Kafka, single and scale tiers. Decision: accepted.
+
+The listener is there, it's very low to no risk behind SCRAM, but we will close it just in case in 2.2.7, so every hop is encrypted.
+
+### Design: receiver ingest in plaintext on the load balancer door
+
+Package: the receiver's HTTP ingest listener. Component: dfe-receiver. Decision: accepted, narrowed.
+
+On `door: loadbalancer` the receiver takes plain HTTP, and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set, and TLS becomes the default in 2.2.7.
+
+### Design: unsigned container images
+
+Package: the DFE container images. Component: every DFE image. Decision: mitigated, not fixed.
+
+The images carry no signature, the charts deploy by pinned digest so what runs is what we pinned, and we will sign them once a release workflow calls hyperi-ci's `sign-image`.
+
+### Design: plaintext OTLP from the apps to the collector
+
+Package: the collector's OTLP receiver. Component: every DFE app and the OTel collector. Decision: accepted.
+
+The OTLP hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.

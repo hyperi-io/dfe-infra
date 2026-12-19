@@ -73,6 +73,8 @@ spec:
               # Each listener names sasl itself: one from --kafka-addr has none and offers the client no mechanism.
               rpk redpanda config set redpanda.kafka_api '[{"name":"SASL_PLAINTEXT","address":"0.0.0.0","port":9092,"authentication_method":"sasl"}{{ if $tls }},{"name":"SASL_SSL","address":"0.0.0.0","port":9093,"authentication_method":"sasl"}{{ end }}]' --format json
               rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"SASL_PLAINTEXT","address":"{{ $fqdn }}","port":9092}{{ if $tls }},{"name":"SASL_SSL","address":"{{ $fqdn }}","port":9093}{{ end }}]' --format json
+              # The admin API takes no credential, and rpk in this container reaches it on loopback.
+              rpk redpanda config set redpanda.admin '[{"address":"127.0.0.1","port":9644}]' --format json
               {{- if $tls }}
               rpk redpanda config set redpanda.kafka_api_tls '[{"name":"SASL_SSL","enabled":true,"cert_file":"/mnt/tls/tls.crt","key_file":"/mnt/tls/tls.key","truststore_file":"/mnt/tls/ca.crt","require_client_auth":false}]' --format json
               {{- end }}
@@ -169,7 +171,8 @@ data:
     process.roles=broker,controller
     node.id=1
     controller.quorum.voters=1@localhost:9094
-    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://:9094{{ if $tls }},SASL_SSL://:9093{{ end }}
+    # The controller listener is PLAINTEXT with no authorizer, so it binds loopback: the broker in this pod is the only quorum voter.
+    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://127.0.0.1:9094{{ if $tls }},SASL_SSL://:9093{{ end }}
     advertised.listeners=SASL_PLAINTEXT://{{ $fqdn }}:9092{{ if $tls }},SASL_SSL://{{ $fqdn }}:9093{{ end }}
     listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
     controller.listener.names=CONTROLLER
