@@ -1598,12 +1598,40 @@ def _release_asset(tag: str | None, token: str) -> bytes:
     return get(asset["url"], "application/octet-stream")
 
 
+def _newest_quickstart_tag(token: str) -> str:
+    """The newest published dfe-docker release that carries quickstart.json.
+
+    Args:
+        token: A token that can read dfe-docker's contents, or empty.
+
+    Returns:
+        The release's tag.
+
+    Raises:
+        FetchError: No recent release carries the file.
+    """
+    request = urllib.request.Request(
+        f"{DOCKER_API}?per_page=20", headers={"Accept": "application/vnd.github+json"}
+    )
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    for release in json.loads(_read(request)):
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        names = {asset.get("name") for asset in release.get("assets", [])}
+        if DOCKER_QUICKSTART in names:
+            return release["tag_name"]
+    raise FetchError(f"{DOCKER_API}: no recent release carries {DOCKER_QUICKSTART}")
+
+
 def docker_quickstart(build: Build, newest: str | None) -> dict | None:
     """The quickstart.json of the dfe-docker release a build pins, with the form its pages show.
 
     The newest release and /next/ show the latest form, any other build the form
-    pinned to its own release. A publish.yaml docs_refs pin for dfe-docker wins over
-    the stack's. A build whose stack pins dfe-docker by commit gets
+    pinned to its own release. /next/ falls back to the newest release that
+    carries the file when the latest has none, with a CI warning. A publish.yaml
+    docs_refs pin for dfe-docker wins over the stack's. A build whose stack pins
+    dfe-docker by commit gets
     None and keeps the commands its pages carry, and so does a release whose file
     is not the one-line compose install: its init and docker-run lines need more
     than Docker on the reader's machine.
@@ -1633,8 +1661,20 @@ def docker_quickstart(build: Build, newest: str | None) -> dict | None:
     token = os.environ.get("GH_TOKEN", "")
     try:
         data = json.loads(_release_asset(tag, token) if token else _read(url))
-    except (OSError, ValueError) as exc:
-        raise FetchError(f"{url}: {exc}") from exc
+    except (OSError, ValueError, FetchError) as exc:
+        if build.name != NEXT:
+            raise FetchError(f"{url}: {exc}") from exc
+        # A release whose publish failed is marked latest with no assets, and /next/ is a preview.
+        tag = _newest_quickstart_tag(token)
+        url = f"{DOCKER_RELEASES}/download/{tag}/{DOCKER_QUICKSTART}"
+        print(
+            f"::warning::dfe-docker's latest release has no usable {DOCKER_QUICKSTART}"
+            f" ({exc}), so /next/ shows {tag}'s"
+        )
+        try:
+            data = json.loads(_release_asset(tag, token) if token else _read(url))
+        except (OSError, ValueError) as retry_exc:
+            raise FetchError(f"{url}: {retry_exc}") from retry_exc
     commands = [(data.get(kind) or {}).get(form) for kind in ("up", "demo")]
     if data.get("schema") not in QUICKSTART_SCHEMAS or not all(
         isinstance(lines, list) for lines in commands
