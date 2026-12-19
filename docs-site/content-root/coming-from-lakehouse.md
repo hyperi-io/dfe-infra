@@ -16,7 +16,7 @@ DFE lands every field from the first event. A field with no mapping yet lands in
 
 ## Pay per scan, or a column store you run
 
-BigQuery on demand and Athena bill by the bytes a query scans, Snowflake by the seconds a virtual warehouse runs, and Databricks SQL by DBUs ([BigQuery pricing](https://cloud.google.com/bigquery/pricing), [Athena pricing](https://aws.amazon.com/athena/pricing/), [Snowflake pricing](https://www.snowflake.com/en/pricing-options/), [Databricks SQL pricing](https://www.databricks.com/product/pricing/databricks-sql)). On machine data that model points one way: the analyst learns to scan less, and the dashboard that used to refresh every minute refreshes every hour.
+BigQuery on demand and Athena bill by the bytes a query scans, Snowflake by the seconds a virtual warehouse runs, and Databricks SQL by DBUs ([BigQuery pricing](https://cloud.google.com/bigquery/pricing), [Athena pricing](https://aws.amazon.com/athena/pricing/), [Snowflake pricing](https://www.snowflake.com/en/pricing-options/), [Databricks SQL pricing](https://www.databricks.com/product/pricing/databricks-sql)). On machine data that model points one way: the analyst learns to scan less, and a dashboard set to refresh every minute moves to every hour.
 
 DFE stores each source as ClickHouse columns on hardware you size once, in your cluster or ClickHouse Cloud. A query costs CPU you already own. The sort key prunes the parts a time range touches, columns compress to a fraction of the raw bytes, and a dashboard refreshing every minute costs nothing extra. Your own columns and volume set your number.
 
@@ -38,23 +38,39 @@ The two meet in object storage. dfe-archiver writes every record's payload as JS
 
 ## Doing it the DFE way
 
-| You'd do this in a lakehouse | In DFE you do this |
-|---|---|
-| Define the table, or run `INFER_SCHEMA`, before the first load | Create a source from the catalogue ([sources](operate/sources.md)). Every field lands, a mapping is optional |
-| Restart the loader when a producer adds a column | Nothing. The field lands in `_json` and is queryable. Promote it when it's hot |
-| Rebuild the silver model when a field changes | Promote the field in the meta schema. New records land in the column, old ones stay readable |
-| Watch bytes scanned, or the warehouse's running minutes | Size the cluster once. A query costs CPU you own, and the sort key prunes what it touches |
-| Schedule a dbt test or a Databricks job to alert | Write a rule (SQL on a source) and run it on a schedule with a hunt |
-| Partition by date and expire with a lifecycle policy | Set the table's retention and pick a storage model, local, tiered or object-backed ([storage](dfe-infra/deployment/storage.md)) |
-| Tag rows with a tenant column and write views per customer | Every row carries `_org_id`, and ClickHouse row policies keep each organisation to its own rows |
+### Defining a table
+
+In a lakehouse you'd define the table, or run `INFER_SCHEMA`, before the first load. In DFE you create a source from the catalogue ([sources](operate/sources.md)). Every field lands, and a mapping is optional.
+
+### A producer adds a column
+
+In a lakehouse you'd restart the loader when a producer adds a column. In DFE you do nothing. The field lands in `_json` and is queryable, and you promote it when it's hot.
+
+### A field changes
+
+In a lakehouse you'd rebuild the silver model when a field changes. In DFE you promote the field in the meta schema. New records land in the column, and old ones stay readable.
+
+### Watching cost
+
+In a lakehouse you'd watch bytes scanned, or the warehouse's running minutes. In DFE you size the cluster once. A query costs CPU you own, and the sort key prunes what it touches.
+
+### Alerting
+
+In a lakehouse you'd schedule a dbt test or a Databricks job to alert. In DFE you write a rule (SQL on a source) and run it on a schedule with a hunt.
+
+### Retention
+
+In a lakehouse you'd partition by date and expire with a lifecycle policy. In DFE you set the table's retention and pick a storage model, local, tiered or object-backed ([storage](dfe-infra/deployment/storage.md)).
+
+### Tenants
+
+In a lakehouse you'd tag rows with a tenant column and write views per customer. In DFE every row carries `_org_id`, and ClickHouse row policies keep each organisation to its own rows.
 
 ## What maps to what
 
-| If you know | In DFE |
-|---|---|
-| A table in Snowflake, a Delta table, a BigQuery table | A source, landed as its own ClickHouse table |
-| Snowpipe, Auto Loader, a COPY job | dfe-receiver for pushed data, dfe-fetcher for APIs, databases and files |
-| A `VARIANT` column, `_rescued_data`, a JSON column | The `_json` column, typed on read, promoted to a column when it's hot |
-| A dbt model over bronze | The `dfe-schemas` definition, compiled to tables by dfe-engine |
-| A warehouse, a SQL endpoint, slots | A ClickHouse cluster you run, or ClickHouse Cloud |
-| An external table over S3 | dfe-archiver's files, and ClickHouse's own object storage readers |
+- A table in Snowflake, a Delta table, a BigQuery table -> a source, landed as its own ClickHouse table.
+- Snowpipe, Auto Loader, a COPY job -> dfe-receiver for pushed data, dfe-fetcher for APIs, databases and files.
+- A `VARIANT` column, `_rescued_data`, a JSON column -> the `_json` column, typed on read, promoted to a column when it's hot.
+- A dbt model over bronze -> the `dfe-schemas` definition, compiled to tables by dfe-engine.
+- A warehouse, a SQL endpoint, slots -> a ClickHouse cluster you run, or ClickHouse Cloud.
+- An external table over S3 -> dfe-archiver's files, and ClickHouse's own object storage readers.

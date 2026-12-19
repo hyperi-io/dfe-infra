@@ -2,14 +2,12 @@
 
 Point your agent at https://dfe.docs.hyperi.io/llms.txt.
 
-| URL | What it holds |
-|---|---|
-| `/llms.txt` | Every prose page of the newest release, with a one-line description and a link to the page as markdown |
-| `/latest/<page>.md` | One page as markdown, for example https://dfe.docs.hyperi.io/latest/quickstart/docker.md |
-| `/latest/llms/<section>.txt` | The prose pages of one section in one file, such as `dfe-engine` or `overview` |
-| `/latest/openapi/dfe-engine.json` | The engine's HTTP API as an OpenAPI spec, in place of the API reference pages |
+- `/llms.txt` lists every prose page of the newest release, each with a one-line description and a link to its markdown copy.
+- `/latest/<page>.md` is one page as markdown, for example https://dfe.docs.hyperi.io/latest/quickstart/docker.md.
+- `/latest/llms/<section>.txt` holds the prose pages of one section in one file, such as `dfe-engine` or `overview`.
+- `/latest/openapi/dfe-engine.json` is the engine's HTTP API as an OpenAPI spec, in place of the API reference pages.
 
-`/latest/` redirects to the newest release. To hold an agent to the release you run, swap `latest` for `v/<release>`, as in `/v/<release>/llms.txt`. Each prose page also names its markdown copy in a `<link rel="alternate" type="text/markdown">` tag.
+The `latest` path redirects to the newest release. To hold an agent to the release you run, swap `latest` for `v/<release>`, as in `/v/<release>/llms.txt`. Each prose page also names its markdown copy in a `<link rel="alternate" type="text/markdown">` tag.
 
 ## An instruction to paste
 
