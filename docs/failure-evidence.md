@@ -49,7 +49,7 @@ Each of those pod reports has the containers' logs as well: the previous run of 
 
 With `--diagnostics-dir DIR`, the cycle runs `dfe-ops diagnostics` before the destroy on a failed stage from `deploy+e2e` on, and on a passing cycle under the label `passed`. The source suite runs it too, before it removes its source and that source's transform pods. Each run writes `DIR/<UTC time>-<label>/`:
 
-- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
+- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, argocd-server and the bundled Forgejo (the push webhook's two ends), every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
 - `workloads.txt`, `events/` and `argo-applications.txt`.
 - `kafka/` (group and topic offsets, broker API versions, the loader group read step by step).
 

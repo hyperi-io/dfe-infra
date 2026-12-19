@@ -388,6 +388,12 @@ def test_a_documentdb_instance_is_its_cluster_and_every_container_is_read() -> N
     assert not dg.logged("dfe-documentdbs")
 
 
+def test_the_push_webhooks_two_ends_are_logged() -> None:
+    assert dg.logged("argocd-server")
+    assert dg.logged("dfe-forgejo")
+    assert not dg.logged("argocd-repo-server")
+
+
 def test_the_fetchers_are_logged_the_per_source_ones_included() -> None:
     assert dg.logged("dfe-fetcher")
     assert dg.logged("dfe-fetcher-flowfetch")
