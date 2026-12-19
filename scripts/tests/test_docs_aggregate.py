@@ -2003,6 +2003,78 @@ def test_only_a_release_tag_pin_fetches_a_quickstart(ref: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "listed", "outcome"),
+    [
+        (
+            "next",
+            [("v1.0.6", True, True), ("v1.0.5", False, False), ("v1.0.4", False, True)],
+            "v1.0.4",
+        ),
+        ("next", [("v1.0.5", False, False)], "no recent release carries"),
+        ("2.2.3", [("v1.0.4", False, True)], "no quickstart.json asset"),
+    ],
+    ids=[
+        "next-falls-back-past-draft-and-bare",
+        "next-none-left",
+        "pinned-never-falls-back",
+    ],
+)
+def test_next_falls_back_when_the_latest_release_has_no_quickstart(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    listed: list[tuple[str, bool, bool]],
+    outcome: str,
+) -> None:
+    seen: list[str] = []
+
+    class Releases(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            asset = [{"name": "quickstart.json", "url": f"{base}/assets/1"}]
+            if self.path.startswith("/releases?"):
+                body = [
+                    {"tag_name": tag, "draft": draft, "assets": asset if has else []}
+                    for tag, draft, has in listed
+                ]
+            elif self.path in ("/releases/latest", "/releases/tags/v1.0.5"):
+                body = {"assets": []}
+            elif self.path.startswith("/releases/tags/"):
+                body = {"assets": asset}
+            else:
+                body = QUICKSTART
+            payload = json.dumps(body).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Releases)
+    base = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(aggregate, "DOCKER_API", f"{base}/releases")
+    monkeypatch.setenv("GH_TOKEN", "t")
+    build = aggregate.Build(
+        name=name, base_url="/", listed=True, refs={"dfe-docker": "v1.0.5"}
+    )
+    try:
+        if outcome.startswith("v"):
+            assert aggregate.docker_quickstart(build, "2.2.3")["form"] == "latest"
+            assert f"/releases/tags/{outcome}" in seen
+            assert f"so /next/ shows {outcome}'s" in capsys.readouterr().out
+        else:
+            with pytest.raises(aggregate.FetchError, match=outcome):
+                aggregate.docker_quickstart(build, "2.2.3")
+            listing = any(path.startswith("/releases?") for path in seen)
+            assert listing == (name == "next")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(
     ("name", "assets", "outcome"),
     [
         ("2.2.3", ["quickstart.json"], "/releases/tags/v1.0.5"),
