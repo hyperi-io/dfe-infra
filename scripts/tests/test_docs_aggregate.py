@@ -1042,6 +1042,104 @@ def test_a_missing_ref_is_a_fetch_error_and_not_a_refusal(
     assert not isinstance(caught.value, aggregate.RefusedError)
 
 
+TIMED_OUT = (
+    "fatal: unable to access 'https://github.com/o/app.git/': "
+    "Connection timed out after 300037 milliseconds"
+)
+NO_REF = "fatal: couldn't find remote ref v9.9.9"
+NOT_FOUND = "remote: Repository not found.\nfatal: Authentication failed"
+
+
+@pytest.mark.parametrize(
+    ("fetch_stderr", "outcome", "error", "fetches"),
+    [
+        ([TIMED_OUT, ""], "ok", None, 2),
+        ([TIMED_OUT, TIMED_OUT, ""], "ok", None, 3),
+        (
+            [TIMED_OUT] * 3,
+            "fails",
+            aggregate.TransientError,
+            3,
+        ),
+        (
+            ["fatal: unable to access: The requested URL returned error: 503"] * 3,
+            "fails",
+            aggregate.TransientError,
+            3,
+        ),
+        (
+            ["error: RPC failed; curl 56 Connection reset by peer"] * 3,
+            "fails",
+            aggregate.TransientError,
+            3,
+        ),
+        (["timed out after 120 s"] * 3, "fails", aggregate.TransientError, 3),
+        ([NOT_FOUND], "fails", aggregate.RefusedError, 1),
+        ([NO_REF], "fails", aggregate.FetchError, 1),
+        (
+            ["fatal: unable to access: The requested URL returned error: 404"],
+            "fails",
+            aggregate.FetchError,
+            1,
+        ),
+    ],
+    ids=[
+        "timeout-then-ok",
+        "two-timeouts-then-ok",
+        "timeout-every-attempt",
+        "http-503-every-attempt",
+        "reset-every-attempt",
+        "killed-at-the-cap-every-attempt",
+        "refused-is-not-retried",
+        "missing-ref-is-not-retried",
+        "http-404-is-not-retried",
+    ],
+)
+def test_a_transient_fetch_failure_is_retried_and_a_real_one_is_not(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fetch_stderr: list[str],
+    outcome: str,
+    error: type[Exception] | None,
+    fetches: int,
+) -> None:
+    monkeypatch.setattr(aggregate, "RETRY_BACKOFF", (0.0, 0.0))
+    scripted = list(fetch_stderr)
+    seen: list[str] = []
+
+    def run(cmd: list[str], env: object = None, timeout: float | None = None):
+        verb = cmd[3] if cmd[1] == "-C" else cmd[1]
+        seen.append(verb)
+        if verb == "init":
+            Path(cmd[-1]).mkdir(parents=True)
+        if verb == "fetch":
+            assert timeout == aggregate.GIT_NETWORK_TIMEOUT
+            stderr = scripted.pop(0)
+            return subprocess.CompletedProcess(cmd, 1 if stderr else 0, "", stderr)
+        out = "a" * 40 + "\n" if verb == "rev-parse" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(aggregate, "_run", run)
+    fetcher = aggregate.Fetcher(tmp_path / "work", "https://example.invalid")
+    if error is None:
+        assert fetcher.fetch("o/app", "v1.0.0").commit == "a" * 40
+    else:
+        with pytest.raises(error) as caught:
+            fetcher.fetch("o/app", "v9.9.9")
+        assert type(caught.value) is error
+        assert fetch_stderr[-1].split("\n")[-1] in str(caught.value)
+    assert seen.count("fetch") == fetches
+    assert seen.count("init") == fetches
+
+
+def test_a_git_call_past_its_cap_is_killed_and_reports_a_timeout() -> None:
+    done = aggregate._run(
+        [sys.executable, "-c", "import time; time.sleep(60)"], timeout=1
+    )
+    assert done.returncode == 124
+    assert aggregate.TRANSIENT.search(done.stderr)
+
+
 def test_a_global_git_config_cannot_redirect_the_fetch(
     remotes: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

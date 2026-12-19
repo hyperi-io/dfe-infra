@@ -48,9 +48,11 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
@@ -124,6 +126,19 @@ _LANDINGS = frozenset({"readme.md", "index.md"})
 ARCHITECTURE = ("architecture.md", "ARCHITECTURE.md")
 # What git prints when an anonymous fetch meets a private or missing repository.
 REFUSED = ("could not read Username", "Repository not found", "Authentication failed")
+# What git prints when a network call dies on a stalled, reset or failing connection.
+TRANSIENT = re.compile(
+    r"timed out|operation too slow|connection reset|connection refused"
+    r"|could not resolve host|temporary failure in name resolution"
+    r"|returned error: 5\d\d|rpc failed|early eof|remote end hung up"
+    r"|failed to connect",
+    re.IGNORECASE,
+)
+# libcurl's connect phase ignores http.lowSpeedLimit, so a dropped SYN waits its own
+# 300 s default and only a hard cap on the git call ends it sooner.
+GIT_NETWORK_TIMEOUT = 120
+# Seconds to wait before the second and third attempt at a stalled fetch.
+RETRY_BACKOFF = (5.0, 15.0)
 CATEGORY_FILE = "_category_.json"
 SITE_FILE = "site.json"
 
@@ -178,6 +193,10 @@ class FetchError(RuntimeError):
 
 class RefusedError(FetchError):
     """An anonymous fetch was refused: the repository is private, renamed or gone."""
+
+
+class TransientError(FetchError):
+    """A git network call failed on a timeout, a reset or refused connection, or a 5xx."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,18 +372,54 @@ class BuildResult:
 
 
 def _run(
-    cmd: list[str], env: Mapping[str, str] | None = None
+    cmd: list[str],
+    env: Mapping[str, str] | None = None,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run a command and capture its text output as UTF-8, never raising on a bad byte."""
-    return subprocess.run(
+    """Run a command and capture its text output as UTF-8, never raising on a bad byte.
+
+    Args:
+        cmd: The argument list.
+        env: The environment, or None for the current one.
+        timeout: Seconds before the command and its children are killed, or None.
+
+    Returns:
+        The finished process. A command killed at `timeout` returns 124 and a stderr
+        saying it timed out.
+    """
+    if timeout is None:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+        )
+    # Its own session, so the kill reaches git-remote-https that holds the pipes open.
+    with subprocess.Popen(
         cmd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
         env=env,
-        check=False,
-    )
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if hasattr(os, "killpg"):
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+            process.communicate()
+            return subprocess.CompletedProcess(
+                cmd, 124, "", f"timed out after {timeout:g} s"
+            )
+    return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
 def anonymous_git_env() -> dict[str, str]:
@@ -378,7 +433,13 @@ def anonymous_git_env() -> dict[str, str]:
         key: value for key, value in os.environ.items() if not key.startswith("GIT_")
     }
     env.update(
-        GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"
+        GIT_TERMINAL_PROMPT="0",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        # A transfer under 1 KB/s for 30 s is dead. Env, not `-c`, so every git call
+        # inherits it, the lazy blob fetch inside `checkout` included.
+        GIT_HTTP_LOW_SPEED_LIMIT="1000",
+        GIT_HTTP_LOW_SPEED_TIME="30",
     )
     return env
 
@@ -443,6 +504,40 @@ class Fetcher:
         return checkout
 
     def _checkout(self, repo: str, ref: str, dest: Path) -> Checkout:
+        """Make the checkout, trying again on a transient network failure.
+
+        Args:
+            repo: The owner/name to fetch.
+            ref: A tag, a commit or HEAD.
+            dest: Where to check it out. Emptied before every attempt.
+
+        Returns:
+            The checkout.
+
+        Raises:
+            RefusedError: The repository is private, renamed or gone. Never retried.
+            FetchError: A failure that trying again won't fix, such as a missing ref,
+                or the last transient failure once every attempt is spent.
+        """
+        attempts = len(RETRY_BACKOFF) + 1
+        for attempt in range(1, attempts):
+            if dest.exists():
+                shutil.rmtree(dest)
+            try:
+                return self._attempt(repo, ref, dest)
+            except TransientError as exc:
+                delay = RETRY_BACKOFF[attempt - 1]
+                print(
+                    f"retry: {repo}@{ref} attempt {attempt}/{attempts} failed "
+                    f"({exc}), next in {delay:g} s",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+        if dest.exists():
+            shutil.rmtree(dest)
+        return self._attempt(repo, ref, dest)
+
+    def _attempt(self, repo: str, ref: str, dest: Path) -> Checkout:
         url = f"{self._base}/{repo}.git"
         self._git("init", "-q", str(dest))
         self._git("-C", str(dest), "remote", "add", "origin", url)
@@ -462,13 +557,16 @@ class Fetcher:
             "--filter=blob:none",
             "origin",
             ref,
+            timeout=GIT_NETWORK_TIMEOUT,
         )
-        self._git("-C", str(dest), "checkout", "-q", "FETCH_HEAD")
+        self._git(
+            "-C", str(dest), "checkout", "-q", "FETCH_HEAD", timeout=GIT_NETWORK_TIMEOUT
+        )
         commit = self._git("-C", str(dest), "rev-parse", "FETCH_HEAD^{commit}").strip()
         return Checkout(dest, commit)
 
-    def _git(self, *args: str) -> str:
-        done = _run(["git", *args], env=self._env)
+    def _git(self, *args: str, timeout: float | None = None) -> str:
+        done = _run(["git", *args], env=self._env, timeout=timeout)
         if done.returncode == 0:
             return done.stdout
         message = (
@@ -476,6 +574,8 @@ class Fetcher:
         )
         if any(sign in done.stderr for sign in REFUSED):
             raise RefusedError(message)
+        if TRANSIENT.search(done.stderr):
+            raise TransientError(message)
         raise FetchError(message)
 
 
