@@ -43,7 +43,7 @@ Index engines build an index over every event as it arrives, which costs storage
 
 Keeping data around is cheap. Being able to actually use it months later is what counts.
 
-Working with AWS and ClickHouse in August 2025, we ran two PB-scale tests on DFE 2.1 to prove its schema models and ingest scale, the design that became DFE 2.2. An OpenSearch cluster ran alongside, so we measured it too.
+Working with AWS and ClickHouse in August 2025, we ran two PB-scale tests on DFE 2.1 to prove its schema models and ingest scale, the design that became DFE 2.2. An OpenSearch cluster ran alongside, so we measured it too. <!-- prose-disable-line DOC-AGE-4 -->
 
 At petabyte-a-day throughput, OpenSearch couldn't keep up and DFE did. The 270-versus-14-days result came from the long-term analysis test, at terabyte scale. DFE with ClickHouse also used 10-25% of the resources there, counting the engine and ingestion pipeline together.
 
@@ -174,49 +174,13 @@ So a service provider serves its customers, and their customers in turn, from on
 
 DFE isn't a hosted service. It runs in your data centre or your own cloud account, on Docker Compose or any standard Kubernetes cluster, and your data never passes through a HyperI cloud. We designed it for petabyte scale first, then brought it down to one box. The same images and config model run at both ends, so growing is a deployment change.
 
-## Run it alongside what you have
-
-You don't rip anything out to start. dfe-receiver speaks the protocols your agents already use: Beats, Splunk HEC, syslog, OTLP, Fluent Forward, GELF and plain HTTP JSON. Filebeat, Logstash, Vector, Fluent Bit and the OpenTelemetry Collector are tested sending to it as they are ([dfe-receiver](dfe-receiver/architecture.md)).
-
-So point a copy of one feed at DFE and keep the rest where it is. Logstash, Vector, Fluent Bit and the OpenTelemetry Collector can send to two outputs at once. Filebeat sends to one, so copy its feed at a relay. Compare the two side by side, then move the next feed.
-
-Two limits to know. Elastic Agent isn't tested yet. And DFE doesn't write back into an Elastic cluster, so it runs beside one rather than in front of it.
-
-Running more than one of Splunk, Elastic and OpenSearch? DFE can take the place of several, with one platform to run. From DFE's side the one difference between Elastic and OpenSearch is licensing: OpenSearch is Apache-2.0, the more permissive of the two.
-
-## Lift and shift
-
-dfe-transform-elastic is built to carry Elastic data across unchanged, from the shipper to the ECS fields. Beats data arrives in its own protocol, and dfe-transform-elastic runs the Elastic ingest pipelines for each supported Beats and Elastic Agent integration, with the same ECS field mapping, type coercion and enrichment Elastic's own pipeline gives it ([parity](dfe-transform-elastic/parity.md)). For the integrations it covers, anything downstream that expects ECS fields finds them.
-
-Saved searches need rewriting. SPL, KQL and Lucene queries don't translate on their own, so each becomes ClickHouse SQL, and one that alerts becomes a rule on its source. Sigma rules are the shortcut where you have them: the Sigma pipeline turns a selected rule into a DFE rule and a hunt (off by default in this release, see [detections and hunts](operate/detections-and-hunts.md)).
-
-## Doing it the DFE way
-
-| You'd do this in Splunk or Elastic | In DFE you do this |
-|---|---|
-| Define a sourcetype and props, or an index template and ingest pipeline, before data arrives | Create a source from the catalogue ([sources](operate/sources.md)). Parsing comes with it, and a mapping is optional |
-| Extract a field at search time with `rex`, or change the mapping and reindex | Query the `_json` path straight away (`_json.a.b`). When it's hot, add it to the meta schema. No reindex |
-| Keep a CSV lookup or an enrich processor | Load the reference data (with a fetcher, or your own pipeline in) as a dimension table and join it in SQL. GeoIP, ASN, IP reputation, Community ID and user-agent parsing are built in, switched on per source |
-| Schedule a saved search or a Watcher to alert | Write a rule (SQL on a source) and run it on a schedule with a hunt. Correlation is a rule over `alerts` |
-| Run ILM through hot, warm, cold and frozen, or thaw Splunk's frozen buckets before you can search them | Set the table's retention and pick a storage model. With `cached-object` the data lives in object storage behind a local cache, so there's nothing to thaw ([storage](dfe-infra/deployment/storage.md)) |
-| Give each customer an index and a role per index | Keep one table. Every row carries an `_org_id`, and ClickHouse row policies keep each organisation, your customers' customers included, to its own rows |
-| Click config into a console, then export saved objects to keep it | Change it in the console or the API, and it's already a commit in your deploy repo |
-
 ## What you can do now
 
 - Find what went quiet. Load an inventory as a dimension table and anti-join it against the events: the devices that should be reporting and aren't. An event store alone can't show you what never arrived.
 - Look back months, not days. When something new comes to light, check the whole period it could have been happening, not just the last two weeks.
-- Ask about fields nobody planned for. Every field landed, so if last month's events carried it, you can query it today.
+- Ask about fields nobody planned on. Every field landed, so if last month's events carried it, you can query it today.
 - Put business context on any event. Join events to an asset register, a customer table or a CMDB, then rank or filter by what they touch, such as errors by customer tier or alerts by asset criticality.
 - Take feeds you don't control. When a partner or supplier changes their fields, the data keeps landing with no pipeline project. A new transport or message format still needs a parser.
 - Serve your customers, and their customers, from one deployment. Each organisation sees only its own rows.
 
-## What maps to what
-
-| If you know | In DFE |
-|---|---|
-| An index, or a sourcetype | A source, landed as its own ClickHouse table |
-| An ingest pipeline, or props and transforms | A transform: VRL, Vector, or dfe-transform-elastic |
-| SPL, KQL or Lucene queries | SQL on ClickHouse, and search in the DFE console |
-| A saved search that alerts | A rule (a SQL query on a source), run on a schedule by a hunt |
-| Hot, warm and cold tiers | ClickHouse storage tiering ([guide](dfe-infra/deployment/clickhouse-tiering.md)) |
+Ready to move a feed? [Moving from Splunk or Elastic](moving-from-splunk-elastic.md) says how.
