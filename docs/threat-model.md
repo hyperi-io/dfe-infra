@@ -155,3 +155,9 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | zod v3 array walk | dfe-hyperdx | Mitigated, not fixed |
 | Webhook URL guard | dfe-hyperdx | Not reachable in DFE |
 | Operator Keeper policy trusts a label anywhere | ClickHouse Keeper | Accepted |
+| Plaintext Push gRPC on the direct transport | dfe-receiver, dfe-loader, dfe-archiver, dfe-transform-* | Accepted |
+| Engine and dfe-hyperdx APIs plain inside the cluster | dfe-engine, dfe-ui, dfe-hyperdx, the gateway | Accepted |
+| Kafka's plaintext 9092 listener | Kafka, single and scale tiers | Accepted |
+| Receiver ingest in plaintext on the load balancer door | dfe-receiver | Accepted, narrowed |
+| Unsigned container images | every DFE image | Mitigated, not fixed |
+| Plaintext OTLP from the apps to the collector | every DFE app, OTel collector | Accepted |
