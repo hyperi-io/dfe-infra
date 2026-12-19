@@ -23,22 +23,22 @@ hero:
     - {label: Multi-tenant by default, to: /operate/organisations/}
     - {label: Open source, href: "https://github.com/hyperi-io"}
 
-# The three figures hyperi-website publishes, worded as it words them.
+# The figures hyperi-website publishes (home page and how-it-works), worded as it words them.
 figures:
   - value: Petabyte scale
     text: Designed and tested at petabyte scale, then brought down to a single box.
     to: /coming-from/#it-runs-on-your-infrastructure
   - value: A microsecond
-    text: To parse a syslog line, in a receiver built for the transports you already use.
+    text: To parse a syslog line.
     to: /coming-from/#parsed-once-at-the-edge
   - value: Up to 5x less CPU
-    text: Than Elasticsearch ingest, for the same ECS fields, same data, same enriched output.
+    text: And up to 19x less memory than Elasticsearch ingest for the same ECS fields, same data, same enriched output.
     to: /dfe-transform-elastic/
 
 # hyperi-website's eight principles, worded as it words them.
 differences:
   eyebrow: Why DFE
-  title: Eight principles, one platform
+  title: Eight principles, one platform.
   lead: They run through everything we build.
   link: {label: Coming from Splunk or Elastic, to: /coming-from/}
   cards:
@@ -52,7 +52,7 @@ differences:
       to: /coming-from/#sources-join
     - eyebrow: Edge
       title: Do the work at the edge
-      text: Filter, parse and enrich data where it is born, so you move and store only what is worth it.
+      text: Filter, parse and enrich data where it is born, so you move and store only what is worth it. That is where the easy savings are, not in hauling everything to the centre first.
       to: /coming-from/#parsed-once-at-the-edge
     - eyebrow: Efficiency
       title: Efficiency, efficiency, efficiency
@@ -68,7 +68,7 @@ differences:
       to: /coming-from/#open-at-every-joint
     - eyebrow: Sovereignty
       title: Sovereign or secure enclave by design
-      text: Runs in your data centre, your own cloud account, or a network with no outside connection. No HyperI cloud sits in the path.
+      text: Runs in your data centre, your own cloud account, or a network with no outside connection. Built for classified and disconnected networks. No HyperI cloud sits in the path.
       to: /coming-from/#it-runs-on-your-infrastructure
     - eyebrow: GitOps
       title: GitOps from the start
