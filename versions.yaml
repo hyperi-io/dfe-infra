@@ -18580,7 +18580,7 @@ stacks:
     # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.
     toolbox:
       # renovate: datasource=docker depName=ghcr.io/hyperi-io/dfe-toolbox-base
-      dfe-toolbox: "v1.0.9"
+      dfe-toolbox: "v1.0.10"
       # renovate: datasource=docker depName=debian
       debian: "trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
       # renovate: datasource=github-releases depName=kubernetes/kubernetes

@@ -80,6 +80,9 @@ RUN apt-get update \
 COPY pinned-keyring.sh /usr/local/sbin/pinned-keyring
 RUN chmod 0755 /usr/local/sbin/pinned-keyring
 
+# pkgs.k8s.io's key with every self-signature it has carried: apt's sqv rejects a Release signed before the oldest one it holds.
+COPY kubernetes.asc /tmp/keys/kubernetes.asc
+
 # Signed vendor apt repos, each key pinned by primary fingerprint:
 #   kubectl            pkgs.k8s.io              DE15B14486CD377B9E876E1A234654DA9A296436
 #   tofu               packages.opentofu.org    F4AF70F66EAC4337EEECC97407D3DFCD4C61499F
@@ -89,8 +92,6 @@ RUN chmod 0755 /usr/local/sbin/pinned-keyring
 # a compatibility query never drifts from what it talks to. The repos are
 # removed after the install, so the cloud layers' apt-get update reads Debian only.
 RUN mkdir -p /etc/apt/keyrings /tmp/keys \
-    && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/keys/kubernetes.asc \
-      "https://pkgs.k8s.io/core:/stable:/${KUBECTL_VERSION%.*}/deb/Release.key" \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/keys/opentofu.asc \
       "https://packages.opentofu.org/opentofu/tofu/gpgkey" \
     && curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/keys/clickhouse.asc \

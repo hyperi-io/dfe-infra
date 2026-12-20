@@ -12,14 +12,17 @@
     python3 scripts/check_signing_keys.py            # vendored keys, offline
     python3 scripts/check_signing_keys.py --online   # plus pkgs.k8s.io and the AWS docs
 
-The toolbox verifies kubectl, the AWS CLI and the Session Manager plugin against
-keys pinned by fingerprint. A key that expires, or rotates to a new fingerprint,
-fails the image build closed on the day. This fails WARN_DAYS before that day.
+The toolbox image and instance verify kubectl, the AWS CLI and the Session
+Manager plugin against keys pinned by fingerprint. A key that expires, or rotates
+to a new fingerprint, fails the image build or the instance boot closed on the
+day. This fails WARN_DAYS before that day.
 
-Offline: every vendored key under docker/dfe-toolbox must be valid for more than
-WARN_DAYS. Online: the key pkgs.k8s.io serves must still carry the Dockerfile's
-pinned fingerprint and be valid for more than WARN_DAYS, and the AWS CLI key on
-the install docs page must be the one vendored.
+Offline: every vendored key under docker/dfe-toolbox and terraform/modules/toolbox
+must be valid for more than WARN_DAYS. Online: pkgs.k8s.io's deb key must be the
+one vendored as base/kubernetes.asc with no later expiry, the rpm key the
+instance fetches at boot must carry main.tf's pinned fingerprint and be valid for
+more than WARN_DAYS, and the AWS CLI key on the install docs page must be the one
+vendored.
 
 A finding in HELD prints as HELD and does not fail until its date.
 
@@ -36,18 +39,17 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOOLBOX = REPO_ROOT / "docker" / "dfe-toolbox"
+TOOLBOX_MODULE = REPO_ROOT / "terraform" / "modules" / "toolbox"
+VENDORED_ROOTS = (TOOLBOX, TOOLBOX_MODULE)
+KUBERNETES_KEY = TOOLBOX / "base" / "kubernetes.asc"
+INSTANCE_MAIN_TF = TOOLBOX_MODULE / "aws" / "main.tf"
 WARN_DAYS = 60
 AWS_DOCS = (
     "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"
 )
 # A finding already in hand: text it contains, the day it fails again, and why.
-HELD = (
-    (
-        "key DE15B14486CD377B9E876E1A234654DA9A296436 expires",
-        datetime.date(2026, 12, 15),
-        "kubernetes/release#4552. In 2024 this key got a new expiry under the same fingerprint (kubernetes/release#3818)",
-    ),
-)
+type Held = tuple[tuple[str, datetime.date, str], ...]
+HELD: Held = ()
 PGP_BLOCK = re.compile(
     r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----", re.S
 )
@@ -97,14 +99,81 @@ def expiry_findings(label: str, keys: list[dict], now: datetime.datetime) -> lis
 
 
 def vendored_findings(now: datetime.datetime) -> list[str]:
+    """Return expiry findings for every key vendored for the toolbox image or instance."""
     findings: list[str] = []
-    for asc in sorted(TOOLBOX.rglob("*.asc")):
-        findings += expiry_findings(
-            str(asc.relative_to(REPO_ROOT)),
-            show_keys(asc.read_text(encoding="utf-8")),
-            now,
-        )
+    for root in VENDORED_ROOTS:
+        for asc in sorted(root.rglob("*.asc")):
+            findings += expiry_findings(
+                str(asc.relative_to(REPO_ROOT)),
+                show_keys(asc.read_text(encoding="utf-8")),
+                now,
+            )
     return findings
+
+
+def vendored_keys(path: Path) -> dict[str, dict]:
+    """Return the primary keys in a vendored key file, by fingerprint."""
+    return {k["fingerprint"]: k for k in show_keys(path.read_text(encoding="utf-8"))}
+
+
+def refresh_findings(
+    source: str, published: list[dict], vendored: dict[str, dict], file: str
+) -> list[str]:
+    """Flag a published key the vendored file lacks, or holds at an earlier expiry.
+
+    Args:
+        source: Where the published keys came from, as the finding names it.
+        published: The keys the source publishes, as show_keys returns them.
+        vendored: The vendored file's keys, by fingerprint.
+        file: The vendored file, as the finding names it.
+
+    Returns:
+        One finding per published key that is missing or carries a later expiry.
+    """
+    findings = []
+    for key in published:
+        known = vendored.get(key["fingerprint"])
+        if known is None:
+            findings.append(
+                f"{source} publishes key {key['fingerprint']}, which {file} does not hold"
+            )
+        elif _expiry(key) > _expiry(known):
+            findings.append(
+                f"{source} publishes a later expiry for {key['fingerprint']}: merge it into {file}"
+            )
+    return findings
+
+
+def _expiry(key: dict) -> float:
+    return float("inf") if key["expires"] is None else key["expires"]
+
+
+def served_findings(
+    source: str,
+    served: list[dict],
+    pinned: str,
+    pin_site: str,
+    now: datetime.datetime,
+) -> list[str]:
+    """Flag a key fetched at install time that lacks the pin or expires inside WARN_DAYS.
+
+    Args:
+        source: Where the served keys came from, as the finding names it.
+        served: The keys the source serves, as show_keys returns them.
+        pinned: The primary fingerprint the installer accepts.
+        pin_site: The file that holds the pin, as the finding names it.
+        now: The time the expiry window is measured from.
+
+    Returns:
+        A rotation finding when no served key carries the pin, else expiry findings.
+    """
+    ours = [k for k in served if k["fingerprint"] == pinned]
+    if not ours:
+        names = ", ".join(k["fingerprint"] for k in served) or "none"
+        return [
+            f"{source}: serves {names}, not the pinned {pinned}. Move the pin in {pin_site}"
+        ]
+    return expiry_findings(source, ours, now)
 
 
 def fetch(url: str) -> str:
@@ -124,44 +193,51 @@ def pinned_kubernetes() -> tuple[str, str]:
     return version.group(1), pin.group(1)
 
 
+def pinned_instance_kubernetes() -> str:
+    """Return the fingerprint main.tf pins pkgs.k8s.io's rpm key to."""
+    text = INSTANCE_MAIN_TF.read_text(encoding="utf-8")
+    pin = re.search(r'^\s*kubernetes\s*=\s*"([0-9A-F]{40})"', text, re.M)
+    if not pin:
+        raise SystemExit("toolbox/aws/main.tf no longer names signing_keys.kubernetes")
+    return pin.group(1)
+
+
 def kubernetes_findings(now: datetime.datetime) -> list[str]:
-    minor, pinned = pinned_kubernetes()
-    keys = show_keys(
-        fetch(f"https://pkgs.k8s.io/core:/stable:/{minor}/deb/Release.key")
+    """Check the image's vendored deb key and the instance's boot-time rpm key against pkgs.k8s.io.
+
+    The instance installs the same kubectl minor as the image (toolbox.kubectl).
+    """
+    minor, _ = pinned_kubernetes()
+    repo = f"https://pkgs.k8s.io/core:/stable:/{minor}"
+    deb = show_keys(fetch(f"{repo}/deb/Release.key"))
+    rpm = show_keys(fetch(f"{repo}/rpm/repodata/repomd.xml.key"))
+    return refresh_findings(
+        f"pkgs.k8s.io {minor} deb",
+        deb,
+        vendored_keys(KUBERNETES_KEY),
+        "base/kubernetes.asc",
+    ) + served_findings(
+        f"pkgs.k8s.io {minor} rpm",
+        rpm,
+        pinned_instance_kubernetes(),
+        "toolbox/aws/main.tf",
+        now,
     )
-    ours = [k for k in keys if k["fingerprint"] == pinned]
-    if not ours:
-        served = ", ".join(k["fingerprint"] for k in keys) or "none"
-        return [
-            f"pkgs.k8s.io {minor}: serves {served}, not the pinned {pinned}. Move the pin in base/Dockerfile"
-        ]
-    return expiry_findings(f"pkgs.k8s.io {minor}", ours, now)
 
 
 def aws_findings(now: datetime.datetime) -> list[str]:
-    vendored = {
-        k["fingerprint"]: k
-        for k in show_keys(
-            (TOOLBOX / "aws" / "aws-cli.asc").read_text(encoding="utf-8")
-        )
-    }
+    """Check aws-cli.asc against the keys the AWS CLI install docs publish."""
     published = [
         k
         for block in PGP_BLOCK.findall(fetch(AWS_DOCS))
         for k in show_keys(_unescape(block))
     ]
-    findings = []
-    for key in published:
-        known = vendored.get(key["fingerprint"])
-        if known is None:
-            findings.append(
-                f"AWS docs publish key {key['fingerprint']}, which aws-cli.asc does not hold"
-            )
-        elif (key["expires"] or 0) > (known["expires"] or 0):
-            findings.append(
-                f"AWS docs publish a later expiry for {key['fingerprint']}: refresh aws-cli.asc"
-            )
-    return findings
+    return refresh_findings(
+        "AWS docs",
+        published,
+        vendored_keys(TOOLBOX / "aws" / "aws-cli.asc"),
+        "aws-cli.asc",
+    )
 
 
 def _unescape(block: str) -> str:
@@ -170,9 +246,9 @@ def _unescape(block: str) -> str:
     return html.unescape(TAG.sub("", block)).strip() + "\n"
 
 
-def held(finding: str, today: datetime.date) -> str | None:
-    """Why a finding does not fail yet, or None once its HELD date has passed."""
-    for text, until, reason in HELD:
+def held(finding: str, today: datetime.date, table: Held = HELD) -> str | None:
+    """Return why a finding does not fail yet, or None once its held date has passed."""
+    for text, until, reason in table:
         if text in finding and today <= until:
             return f"until {until}: {reason}"
     return None
