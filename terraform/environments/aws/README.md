@@ -6,7 +6,7 @@ workload -- `bootstrap/bootstrap.sh` does that, fed from this root's `DFE_*`
 outputs.
 
 Everything is config. There is no value in any `.tf` file that names a
-particular deployment: account, region, network, cluster size, node shapes, DNS
+particular deployment: account, region, network, cluster size, node instance types, DNS
 zones and the state location all arrive in a tfvars file.
 
 ## What you need first
@@ -47,7 +47,7 @@ turns, and the renderer writes this root's `dial.auto.tfvars.json` from it:
 python3 ../../../scripts/render_dial.py --tofu
 ```
 
-`example.tfvars.json` is the same shape written out by hand, for a deployment
+`example.tfvars.json` has the same keys, written out by hand, for a deployment
 that is not driven from a dial:
 
 ```bash

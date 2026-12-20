@@ -25,7 +25,7 @@ assertions are the same in each file; only the mocks differ.
 MSK is the only cloud-native Kafka DFE supports. On GCP and Azure the answer is
 an egress-safe Redpanda Cloud or Confluent Cloud, through that vendor's own
 provider -- so the contract treats SaaS-with-private-connectivity as the primary
-shape and MSK as the one native implementation, rather than the reverse.
+case and MSK as the one native implementation, rather than the reverse.
 
 Which body a cloud may select, and on which vendor cloud, is
 `terraform/modules/managed-backends/offering.yaml`: a SaaS cluster is always the
@@ -215,7 +215,7 @@ deployment, as before.
 
 Serverless, the only tier the organisation can create. Dedicated and BYOC are
 Request-access and neither publishes a rate card, so `tier` accepts all three
-and REFUSES the two quote-only ones at plan with the reason. Their shape is
+and REFUSES the two quote-only ones at plan with the reason. They are
 `redpanda_network` plus `redpanda_cluster` with `cluster_type` set to the tier.
 
 `connectivity = "private"` is the default and builds a real attachment.
