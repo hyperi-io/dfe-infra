@@ -209,6 +209,7 @@ class Member:
         lane: The first lane that lists it.
         position: Its sidebar position.
         classification: The node's declared classification, such as product or fork.
+        group: The Components group publish.yaml puts it in, or "" for none.
     """
 
     name: str
@@ -216,6 +217,7 @@ class Member:
     lane: str
     position: int
     classification: str = ""
+    group: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,12 +280,14 @@ class Policy:
         internal: member -> repo paths it keeps off the site. A path ending in /
             covers a directory.
         docs_refs: stack -> member -> the ref its docs/ is read at for that stack.
+        groups: Each Components group with its members, in sidebar order.
     """
 
     dropped: frozenset[str] = frozenset()
     mounts: Mapping[str, str] = field(default_factory=dict)
     internal: Mapping[str, frozenset[str]] = field(default_factory=dict)
     docs_refs: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def internal_to(self, member: str) -> frozenset[str]:
         """The repo paths one member keeps off the site.
@@ -631,11 +635,17 @@ def load_policy(tree: Mapping[str, object], members: Iterable[str]) -> Policy:
 
     Raises:
         SystemExit: A section is not a map, a name is not a member, a member mounts
-            under itself or under a member that is mounted in turn, or a path leaves
-            docs/.
+            under itself or under a member that is mounted in turn, a path leaves
+            docs/, or a group names a mounted member or one another group holds.
     """
     known = set(members)
-    keys = ("dropped_versions", "mount_under", "internal", "docs_refs")
+    keys = (
+        "dropped_versions",
+        "mount_under",
+        "internal",
+        "docs_refs",
+        "sidebar_groups",
+    )
     sections = {key: tree.get(key) or {} for key in keys}
     problems = [
         f"`{key}` is not a map"
@@ -678,9 +688,28 @@ def load_policy(tree: Mapping[str, object], members: Iterable[str]) -> Policy:
                 problems.append(f"docs_refs {stack} {member}: not a member with a ref")
                 continue
             docs_refs.setdefault(str(stack), {})[member] = ref
+    groups: list[tuple[str, tuple[str, ...]]] = []
+    seen: set[str] = set()
+    for label, names in sections["sidebar_groups"].items():
+        if not isinstance(names, dict) or not names:
+            problems.append(f"sidebar_groups {label}: not a map of members")
+            continue
+        for name in names:
+            if name not in known or name in mounts or name in seen:
+                problems.append(
+                    f"sidebar_groups {label} {name}: not a top-level member in one group"
+                )
+        seen.update(names)
+        groups.append((str(label), tuple(str(name) for name in names)))
     if problems:
         raise SystemExit(f"error: {PUBLISH_FILE.name}: {'; '.join(problems)}")
-    return Policy(frozenset(sections["dropped_versions"]), mounts, internal, docs_refs)
+    return Policy(
+        frozenset(sections["dropped_versions"]),
+        mounts,
+        internal,
+        docs_refs,
+        tuple(groups),
+    )
 
 
 def load_journeys(tree: Mapping[str, object], members: Iterable[str]) -> Journeys:
@@ -820,6 +849,32 @@ def ordered_members(graph: Mapping[str, object]) -> list[Member]:
             nodes[name].get("classification", ""),
         )
         for index, (name, lane) in enumerate(first_lane.items())
+    ]
+
+
+def grouped_members(
+    members: Iterable[Member], groups: Iterable[tuple[str, Iterable[str]]]
+) -> list[Member]:
+    """The members in Components order: each group's in its order, then the rest.
+
+    Args:
+        members: The suite members, in lane order.
+        groups: Each group's label with its member names, as publish.yaml lists them.
+
+    Returns:
+        The members, each grouped one carrying its label, repositioned from
+        FIRST_MEMBER_POSITION.
+    """
+    members = list(members)
+    by_name = {member.name: member for member in members}
+    ordered: list[Member] = []
+    for label, names in groups:
+        ordered += [replace(by_name[name], group=label) for name in names]
+    placed = {member.name for member in ordered}
+    ordered += [member for member in members if member.name not in placed]
+    return [
+        replace(member, position=FIRST_MEMBER_POSITION + index)
+        for index, member in enumerate(ordered)
     ]
 
 
@@ -1222,6 +1277,8 @@ def category(
         "collapsed": True,
         "customProps": {"lane": member.lane, "ref": ref},
     }
+    if member.group:
+        data["customProps"]["group"] = member.group
     if opening:
         data["link"] = {"type": "doc", "id": opening}
     return data
@@ -2197,6 +2254,7 @@ def main(argv: list[str] | None = None) -> int:
         PUBLISH_FILE.read_text(encoding="utf-8"), source=str(PUBLISH_FILE)
     )
     policy = load_policy(publish, (member.name for member in members))
+    members = grouped_members(members, policy.groups)
     sidebar = yaml_subset.parse(
         JOURNEYS_FILE.read_text(encoding="utf-8"), source=str(JOURNEYS_FILE)
     )

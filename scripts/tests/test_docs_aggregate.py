@@ -362,6 +362,24 @@ def test_the_real_publish_file_names_real_members_and_keeps_the_newest_release()
             aggregate.Policy(docs_refs={"2.2.1": {"a": "abc123"}}),
         ),
         ({"docs_refs": {"2.2.1": "abc123"}}, "docs_refs 2.2.1: not a map"),
+        (
+            {"sidebar_groups": {"G": {"a": "", "c": ""}, "H": {"b": ""}}},
+            aggregate.Policy(groups=(("G", ("a", "c")), ("H", ("b",)))),
+        ),
+        ({"sidebar_groups": {"G": "a"}}, "sidebar_groups G: not a map of members"),
+        ({"sidebar_groups": {"G": {}}}, "sidebar_groups G: not a map of members"),
+        (
+            {"sidebar_groups": {"G": {"z": ""}}},
+            "sidebar_groups G z: not a top-level member",
+        ),
+        (
+            {"sidebar_groups": {"G": {"a": ""}, "H": {"a": ""}}},
+            "sidebar_groups H a: not a top-level member in one group",
+        ),
+        (
+            {"mount_under": {"b": "a"}, "sidebar_groups": {"G": {"b": ""}}},
+            "sidebar_groups G b: not a top-level member",
+        ),
         ({"docs_refs": {"2.2.1": {"z": "abc123"}}}, "docs_refs 2.2.1 z: not a member"),
         (
             {"docs_refs": {"2.2.1": {"a": ""}}},
@@ -413,6 +431,77 @@ def test_the_real_journeys_file_places_every_member_that_publishes() -> None:
     }
     assert set(members) - whole <= set(journeys.placement)
     assert aggregate.ROOT_PAGES in journeys.placement
+    grouped = {name for _, names in policy.groups for name in names}
+    published = set(members) - whole - set(policy.mounts)
+    assert published <= grouped, "every published top-level member sits in a group"
+
+
+def test_grouped_members_follow_their_group_and_the_rest_keep_lane_order() -> None:
+    members = [
+        Member("dfe-infra", "o/dfe-infra", "toolchain", 10),
+        Member("dfe-engine", "o/dfe-engine", "consumers", 11),
+        Member("dfe-docker", "o/dfe-docker", "toolchain", 12),
+        Member("dfe-ui", "o/dfe-ui", "consumers", 13),
+        Member("scalo-rs", "o/scalo-rs", "libraries", 14),
+    ]
+    groups = (("Control plane", ("dfe-ui", "dfe-engine")), ("Infra", ("dfe-docker",)))
+    got = aggregate.grouped_members(members, groups)
+    assert [(m.name, m.group, m.position) for m in got] == [
+        ("dfe-ui", "Control plane", 10),
+        ("dfe-engine", "Control plane", 11),
+        ("dfe-docker", "Infra", 12),
+        ("dfe-infra", "", 13),
+        ("scalo-rs", "", 14),
+    ]
+    assert aggregate.grouped_members(members, ()) == members
+
+
+@pytest.mark.parametrize(
+    ("group", "props"), [("Data plane", {"group": "Data plane"}), ("", {})]
+)
+def test_a_grouped_members_category_names_its_group(group: str, props: dict) -> None:
+    member = Member("dfe-loader", "o/dfe-loader", "consumers", 11, group=group)
+    got = aggregate.category(member, ref="v1.0.0")
+    assert got["customProps"] == {"lane": "consumers", "ref": "v1.0.0", **props}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_components_nest_under_their_groups_in_first_appearance_order() -> None:
+    def cat(label: str, group: str) -> dict:
+        props = {"group": group} if group else {}
+        return {"type": "category", "label": label, "customProps": props, "items": []}
+
+    items = [
+        cat("dfe-infra", "Infra"),
+        cat("dfe-engine", "Control"),
+        cat("dfe-docker", "Infra"),
+        cat("loose", ""),
+    ]
+    script = (
+        "const {groupComponents} = require(process.argv[1]);"
+        "const out = groupComponents(JSON.parse(process.argv[2]));"
+        "process.stdout.write(JSON.stringify(out));"
+    )
+    done = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(REPO_ROOT / "docs-site" / "sidebar-journeys.js"),
+            json.dumps(items),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    got = json.loads(done.stdout)
+    assert [(c["label"], [i["label"] for i in c["items"]]) for c in got] == [
+        ("Infra", ["dfe-infra", "dfe-docker"]),
+        ("Control", ["dfe-engine"]),
+        ("loose", []),
+    ]
 
 
 SIDEBAR = {"J": {"S": "", "T": ""}, "K": {"U": ""}}
