@@ -1557,6 +1557,13 @@ run "aws_coredns_replicas_spread_across_nodes" {
     ]) == 1
     error_message = "a custom list replaces the add-on's zone rule, so coredns must restate it, soft"
   }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : contains(c.matchLabelKeys, "pod-template-hash")
+    ])
+    error_message = "every coredns spread rule must count only its own rollout (matchLabelKeys pod-template-hash)"
+  }
 }
 
 // An add-on version resolved at plan time is whatever EKS published that day,
