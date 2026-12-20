@@ -2,7 +2,7 @@
 
 <!-- doc-age: history -->
 
-A private-cloud DFE deployment run before 2.2 used an internal ClickHouse fork with an SSD cache of its own in front of bulk storage, under an internal operator (described, not named, in [clickhouse.md](clickhouse.md)). DFE 2.2 retired that pairing for less code to maintain and one storage model across on-prem and cloud.
+A private-cloud DFE deployment run before 2.2 used an internal ClickHouse fork with an SSD cache of its own in front of bulk storage and an optimised JSON processing pathway, under an internal operator (described, not named, in [clickhouse.md](clickhouse.md)). DFE 2.2 retired that pairing for less code to maintain and one storage model across on-prem and cloud.
 
 The replacement is the official ClickHouse operator with the `cached-object` storage model: an object-store disk with a local cache disk in front of it, under the `s3_cached` policy. `cached-object` is the default wherever an object-store endpoint exists (`sizing.storage_model: auto`), and `local` is the explicit opt-out.
 
