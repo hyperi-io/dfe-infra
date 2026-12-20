@@ -523,6 +523,25 @@ def head_commit(org: str, repo: str, ref: str = "main") -> str:
     return sha
 
 
+def tag_exists(org: str, repo: str, tag: str) -> bool:
+    """Whether a repo has a git tag. Raises RegistryError on anything but a 404."""
+    proc = subprocess.run(
+        ["gh", "api", f"/repos/{org}/{repo}/git/ref/tags/{tag}", "--jq", ".ref"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode == 0:
+        return True
+    if "HTTP 404" in proc.stderr:
+        return False
+    raise RegistryError(
+        proc.stderr.strip() or f"gh api could not read {org}/{repo} tag {tag}"
+    )
+
+
 def commit_summary(org: str, repo: str, sha: str) -> tuple[str, str]:
     """The subject line and committer date (YYYY-MM-DD) of one commit.
 
