@@ -51,6 +51,8 @@ A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because th
 - `rollback` is the reverse plan.
 - `migrate-values` is covered [below](#migrate-values).
 
+Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `apply` and `rollback` take `--bundled-forgejo`. It reads the admin credential from the cluster in-process and clones the repo into `--deploy` when that directory is absent.
+
 `preflight` prints `PASS` or `FAIL` with the evidence for each check:
 
 - the path is verified and the deploy repo is clean
