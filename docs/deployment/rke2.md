@@ -10,9 +10,7 @@ Copyright: (c) 2026 HYPERI PTY LIMITED
 
 # RKE2 - a primer (the DFE reference distribution)
 
-Status: dfe-infra deploys onto an RKE2 cluster and doesn't build one. Provisioning RKE2 where a customer has no cluster, with its hardened profile and self-hosted OIDC issuer, is design only and not built (https://github.com/hyperi-io/dfe-infra/issues/1123).
-
-DFE targets any CNCF-conformant Kubernetes. RKE2 is the reference distribution. RKE2 on-prem and Amazon EKS are the tested targets, and the aws root builds the EKS cluster. Azure and GCP have values overlays (`argocd/values/azure.yaml`, `gcp.yaml`) and no cloud root, so a deployment there brings a cluster and sets the values by hand.
+DFE targets any CNCF-conformant Kubernetes. RKE2 is the reference distribution. dfe-infra deploys onto a cluster you bring, and builds one itself where the Status column of the [cluster module contract](../../terraform/modules/kubernetes-cluster/CONTRACT.md) says `built`. The [portability matrix](portability-matrix.md) lists what each target runs.
 
 This page covers RKE2: what it is, how it sits under DFE, and why it's our reference.
 
@@ -120,15 +118,15 @@ flowchart TB
 
 DFE never manages RKE2's control plane. Rancher/RKE2 own etcd, upgrades and hardening, and DFE deploys into the cluster they provide. What differs by cluster type:
 
-- On an RKE2 cluster you bring, the hardening is whatever its operator configured. The design (#1123) provisions RKE2 with its hardened profile for a FIPS, CIS and STIG-hardened baseline, which wouldn't cover DFE's workloads, assessed separately.
-- On RKE2 on-prem today, pods have no cloud identity, and DFE's secrets come from OpenBao through ESO ([portability-matrix.md](portability-matrix.md)). The design adds a self-hosted OIDC issuer so RKE2 on a cloud's VMs gets cloud identity (AWS IRSA, GCP WIF, Azure Entra). Nothing builds it yet.
+- On an RKE2 cluster you bring, the hardening is whatever its operator configured. The contract's `rke2/` body provisions RKE2 with its hardened profile, a FIPS, CIS and STIG baseline for the cluster ([#1123](https://github.com/hyperi-io/dfe-infra/issues/1123)). DFE's own workloads are assessed separately.
+- On RKE2 on-prem, pods have no cloud identity, and DFE's secrets come from OpenBao through ESO ([portability-matrix.md](portability-matrix.md)). RKE2 on a cloud's VMs gets cloud identity (AWS IRSA, GCP WIF, Azure Entra) from a self-hosted OIDC issuer, part of the `rke2/` design in [#1123](https://github.com/hyperi-io/dfe-infra/issues/1123).
 - On managed targets, the cloud's mechanism gives pods their identity: EKS Pod Identity, Azure Workload Identity, GKE Workload Identity.
 
 ## Why RKE2 is the reference
 
 DFE is a product suite other organisations deploy. Where we provision the cluster, the same base has to land identically on-prem, air-gapped and on bare IaaS.
 
-Where there's no cluster, the design puts RKE2 on every kind of host. On a managed cluster, DFE deploys onto what the cloud runs.
+Where there's no cluster, RKE2 goes on the host, whatever the host. On a managed cluster, DFE deploys onto what the cloud runs.
 
 ```mermaid
 ---
