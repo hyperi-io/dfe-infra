@@ -4172,3 +4172,72 @@ def test_an_unreadable_manifest_gates_every_member_and_says_why(
     }, "every member failing the same way is one entry"
     assert report["totals"]["gating"]["unreadable"] == 1
     assert report["totals"]["gating"]["total"] == 1
+
+
+_LOCK_BODY = "| lockFileMaintenance | All locks refreshed |"
+_LOCK_PR = {
+    "number": 842,
+    "title": "fix(deps): Lock file maintenance",
+    "user": "renovate[bot]",
+    "head": "renovate/lock-file-maintenance-rust-dependencies",
+    "labels": ["dependencies"],
+    "body": _LOCK_BODY,
+}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "gates"),
+    [
+        ({}, False),
+        ({"title": "chore: Lock File Maintenance", "head": "renovate/x"}, False),
+        ({"title": "chore: refresh", "head": "renovate/lock-file-maintenance"}, False),
+        ({"labels": ["dependencies", "security"]}, True),
+        ({"title": "[SECURITY] fix(deps): Lock file maintenance"}, True),
+        ({"body": _LOCK_BODY + "\nFixes GHSA-abcd-1234-wxyz"}, True),
+        ({"body": _LOCK_BODY + "\nVulnerabilities: CVE-2026-1234"}, True),
+        (
+            {
+                "title": "fix(deps): update dependency foo to v2",
+                "head": "renovate/foo-2.x",
+                "body": "| foo | major |",
+            },
+            True,
+        ),
+        (
+            {
+                "user": "dependabot[bot]",
+                "head": "dependabot/cargo/x",
+                "title": "bump x",
+            },
+            True,
+        ),
+    ],
+)
+def test_only_a_security_free_lock_maintenance_pr_is_non_gating(
+    overrides: dict, gates: bool
+) -> None:
+    (finding,) = sweep.bot_pr_findings(
+        "example-org/dfe-engine", [{**_LOCK_PR, **overrides}], CONFIG.bot_logins
+    )
+    assert finding.gates is gates
+    assert (sweep.LOCK_MAINTENANCE_NOTE in finding.title) is (not gates)
+
+
+def test_a_non_gating_lock_maintenance_pr_is_listed_but_not_counted() -> None:
+    findings = sweep.bot_pr_findings(
+        "example-org/dfe-engine",
+        [_LOCK_PR, {**_LOCK_PR, "number": 843, "labels": ["security"]}],
+        CONFIG.bot_logins,
+    )
+    result = _result(findings)
+    report = sweep.build_report("2.2.0", [result], sweep.TOOLS, generated_at=NOW)
+    assert report["totals"]["findings"] == 2
+    assert report["totals"]["gating"]["total"] == 1
+    assert [f["gates"] for f in report["findings"]] == [False, True]
+    slack = sweep.render_slack(report)
+    assert slack["stats"]["gating"] == 1
+    assert [k["gates"] for k in slack["keys"]] == [False, True]
+    assert (
+        "*Gating: 1* -- 1 findings, 0 active issues. Not gating: 1 rolling"
+        in (slack["summary"])
+    )
