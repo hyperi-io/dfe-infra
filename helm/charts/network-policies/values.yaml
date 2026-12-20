@@ -85,9 +85,12 @@ documentdbAccess:
   # The gateway's port, the same on its container and on its Service.
   ports:
     - { port: 10260, protocol: TCP }
-  # Streaming replication between instances.
+  # Streaming replication between instances, and the instance manager the primary's
+  # isolation check polls on each peer. Without 8000 the primary's liveness probe holds
+  # only while the API server answers, and one API blip restarts it into a failover.
   peerPorts:
     - { port: 5432, protocol: TCP }
+    - { port: 8000, protocol: TCP }
   # The instance manager CloudNativePG polls, from operatorNamespaces.cnpg.
   operatorPorts:
     - { port: 8000, protocol: TCP }

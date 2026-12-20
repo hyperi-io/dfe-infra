@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import yaml
 from test_keeper_ingress import selects
 
@@ -408,13 +409,19 @@ def test_only_hyperdx_reaches_the_gateway_service_judged_before_dnat() -> None:
         )
 
 
-def test_the_instances_reach_each_other() -> None:
-    """A replica streams from the primary inside the store's own namespace."""
+@pytest.mark.parametrize(
+    "port",
+    [PG_PORT, STATUS_PORT],
+    ids=["replication", "primary isolation check"],
+)
+def test_the_instances_reach_each_other(port: int) -> None:
+    """Replication, and the primary's isolation check on each peer's status port."""
     base = render_policies()
-    expect(
-        f"{instance(1).name} reaches {instance(0).name}:{PG_PORT}",
-        connects(base, instance(1), instance(0), PG_PORT),
-    )
+    for src, dest in ((instance(1), instance(0)), (instance(0), instance(1))):
+        expect(
+            f"{src.name} reaches {dest.name}:{port}",
+            connects(base, src, dest, port),
+        )
 
 
 def test_cloudnativepg_reaches_the_status_port_alone() -> None:

@@ -112,7 +112,7 @@ The DocumentDB store is dfe-hyperdx's state, in `cnpg`: the DocumentDB gateway o
 
 dfe-hyperdx's login holds readWriteAnyDatabase and clusterAdmin, so it reads and writes every database in the store, and dfe-hyperdx alone reads its copy.
 
-dfe-hyperdx alone may open 10260, the instances alone open each other's 5432, and CloudNativePG alone opens 8000 (`documentdbAccess`, `helm/charts/network-policies`).
+dfe-hyperdx alone may open 10260, the instances alone open each other's 5432 and 8000 (the primary's isolation check polls each peer's instance manager), and CloudNativePG opens 8000 (`documentdbAccess`, `helm/charts/network-policies`).
 
 The instance pods sit outside `data-ingress-policy` and take their whole ingress from `allow-documentdb-ingress`, so the gateway, collector and ClickHouse operator namespaces reach none of their ports.
 
