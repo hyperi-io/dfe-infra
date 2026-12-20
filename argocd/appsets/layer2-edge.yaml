@@ -176,7 +176,7 @@ spec:
           # The literal map layer2-apps.yaml carries, held to versions.yaml chart-digests by scripts/check_versions_drift.py.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
+                "culvert" "sha256:f6c112f359ac131974dad426e6c87c0b13047509dff56f246eaad023ce0cbe5a"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
             {{- if not $pin -}}

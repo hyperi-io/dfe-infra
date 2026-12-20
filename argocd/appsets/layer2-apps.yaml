@@ -60,16 +60,16 @@ spec:
           # A service with no entry fails the render and its Application keeps its current spec.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:d36437d686aa3c14a8c36d8ec84e82bc28f521ceff4f4a5328df57dcb2259738"
-                "dfe-archiver" "sha256:f0e5a747a4073945d9b2e5b1fe53416e9e86e0ca4300d54a6b086f17f65e34c1"
-                "dfe-engine" "sha256:cbe06cf2cb49fc18e437c209178ec0b92f9f68c392822c7f4bf5b91694c5a282"
-                "dfe-fetcher" "sha256:6c030078e0816e625089213bcacae221bb360fd6db1697d1411c16098819e082"
-                "dfe-hyperdx" "sha256:379a02e14c19abe4abd690de502814f5b208f43c5c3c7cb62b243225e73d3c9d"
-                "dfe-loader" "sha256:d6560bda7fba136cf18b2bb33ec3bdac8d887e1ba47f2a5eb32fa47a0503bcd9"
-                "dfe-receiver" "sha256:dc2b5d18440c04d033caa9889af8c2ea7ffce272b52bf9d85021911dd0377d3e"
-                "dfe-transform-elastic" "sha256:d57f206d1195a589827569c8d068d0068194f145988b17fcfbbb1b9f0f01d016"
-                "dfe-transform-vector" "sha256:5e39a9b972c9d7463e40f295745b5ebb68a088894cc42b4efd4fd6c3bd8e6a28"
-                "dfe-transform-vrl" "sha256:67cd18901757733d3d3b73861011042a83112a611038e2c00ec006778a7230a4"
+                "culvert" "sha256:f6c112f359ac131974dad426e6c87c0b13047509dff56f246eaad023ce0cbe5a"
+                "dfe-archiver" "sha256:5a43bb4b715c2fb01741c646885058ac7f2589681a3404384ac97b75aa2eb508"
+                "dfe-engine" "sha256:efdb5e1ba637dc3c2b22870b2bbc05aee0975ff3f07f70cd6a11384fbb75b65f"
+                "dfe-fetcher" "sha256:7397e871436dfa465021bda8b02a9a0f7c38ecfc452b234ae0c846525189dff8"
+                "dfe-hyperdx" "sha256:fc9156e5b8940cf274e6615cb6c9184c7c56ee80bd728a385802eec8a824b181"
+                "dfe-loader" "sha256:32ee398dcb58059d597be33b80ad0789a349ec3c56ce4c9ad6d3c65df3d66070"
+                "dfe-receiver" "sha256:0422963998cb492ae8d6cbf9b3ab03537f43f3d18031fb382b5443bd31cc2b80"
+                "dfe-transform-elastic" "sha256:62f18e6ac07127b35543d220064136b63f30178481a68f03b5105caffac2e9db"
+                "dfe-transform-vector" "sha256:6e91e67223e16eaae30eb165b2099b55777faead06c701a5a69c5ecf8de52d58"
+                "dfe-transform-vrl" "sha256:1e370bfb64adea6919b7412d31b1e511816e7dc4614171fc9c82a986bbc3dda0"
                 "dfe-ui" "sha256:f0f5742bdc7dbfb3e1f75972ee90d5ae2fa3c46363c7b099f63631361c49d5e0"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}

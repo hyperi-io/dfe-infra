@@ -82,16 +82,17 @@ LIBRARIES = {
     "2.14.15": "sha256:f7330b648692e2eca2ec0819a82944b05a1dcb4b27cf8b95afce6912ed94a823",
     "2.14.30": "sha256:5218182a56f69797bfe5e0b06177f426c3dfe759042bc13873f84d200e10f392",
     "2.14.81": "sha256:976f9b6170f96b1b435740db8814af346456f253203653d4db3290b93f4447ed",
+    "2.14.83": "sha256:5788c75371af1159ce031830058c7c631eb34cb62840b7b4009538fa537c4a9f",
 }
 LIBRARY_VERSION = "2.14.30"
 COMPONENT_LIBRARY = {
     "culvert": "2.14.15",
-    "dfe-archiver": "2.14.81",
+    "dfe-archiver": "2.14.83",
     "dfe-engine": "2.14.15",
     "dfe-fetcher": "2.14.81",
     "dfe-hyperdx": "2.14.15",
-    "dfe-loader": "2.14.81",
-    "dfe-receiver": "2.14.81",
+    "dfe-loader": "2.14.83",
+    "dfe-receiver": "2.14.83",
     "dfe-transform-elastic": "2.14.81",
     "dfe-transform-vector": "2.14.81",
     "dfe-transform-vrl": "2.14.81",
