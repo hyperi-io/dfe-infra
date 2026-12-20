@@ -4,7 +4,8 @@
 #  Purpose:      The scheduled reaper's logic, driven by environment variables
 #                so the workflow that schedules it carries no value of its
 #                own: destroy every expired run's per-run state, then sweep
-#                every expired run-tagged resource left behind.
+#                every expired run-tagged resource left behind. `reap --run`
+#                does the same for one named run now.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -13,6 +14,7 @@
 
     python3 scripts/cloud_reaper.py plan    # validate, write account= and region= to $GITHUB_OUTPUT
     python3 scripts/cloud_reaper.py reap    # destroy expired runs, then sweep expired resources
+    python3 scripts/cloud_reaper.py reap --run RUN_ID [--force]   # reap that one run now
 
 Configuration is environment only:
 
@@ -23,7 +25,8 @@ Configuration is environment only:
     DFE_REAPER_AWS_ACCOUNT    the account --delete must land in; defaults to the
                               account in the role ARN.
     DFE_REAPER_STATE_BUCKET   the bucket holding per-run state; unset skips the
-                              tofu destroys and sweeps only.
+                              tofu destroys and sweeps only. `reap --run` needs
+                              it, because it holds the run's record.
     DFE_REAPER_STATE_REGION   that bucket's region; defaults to the first region.
     DFE_RUN_STATE_PREFIX      per-run state prefix (default dfe-e2e-runs).
     DFE_RUN_TAG_KEY / DFE_RUN_EXPIRY_KEY   the run convention's keys (cloud_run.py).
@@ -44,7 +47,8 @@ Configuration is environment only:
                               the ClickHouse Cloud service runs open their
                               addresses on; set, `reap` also removes every
                               expired run entry from its IP access list
-                              (scripts/clickhouse_cloud_access.py sweep).
+                              (scripts/clickhouse_cloud_access.py sweep), and
+                              `reap --run` removes that run's entries.
 
 `reap` works in two passes, both with a grace of 0. First every run record
 under the prefix: one that fails `cloud_run.record_problems` is reported and
@@ -60,8 +64,22 @@ failed one after which a refresh finds nothing of the run left, since the sweep
 can win the race for the last resource. Then `cloud_sweep.py --expired --grace 0 --delete` in every region,
 with the state bucket excluded. Exit 0 means nothing expired remains; exit 1
 names what does, so the scheduled run goes red; exit 2 is a configuration error.
+
+`reap --run RUN_ID` reaps that run alone, whatever its expiry, for a run cancelled
+before its own teardown finished. It reads the run's record, checks it as `reap`
+does, and destroys the run against its own state. It then sweeps every region
+with `cloud_sweep.py --tag-filter <run tag>=RUN_ID --delete`, the filter a guarded
+cycle's own teardown uses, and removes that run's ClickHouse Cloud access entries.
+No other run is touched. A run whose record says its expires-at is still ahead is
+live, and is refused with exit 2 unless `--force` is given. A cancelled() CI step
+passes --force, because the GitHub run it cancels has no conclusion yet. An id
+with no run record exits 3, which is also what a run that already tore itself
+down leaves behind. The tag-filtered sweep cannot take the untagged security
+group EKS leaves in a VPC, so a run whose destroy fails stays on its record for
+the scheduled `reap` once it has expired.
 """
 
+import argparse
 import json
 import os
 import shutil
@@ -115,6 +133,9 @@ PLACEHOLDER_PROVIDER_ENV = VENDOR_PROVIDER_ENV["redpanda-cloud"]
 PLACEHOLDER_VALUE = "unused-placeholder"
 CLICKHOUSE_PASSWORD_ENV = "TF_VAR_clickhouse_external_password"
 NOTICE_NO_CLICKHOUSE = "::notice::no ClickHouse Cloud service configured (DFE_CYCLE_CH_* unset); no access list to sweep."
+# Exit codes beyond 0 (done) and 1 (something remains). A named run that is refused exits 2, and one with no record exits 3 so a caller can tell "already reaped".
+EXIT_REFUSED = 2
+EXIT_NO_RECORD = 3
 
 
 class ReaperConfigError(ValueError):
@@ -575,6 +596,74 @@ def nothing_left(root: Path, env: Mapping[str, str]) -> bool:
     ]
 
 
+class RunRecordError(ValueError):
+    """A run record the reaper cannot read or must not act on."""
+
+
+class ReapRefusedError(ValueError):
+    """A request to reap a named run that is refused, with the exit code that reports it."""
+
+    def __init__(self, message: str, code: int = EXIT_REFUSED) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def load_record(config: ReaperConfig, key: str) -> dict:
+    """The run record at `key`, once it is known to name its own state.
+
+    Raises:
+        RunRecordError: The record is unreadable, or `record_problems` refuses it.
+    """
+    try:
+        record = read_record(config, key)
+    except (cloud_sweep.CloudSweepError, json.JSONDecodeError) as exc:
+        raise RunRecordError(f"{key}: unreadable run record: {exc}") from exc
+    refused = cloud_run.record_problems(
+        record, bucket=config.state_bucket, prefix=config.state_prefix
+    )
+    if refused or key != cloud_run.record_key(
+        config.state_prefix, str(record["run_id"])
+    ):
+        raise RunRecordError(
+            f"{key}: refused, not acted on: {'; '.join(refused) or 'key does not match run_id'}"
+        )
+    return record
+
+
+def run_expired(config: ReaperConfig, record: dict, now: float) -> bool:
+    """True once the run's expires-at is in the past, with no grace."""
+    tags = cloud_run.run_tags(
+        str(record["run_id"]), int(record["expires_at"]), config.keys
+    )
+    return (
+        cloud_run.classify(tags, now=now, grace=0, keys=config.keys)
+        is cloud_run.ExpiryState.EXPIRED
+    )
+
+
+def reap_run(config: ReaperConfig, record: dict, key: str) -> str | None:
+    """Destroy one run against its own state, then remove its record.
+
+    Returns:
+        The reason the run was left for the next schedule, or None once it is reaped.
+    """
+    run_id = str(record["run_id"])
+    state = cloud_run.state_key(config.state_prefix, run_id)
+    if state_exists(config, state):
+        # Without its vendor credential tofu cannot reach the SaaS broker, so name what is missing first.
+        missing = missing_vendor_credentials(record, os.environ)
+        if missing:
+            return (
+                f"run {run_id}: holds {kafka_provider(record)} resources and its destroy needs "
+                f"{', '.join(missing)}, which the environment leaves unset; retried on the next schedule"
+            )
+        if destroy_run(record) != 0:
+            return f"run {run_id}: tofu destroy failed; retried on the next schedule"
+    delete_record(config, key)
+    print(f"run {run_id}: destroyed and its record removed", file=sys.stderr)
+    return None
+
+
 def reap_runs(config: ReaperConfig, now: float) -> list[str]:
     """Destroy every expired run with state; one message per run left behind."""
     problems: list[str] = []
@@ -582,60 +671,72 @@ def reap_runs(config: ReaperConfig, now: float) -> list[str]:
         config.state_bucket, config.state_region, config.state_prefix
     ):
         try:
-            record = read_record(config, key)
-        except (cloud_sweep.CloudSweepError, json.JSONDecodeError) as exc:
-            problems.append(f"{key}: unreadable run record: {exc}")
+            record = load_record(config, key)
+        except RunRecordError as exc:
+            problems.append(str(exc))
             continue
-        refused = cloud_run.record_problems(
-            record, bucket=config.state_bucket, prefix=config.state_prefix
-        )
-        if refused or key != cloud_run.record_key(
-            config.state_prefix, str(record["run_id"])
-        ):
-            problems.append(
-                f"{key}: refused, not acted on: {'; '.join(refused) or 'key does not match run_id'}"
-            )
+        if not run_expired(config, record, now):
+            print(f"run {record['run_id']}: not expired, left alone", file=sys.stderr)
             continue
-        run_id = str(record["run_id"])
-        tags = cloud_run.run_tags(run_id, int(record["expires_at"]), config.keys)
-        if (
-            cloud_run.classify(tags, now=now, grace=0, keys=config.keys)
-            is not cloud_run.ExpiryState.EXPIRED
-        ):
-            print(f"run {run_id}: not expired, left alone", file=sys.stderr)
-            continue
-        state = cloud_run.state_key(config.state_prefix, run_id)
-        if state_exists(config, state):
-            # Without its vendor credential tofu cannot reach the SaaS broker, so name what is missing first.
-            missing = missing_vendor_credentials(record, os.environ)
-            if missing:
-                problems.append(
-                    f"run {run_id}: holds {kafka_provider(record)} resources and its destroy needs "
-                    f"{', '.join(missing)}, which the environment leaves unset; retried on the next schedule"
-                )
-                continue
-            if destroy_run(record) != 0:
-                problems.append(
-                    f"run {run_id}: tofu destroy failed; retried on the next schedule"
-                )
-                continue
-        delete_record(config, key)
-        print(f"run {run_id}: destroyed and its record removed", file=sys.stderr)
+        problem = reap_run(config, record, key)
+        if problem:
+            problems.append(problem)
     return problems
+
+
+def find_named_run(
+    config: ReaperConfig, run_id: str, now: float, *, force: bool
+) -> tuple[dict, str]:
+    """The record of the run a caller named, and its key.
+
+    A run is live while its record's expires_at is still ahead, which is the only
+    liveness the record holds. `force` reaps a live run anyway.
+
+    Raises:
+        ReapRefusedError: `run_id` is not a run id, no record exists for it (code
+            EXIT_NO_RECORD), or the run is live and `force` is unset.
+        RunRecordError: The record is unreadable or refused.
+        cloud_sweep.CloudSweepError: The state bucket could not be asked.
+    """
+    try:
+        key = cloud_run.record_key(config.state_prefix, run_id)
+    except cloud_run.RunTagError as exc:
+        raise ReapRefusedError(str(exc)) from exc
+    if not state_exists(config, key):
+        raise ReapRefusedError(
+            f"run {run_id}: no run record at {key}: never written, or already reaped",
+            EXIT_NO_RECORD,
+        )
+    record = load_record(config, key)
+    if not force and not run_expired(config, record, now):
+        raise ReapRefusedError(
+            f"run {run_id}: has not expired (expires "
+            f"{cloud_run.format_expiry(int(record['expires_at']))}); "
+            "pass --force to reap a live run"
+        )
+    return record, key
 
 
 # --- the sweep -----------------------------------------------------------------
 
 
-def sweep_region(config: ReaperConfig, region: str) -> int:
+def sweep_region(config: ReaperConfig, region: str, run_id: str | None = None) -> int:
+    """Sweep one region: every expired run's resources, or `run_id`'s alone whatever its expiry.
+
+    The named run is selected by its run tag, which is the filter the guarded cycle's
+    own teardown uses. --expired cannot be scoped to one run, and it judges expiry.
+    """
+    if run_id is None:
+        selection = ["--expired", "--grace", "0"]
+    else:
+        run_tag = f"{config.keys.run}={cloud_run.validate_run_id(run_id)}"
+        selection = ["--tag-filter", run_tag]
     argv = [
         "--provider",
         "aws",
         "--region",
         region,
-        "--expired",
-        "--grace",
-        "0",
+        *selection,
         "--delete",
         "--yes",
         "--account",
@@ -646,9 +747,12 @@ def sweep_region(config: ReaperConfig, region: str) -> int:
     return cloud_sweep.main(argv)
 
 
-def sweep_clickhouse_access(env: Mapping[str, str], now: float) -> list[str]:
+def sweep_clickhouse_access(
+    env: Mapping[str, str], now: float, run_id: str | None = None
+) -> list[str]:
     """Remove every expired run entry from the ClickHouse Cloud service's access list.
 
+    With `run_id`, remove that run's entries instead, whatever their expiry.
     Every DFE_CYCLE_CH_* setting unset is a notice: the account runs no external
     ClickHouse. Some set and some not is a problem, and so is an API failure.
     """
@@ -662,11 +766,17 @@ def sweep_clickhouse_access(env: Mapping[str, str], now: float) -> list[str]:
         return []
     try:
         api = clickhouse_cloud_access.api_from_env(env)
-        removed = clickhouse_cloud_access.sweep(api, now)
+        if run_id is None:
+            removed = clickhouse_cloud_access.sweep(api, now)
+        else:
+            removed = clickhouse_cloud_access.close_access(api, run_id)
     except clickhouse_cloud_access.AccessError as exc:
         return [f"ClickHouse Cloud access list not swept: {exc}"]
+    owner = (
+        "expired run address(es)" if run_id is None else f"address(es) of run {run_id}"
+    )
     print(
-        f"cloud reaper: removed {removed} expired run address(es) from the ClickHouse Cloud access list"
+        f"cloud reaper: removed {removed} {owner} from the ClickHouse Cloud access list"
     )
     return []
 
@@ -730,16 +840,110 @@ def cmd_reap(env: Mapping[str, str]) -> int:
     return 1 if problems else 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    commands = {"plan": cmd_plan, "reap": cmd_reap}
-    if len(args) != 1 or args[0] not in commands:
+def cmd_reap_run(env: Mapping[str, str], run_id: str, *, force: bool) -> int:
+    """Reap one named run now, whatever its expiry, and nothing else.
+
+    The run is destroyed from its own state and its record removed. Every region
+    is swept for what carries the run's tag, and the run's ClickHouse Cloud
+    access entries are removed.
+
+    Args:
+        env: The environment the reaper is configured by.
+        run_id: The run to reap.
+        force: Reap the run even though its record says it has not expired.
+
+    Returns:
+        0 once nothing of the run remains, 1 when something does, EXIT_REFUSED
+        for a misconfiguration, a bad id or a live run without `force`, and
+        EXIT_NO_RECORD when the state bucket holds no record for the id.
+    """
+    try:
+        config = load_config(env)
+    except ReaperConfigError as exc:
+        print(f"::error::cloud reaper misconfigured: {exc}")
+        return EXIT_REFUSED
+    if config is None:
+        print(NOTICE_UNCONFIGURED)
+        return 0
+    if not config.state_bucket:
         print(
-            "usage: cloud_reaper.py plan|reap  (configured by environment; see the module docstring)",
-            file=sys.stderr,
+            "::error::cloud reaper cannot reap a named run: DFE_REAPER_STATE_BUCKET is unset, "
+            "and it holds the run record"
         )
-        return 2
-    return commands[args[0]](os.environ)
+        return EXIT_REFUSED
+    now = time.time()
+    try:
+        record, key = find_named_run(config, run_id, now, force=force)
+    except ReapRefusedError as exc:
+        print(f"::error::{exc}")
+        return exc.code
+    except RunRecordError as exc:
+        print(f"::error::{exc}")
+        return 1
+    except cloud_sweep.CloudSweepError as exc:
+        print(f"::error::run {run_id}: its record could not be read: {exc}")
+        return 1
+    problems: list[str] = []
+    try:
+        problem = reap_run(config, record, key)
+    except cloud_sweep.CloudSweepError as exc:
+        problem = f"run {run_id}: the state bucket could not be read or changed: {exc}"
+    if problem:
+        problems.append(problem)
+    for region in config.regions:
+        if sweep_region(config, region, run_id) != 0:
+            problems.append(
+                f"{region}: resources of run {run_id} remain (see the sweep above)"
+            )
+    problems += sweep_clickhouse_access(env, now, run_id)
+    for problem in problems:
+        print(f"::error::{problem}")
+    return 1 if problems else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The cloud_reaper CLI: plan, reap, and reap one named run."""
+    parser = argparse.ArgumentParser(
+        prog="cloud_reaper.py",
+        description="Remove what an expired cloud test run left behind. "
+        "Configured by environment; see the module docstring.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="plan|reap")
+    commands.add_parser(
+        "plan",
+        help="validate the configuration, write account= and region= to $GITHUB_OUTPUT",
+    )
+    reap = commands.add_parser(
+        "reap", help="destroy expired runs, then sweep expired resources"
+    )
+    reap.add_argument(
+        "--run",
+        metavar="RUN_ID",
+        help="reap only this run, now, whatever its expiry. Exits 2 for a run that has "
+        "not expired unless --force is given, and 3 when the id has no run record",
+    )
+    reap.add_argument(
+        "--force",
+        action="store_true",
+        help="with --run: reap the run even though its record says it has not expired. "
+        "A cancelled() CI step passes this",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+        if args.command == "reap" and args.force and args.run is None:
+            parser.error("--force only applies with --run")
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else EXIT_REFUSED
+    if args.command == "plan":
+        return cmd_plan(os.environ)
+    if args.run is None:
+        return cmd_reap(os.environ)
+    return cmd_reap_run(os.environ, args.run, force=args.force)
 
 
 if __name__ == "__main__":

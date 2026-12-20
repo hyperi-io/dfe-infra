@@ -179,7 +179,7 @@ class FakeBucket:
         if verb == "head-object":
             return (
                 _ok({})
-                if key in self.states
+                if key in self.states or key in self.records
                 else _fail("An error occurred (404) when calling HeadObject: Not Found")
             )
         if verb == "delete-object":
@@ -1036,3 +1036,307 @@ def test_reap_exits_one_while_anything_expired_remains(
     monkeypatch.setattr(cloud_reaper, "sweep_region", lambda config, region: 1)
     assert cloud_reaper.cmd_reap(ENV) == 1
     assert "::error::us-west-2" in capsys.readouterr().out
+
+
+# --- reaping one named run -------------------------------------------------------------------
+
+TWO_REGIONS = {**ENV, "DFE_REAPER_AWS_REGIONS": "us-west-2,eu-west-1"}
+
+
+class NamedReap:
+    """What `cmd_reap_run` did: its exit code and every tofu, sweep and access-list call."""
+
+    def __init__(self) -> None:
+        self.code = 0
+        self.tofu: list[tuple[tuple[str, ...], str]] = []
+        self.sweeps: list[list[str]] = []
+        self.access: list[str | None] = []
+
+
+def _named_reap(
+    monkeypatch: pytest.MonkeyPatch,
+    bucket: FakeBucket,
+    run_id: str,
+    *,
+    force: bool = False,
+    env: dict[str, str] = ENV,
+    tofu_code: int = 0,
+    sweep_code: int = 0,
+) -> NamedReap:
+    seen = NamedReap()
+
+    def fake_tofu(args: list[str], cwd: Path, tofu_env: dict) -> int:
+        overlay = json.loads((cwd / cloud_reaper.OVERLAY_NAME).read_text())
+        seen.tofu.append((tuple(args), overlay["run"]["id"]))
+        return tofu_code
+
+    def fake_sweep(argv: list[str]) -> int:
+        seen.sweeps.append(argv)
+        return sweep_code
+
+    def fake_access(_env: dict, _now: float, run_id: str | None = None) -> list[str]:
+        seen.access.append(run_id)
+        return []
+
+    monkeypatch.setattr(cloud_sweep.aws_cli, "run_aws", bucket.run_aws)
+    monkeypatch.setattr(cloud_reaper, "run_tofu", fake_tofu)
+    monkeypatch.setattr(cloud_reaper, "state_json", lambda cwd, tofu_env: {})
+    monkeypatch.setattr(cloud_sweep, "main", fake_sweep)
+    monkeypatch.setattr(cloud_reaper, "sweep_clickhouse_access", fake_access)
+    monkeypatch.setattr(cloud_reaper.time, "time", lambda: NOW)
+    seen.code = cloud_reaper.cmd_reap_run(env, run_id, force=force)
+    return seen
+
+
+def _two_runs(first_expires: int) -> FakeBucket:
+    """run-a, expiring as asked, and run-b, long expired, each with state."""
+    return FakeBucket(
+        {
+            "run-a": _record("run-a", first_expires),
+            "run-b": _record("run-b", NOW - 60),
+        },
+        {
+            cloud_run.state_key("dfe-e2e-runs", "run-a"),
+            cloud_run.state_key("dfe-e2e-runs", "run-b"),
+        },
+    )
+
+
+def test_a_named_run_is_reaped_alone_and_an_expired_neighbour_is_left_for_the_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bucket = _two_runs(NOW + 3600)
+    seen = _named_reap(monkeypatch, bucket, "run-a", force=True, env=TWO_REGIONS)
+    assert seen.code == 0
+    assert seen.tofu == [
+        (("init", "-input=false", "-reconfigure"), "run-a"),
+        (("destroy", "-auto-approve", "-input=false"), "run-a"),
+    ]
+    assert bucket.deleted == ["dfe-e2e-runs/run-a/run.json"]
+    assert seen.access == ["run-a"]
+
+
+def test_the_sweep_is_scoped_to_the_runs_own_tag_in_every_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _named_reap(monkeypatch, _two_runs(NOW - 60), "run-a", env=TWO_REGIONS)
+    assert [argv[argv.index("--region") + 1] for argv in seen.sweeps] == [
+        "us-west-2",
+        "eu-west-1",
+    ]
+    for argv in seen.sweeps:
+        assert argv[argv.index("--tag-filter") + 1] == "dfe-e2e=run-a"
+        assert argv[argv.index("--account") + 1] == "000000000000"
+        assert argv[argv.index("--exclude-bucket") + 1] == "example-state"
+        assert {"--delete", "--yes"} <= set(argv)
+        assert not {"--expired", "--include-untagged", "--grace"} & set(argv)
+
+
+def test_a_custom_run_tag_key_scopes_the_sweep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = {**ENV, "DFE_RUN_TAG_KEY": "example-run"}
+    seen = _named_reap(monkeypatch, _two_runs(NOW - 60), "run-a", env=env)
+    argv = seen.sweeps[0]
+    assert argv[argv.index("--tag-filter") + 1] == "example-run=run-a"
+
+
+# One row per way the request can go: the run, seconds until it expires, --force,
+# the exit code, a phrase the report must carry, and whether anything may be touched.
+NAMED_RUN_CASES = [
+    pytest.param("run-a", -60, False, 0, "", True, id="expired-run"),
+    pytest.param("run-a", 3600, True, 0, "", True, id="live-run-with-force"),
+    pytest.param(
+        "run-a", 3600, False, 2, "has not expired", False, id="expected-fail-live-run"
+    ),
+    pytest.param(
+        "run-a", 0, False, 2, "has not expired", False, id="expected-fail-expiring-now"
+    ),
+    pytest.param(
+        "run-nope", -60, False, 3, "no run record", False, id="expected-fail-unknown-id"
+    ),
+    pytest.param(
+        "run-nope",
+        3600,
+        True,
+        3,
+        "no run record",
+        False,
+        id="expected-fail-unknown-id-forced",
+    ),
+    pytest.param(
+        "../x", -60, True, 2, "not portable", False, id="expected-fail-not-a-run-id"
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("target", "expires_in", "force", "code", "message", "acts"), NAMED_RUN_CASES
+)
+def test_a_named_run_is_reaped_or_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    target: str,
+    expires_in: int,
+    force: bool,
+    code: int,
+    message: str,
+    acts: bool,
+) -> None:
+    bucket = _two_runs(NOW + expires_in)
+    seen = _named_reap(monkeypatch, bucket, target, force=force)
+    printed = capsys.readouterr()
+    assert seen.code == code
+    assert message in printed.out + printed.err
+    assert bool(seen.tofu) is acts
+    assert bool(seen.sweeps) is acts
+    assert bool(seen.access) is acts
+    assert bool(bucket.deleted) is acts
+    assert "run-b" not in " ".join(bucket.deleted)
+
+
+def test_a_named_run_with_no_state_only_loses_its_record_and_is_swept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bucket = FakeBucket({"run-a": _record("run-a", NOW - 60)}, set())
+    seen = _named_reap(monkeypatch, bucket, "run-a")
+    assert seen.code == 0
+    assert seen.tofu == []
+    assert bucket.deleted == ["dfe-e2e-runs/run-a/run.json"]
+    assert len(seen.sweeps) == 1
+
+
+def test_expected_fail_a_record_pointing_at_another_state_is_never_followed_by_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    bad = _record("run-bad", NOW - 60, key="production/terraform.tfstate")
+    bucket = FakeBucket({"run-bad": bad}, {"production/terraform.tfstate"})
+    seen = _named_reap(monkeypatch, bucket, "run-bad", force=True)
+    assert seen.code == 1
+    assert "refused" in capsys.readouterr().out
+    assert (seen.tofu, seen.sweeps, bucket.deleted) == ([], [], [])
+
+
+def test_expected_fail_a_failed_destroy_keeps_the_record_and_still_sweeps(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    bucket = _two_runs(NOW + 3600)
+    seen = _named_reap(monkeypatch, bucket, "run-a", force=True, tofu_code=1)
+    assert seen.code == 1
+    assert "run run-a: tofu destroy failed" in capsys.readouterr().out
+    assert bucket.deleted == []
+    assert len(seen.sweeps) == 1
+
+
+class FakeBucketDeleteDenied(FakeBucket):
+    def run_aws(self, args: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        if args[1] == "delete-object":
+            return _fail("An error occurred (AccessDenied) when calling DeleteObject")
+        return super().run_aws(args, **kwargs)
+
+
+def test_expected_fail_a_record_that_cannot_be_removed_fails_the_reap_after_the_sweep(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    bucket = FakeBucketDeleteDenied(
+        {"run-a": _record("run-a", NOW - 60)},
+        {cloud_run.state_key("dfe-e2e-runs", "run-a")},
+    )
+    seen = _named_reap(monkeypatch, bucket, "run-a")
+    assert seen.code == 1
+    assert "run run-a: the state bucket could not be read" in capsys.readouterr().out
+    assert len(seen.sweeps) == 1
+
+
+def test_expected_fail_a_sweep_that_leaves_resources_fails_the_reap(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    seen = _named_reap(monkeypatch, _two_runs(NOW - 60), "run-a", sweep_code=1)
+    assert seen.code == 1
+    assert "::error::us-west-2: resources of run run-a remain" in (
+        capsys.readouterr().out
+    )
+
+
+def test_expected_fail_a_named_run_holding_saas_resources_without_the_credential(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    for name in VENDOR_ENV:
+        monkeypatch.delenv(name, raising=False)
+    record = _saas_record("run-cc", "confluent-cloud")
+    bucket = FakeBucket(
+        {"run-cc": record}, {cloud_run.state_key("dfe-e2e-runs", "run-cc")}
+    )
+    seen = _named_reap(monkeypatch, bucket, "run-cc")
+    assert seen.code == 1
+    assert "CONFLUENT_CLOUD_API_KEY" in capsys.readouterr().out
+    assert (seen.tofu, bucket.deleted) == ([], [])
+
+
+def test_expected_fail_a_named_reap_needs_the_state_bucket(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _no_aws(monkeypatch)
+    env = {k: v for k, v in ENV.items() if k != "DFE_REAPER_STATE_BUCKET"}
+    assert cloud_reaper.cmd_reap_run(env, "run-a", force=True) == 2
+    assert "DFE_REAPER_STATE_BUCKET" in capsys.readouterr().out
+
+
+def test_a_named_reap_unconfigured_is_a_notice_and_exit_zero_with_no_aws_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _no_aws(monkeypatch)
+    assert cloud_reaper.cmd_reap_run({}, "run-a", force=True) == 0
+    assert capsys.readouterr().out.startswith("::notice::")
+
+
+def test_expected_fail_a_misconfigured_named_reap_fails_loudly(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    env = {"DFE_REAPER_AWS_ROLE": ROLE}
+    assert cloud_reaper.cmd_reap_run(env, "run-a", force=False) == 2
+    assert "::error::" in capsys.readouterr().out
+
+
+# --- the command line ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["plan"], ("plan",)),
+        (["reap"], ("reap",)),
+        (["reap", "--run", "run-a"], ("reap-run", "run-a", False)),
+        (["reap", "--run", "run-a", "--force"], ("reap-run", "run-a", True)),
+        (["reap", "--force"], 2),
+        (["reap", "--run"], 2),
+        (["plan", "--run", "run-a"], 2),
+        (["destroy"], 2),
+        ([], 2),
+        (["reap", "extra"], 2),
+    ],
+)
+def test_the_command_line_picks_one_action_or_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    argv: list[str],
+    expected: tuple | int,
+) -> None:
+    called: list[tuple] = []
+    monkeypatch.setattr(
+        cloud_reaper, "cmd_plan", lambda env: called.append(("plan",)) or 0
+    )
+    monkeypatch.setattr(
+        cloud_reaper, "cmd_reap", lambda env: called.append(("reap",)) or 0
+    )
+    monkeypatch.setattr(
+        cloud_reaper,
+        "cmd_reap_run",
+        lambda env, run_id, *, force: called.append(("reap-run", run_id, force)) or 0,
+    )
+    code = cloud_reaper.main(argv)
+    capsys.readouterr()
+    if isinstance(expected, int):
+        assert (code, called) == (expected, [])
+    else:
+        assert (code, called) == (0, [expected])

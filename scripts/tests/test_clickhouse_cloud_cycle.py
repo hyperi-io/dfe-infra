@@ -231,6 +231,32 @@ def test_the_reaper_sweeps_expired_run_entries_and_spares_the_rest(
     assert state.entries == [OPERATOR, live]
 
 
+def test_a_named_run_reap_closes_that_runs_entries_whatever_their_expiry(
+    capsys: pytest.CaptureFixture, cloud: tuple[FakeCloud, str]
+) -> None:
+    state, url = cloud
+    other_live = {
+        "source": "198.51.100.3/32",
+        "description": f"dfe-run:run-other:{API_NOW + 60}",
+    }
+    other_old = {
+        "source": "198.51.100.2/32",
+        "description": f"dfe-run:run-older:{API_NOW - 60}",
+    }
+    state.entries += [
+        {
+            "source": "198.51.100.1/32",
+            "description": f"dfe-run:run-named:{API_NOW + 60}",
+        },
+        other_live,
+        other_old,
+    ]
+    env = {**REAPER_ENV, **_env(url)}
+    assert cloud_reaper.sweep_clickhouse_access(env, API_NOW, run_id="run-named") == []
+    assert state.entries == [OPERATOR, other_live, other_old]
+    assert "run run-named" in capsys.readouterr().out
+
+
 def test_a_reaper_with_no_clickhouse_settings_sweeps_no_access_list(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
