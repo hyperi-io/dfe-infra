@@ -1299,12 +1299,132 @@ def test_a_transient_github_error_is_retried_and_a_real_refusal_is_not(
     if retried:
         assert sweep._run_gh(["gh"], "q", 90.0, notes.append) == [{"ok": True}]
         assert calls == [30.0, 30.0]
-        assert notes == [f"retry 1 of 2 after {error.reason}"]
+        limit = sweep.GH_RETRIES if error.timed_out else sweep.GH_OUTAGE_RETRIES
+        assert notes == [f"retry 1 of {limit} after {error.reason}"]
     else:
         with pytest.raises(sweep.GhError):
             sweep._run_gh(["gh"], "q", 90.0, notes.append)
         assert calls == [30.0]
         assert notes == []
+
+
+@pytest.mark.parametrize(
+    ("failures", "error", "reads"),
+    [
+        (0, "bad gateway", True),
+        (sweep.GH_OUTAGE_RETRIES, "bad gateway", True),
+        (sweep.GH_OUTAGE_RETRIES + 1, "bad gateway", False),
+        (
+            sweep.GH_OUTAGE_RETRIES,
+            "invalid character '<' looking for beginning of value",
+            True,
+        ),
+    ],
+    ids=["clean", "outage-ends-on-last-retry", "outage-outlasts-retries", "error-page"],
+)
+def test_a_short_outage_is_ridden_out_with_a_capped_backoff(
+    monkeypatch, failures: int, error: str, reads: bool
+) -> None:
+    left = [failures]
+    sleeps: list[float] = []
+
+    def once(argv: list[str], label: str, timeout: float) -> list:
+        if left[0]:
+            left[0] -= 1
+            raise sweep.GhError(label, 502, error)
+        return [{"ok": True}]
+
+    monkeypatch.setattr(sweep, "_run_gh_once", once)
+    monkeypatch.setattr(sweep.time, "sleep", sleeps.append)
+    if reads:
+        assert sweep._run_gh(["gh"], "q", 90.0) == [{"ok": True}]
+    else:
+        with pytest.raises(sweep.GhError):
+            sweep._run_gh(["gh"], "q", 90.0)
+    assert all(wait <= sweep.GH_BACKOFF_CAP for wait in sleeps)
+    assert len(sleeps) == min(failures, sweep.GH_OUTAGE_RETRIES)
+    if failures >= sweep.GH_OUTAGE_RETRIES:
+        assert sum(sleeps) >= 30, "the backoff covers a 30 s outage"
+
+
+def _repos_with(failing: int, total: int = 6) -> list[sweep.RepoResult]:
+    """``total`` members, the first ``failing`` unable to read their open pull requests."""
+    results = []
+    for n in range(total):
+        repo = f"example-org/dfe-{n}"
+        unreadable = []
+        if n < failing:
+            reason = (
+                f"repos/{repo}/pulls?state=open&per_page=100: Bad Gateway (HTTP 502)"
+            )
+            unreadable.append(sweep.Unreadable(repo, "bot_prs", reason))
+        results.append(
+            sweep.RepoResult(
+                sweep.Member(f"dfe-{n}", repo, ("stack apps",)),
+                "main",
+                HEAD,
+                False,
+                [],
+                unreadable,
+            )
+        )
+    return results
+
+
+@pytest.mark.parametrize(
+    ("failing", "total", "entries"),
+    [
+        (0, 6, []),
+        (1, 6, [("example-org/dfe-0", "bot_prs")]),
+        (2, 6, [("example-org/dfe-0", "bot_prs"), ("example-org/dfe-1", "bot_prs")]),
+        (
+            3,
+            6,
+            [
+                ("example-org/dfe-0", "bot_prs"),
+                ("example-org/dfe-1", "bot_prs"),
+                ("example-org/dfe-2", "bot_prs"),
+            ],
+        ),
+        (4, 6, [(sweep.ALL_REPOS, "bot_prs")]),
+        (6, 6, [(sweep.ALL_REPOS, "bot_prs")]),
+        (2, 2, [("example-org/dfe-0", "bot_prs"), ("example-org/dfe-1", "bot_prs")]),
+    ],
+    ids=[
+        "recovered-on-retry",
+        "one-repo-alone",
+        "two-repos",
+        "half-of-the-repos",
+        "most-repos",
+        "every-repo",
+        "too-few-members-to-call-an-outage",
+    ],
+)
+def test_one_endpoint_failing_on_most_repos_is_one_entry(
+    failing: int, total: int, entries: list[tuple[str, str]]
+) -> None:
+    report = sweep.build_report(
+        "2.2.0", _repos_with(failing, total), CONFIG.tools, generated_at="t"
+    )
+    assert [(u["repo"], u["tool"]) for u in report["unreadable"]] == entries
+    assert report["totals"]["unreadable"] == len(entries)
+    if entries and entries[0][0] == sweep.ALL_REPOS:
+        assert report["unreadable"][0]["reason"] == (
+            f"repos/*/pulls?state=open&per_page=100: Bad Gateway (HTTP 502) "
+            f"({failing} of {total} repos)"
+        )
+        assert report["totals"]["gating"]["unreadable"] == 1
+
+
+def test_a_different_failure_on_one_repo_beside_an_outage_keeps_its_own_line() -> None:
+    results = _repos_with(5)
+    lone = sweep.Unreadable("example-org/dfe-5", "secret_scanning", "HTTP 403")
+    results[5] = dataclasses.replace(results[5], unreadable=[lone])
+    report = sweep.build_report("2.2.0", results, CONFIG.tools, generated_at="t")
+    assert [(u["repo"], u["tool"]) for u in report["unreadable"]] == [
+        (sweep.ALL_REPOS, "bot_prs"),
+        ("example-org/dfe-5", "secret_scanning"),
+    ]
 
 
 def test_a_dashboard_comment_is_stripped_however_it_ends() -> None:
@@ -4041,9 +4161,14 @@ def test_an_unreadable_manifest_gates_every_member_and_says_why(
     code, out = _run_cli(tmp_path, monkeypatch, capsys, argv, overrides=overrides)
     report = json.loads(out)
     assert code == cli.EXIT_OK
-    assert {(u["tool"], u["reason"]) for u in report["unreadable"]} == {
-        ("issues", "issue label standard not readable: no route to the index")
-    }
     members = len(report["members"])
-    assert report["totals"]["gating"]["unreadable"] == members
-    assert report["totals"]["gating"]["total"] == members
+    assert {(u["repo"], u["tool"], u["reason"]) for u in report["unreadable"]} == {
+        (
+            sweep.ALL_REPOS,
+            "issues",
+            "issue label standard not readable: no route to the index "
+            f"({members} of {members} repos)",
+        )
+    }, "every member failing the same way is one entry"
+    assert report["totals"]["gating"]["unreadable"] == 1
+    assert report["totals"]["gating"]["total"] == 1

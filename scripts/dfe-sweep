@@ -51,8 +51,10 @@ workflow's latest completed run on the default branch with its warning and failu
 The workflows are listed once per repo and each active one's newest run is read from that
 workflow's own runs list, one call each; a disabled workflow is skipped. A tool GitHub refuses
 (403, 404), or a gh call that runs past ``gh_timeout_seconds``, is listed as not readable for
-that repo, never as zero, and the reason names the call. A timeout, a 5xx or a GitHub error page
-is retried twice inside that timeout, each retry logged as a warning.
+that repo, never as zero, and the reason names the call. A timeout is retried twice inside that
+timeout. A 5xx or a GitHub error page is retried up to six times with a backoff of at most 8 s.
+Each retry is logged as a warning. One read failing the same way on most members is reported
+once, under "all repos".
 
 WORK ITEMS, listed and summarised per member but never severity-ranked: the active issues, the
 scheduled issues, the issues to triage and the backlog. The backlog follows hyperi-ai's
