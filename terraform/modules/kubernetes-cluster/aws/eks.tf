@@ -328,12 +328,40 @@ locals {
   // what lets the roles below work with no credential in a pod.
   addons = ["coredns", "kube-proxy", "vpc-cni", "eks-pod-identity-agent", "aws-ebs-csi-driver"]
 
+  // The pods' own label, which the kube-dns Service selects on.
+  coredns_selector = { matchLabels = { "k8s-app" = "kube-dns" } }
+
+  // The add-on's own spread is a preferred anti-affinity, which a scheduler with one eligible node
+  // ignores, so both replicas can land together and one node loss ends cluster DNS. A custom list
+  // replaces the add-on's default, so its zone rule is restated beside the node rule.
+  //
+  // The node rule is hard, and a one-node cluster still schedules both replicas because it has one
+  // domain. A rolling update can still stack both pods until matchLabelKeys is confirmed in the
+  // add-on schema.
+  coredns_configuration = jsonencode({
+    topologySpreadConstraints = [
+      {
+        maxSkew           = 1
+        topologyKey       = "topology.kubernetes.io/zone"
+        whenUnsatisfiable = "ScheduleAnyway"
+        labelSelector     = local.coredns_selector
+      },
+      {
+        maxSkew           = 1
+        topologyKey       = "kubernetes.io/hostname"
+        whenUnsatisfiable = "DoNotSchedule"
+        labelSelector     = local.coredns_selector
+      },
+    ]
+  })
+
   // vpc-cni takes enableNetworkPolicy as the STRING "true", not a boolean. Without it nothing
   // enforces a NetworkPolicy object (helm/charts/network-policies).
   //
   // controller_tags reaches what these add-ons create themselves, which default_tags never sees:
   // ADDITIONAL_ENI_TAGS on pod network interfaces and extraVolumeTags on CSI volumes.
   addon_configuration = {
+    "coredns" = local.coredns_configuration
     "vpc-cni" = length(var.controller_tags) == 0 ? jsonencode({ enableNetworkPolicy = "true" }) : jsonencode({
       enableNetworkPolicy = "true"
       env                 = { ADDITIONAL_ENI_TAGS = jsonencode(var.controller_tags) }

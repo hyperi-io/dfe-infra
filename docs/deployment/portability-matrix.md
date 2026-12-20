@@ -140,6 +140,7 @@ What each target runs for each component. Managed Kafka is offered as its instan
 | Component | On-prem RKE2 | AWS | Azure | GCP |
 |---|---|---|---|---|
 | Kubernetes | RKE2 (standard) | EKS | AKS | GKE |
+| Cluster DNS replicas | the distro's CoreDNS, untouched | CoreDNS add-on, hard per-node spread | AKS CoreDNS, untouched | GKE kube-dns, untouched |
 | External DNS | estate CoreDNS record | Route53 | Azure DNS | Cloud DNS |
 | Secrets | OpenBao | Secrets Manager | Key Vault | Secret Manager |
 | Private CA / TLS | OpenBao PKI | ACME or AWS PCA | ACME or Key Vault | ACME or Google CAS |
