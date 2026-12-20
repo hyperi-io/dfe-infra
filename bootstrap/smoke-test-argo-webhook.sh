@@ -8,10 +8,15 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-# Argo logs "Received push event" only after the delivery's HMAC checks out against
-# argocd-secret's webhook.gogs.secret, so the line proves the hook exists, reaches
-# argocd-server and shares its secret with Forgejo. The admin credential is read
-# inside the Forgejo pod and never leaves it. No repository is written.
+# Argo logs "Received push event" only once it accepts a delivery: the HMAC checks out
+# against argocd-secret's webhook.gogs.secret, or no secret is set and nothing is
+# checked. So the line proves the hook exists, reaches argocd-server and that Argo
+# accepted the delivery with Forgejo's secret or with none. It does not prove a secret
+# is set. Forgejo sends each test delivery once and never retries, so the check fires up
+# to DFE_WEBHOOK_ATTEMPTS of them. A pass on the first is [PASS], a pass after a miss is
+# [WARN] with the evidence of each miss, and a miss on every attempt fails. The admin
+# credential is read inside the Forgejo pod and never leaves it. No repository is
+# written.
 #
 #   bash bootstrap/smoke-test-argo-webhook.sh [kubeconfig]
 #
@@ -26,23 +31,44 @@ NS_ARGOCD="${DFE_ARGOCD_NS:-argocd}"
 FORGEJO_DEPLOY="${DFE_FORGEJO_DEPLOY:-dfe-forgejo}"
 # Lines kept of each log printed when the delivery is not seen.
 EVIDENCE_LINES="${DFE_WEBHOOK_EVIDENCE_LINES:-40}"
-# Seconds Argo gets to log the delivery. The poll it replaces is 300.
+# Seconds Argo gets to log each delivery. The poll it replaces is 300.
 WAIT="${DFE_WEBHOOK_WAIT:-30}"
+# Test deliveries fired before the check fails.
+ATTEMPTS="${DFE_WEBHOOK_ATTEMPTS:-3}"
+# Seconds the last read of the logs waits first, for a delivery that lands after its window.
+GRACE="${DFE_WEBHOOK_GRACE:-10}"
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; WARN=0
 pass() { echo "  [PASS] $1"; PASS=$((PASS+1)); }
 fail() { echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
+# A pass that needed more than one delivery: it does not fail the run, and each one is counted.
+warn() { echo "  [WARN] $1"; WARN=$((WARN+1)); }
 
 # The webhook lines of both ends since $1 (a UTC RFC 3339 time), so a failed run says which
 # side dropped the delivery. A log that can't be read prints nothing and never fails the script.
 webhook_evidence() {
     local since="$1"
-    echo "  --- argocd-server log (webhook|push|hmac) since ${since}"
+    echo "  --- argocd-server log (webhook|push|hmac|restarting|discarding) since ${since}"
     { kubectl -n "${NS_ARGOCD}" logs deploy/argocd-server --since-time="${since}" 2>&1 \
-        | grep -iE 'webhook|push|hmac' | tail -n "${EVIDENCE_LINES}"; } || true
+        | grep -iE 'webhook|push|hmac|restarting|discarding' | tail -n "${EVIDENCE_LINES}"; } || true
     echo "  --- ${NS_FORGEJO}/${FORGEJO_DEPLOY} log (webhook|hook) since ${since}"
     { kubectl -n "${NS_FORGEJO}" logs "deploy/${FORGEJO_DEPLOY}" --since-time="${since}" 2>&1 \
         | grep -iE 'webhook|hook' | tail -n "${EVIDENCE_LINES}"; } || true
+}
+
+# True once argocd-server logs a push event since $1 (a UTC RFC 3339 time), polled every
+# 2s for WAIT seconds. grep reads to the end so kubectl never takes a SIGPIPE that
+# pipefail would turn into a miss.
+push_event_logged() {
+    local since="$1" waited
+    for ((waited = 0; waited < WAIT; waited += 2)); do
+        if kubectl -n "${NS_ARGOCD}" logs deploy/argocd-server --since-time="${since}" 2>/dev/null \
+            | grep -F 'Received push event' >/dev/null; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
 }
 
 echo "=== DFE Forgejo -> Argo push webhook ==="
@@ -80,29 +106,40 @@ if [[ -z "${hook_id}" ]]; then
     fail "no Argo webhook (a hook on /api/webhook) is registered on any Forgejo repo"
 else
     pass "Forgejo repo ${hook_repo} carries the Argo webhook (hook ${hook_id})"
-    before="$(date +%s)"
-    since="$(date -u -d "@${before}" +%Y-%m-%dT%H:%M:%SZ)"
-    code="$(forgejo_api POST "/repos/${hook_repo}/hooks/${hook_id}/tests" | tail -1)"
-    if [[ "${code}" != "204" ]]; then
-        fail "Forgejo refused the test delivery (HTTP ${code:-none})"
-    else
-        seen=false
-        for ((waited = 0; waited < WAIT; waited += 2)); do
-            if kubectl -n "${NS_ARGOCD}" logs deploy/argocd-server --since-time="${since}" 2>/dev/null \
-                | grep -q 'Received push event'; then
-                seen=true; break
-            fi
-            sleep 2
-        done
-        if [[ "${seen}" == "true" ]]; then
-            pass "Argo accepted the push event within ${WAIT}s (the repo poll is 300s)"
-        else
-            fail "Argo logged no push event ${WAIT}s after the test delivery: the hook, the route to argocd-server or webhook.gogs.secret is wrong"
-            webhook_evidence "${since}"
+    seen=false; refused=false; first_since=""; misses=""
+    for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
+        since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        [[ -n "${first_since}" ]] || first_since="${since}"
+        started="${SECONDS}"
+        code="$(forgejo_api POST "/repos/${hook_repo}/hooks/${hook_id}/tests" | tail -1)"
+        if [[ "${code}" != "204" ]]; then
+            fail "Forgejo refused the test delivery on attempt ${attempt} of ${ATTEMPTS} (HTTP ${code:-none})"
+            refused=true; break
         fi
+        if push_event_logged "${since}"; then
+            seen=true; break
+        fi
+        echo "  attempt ${attempt} of ${ATTEMPTS}: no push event within ${WAIT}s of the test delivery"
+        evidence="$(webhook_evidence "${since}")"
+        echo "${evidence}"
+        misses="${misses}miss ${attempt}, since ${since}:"$'\n'"${evidence}"$'\n'
+    done
+    if [[ "${seen}" == "true" ]]; then
+        took=$((SECONDS - started))
+        if (( attempt == 1 )); then
+            pass "Argo accepted the push event on attempt 1 of ${ATTEMPTS}, ${took}s after the test delivery (the repo poll is 300s)"
+        else
+            warn "Argo logged the push event on attempt ${attempt} of ${ATTEMPTS}, ${took}s after its test delivery, after $((attempt - 1)) missed (a lost or late delivery, evidence of each miss below)"
+            printf '%s' "${misses}" | sed 's/^/      /'
+        fi
+    elif [[ "${refused}" != "true" ]]; then
+        echo "  waiting ${GRACE}s for a late delivery, then reading both logs again since the first attempt"
+        sleep "${GRACE}"
+        webhook_evidence "${first_since}"
+        fail "no push event was logged within ${WAIT}s of any of ${ATTEMPTS} test deliveries. Forgejo sends each once and never retries, so a delivery lost or late, a wrong hook, a wrong route to argocd-server or a wrong webhook.gogs.secret all look like this. The log lines above tell them apart"
     fi
 fi
 
 echo ""
-echo "=== Results: ${PASS} passed, ${FAIL} failed ==="
+echo "=== Results: ${PASS} passed, ${FAIL} failed, ${WARN} warned ==="
 (( FAIL == 0 ))
