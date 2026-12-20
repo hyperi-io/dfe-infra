@@ -951,7 +951,13 @@ def _error_line(stderr: str, stdout: str) -> str:
     return lines[0] if lines else stdout.strip()[:200]
 
 
+# A stalled request is retried this many times, inside the call's timeout.
 GH_RETRIES = 2
+# A transient error that came back at once (a 5xx, an error page) is retried this many times.
+# The backoff 1, 2, 4, 8, 8, 8 s adds up to 31 s, so a 30 s GitHub outage on one endpoint is
+# ridden out and a sweep that meets a longer one stalls 31 s per call at most.
+GH_OUTAGE_RETRIES = 6
+GH_BACKOFF_CAP = 8
 # GitHub answers an overloaded request with an HTML or plain-text error page, which gh
 # reports as a JSON parse error with no status, or with a 5xx, and a cut-off body as
 # unexpected end. A request that stalls is stopped at its timeout, or by gh's own network
@@ -977,10 +983,11 @@ def _transient(exc: GhError) -> bool:
 def _run_gh(
     argv: list[str], label: str, timeout: float, on_retry: Notify | None = None
 ) -> list:
-    """Run gh, retrying a transient error up to GH_RETRIES times.
+    """Run gh, retrying a transient error.
 
-    The attempts split ``timeout`` between them, so a stalled request is retried without
-    the call running past its timeout by more than the backoff of a few seconds.
+    A stalled request is retried up to GH_RETRIES times, and the attempts split ``timeout``
+    between them. Any other transient error is retried up to GH_OUTAGE_RETRIES times,
+    with a backoff capped at GH_BACKOFF_CAP seconds.
 
     Args:
         argv: The gh command.
@@ -1000,11 +1007,12 @@ def _run_gh(
         try:
             return _run_gh_once(argv, label, per_attempt)
         except GhError as exc:
-            if attempt == GH_RETRIES or not _transient(exc):
+            limit = GH_RETRIES if exc.timed_out else GH_OUTAGE_RETRIES
+            if attempt >= limit or not _transient(exc):
                 raise
             if on_retry is not None:
-                on_retry(f"retry {attempt + 1} of {GH_RETRIES} after {exc.reason}")
-        time.sleep(2**attempt)
+                on_retry(f"retry {attempt + 1} of {limit} after {exc.reason}")
+        time.sleep(min(2**attempt, GH_BACKOFF_CAP))
         attempt += 1
 
 
@@ -2118,6 +2126,43 @@ def rank(findings: Iterable[Finding]) -> list[Finding]:
     )
 
 
+# Unreadable entries for one tool and one endpoint on at least this many members, and on more
+# than half of them, are one GitHub outage and report as one entry.
+OUTAGE_MIN_REPOS = 3
+ALL_REPOS = "all repos"
+
+
+def collapse_outage(results: list[RepoResult]) -> list[Unreadable]:
+    """The members' unreadable entries, with a read that failed the same way on most repos as one.
+
+    A read that failed for the same tool and endpoint on at least OUTAGE_MIN_REPOS members and
+    more than half of them is the endpoint failing, not those repos, so one entry under
+    ALL_REPOS names the endpoint, the error and the repo count. A repo that fails alone keeps
+    its own entry.
+    """
+    flat = [u for result in results for u in result.unreadable]
+    groups: dict[tuple[str, str], set[str]] = {}
+    for entry in flat:
+        groups.setdefault((entry.tool, _endpoint_reason(entry)), set()).add(entry.repo)
+    members = len({result.member.repo for result in results})
+    outages = {
+        key: len(repos)
+        for key, repos in groups.items()
+        if len(repos) >= OUTAGE_MIN_REPOS and len(repos) * 2 > members
+    }
+    kept = [u for u in flat if (u.tool, _endpoint_reason(u)) not in outages]
+    collapsed = [
+        Unreadable(ALL_REPOS, tool, f"{reason} ({count} of {members} repos)")
+        for (tool, reason), count in outages.items()
+    ]
+    return [*collapsed, *kept]
+
+
+def _endpoint_reason(entry: Unreadable) -> str:
+    """The entry's reason with its own repo replaced by ``*``, so repos compare equal."""
+    return re.sub(rf"{re.escape(entry.repo)}(?![\w.-])", "*", entry.reason)
+
+
 def build_report(
     stack: str,
     results: list[RepoResult],
@@ -2144,8 +2189,7 @@ def build_report(
         each unreadable tool unreadable_gates names.
     """
     findings = rank(all_findings(results))
-    member_unreadable = chain.from_iterable(result.unreadable for result in results)
-    unreadable = [*org_unreadable, *member_unreadable]
+    unreadable = [*org_unreadable, *collapse_outage(results)]
     wanted = set(tools) - set(WORK_TOOLS)
     enabled = [tool for tool in TOOLS if tool in wanted]
     issues = list(chain.from_iterable(result.issues for result in results))
