@@ -1344,6 +1344,32 @@ def test_preflight_and_apply_take_the_clickhouse_credentials_and_accept_flags() 
         assert defaults.accept_unsynced == []
 
 
+@pytest.mark.parametrize("verb", ["plan", "preflight", "apply", "rollback"])
+def test_every_verb_that_reads_the_deploy_repo_can_attach_to_the_bundled_one(
+    verb: str,
+) -> None:
+    parser = argparse.ArgumentParser()
+    u.add_upgrade_subparser(parser.add_subparsers())
+    to = ["--to", "1.1.0"] if verb == "rollback" else []
+    args = parser.parse_args(
+        [
+            "upgrade",
+            verb,
+            "--deploy",
+            "d",
+            *to,
+            "--bundled-forgejo",
+            "--forgejo-repo",
+            "r",
+        ]
+    )
+    assert args.bundled_forgejo is True
+    assert args.forgejo_repo == "r"
+    plain = parser.parse_args(["upgrade", verb, "--deploy", "d", *to])
+    assert plain.bundled_forgejo is False
+    assert plain.forgejo_owner is None
+
+
 def test_check_clickhouse_merges_refuses_when_one_pod_of_several_is_merging(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

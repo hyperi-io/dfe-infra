@@ -21,7 +21,7 @@
                            [--skip-cluster-check] [--target-revision <ref>]
     dfe-ops upgrade migrate-values --deploy <dir> [--check]
 
-apply and rollback also take --bundled-forgejo [--forgejo-repo <name>] [--forgejo-owner <user>]
+plan, preflight, apply and rollback also take --bundled-forgejo [--forgejo-repo <name>] [--forgejo-owner <user>]
 when --deploy is a checkout of the bundled in-cluster Forgejo deploy repo.
 
 Every verb takes `--deploy`, a dfe-deploy checkout (its `pins.yaml` names the
@@ -5418,7 +5418,8 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         help="where the plan is written (default: .tmp/upgrades/<from>-to-<to>.md in this dfe-infra "
         "checkout, outside the deploy repo, whose untracked files preflight refuses)",
     )
-    plan.set_defaults(func=cmd_upgrade_plan)
+    _add_bundled_args(plan)
+    plan.set_defaults(func=_with_bundled_repo(cmd_upgrade_plan))
 
     preflight = verbs.add_parser(
         "preflight",
@@ -5438,7 +5439,8 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
     _add_deploy_target_args(preflight)
     _add_preflight_args(preflight)
     _add_cloud_arg(preflight)
-    preflight.set_defaults(func=cmd_upgrade_preflight)
+    _add_bundled_args(preflight)
+    preflight.set_defaults(func=_with_bundled_repo(cmd_upgrade_preflight))
 
     apply_ = verbs.add_parser(
         "apply",
