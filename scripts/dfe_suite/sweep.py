@@ -147,7 +147,7 @@ PULLS_JQ = (
 )
 # Renovate names the branch and titles the PR for lock file maintenance, and refreshes it weekly.
 LOCK_MAINTENANCE = re.compile(r"lock[ -]file[ -]maintenance", re.IGNORECASE)
-# A security fix carries Renovate's `security` label or names a vulnerability in its body.
+# A security fix has Renovate's `[SECURITY]` title or `security` label, or names a vulnerability in its body.
 SECURITY_PR = re.compile(r"vulnerab|\bsecurity\b|\bGHSA-|\bCVE-\d", re.IGNORECASE)
 LOCK_MAINTENANCE_NOTE = "rolling lock maintenance, not gating"
 # A bot's issue body is kept so the Renovate dashboard can be read; nobody else's is fetched.
@@ -1207,7 +1207,8 @@ def is_rolling_lock_maintenance(row: dict) -> bool:
     if not named:
         return False
     labels = " ".join(str(label) for label in row.get("labels") or [])
-    return not SECURITY_PR.search(f"{labels} {_text(row.get('body'))}")
+    marked = f"{_text(row.get('title'))} {labels} {_text(row.get('body'))}"
+    return not SECURITY_PR.search(marked)
 
 
 def bot_pr_findings(

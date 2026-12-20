@@ -4192,6 +4192,7 @@ _LOCK_PR = {
         ({"title": "chore: Lock File Maintenance", "head": "renovate/x"}, False),
         ({"title": "chore: refresh", "head": "renovate/lock-file-maintenance"}, False),
         ({"labels": ["dependencies", "security"]}, True),
+        ({"title": "[SECURITY] fix(deps): Lock file maintenance"}, True),
         ({"body": _LOCK_BODY + "\nFixes GHSA-abcd-1234-wxyz"}, True),
         ({"body": _LOCK_BODY + "\nVulnerabilities: CVE-2026-1234"}, True),
         (
