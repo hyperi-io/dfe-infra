@@ -163,7 +163,9 @@ def remove_run_source(run: cases.Run, case: cases.Case, api_url: str) -> None:
         )
         # A delete that leaves the source behind gives every team a view over a
         # table that no longer exists.
-        state, detail = steps.assert_hyperdx_source_gone(run.engine, case.name)
+        state, detail = steps.assert_hyperdx_source_gone(
+            run.engine, case.name, steps.HYPERDX_GONE_DEADLINE
+        )
         driver.results.append(
             wizard.StepResult("hyperdx-source-removed", state, detail)
         )

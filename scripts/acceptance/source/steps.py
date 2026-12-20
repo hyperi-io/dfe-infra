@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from types import ModuleType
 
+from acceptance import review
 from acceptance.clients import (
     RECORD_TEXT,
     RUN_NAME,
@@ -63,6 +64,9 @@ IDLE_WINDOW = 120
 # while the instance holds work. scalo exports on a 60 s interval.
 WORK_DEADLINE = 180.0
 WORK_POLL_SECONDS = 15.0
+# A held delete finishes on the engine's converge tick after its review merges,
+# the same tick as a merged deploy, so the HyperDX listing gets the deploy's bound.
+HYPERDX_GONE_DEADLINE = review.DEPLOY_DEADLINE
 # The wrapper an Elastic Agent puts round each vendor line, in the shape of
 # dfe-transform-elastic's tests/envelopes/beats/agent_cisco_ios.json.
 AGENT_NAME = "dfe-acceptance"
@@ -1325,14 +1329,32 @@ def assert_hyperdx_source(engine: Engine, name: str) -> tuple[str, str]:
     )
 
 
-def assert_hyperdx_source_gone(engine: Engine, name: str) -> tuple[str, str]:
-    """The step result for `name` being off every team after teardown."""
-    holding, _, refused = hyperdx_teams_holding(engine, name)
-    if refused:
-        return "skipped", refused
-    if holding:
-        return "failed", f"HyperDX source {name} still on {', '.join(holding)}"
-    return "done", f"HyperDX source {name} is gone from every team"
+def assert_hyperdx_source_gone(
+    engine: Engine, name: str, deadline: float
+) -> tuple[str, str]:
+    """The step result for `name` being off every team after teardown.
+
+    The listing is read until the source goes or *deadline* seconds pass, because
+    a delete held for review leaves HyperDX to the engine's next converge tick.
+    """
+    started = time.monotonic()
+    while True:
+        holding, _, refused = hyperdx_teams_holding(engine, name)
+        if refused:
+            return "skipped", refused
+        waited = time.monotonic() - started
+        if not holding:
+            return (
+                "done",
+                f"HyperDX source {name} is gone from every team after {waited:.0f}s",
+            )
+        if waited >= deadline:
+            return (
+                "failed",
+                f"HyperDX source {name} still on {', '.join(holding)} "
+                f"{deadline:.0f}s after the delete",
+            )
+        time.sleep(review.POLL_SECONDS)
 
 
 def record_hyperdx_source(driver, engine: Engine, name: str, deployed: dict) -> None:

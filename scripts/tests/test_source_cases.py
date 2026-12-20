@@ -46,7 +46,12 @@ sys.path.insert(0, str(SCRIPTS))
 
 from acceptance import clients, review  # noqa: E402
 from acceptance.source import cases, fetcher, steps, syslog  # noqa: E402
-from acceptance.source.run import build_parser, teardown, walk  # noqa: E402
+from acceptance.source.run import (  # noqa: E402
+    build_parser,
+    remove_run_source,
+    teardown,
+    walk,
+)
 
 PROGRAM = "# a filebeat program\n" * 8
 TABLE = "zone,offset\nUTC,0\n"
@@ -3642,6 +3647,79 @@ class TestWhatTheRunTidiesUp:
             )
             == []
         )
+
+
+class ConvergeTick:
+    """An engine whose HyperDX listing drops a deleted source once its clock passes *tick*.
+
+    None never drops it. ``sleep`` and ``monotonic`` stand in for ``steps.time``.
+    """
+
+    TEAM = "dfe_query_reader"
+
+    def __init__(self, name: str, tick: float | None, listing: int) -> None:
+        self.name, self.tick, self.listing = name, tick, listing
+        self.verify, self.token = False, "t"
+        self.clock = 0.0
+
+    def call(self, method, path, body=None):
+        if path != "/hyperdx/sources":
+            return reply(200, {"name": self.name})
+        if self.listing != 200:
+            return reply(self.listing, {})
+        held = self.tick is None or self.clock < self.tick
+        sources = [{"name": self.name}] if held else []
+        return reply(200, {"teams": [{"team_name": self.TEAM, "sources": sources}]})
+
+    def sleep(self, seconds: float) -> None:
+        self.clock += seconds
+
+    def monotonic(self) -> float:
+        return self.clock
+
+
+class TestTheHyperdxSourceRemovedRow:
+    """A held delete leaves HyperDX to the engine's converge tick after the merge.
+
+    The tick lands up to a converge interval later, so one read can fail a delete
+    that finishes seconds after it.
+    """
+
+    NAME = "fb0123abcd"
+
+    @pytest.mark.parametrize(
+        ("tick", "listing", "state"),
+        [
+            pytest.param(0.0, 200, "done", id="gone_on_the_first_read"),
+            pytest.param(5.0, 200, "done", id="gone_on_a_tick_5s_after_the_merge"),
+            pytest.param(60.0, 200, "done", id="gone_a_whole_converge_interval_later"),
+            pytest.param(None, 200, "failed", id="never_gone"),
+            pytest.param(0.0, 404, "skipped", id="no_listing_on_this_engine"),
+        ],
+    )
+    def test_the_row_reads_the_listing_until_the_tick(
+        self, monkeypatch, tick, listing, state
+    ):
+        engine = ConvergeTick(self.NAME, tick, listing)
+        monkeypatch.setattr(steps, "time", engine)
+        monkeypatch.setattr(
+            "acceptance.source.run.remove_source", lambda *_a: f"removed {self.NAME}"
+        )
+        run = types.SimpleNamespace(
+            driver=types.SimpleNamespace(results=[]),
+            engine=engine,
+            args=types.SimpleNamespace(keep=False),
+        )
+        case = types.SimpleNamespace(name=self.NAME, owns_source=True)
+
+        remove_run_source(run, case, "https://dfe.example")
+
+        row = {row.slug: row for row in run.driver.results}["hyperdx-source-removed"]
+        assert row.status == state
+        if state == "failed":
+            bound = steps.HYPERDX_GONE_DEADLINE
+            assert f"{bound:.0f}s after the delete" in row.detail
+            assert engine.clock >= bound, "the row gives up only at its bound"
 
 
 # --- the syslog case ----------------------------------------------------------
