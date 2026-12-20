@@ -278,10 +278,27 @@ _SECRET_ARN_ATTRIBUTE = {
 }
 
 
+def _mapping(value: object) -> Mapping[str, object]:
+    """`value` when it is a mapping, else an empty one: `tofu show -json` omits a key that holds nothing."""
+    return value if isinstance(value, Mapping) else {}
+
+
+def _mappings(value: object) -> list[Mapping[str, object]]:
+    """The mappings in `value` when it is a list, else none."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, Mapping)]
+
+
+def _root_module(state: Mapping[str, object]) -> Mapping[str, object]:
+    """The root module of a `tofu show -json` body, empty when the state holds no values."""
+    return _mapping(_mapping(state.get("values")).get("root_module"))
+
+
 def _state_resources(module: Mapping[str, object]) -> list[Mapping[str, object]]:
     """Every resource in one `tofu show -json` module and the modules below it."""
-    found = list(module.get("resources", []))  # type: ignore[arg-type]
-    for child in module.get("child_modules", []):  # type: ignore[union-attr]
+    found = _mappings(module.get("resources"))
+    for child in _mappings(module.get("child_modules")):
         found += _state_resources(child)
     return found
 
@@ -310,9 +327,10 @@ def stale_state_addresses(state: Mapping[str, object]) -> list[str]:
     and the provider keeps it in state: every destroy then fails on the same two reads.
     DescribeSecret is not tag-conditioned, so it tells the two cases apart.
     """
-    root = (state.get("values") or {}).get("root_module") or {}  # type: ignore[union-attr]
     held = [
-        r for r in _state_resources(root) if str(r.get("type")) in _SECRET_ARN_ATTRIBUTE
+        r
+        for r in _state_resources(_root_module(state))
+        if str(r.get("type")) in _SECRET_ARN_ATTRIBUTE
     ]
     gone = {arn for arn in {_owning_arn(r) for r in held} if arn and _secret_gone(arn)}
     # The address is read off the resource itself, never off its values, which hold the secret.
@@ -322,7 +340,7 @@ def stale_state_addresses(state: Mapping[str, object]) -> list[str]:
 def _owning_arn(resource: Mapping[str, object]) -> str:
     """The ARN of the secret a secret or secret-version resource belongs to."""
     attribute = _SECRET_ARN_ATTRIBUTE[str(resource.get("type"))]
-    return str((resource.get("values") or {}).get(attribute, ""))  # type: ignore[union-attr]
+    return str(_mapping(resource.get("values")).get(attribute, ""))
 
 
 def kafka_provider(record: Mapping[str, object]) -> str:
@@ -588,10 +606,9 @@ def nothing_left(root: Path, env: Mapping[str, str]) -> bool:
     state = state_json(root, env)
     if not state:
         return False
-    root_module = (state.get("values") or {}).get("root_module") or {}  # type: ignore[union-attr]
     return not [
         r
-        for r in _state_resources(root_module)
+        for r in _state_resources(_root_module(state))
         if r.get("mode", "managed") == "managed"
     ]
 

@@ -496,8 +496,27 @@ def test_an_unreadable_secret_leaves_the_state_alone_and_still_destroys(
     assert [c[0][0] for c in calls] == ["init", "destroy"]
 
 
-def test_no_state_answer_prunes_nothing() -> None:
-    assert cloud_reaper.stale_state_addresses({}) == []
+@pytest.mark.parametrize(
+    "state",
+    [
+        {},
+        {"values": None},
+        {"values": {"root_module": None}},
+        {"values": {"root_module": {"resources": None, "child_modules": None}}},
+        {"values": {"root_module": {"resources": ["not-a-resource", 3]}}},
+        {"values": {"root_module": {"child_modules": [{"resources": None}, "x"]}}},
+    ],
+    ids=[
+        "empty",
+        "null-values",
+        "null-root",
+        "null-lists",
+        "junk-resources",
+        "junk-children",
+    ],
+)
+def test_no_state_answer_or_an_odd_one_prunes_nothing(state: dict) -> None:
+    assert cloud_reaper.stale_state_addresses(state) == []
 
 
 # --- vendor credentials ------------------------------------------------------------------
