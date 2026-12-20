@@ -6,7 +6,7 @@
 
 This is the native `JSON` type, the one that replaced the experimental `Object('json')`. The two behave very differently. `Object('json')` unified every path to a single least-common-type and used `col['key']` map access. The native type stores each path as a typed sub-column with dot access. A lot of older docs, blog posts and answers still describe the old one, so double-check anything you bring across. Facts here are from the live ClickHouse docs. Check the defaults against your server before relying on them.
 
-The `JSON` type stores semi-structured data column-wise. Every JSON path is inferred and stored as a **typed sub-column of its own** on disk, up to `max_dynamic_paths` (default 1024). Paths beyond that spill into a shared `Map(String,String)`, which is slower to read (see the options below). So you query a field by its path and get back a typed value, not a slice of serialised text. That makes `WHERE json.response_code = 200` a typed integer comparison instead of a string match against a blob. It replaces the deprecated experimental `Object('json')` / old `JSON` implementation entirely.
+The `JSON` type stores semi-structured data column-wise. Every JSON path is inferred and stored as a **typed sub-column of its own** on disk, up to `max_dynamic_paths` (2048 on DFE's `_json` columns, against ClickHouse's default of 1024). Paths beyond that spill into a shared `Map(String,String)`, which is slower to read (see the options below). So you query a field by its path and get back a typed value, not a slice of serialised text. That makes `WHERE json.response_code = 200` a typed integer comparison instead of a string match against a blob. It replaces the deprecated experimental `Object('json')` / old `JSON` implementation entirely.
 
 ## Why it replaced `Object('json')`
 
@@ -30,7 +30,7 @@ DFE requires ClickHouse 26.2 or later, the floor stated in [Which ClickHouse to 
 )
 ```
 
-| Option | Default | Description |
+| Option | ClickHouse default | Description |
 | --- | --- | --- |
 | `max_dynamic_paths` | `1024` | Paths stored as separate sub-columns, per block |
 | `max_dynamic_types` | `32` | Types one `Dynamic` path column keeps separate |
@@ -39,6 +39,8 @@ DFE requires ClickHouse 26.2 or later, the floor stated in [Which ClickHouse to 
 | `SKIP REGEXP 'rx'` | - | Skip all paths matching the regex |
 
 Paths past `max_dynamic_paths` spill into a shared `Map(String,String)`, which is slower to read. A path with a type hint reads back as that exact type, not `Dynamic`.
+
+DFE's common headers in `dfe-schemas` set `max_dynamic_paths: 2048` on `_json`, so a wide source such as Filebeat keeps its paths as sub-columns. A table takes that value with `max_dynamic_paths: inherit`.
 
 The ClickHouse docs say not to set `max_dynamic_paths` above about 10,000 on local filesystems, or 1,024 on remote or object storage.
 
