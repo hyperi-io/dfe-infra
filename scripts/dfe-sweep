@@ -130,7 +130,10 @@ A zone the host's tz database does not know is a run error naming the setting, f
 
 The gating line follows it, the gating count first and what does not gate after it:
 ``*Gating: 14* -- 11 findings, 3 active issues. Not gating: backlog 5 (P0 1, unprioritised 4),
-2 scheduled, 1 to triage, 2 label drift``. A not-readable count is added on whichever side its
+2 scheduled, 1 to triage, 2 label drift``. A Renovate lock file maintenance PR with no
+security or vulnerability marker in its labels or body is listed as a finding but does not gate: its
+title ends ``rolling lock maintenance, not gating`` and the line counts it as ``N rolling lock
+maintenance``. A not-readable count is added on whichever side its
 tools fall. A sweep with nothing open at all says ``All clear: nothing open on any member.``
 instead.
 
@@ -140,8 +143,8 @@ day, then whole days, floored, as ``(6d)``. A line that is clipped is cut before
 through it. A not-readable line has no age. A backlog drift line takes the age of its issue.
 
 ``stats`` always carries every key above as an integer, counted from the same findings as the
-summary's lines. ``gating`` is ``findings`` plus ``issues`` plus each not-readable tool other
-than the backlog. ``findings`` counts every finding, ``issues`` the active issues and
+summary's lines. ``gating`` is gating findings plus ``issues`` plus each not-readable tool other
+than the backlog. ``findings`` counts every finding including a rolling lock maintenance PR, ``issues`` the active issues and
 ``backlog`` the backlog. critical and high count code scanning, Dependabot and repository
 advisories only, the numbers on the Security line. A secret alert counts under ``secrets`` and a
 failed main run under ``ci_failing`` instead. medium and low count every tool, as the Medium
@@ -154,7 +157,8 @@ per finding and work item in every group, in posting order, including a row the 
 cut from ``detail``. ``group`` is the group's name in ``detail``, and ``line`` is the row's line
 exactly as ``detail`` renders it, escaped, clipped and ending in its age, so it changes as the
 row ages while its key does not. ``gates`` is true for a row that counts toward ``gating``:
-every finding, every active issue and each not-readable tool but the backlog. It is false for a
+every finding but a rolling lock maintenance PR, every active issue and each not-readable tool but
+the backlog. It is false for a rolling lock maintenance PR, a
 scheduled issue, an issue to triage, a backlog item, label drift and a backlog that was not
 readable, so the gating count is zero exactly when no entry has ``gates`` true. A key appears
 once per output, for the first row that has it, and stays the same from run to run while the

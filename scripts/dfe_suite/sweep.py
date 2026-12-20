@@ -139,10 +139,17 @@ SECRET_SCANNING_JQ = (
 ADVISORY_JQ = (
     ".[] | {ghsa_id, cve_id, html_url, summary, severity, state, created_at} | tojson"
 )
+# A bot's PR body and labels are kept so lock file maintenance can be told from a security fix.
 PULLS_JQ = (
-    ".[] | {number, title, html_url, created_at, user: .user.login, draft, head: .head.ref}"
-    " | tojson"
+    ".[] | {number, title, html_url, created_at, user: .user.login, draft, head: .head.ref,"
+    " labels: [.labels[].name],"
+    ' body: (if .user.type == "Bot" then .body else null end)} | tojson'
 )
+# Renovate names the branch and titles the PR for lock file maintenance, and refreshes it weekly.
+LOCK_MAINTENANCE = re.compile(r"lock[ -]file[ -]maintenance", re.IGNORECASE)
+# A security fix carries Renovate's `security` label or names a vulnerability in its body.
+SECURITY_PR = re.compile(r"vulnerab|\bsecurity\b|\bGHSA-|\bCVE-\d", re.IGNORECASE)
+LOCK_MAINTENANCE_NOTE = "rolling lock maintenance, not gating"
 # A bot's issue body is kept so the Renovate dashboard can be read; nobody else's is fetched.
 ISSUES_JQ = (
     ".[] | {number, title, html_url, created_at, user: .user.login, type: .type.name,"
@@ -346,6 +353,8 @@ class Finding:
         url: Where GitHub shows it.
         created_at: When GitHub first reported it.
         extra: The tool-specific fields behind the title.
+        gates: Whether the item counts toward the gating total. False only for a rolling item
+            the sweep reports without blocking on, such as lock file maintenance.
     """
 
     repo: str
@@ -356,6 +365,7 @@ class Finding:
     url: str
     created_at: str
     extra: dict = field(default_factory=dict)
+    gates: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -1184,22 +1194,43 @@ def advisory_findings(repo: str, rows: list[dict]) -> list[Finding]:
     return findings
 
 
+def is_rolling_lock_maintenance(row: dict) -> bool:
+    """Whether a bot PR is lock file maintenance carrying no security fix.
+
+    Renovate recreates that PR weekly and its bumps are mostly inside the release-age
+    cooldown, so it can never be merged on demand. A PR whose labels or body mark a
+    security or vulnerability fix is not rolling and keeps gating.
+    """
+    named = LOCK_MAINTENANCE.search(
+        f"{_text(row.get('title'))} {_text(row.get('head'))}"
+    )
+    if not named:
+        return False
+    labels = " ".join(str(label) for label in row.get("labels") or [])
+    return not SECURITY_PR.search(f"{labels} {_text(row.get('body'))}")
+
+
 def bot_pr_findings(
     repo: str, rows: list[dict], bot_logins: frozenset[str]
 ) -> list[Finding]:
-    """Open pull requests whose author is one of the bot logins."""
+    """Open pull requests whose author is one of the bot logins.
+
+    Rolling lock maintenance is reported with ``gates`` False and says why in its title.
+    """
     findings = []
     for row in rows:
         author = _text(row.get("user"))
         if author not in bot_logins:
             continue
+        rolling = is_rolling_lock_maintenance(row)
+        note = f" - {LOCK_MAINTENANCE_NOTE}" if rolling else ""
         findings.append(
             Finding(
                 repo=repo,
                 tool="bot_prs",
                 id=_text(row.get("number")),
                 severity="low",
-                title=f"#{row.get('number')} {_text(row.get('title'))} ({author})",
+                title=f"#{row.get('number')} {_text(row.get('title'))} ({author}){note}",
                 url=_text(row.get("html_url")),
                 created_at=_text(row.get("created_at")),
                 extra={
@@ -1207,6 +1238,7 @@ def bot_pr_findings(
                     "branch": row.get("head"),
                     "draft": row.get("draft"),
                 },
+                gates=not rolling,
             )
         )
     return findings
@@ -2186,7 +2218,8 @@ def build_report(
         items ``issues`` (the active issues, which gate), ``scheduled`` and ``triage`` (which do
         not), ``backlog`` and ``backlog_drift``, ``unreadable`` and ``totals``, plus ``bridge``
         when given. ``totals.gating`` counts what gates: every finding, every active issue and
-        each unreadable tool unreadable_gates names.
+        each unreadable tool unreadable_gates names. A finding whose ``gates`` is False
+        is listed but not counted there.
     """
     findings = rank(all_findings(results))
     unreadable = [*org_unreadable, *collapse_outage(results)]
@@ -2200,6 +2233,7 @@ def build_report(
     drift = list(chain.from_iterable(result.drift for result in results))
     # Counted per repo and tool, the unit the Slack keys carry, so the two totals agree.
     blocked = len({(u.repo, u.tool) for u in unreadable if unreadable_gates(u.tool)})
+    gating_findings = sum(f.gates for f in findings)
     report = {
         "generated_at": generated_at or datetime.now(UTC).isoformat(timespec="seconds"),
         "stack": stack,
@@ -2227,8 +2261,8 @@ def build_report(
             "findings": len(findings),
             "unreadable": len(unreadable),
             "gating": {
-                "total": len(findings) + len(issues) + blocked,
-                "findings": len(findings),
+                "total": gating_findings + len(issues) + blocked,
+                "findings": gating_findings,
                 "issues": len(issues),
                 "unreadable": blocked,
             },
@@ -2673,10 +2707,16 @@ def _gating_line(report: dict, stats: dict[str, int], model: BacklogModel) -> st
     """
     blocked = report["totals"]["gating"]["unreadable"]
     work = report["totals"]["work_items"]
-    gating = [f"{stats['findings']} findings", f"{stats['issues']} active issues"]
+    gating = [
+        f"{report['totals']['gating']['findings']} findings",
+        f"{stats['issues']} active issues",
+    ]
     if blocked:
         gating.append(f"{blocked} not readable")
     ungated = []
+    rolling = sum(not f.get("gates", True) for f in report["findings"])
+    if rolling:
+        ungated.append(f"{rolling} rolling lock maintenance")
     if stats["backlog"]:
         priorities = _tally(
             (r["priority"] for r in report["backlog"]),
@@ -2945,6 +2985,10 @@ def _always_gates(row: dict) -> bool:
     return True
 
 
+def _finding_gates(row: dict) -> bool:
+    return row.get("gates", True)
+
+
 def _never_gates(row: dict) -> bool:
     return False
 
@@ -2969,7 +3013,9 @@ def slack_groups(report: dict, model: BacklogModel) -> list[SlackGroup]:
             note = f"{len(rows)} ({_severity_note(rows)})"
             line = _dated(_finding_line, now)
             groups.append(
-                SlackGroup(name, note, _by_repo(rows), line, finding_key, _always_gates)
+                SlackGroup(
+                    name, note, _by_repo(rows), line, finding_key, _finding_gates
+                )
             )
     issues, backlog = report["issues"], report["backlog"]
     priorities = _tally(
