@@ -2885,6 +2885,36 @@ def _stamp_git_content(
     return moved
 
 
+def _promote_content(
+    block: list[str], from_pins: dict, org: str, held: list[str]
+) -> list[str]:
+    """Move each prerelease content tag to the vX.Y.Z its repo promoted it to.
+
+    A release stack ships no prerelease, and `hyperi-ci promote` tags the rc's
+    own commit vX.Y.Z, so that tag is the release of what the rc pinned. A repo
+    without it holds its pin, and the release check names it.
+    """
+    moved: list[str] = []
+    for name, current in sorted(from_pins.get("content", {}).items()):
+        key = semver_key(current)
+        if key is None or key[3] == 1:
+            continue
+        plain = f"v{key[0]}.{key[1]}.{key[2]}"
+        try:
+            promoted = registry_pins.tag_exists(org, name, plain)
+        except registry_pins.RegistryError as exc:
+            raise SystemExit(
+                f"error: cannot read {org}/{name} tag {plain}: {exc}"
+            ) from exc
+        if not promoted:
+            held.append(f"{name} {current} (no {plain} tag yet)")
+            continue
+        if not _rewrite_scalar(block, "content", name, plain):
+            raise SystemExit(f"error: no content.{name} pin to rewrite")
+        moved.append(f"{name} {current} -> {plain} (promoted)")
+    return moved
+
+
 def _restate_ref_evidence(
     block: list[str], key: str, sha: str, subject: str, date: str
 ) -> None:
@@ -3017,14 +3047,16 @@ def cmd_cut(args: argparse.Namespace) -> int:
     omission, drops the comments on every pin it holds (stack_comments), then
     moves each DFE-owned app to its newest published tag of the
     kinds the new stack's maturity takes (vX.Y.Z-rc.N or plain vX.Y.Z below
-    `release`, plain vX.Y.Z only at `release`) and repins the matching image digest, then repins every thin chart at the version
+    `release`, plain vX.Y.Z only at `release`) and repins the matching image digest, never to a tag
+    older than its current pin, then repins every thin chart at the version
     its tag names (repin_charts). Third-party pins carry over untouched: those are
     Renovate's to move, and several are deliberately held below a ceiling (the
     ClickHouse LTS line, the Kafka version strimzi supports).
 
     A content entry recorded as a git commit rather than a tag is re-resolved
     here too, so the new stack names the exact ref that ran it, and its
-    evidence comment is rewritten to cite the commit it moved to.
+    evidence comment is rewritten to cite the commit it moved to. A release cut
+    moves each prerelease content tag to its promoted vX.Y.Z (_promote_content).
 
     `stack.previous` is DERIVED, not cloned: the source block is by definition
     the new version's predecessor, so cut re-points it at `--from`, and also at
@@ -3144,6 +3176,17 @@ def cmd_cut(args: argparse.Namespace) -> int:
         if _norm_version(tag) == _norm_version(current):
             held.append(f"{app} {current} (already latest)")
             continue
+        current_key, found_key = semver_key(current), semver_key(tag)
+        if (
+            current_key is not None
+            and found_key is not None
+            and found_key < current_key
+        ):
+            # A release cut sees only plain tags, so an unpromoted rc would go back to the last release.
+            held.append(
+                f"{app} {current} (newest {'rc or release' if want_rc else 'release'} {tag} is older)"
+            )
+            continue
         if not _rewrite_scalar(block, "apps", app, tag):
             raise SystemExit(f"error: no apps.{app} pin in {from_name} to rewrite")
         # An app only reaches here once it has a published release, so a missing
@@ -3175,6 +3218,8 @@ def cmd_cut(args: argparse.Namespace) -> int:
             moved += repin_charts(block, args.org, host, held, only=app)
     else:
         moved += _stamp_git_content(block, from_pins, args.org, held)
+        if not want_rc:
+            moved += _promote_content(block, from_pins, args.org, held)
         # After the tags move, so each chart is read at the version its tag now names.
         moved += repin_charts(block, args.org, host, held)
 
