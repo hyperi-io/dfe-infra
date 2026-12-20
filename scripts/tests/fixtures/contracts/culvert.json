@@ -60,7 +60,7 @@
   "keda": null,
   "base_image": "",
   "builder_image": "",
-  "python_version": "3.14",
+  "python_version": "3.15",
   "native_deps": {
     "apt_repos": [],
     "apt_packages": [],
@@ -109,5 +109,6 @@
       "SETUID"
     ]
   },
-  "singleton": true
+  "singleton": true,
+  "openssl_conf": ""
 }
