@@ -4,13 +4,11 @@
 
 > **Coming from a lakehouse?** This column does the job a `VARIANT` column or `_rescued_data` does in a warehouse. An unmapped path is queryable by name from the first event, as `Dynamic`. A type hint in the `dfe-schemas` meta schema fixes its type, and promoting it gives it a column when it's hot. More in [coming from a lakehouse](../docs-site/content-root/coming-from-lakehouse.md#schema-first-or-land-then-promote).
 
-This is the native `JSON` type, the one that replaced the experimental `Object('json')`. The two behave very differently. `Object('json')` unified every path to a single least-common-type and used `col['key']` map access. The native type stores each path as a typed sub-column with dot access. A lot of older docs, blog posts and answers still describe the old one, so double-check anything you bring across. Facts here are from the live ClickHouse docs. Check the defaults against your server before relying on them.
+This is the current native `JSON` type (DFE 2.2 up) that replaced the experimental `Object('json')` (DFE 2.1 and below, wrapped in cotton wool code in the HyperI ClickHouse fork) in ClickHouse 25.x. The two behave very differently. `Object('json')` unified every path to a single least-common-type and used `col['key']` map access. The native type stores each path as a typed sub-column with dot access. A lot of older docs, blog posts and answers still describe the old one, so double-check anything you bring across. Facts here are from the live ClickHouse docs. Check the defaults against your server before relying on them.
 
 The `JSON` type stores semi-structured data column-wise. Every JSON path is inferred and stored as a **typed sub-column of its own** on disk, up to `max_dynamic_paths` (2048 on DFE's `_json` columns, against ClickHouse's default of 1024). Paths beyond that spill into a shared `Map(String,String)`, which is slower to read (see the options below). So you query a field by its path and get back a typed value, not a slice of serialised text. That makes `WHERE json.response_code = 200` a typed integer comparison instead of a string match against a blob. It replaces the deprecated experimental `Object('json')` / old `JSON` implementation entirely.
 
 ## Why it replaced `Object('json')`
-
-Earlier DFE releases ran the old `Object('json')` on HyperI's ClickHouse fork, with hardening of ours around it. DFE uses the upstream native `JSON` type this page describes.
 
 The old `Object('json')` unified every value seen for a path into a single **least-common-type** for the whole column. A path that saw both `42` and `"hello"` collapsed to `String`, and an incompatible value could force a whole-column rewrite. It had known bugs that won't be fixed.
 
