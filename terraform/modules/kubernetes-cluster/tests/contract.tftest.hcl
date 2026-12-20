@@ -1526,6 +1526,47 @@ run "aws_controller_tags_reach_the_addons" {
   }
 }
 
+// Both CoreDNS replicas on one node take cluster DNS down with that node, so the
+// add-on carries a hard per-node spread rule beside the zone rule it would otherwise lose.
+run "aws_coredns_replicas_spread_across_nodes" {
+  command = plan
+
+  module {
+    source = "./aws"
+  }
+
+  assert {
+    condition = length([
+      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : c
+      if c.topologyKey == "kubernetes.io/hostname" && c.whenUnsatisfiable == "DoNotSchedule" && c.maxSkew == 1
+    ]) == 1
+    error_message = "coredns must carry exactly one hard node spread rule (hostname, DoNotSchedule, maxSkew 1)"
+  }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : c.labelSelector.matchLabels["k8s-app"] == "kube-dns"
+    ])
+    error_message = "every coredns spread rule must select the kube-dns pods"
+  }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : contains(lookup(c, "matchLabelKeys", []), "pod-template-hash")
+      if c.topologyKey == "kubernetes.io/hostname"
+    ])
+    error_message = "the node rule must count the new ReplicaSet's pods alone, or the outgoing pods hide a second replica landing on the same node"
+  }
+
+  assert {
+    condition = length([
+      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : c
+      if c.topologyKey == "topology.kubernetes.io/zone" && c.whenUnsatisfiable == "ScheduleAnyway"
+    ]) == 1
+    error_message = "a custom list replaces the add-on's zone rule, so coredns must restate it, soft"
+  }
+}
+
 // An add-on version resolved at plan time is whatever EKS published that day,
 // so each one is pinned, and the pins are built for the cluster's own minor.
 run "aws_addons_install_the_pinned_versions" {
