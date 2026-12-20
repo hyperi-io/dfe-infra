@@ -144,6 +144,8 @@ SITE_FILE = "site.json"
 
 # X.Y.Z, or X.Y.Z-fix.N for a fix release cut on an earlier stack.
 _RELEASE_NAME = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-fix\.(\d+))?")
+# A library's release tag: vX.Y.Z or X.Y.Z, with no pre-release suffix.
+_RELEASE_TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 _INLINE_TARGET = re.compile(r"(\]\(\s*)(<[^>\n]*>|[^)\s]+)")
@@ -281,6 +283,7 @@ class Policy:
             covers a directory.
         docs_refs: stack -> member -> the ref its docs/ is read at for that stack.
         groups: Each Components group with its members, in sidebar order.
+        latest: Members no stack pins, read at their newest release tag.
     """
 
     dropped: frozenset[str] = frozenset()
@@ -288,6 +291,7 @@ class Policy:
     internal: Mapping[str, frozenset[str]] = field(default_factory=dict)
     docs_refs: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    latest: frozenset[str] = frozenset()
 
     def internal_to(self, member: str) -> frozenset[str]:
         """The repo paths one member keeps off the site.
@@ -569,6 +573,22 @@ class Fetcher:
         commit = self._git("-C", str(dest), "rev-parse", "FETCH_HEAD^{commit}").strip()
         return Checkout(dest, commit)
 
+    def newest_release(self, repo: str) -> str | None:
+        """The repo's newest release tag, or None when it has none.
+
+        Args:
+            repo: The owner/name path under the git base.
+
+        Returns:
+            The highest vX.Y.Z or X.Y.Z tag, pre-releases left out.
+        """
+        url = f"{self._base}/{repo}.git"
+        out = self._git(
+            "ls-remote", "--tags", "--refs", url, timeout=GIT_NETWORK_TIMEOUT
+        )
+        tags = [line.rsplit("refs/tags/", 1)[-1] for line in out.splitlines()]
+        return newest_release_tag(tags)
+
     def _git(self, *args: str, timeout: float | None = None) -> str:
         done = _run(["git", *args], env=self._env, timeout=timeout)
         if done.returncode == 0:
@@ -581,6 +601,39 @@ class Fetcher:
         if TRANSIENT.search(done.stderr):
             raise TransientError(message)
         raise FetchError(message)
+
+
+def newest_release_tag(tags: Iterable[str]) -> str | None:
+    """The highest release tag among `tags`, or None when none is a release.
+
+    Args:
+        tags: Tag names, such as ``v2.14.83`` or ``v0.5.7-rc.1``.
+
+    Returns:
+        The highest vX.Y.Z or X.Y.Z tag. A pre-release suffix rules a tag out.
+    """
+    releases = [
+        (tuple(int(part) for part in found.groups()), tag)
+        for tag in tags
+        if (found := _RELEASE_TAG.fullmatch(tag))
+    ]
+    return max(releases)[1] if releases else None
+
+
+def with_latest(builds: Iterable[Build], latest: Mapping[str, str]) -> list[Build]:
+    """Each listed build with the unpinned members' newest release tags added.
+
+    Args:
+        builds: The planned builds.
+        latest: member -> its newest release tag.
+
+    Returns:
+        The builds. A stack's own pin beats a newest tag, and /next/ is unchanged.
+    """
+    return [
+        replace(build, refs={**latest, **build.refs}) if build.listed else build
+        for build in builds
+    ]
 
 
 def released_stacks(tree: Mapping[str, object]) -> list[str]:
@@ -645,6 +698,7 @@ def load_policy(tree: Mapping[str, object], members: Iterable[str]) -> Policy:
         "internal",
         "docs_refs",
         "sidebar_groups",
+        "latest_release",
     )
     sections = {key: tree.get(key) or {} for key in keys}
     problems = [
@@ -701,6 +755,8 @@ def load_policy(tree: Mapping[str, object], members: Iterable[str]) -> Policy:
                 )
         seen.update(names)
         groups.append((str(label), tuple(str(name) for name in names)))
+    latest = frozenset(str(name) for name in sections["latest_release"])
+    problems += [f"latest_release {name}: not a member" for name in latest - known]
     if problems:
         raise SystemExit(f"error: {PUBLISH_FILE.name}: {'; '.join(problems)}")
     return Policy(
@@ -709,6 +765,7 @@ def load_policy(tree: Mapping[str, object], members: Iterable[str]) -> Policy:
         internal,
         docs_refs,
         tuple(groups),
+        latest,
     )
 
 
@@ -2270,6 +2327,16 @@ def main(argv: list[str] | None = None) -> int:
         work = args.work_dir or Path(scratch)
         work.mkdir(parents=True, exist_ok=True)
         fetcher = Fetcher(work, args.git_base, parse_local(args.local, members))
+        latest: dict[str, str] = {}
+        for member in members:
+            if member.name not in policy.latest:
+                continue
+            tag = fetcher.newest_release(member.repo)
+            if tag:
+                latest[member.name] = tag
+            else:
+                print(f"  {member.name}: no release tag, left out", file=sys.stderr)
+        builds = with_latest(builds, latest)
         try:
             results = [
                 assemble(build, members, fetcher, args.out, policy, journeys, newest)

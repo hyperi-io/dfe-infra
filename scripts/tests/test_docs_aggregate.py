@@ -421,19 +421,59 @@ def test_the_real_journeys_file_places_every_member_that_publishes() -> None:
         name for name in members if policy.internal_to(name) == frozenset({"docs/"})
     }
     assert whole == {
-        "scalo-rs",
-        "scalo-py",
         "factbook-rs",
-        "grippo-rs",
         "logreducer",
         "vector-vrl",
         "dfe-clickhouse-rs",
     }
+    assert policy.latest == {"grippo-rs", "scalo-rs", "scalo-py"}
     assert set(members) - whole <= set(journeys.placement)
     assert aggregate.ROOT_PAGES in journeys.placement
     grouped = {name for _, names in policy.groups for name in names}
     published = set(members) - whole - set(policy.mounts)
     assert published <= grouped, "every published top-level member sits in a group"
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        (["v2.14.9", "v2.14.83", "v2.2.0"], "v2.14.83"),
+        (["v0.5.7", "v0.5.10-rc.1", "v0.5.9"], "v0.5.9"),
+        (["1.2.3", "v1.2.4"], "v1.2.4"),
+        (["v1.0.0-rc.1", "latest", "docs/2.2.2"], None),
+        ([], None),
+    ],
+    ids=["numeric-not-lexical", "rc-ruled-out", "bare-and-v", "none-release", "empty"],
+)
+def test_newest_release_tag_takes_the_highest_release(
+    tags: list[str], expected: str | None
+) -> None:
+    assert aggregate.newest_release_tag(tags) == expected
+
+
+def test_a_newest_tag_fills_a_listed_build_and_never_beats_a_stack_pin() -> None:
+    listed = aggregate.Build("2.2.5", "/v/2.2.5/", True, {"culvert": "v2.1.33"})
+    preview = aggregate.Build("next", "/next/", False, {"scalo-rs": "HEAD"})
+    latest = {"scalo-rs": "v2.14.83", "culvert": "v9.9.9"}
+    got = aggregate.with_latest([listed, preview], latest)
+    assert got[0].refs == {"scalo-rs": "v2.14.83", "culvert": "v2.1.33"}
+    assert got[1] == preview
+
+
+@pytest.mark.parametrize(
+    ("tree", "expected"),
+    [
+        ({"latest_release": {"a": ""}}, aggregate.Policy(latest=frozenset({"a"}))),
+        ({"latest_release": {"z": ""}}, "latest_release z: not a member"),
+        ({"latest_release": "a"}, "`latest_release` is not a map"),
+    ],
+)
+def test_load_policy_reads_latest_release(tree: dict, expected: object) -> None:
+    if isinstance(expected, str):
+        with pytest.raises(SystemExit, match=expected):
+            aggregate.load_policy(tree, ["a", "b"])
+        return
+    assert aggregate.load_policy(tree, ["a", "b"]) == expected
 
 
 def test_grouped_members_follow_their_group_and_the_rest_keep_lane_order() -> None:

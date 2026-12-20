@@ -71,6 +71,13 @@ sidebar_groups:
     scalo-py: ""
     culvert: ""
 
+# Members no DFE stack pins, because each app builds against its own version: member
+# -> "". Every listed build reads their docs/ at the newest vX.Y.Z tag at build time.
+latest_release:
+  grippo-rs: ""
+  scalo-rs: ""
+  scalo-py: ""
+
 # Pages for the people who build, test and release DFE rather than for an
 # organisation running it: process pages, and the components' developer docs,
 # which stay in their repos. member -> a path under its docs/ -> why it stays
@@ -188,13 +195,7 @@ internal:
     local-development.md: "developer docs: design, internals or dev setup"
   factbook-rs:
     all-pages: "a library's developer docs"
-  grippo-rs:
-    all-pages: "a library's developer docs"
   logreducer:
-    all-pages: "a library's developer docs"
-  scalo-py:
-    all-pages: "a library's developer docs"
-  scalo-rs:
     all-pages: "a library's developer docs"
   vector-vrl:
     all-pages: "a library's developer docs"
