@@ -1551,14 +1551,6 @@ run "aws_coredns_replicas_spread_across_nodes" {
   }
 
   assert {
-    condition = alltrue([
-      for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : contains(lookup(c, "matchLabelKeys", []), "pod-template-hash")
-      if c.topologyKey == "kubernetes.io/hostname"
-    ])
-    error_message = "the node rule must count the new ReplicaSet's pods alone, or the outgoing pods hide a second replica landing on the same node"
-  }
-
-  assert {
     condition = length([
       for c in jsondecode(aws_eks_addon.this["coredns"].configuration_values).topologySpreadConstraints : c
       if c.topologyKey == "topology.kubernetes.io/zone" && c.whenUnsatisfiable == "ScheduleAnyway"

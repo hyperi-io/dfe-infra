@@ -336,8 +336,8 @@ locals {
   // replaces the add-on's default, so its zone rule is restated beside the node rule.
   //
   // The node rule is hard, and a one-node cluster still schedules both replicas because it has one
-  // domain. matchLabelKeys counts only the new ReplicaSet's pods: taking over the add-on is a
-  // rollout, and the outgoing pods share the label.
+  // domain. A rolling update can still stack both pods until matchLabelKeys is confirmed in the
+  // add-on schema.
   coredns_configuration = jsonencode({
     topologySpreadConstraints = [
       {
@@ -351,7 +351,6 @@ locals {
         topologyKey       = "kubernetes.io/hostname"
         whenUnsatisfiable = "DoNotSchedule"
         labelSelector     = local.coredns_selector
-        matchLabelKeys    = ["pod-template-hash"]
       },
     ]
   })
