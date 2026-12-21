@@ -6,7 +6,7 @@ cloud: local
 
 image:
   repository: otel/opentelemetry-collector-contrib
-  tag: "0.166.0"  # == versions.yaml services.otel-collector (drift-checked).
+  tag: "0.167.0"  # == versions.yaml services.otel-collector (drift-checked).
   # == versions.yaml services-digests.otel-collector (drift-checked).
   digest: "sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f"
   pullPolicy: IfNotPresent
