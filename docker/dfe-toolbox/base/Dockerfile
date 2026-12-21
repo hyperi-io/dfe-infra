@@ -32,7 +32,7 @@
 #
 # The images are tag@sha256 (toolbox.debian, toolbox.argocd-cli-image,
 # toolbox.yq-image), declared before the first FROM so a FROM can read them.
-ARG DEBIAN_TAG="trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG DEBIAN_TAG="trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 ARG ARGOCD_IMAGE="v3.6.4@sha256:49f36ec5292e8009ef43e6404bdc123d59c0d52f992f9a6c9ec85e011a735121"
 ARG YQ_IMAGE="4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2"
 
