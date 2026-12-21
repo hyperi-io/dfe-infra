@@ -4127,9 +4127,16 @@ def run_finalise_hook(
     return True, f"{detail} -- marker written: {marker}"
 
 
-def _stage_failed(stage_index: int, reason: str, stage_moves: list[Move]) -> int:
+def _stage_failed(
+    from_name: str, stage_index: int, reason: str, stage_moves: list[Move]
+) -> int:
     print(
         f"dfe-ops upgrade apply FAILED at stage {stage_index}: {reason}",
+        file=sys.stderr,
+    )
+    print(
+        f"  resume: fix that, then run the same apply with --from {from_name}. "
+        "Once the retarget has run, a bare re-run reads FROM as the target and moves nothing",
         file=sys.stderr,
     )
     _print_rollback(stage_moves)
@@ -4601,6 +4608,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  sizing: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "resolver did not accept the migration",
                         stage_moves,
@@ -4620,7 +4628,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 try:
                     written = _write_holds(deploy, hold, hold_version=hold_version)
                 except UpgradeError as err:
-                    return _stage_failed(stage_index, str(err), stage_moves)
+                    return _stage_failed(from_name, stage_index, str(err), stage_moves)
                 print(
                     f"  kafka holds: {', '.join(written) or 'already in place'}",
                     file=sys.stderr,
@@ -4685,6 +4693,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  values: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"a 2.2.0 value key needs a hand edit: {detail}",
                         stage_moves,
@@ -4698,7 +4707,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             added, detail = _stage(deploy)
             if not added:
                 return _stage_failed(
-                    stage_index, f"git add failed: {detail}", stage_moves
+                    from_name, stage_index, f"git add failed: {detail}", stage_moves
                 )
             # A later stage's pin already matches an earlier stage's bump, so
             # this can stage nothing -- commit only when something is staged.
@@ -4713,7 +4722,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 if commit.returncode != 0:
                     failure = _last_line(commit.stderr) or _last_line(commit.stdout)
                     return _stage_failed(
-                        stage_index, f"git commit failed: {failure}", stage_moves
+                        from_name,
+                        stage_index,
+                        f"git commit failed: {failure}",
+                        stage_moves,
                     )
 
         pushed_at: datetime | None = None
@@ -4723,7 +4735,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 pushed_at = _push_moment(deploy)
                 failure = _push(deploy)
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
 
         emit(_wait_line(args, reconciled="any change it pushes" if args.push else ""))
         if not args.dry_run:
@@ -4739,7 +4751,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             print(f"  argo: {detail}", file=sys.stderr)
             if not ok:
                 return _stage_failed(
-                    stage_index, "Argo and the rollouts did not settle", stage_moves
+                    from_name,
+                    stage_index,
+                    "Argo and the rollouts did not settle",
+                    stage_moves,
                 )
 
         for move in stage_moves:
@@ -4767,12 +4782,12 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 # TO's appset renders only the new name, so the rename lands just before the retarget.
                 ok, detail = _rename_services(deploy, renames)
                 if not ok:
-                    return _stage_failed(stage_index, detail, stage_moves)
+                    return _stage_failed(from_name, stage_index, detail, stage_moves)
                 failure, done = _commit_and_push(
                     deploy, f"chore(upgrade): {to_name} rename {detail}", push=args.push
                 )
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
                 print(f"  rename: {detail} -- {done}", file=sys.stderr)
             emit(
                 f"if secret/{ARGO_CLUSTER} targets {from_name}: {retarget_command(args.argocd_namespace, ref, to_name)}"
@@ -4783,7 +4798,9 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                     ok, detail = _recarry_values(deploy, migration, to_name)
                     print(f"  values: {detail}", file=sys.stderr)
                     if not ok:
-                        return _stage_failed(stage_index, detail, stage_moves)
+                        return _stage_failed(
+                            from_name, stage_index, detail, stage_moves
+                        )
                 retargeted_at = change_moment()
                 ok, detail = write_target_revision(
                     args.kubeconfig, args.argocd_namespace, retarget, to_name
@@ -4794,6 +4811,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 )
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "the cluster secret did not take the new target_revision",
                         stage_moves,
@@ -4809,6 +4827,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  argo: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"Argo and the rollouts did not settle on {retarget}",
                         stage_moves,
@@ -4828,7 +4847,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                     rollout_namespace=rollout_namespace,
                 )
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
 
         # Argo calls the operator Application Healthy as soon as its Deployment
         # is up, which is well before the new operator has reconciled anything.
@@ -4847,6 +4866,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  strimzi: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "the Strimzi operator did not reconcile every Kafka CR",
                         stage_moves,
@@ -4866,6 +4886,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  kafka: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"the brokers did not roll to {kafka_move.new}",
                         stage_moves,
@@ -4883,7 +4904,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  kafka: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
-                        stage_index, "the metadata version did not move", stage_moves
+                        from_name,
+                        stage_index,
+                        "the metadata version did not move",
+                        stage_moves,
                     )
 
     # A pin this plan does not move can still be one an earlier upgrade left uninstalled.

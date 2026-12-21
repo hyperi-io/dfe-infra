@@ -3928,6 +3928,7 @@ def test_apply_fails_naming_a_rollout_that_does_not_finish_within_the_timeout(
         "deployment/dfe-engine (1 old replica(s) still running)"
     ) in err
     assert "FAILED at stage 1: Argo and the rollouts did not settle" in err
+    assert "run the same apply with --from 1.0.0" in err
     assert "apply OK" not in err
 
 
