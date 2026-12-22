@@ -604,6 +604,7 @@ data:
   DFE_ENGINE_SOURCES_DIR: /config/sources
   DFE_ENGINE_STACK_APP_VERSIONS: '{"culvert":"<pin:apps.culvert>","dfe-archiver":"<pin:apps.dfe-archiver>","dfe-engine":"<pin:apps.dfe-engine>","dfe-fetcher":"<pin:apps.dfe-fetcher>","dfe-hyperdx":"<pin:content.dfe-hyperdx>","dfe-loader":"<pin:apps.dfe-loader>","dfe-receiver":"<pin:apps.dfe-receiver>","dfe-transform-elastic":"<pin:apps.dfe-transform-elastic>","dfe-transform-vector":"<pin:apps.dfe-transform-vector>","dfe-transform-vrl":"<pin:apps.dfe-transform-vrl>","dfe-ui":"<pin:apps.dfe-ui>"}'
   DFE_ENGINE_TENANT_ISOLATION_ENABLED: 'true'
+  DFE_ENGINE_TLS_EXCEPTIONS: '{"kubernetes":{"name":"kubernetes-api","reason":"The platform issues the API server certificate, RSA 2048 on EKS and ECDSA P-256 on RKE2","signatures":"public_pki"}}'
   DFE_ENGINE_TRANSPORT_BUS_PRESENT: 'true'
   DFE_ENGINE_TRANSPORT_DEFAULT: bus
   DFE_ENGINE_UI_VERSION: <pin:apps.dfe-ui>
