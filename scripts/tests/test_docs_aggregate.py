@@ -996,7 +996,11 @@ def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> No
     write_tree(
         docs,
         {
-            "README.md": "# M\n\n[cycle](testing-cycle.md) [old](archive/x.md)\n",
+            "README.md": "# M\n\n[cycle](testing-cycle.md) [old](archive/x.md)\n"
+            "[bare](moves/) [move](moves/1.md) [read](kafka/) [index](tls/)\n",
+            "moves/1.md": "# 1\n",
+            "kafka/README.md": "# K\n",
+            "tls/index.md": "# T\n",
             "testing-cycle.md": "# cycle\n",
             "archive/x.md": "# x\n",
             "archive/flow.png": "png",
@@ -1007,10 +1011,19 @@ def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> No
     internal = frozenset({"docs/testing-cycle.md", "docs/archive/"})
     member = Member("m", "o/m", "consumers", 10)
     aggregate.copy_docs(docs, dest, member=member, ref="v2", internal=internal)
-    assert checkout_files(dest) == ["README.md", "archived.md"]
+    assert checkout_files(dest) == [
+        "README.md",
+        "archived.md",
+        "kafka/README.md",
+        "moves/1.md",
+        "tls/index.md",
+    ]
     text = (dest / "README.md").read_text()
     assert "(https://github.com/o/m/blob/v2/docs/testing-cycle.md)" in text
     assert "(https://github.com/o/m/blob/v2/docs/archive/x.md)" in text
+    # A directory with no landing page has nothing on the site to open.
+    assert "[bare](https://github.com/o/m/tree/v2/docs/moves)" in text
+    assert "[move](moves/1.md) [read](kafka/) [index](tls/)" in text
 
 
 @pytest.mark.parametrize(

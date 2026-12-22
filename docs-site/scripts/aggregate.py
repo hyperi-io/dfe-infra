@@ -1249,6 +1249,12 @@ def copy_docs(
         A LINK finding for each link that escaped the repository.
     """
     findings: list[Finding] = []
+    # A subdirectory with no landing page is a 404 on the site, so a link to it goes to GitHub.
+    unlanded = frozenset(
+        f"docs/{path.relative_to(docs).as_posix()}/{LANDING}"
+        for path in docs.rglob("*/")
+        if not any(child.name.lower() in _LANDINGS for child in path.iterdir())
+    )
     # rglob does not descend into a linked directory, so the entry itself is the only check.
     for path in sorted(docs.rglob("*")):
         relative = path.relative_to(docs)
@@ -1273,7 +1279,7 @@ def copy_docs(
             doc_path=repo_path,
             repo=member.repo,
             ref=ref,
-            internal=internal,
+            internal=internal | unlanded,
             mount=mount,
         )
         target.write_text(rewritten, encoding="utf-8", newline="\n")
