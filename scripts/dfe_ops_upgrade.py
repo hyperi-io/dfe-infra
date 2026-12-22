@@ -306,7 +306,7 @@ HOLD_MARK = "# dfe-ops upgrade hold"
 # The deploy repo's shared values overlay, layered by every layer 2 appset.
 COMMON_OVERLAY = Path("infra") / "common.yaml"
 # Old deploy.service -> new, for each app a stack renamed. A stack whose chart-digests
-# carry the new name alone renders only it (docs/deployment/upgrades.md, "From 2.2.1").
+# carry the new name alone renders only it.
 RENAMED_SERVICES = {"hyperdx": "dfe-hyperdx"}
 # The forgejo chart's deployRepo.seedMarker: every app the deploy repo has been offered.
 SEED_MARKER = ".seeded-apps"

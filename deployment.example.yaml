@@ -827,7 +827,7 @@ overlay: ""
 ## a dfe-schemas definition, that declares its own TTL overrides it. Read by both
 ## platforms: k8s -> DFE_CLICKHOUSE_DEFAULT_TTL_DAYS, docker-vm the same key.
 ## Retention is time-only, so the ClickHouse volume has to hold the whole
-## window: docs/deployment/clickhouse.md, "Sizing the disk".
+## window: docs/deployment/clickhouse-retention.md#sizing-the-disk.
 retention:
   default_ttl_days: 90
 
