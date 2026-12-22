@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -61,22 +62,31 @@ def _status(
     return status
 
 
+# Each status is built inside its test: a full run outlasts the triggers' own delays.
 CASES = {
-    "healthy": (_status("Healthy", "Synced", "Succeeded"), set()),
-    "degraded": (_status("Degraded", "Synced", "Succeeded"), {"on-health-degraded"}),
-    "still-starting": (_status("Degraded", "Synced", "Succeeded", 1), set()),
-    "mid-sync": (_status("Degraded", "OutOfSync", "Running"), set()),
-    "never-synced": (_status("Degraded", "Synced"), {"on-health-degraded"}),
-    "sync-failed": (_status("Healthy", "OutOfSync", "Failed"), {"on-sync-failed"}),
+    "healthy": (partial(_status, "Healthy", "Synced", "Succeeded"), set()),
+    "degraded": (
+        partial(_status, "Degraded", "Synced", "Succeeded"),
+        {"on-health-degraded"},
+    ),
+    "still-starting": (partial(_status, "Degraded", "Synced", "Succeeded", 1), set()),
+    "mid-sync": (partial(_status, "Degraded", "OutOfSync", "Running"), set()),
+    "never-synced": (partial(_status, "Degraded", "Synced"), {"on-health-degraded"}),
+    "sync-failed": (
+        partial(_status, "Healthy", "OutOfSync", "Failed"),
+        {"on-sync-failed"},
+    ),
     "cannot-render": (
-        _status("Healthy", "Synced", error='bad "chart"'),
+        partial(_status, "Healthy", "Synced", error='bad "chart"'),
         {"on-comparison-error"},
     ),
     "git-host-still-starting": (
-        _status("Healthy", "Unknown", minutes_ago=2, error="connection refused"),
+        partial(
+            _status, "Healthy", "Unknown", minutes_ago=2, error="connection refused"
+        ),
         set(),
     ),
-    "no-status": ({}, set()),
+    "no-status": (dict, set()),
 }
 
 
@@ -146,7 +156,8 @@ def _argocd(tmp_path: Path, status: dict, *args: str) -> str:
 @needs_argocd
 @pytest.mark.parametrize("case", CASES)
 def test_each_trigger_fires_only_for_its_own_problem(case: str, tmp_path: Path) -> None:
-    status, want = CASES[case]
+    build, want = CASES[case]
+    status = build()
     fired = set()
     for trigger in TRIGGERS:
         out = _argocd(tmp_path, status, "trigger", "run", trigger)
@@ -161,7 +172,7 @@ def test_each_trigger_fires_only_for_its_own_problem(case: str, tmp_path: Path) 
 def test_the_message_is_json_whatever_the_app_reports(
     case: str, tmp_path: Path
 ) -> None:
-    status, _ = CASES[case]
+    status = CASES[case][0]()
     out = _argocd(tmp_path, status, "template", "notify", "deploy-problem")
     body = json.loads(out[out.index("{") : out.rindex("}") + 1])
     body = json.loads(body["body"]) if "body" in body else body
