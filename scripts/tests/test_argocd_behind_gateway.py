@@ -43,6 +43,7 @@ INSECURE = ("--set-string", "configs.params.server\\.insecure=true")
 # The install takes its values from helm_releases.py through this call, and nowhere else.
 ARGO_VALUES_CALL = (
     'dfe_release_values argocd --domain "${DFE_DOMAIN}" --cache-service "${VALKEY_SVC}"'
+    ' --argocd-image "${ARGOCD_IMAGE}"'
 )
 SPLICE = '${DFE_RELEASE_VALUES[@]+"${DFE_RELEASE_VALUES[@]}"}'
 ADOPT_BRANCH = "Using existing ArgoCD"

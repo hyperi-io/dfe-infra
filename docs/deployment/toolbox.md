@@ -6,7 +6,7 @@ You need a shell inside the cluster's network to curl a Service by its internal 
 
 `docker/dfe-toolbox/` builds four images (`linux/amd64` and `linux/arm64`), pushed by `.github/workflows/toolbox-build.yml` to `ghcr.io/hyperi-io/dfe-toolbox-{base,aws,gcp,azure}`. All four are Debian `trixie-slim` (pinned by digest, `toolbox.debian`) and run as uid/gid 1000. `-aws`, `-gcp` and `-azure` each build `FROM` the base and add one cloud's CLI, because gcloud and az add close to 1 GB each.
 
-Base: kubectl, helm, argocd (pinned to the app version of `bootstrap.argocd`'s chart), tofu, clickhouse-client (pinned to `services.clickhouse-version`, never a separate pin), psql, kcat (it covers Kafka and Redpanda without a full Kafka install or a JVM), and jq/yq/openssl/curl/dig/nc. There's no `tcpdump`, because the unprivileged pod has no `CAP_NET_RAW` or `CAP_NET_ADMIN`.
+Base: kubectl, helm, argocd (from `toolbox.argocd-cli-image`, the image bootstrap runs the Argo CD server on), tofu, clickhouse-client (pinned to `services.clickhouse-version`, never a separate pin), psql, kcat (it covers Kafka and Redpanda without a full Kafka install or a JVM), and jq/yq/openssl/curl/dig/nc. There's no `tcpdump`, because the unprivileged pod has no `CAP_NET_RAW` or `CAP_NET_ADMIN`.
 
 Per cloud: `-aws` adds the AWS CLI v2 and the Session Manager plugin, both at the pinned version. `-gcp` adds gcloud. `-azure` adds az from Microsoft's apt repo pinned to `bookworm`, because `packages.microsoft.com` has no `trixie` suite and the build is a self-contained venv that runs on trixie regardless.
 
