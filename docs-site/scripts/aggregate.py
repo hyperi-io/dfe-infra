@@ -156,6 +156,8 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _MDX_SPECIAL = re.compile(r"(?<!\\)([{}]|<(?=[A-Za-z/!]))")
 _MDX_REFERENCE = {"{": "&#123;", "}": "&#125;", "<": "&lt;"}
 _FRONT_MATTER = re.compile(r"\A---\r?\n.*?\r?\n---[ \t]*\r?\n", re.DOTALL)
+# Docusaurus counts an anchor by its id only, so a link to an <a name> fails the build.
+_NAMED_ANCHOR = re.compile(r"(<a\s+)name(?=\s*=)")
 _LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->[ \t]*(?:\r?\n)*", re.DOTALL)
 _TITLE_FIELD = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
 _H1 = re.compile(r"^#[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
@@ -1274,6 +1276,9 @@ def copy_docs(
             shutil.copyfile(path, target)
             continue
         text = drop_leading_comments(path.read_text(encoding="utf-8", errors="replace"))
+        text = map_outside_code(
+            text, lambda prose, _: _NAMED_ANCHOR.sub(r"\1id", prose)
+        )
         rewritten, escaped = rewrite_links(
             text,
             doc_path=repo_path,

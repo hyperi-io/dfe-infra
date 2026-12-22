@@ -970,7 +970,8 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
     write_tree(
         docs,
         {
-            "README.md": "# M\n\n[main](../src/main.py)\n",
+            "README.md": "# M\n\n[main](../src/main.py)\n"
+            '<a name="run"></a>Run it, not `<a name="code">`.\n',
             "img/flow.png": "png",
             "plans/wip.md": "# wip\n",
             ".private/x.md": "# x\n",
@@ -986,6 +987,10 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
     assert checkout_files(dest) == ["README.md", "img/flow.png"]
     assert (
         "(https://github.com/o/m/blob/v2/src/main.py)"
+        in (dest / "README.md").read_text()
+    )
+    assert (
+        '<a id="run"></a>Run it, not `<a name="code">`.'
         in (dest / "README.md").read_text()
     )
     assert findings == []
