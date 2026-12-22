@@ -711,35 +711,45 @@ def _leaf(kind: str, folder: Path) -> tuple[Path, Path]:
     return cert, key
 
 
-def test_preflight_names_the_kubernetes_exception_a_leaf_needs() -> None:
+def test_preflight_warns_only_where_the_kubernetes_exception_is_cleared() -> None:
     dfeops = _dfeops()
     with tempfile.TemporaryDirectory() as td:
         pems = {
             kind: _leaf(kind, Path(td))[0].read_text(encoding="utf-8")
             for kind in _LEAVES
         }
-    level, msg = dfeops.kubernetes_tls_verdict(pems["p384"])
-    expect("a P-384 leaf signed with SHA-384 needs no exception", level == "ok", msg)
-    for kind, leaf in (("p256", "ECDSA P-256"), ("rsa", "RSA 2048")):
-        level, msg = dfeops.kubernetes_tls_verdict(pems[kind])
-        entry = json.loads(msg.split("infra/common.yaml: ", 1)[1])
-        expect(f"a {leaf} leaf warns", level == "warn", msg)
+    pems["unread"] = ""
+    scenarios = [
+        ("p384", True, "ok", "cnsa2 takes"),
+        ("p384", False, "ok", "cnsa2 takes"),
+        ("p256", True, "warn", "ECDSA P-256"),
+        ("p256", False, "ok", "covers"),
+        ("rsa", True, "warn", "RSA 2048"),
+        ("rsa", False, "ok", "covers"),
+        ("unread", True, "warn", "unknown"),
+        ("unread", False, "ok", "covers"),
+    ]
+    for kind, cleared, want, named in scenarios:
+        level, msg = dfeops.kubernetes_tls_verdict(pems[kind], cleared=cleared)
         expect(
-            f"naming a {leaf} kubernetes entry the engine loads",
-            entry
-            == {
-                "name": "kubernetes-api",
-                "reason": f"API server serves an {leaf} chain",
-                "signatures": "public_pki",
-            },
-            msg,
+            f"a {kind} leaf with cleared={cleared} is {want}",
+            level == want and named in msg,
+            f"got {level}: {msg}",
         )
-    level, msg = dfeops.kubernetes_tls_verdict("")
-    expect(
-        "an unread leaf warns that the need is unknown",
-        level == "warn" and "unknown" in msg,
-        msg,
-    )
+
+
+def test_preflight_reads_the_exception_off_the_running_engine() -> None:
+    dfeops = _dfeops()
+    key = "DFE_ENGINE_TLS_EXCEPTIONS"
+    scenarios = [
+        ("no engine deployed", None, False),
+        ("no exceptions", {}, True),
+        ("another peer only", {key: '{"kafka": {"name": "msk"}}'}, True),
+        ("kubernetes set", {key: '{"kubernetes": {"name": "kubernetes-api"}}'}, False),
+    ]
+    for name, env, want in scenarios:
+        got = dfeops.kubernetes_exception_cleared(env)
+        expect(f"{name}: cleared is {want}", got is want, f"got {got}")
 
 
 def test_preflight_reads_the_leaf_an_api_server_serves() -> None:

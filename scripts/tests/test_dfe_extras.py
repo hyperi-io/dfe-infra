@@ -785,22 +785,39 @@ _RKE2_API = {
 }
 
 
-def test_engine_tls_exceptions_reach_the_engine_only_when_set() -> None:
-    """The product sets none, so the engine stays on cnsa2 until a deploy repo names a peer."""
-    unset = keyed(render("dfe-engine", "slim", "local"))[
-        ("ConfigMap", "dfe-engine-env")
-    ]["data"]
-    assert "DFE_ENGINE_TLS_EXCEPTIONS" not in unset
-    assert "DFE_ENGINE_SECRETS_TLS_EXCEPTION" not in unset
+def _engine_env(infra: dict | None = None) -> dict[str, str]:
+    docs = render("dfe-engine", "slim", "local", infra=infra)
+    return keyed(docs)[("ConfigMap", "dfe-engine-env")]["data"]
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_the_engine_takes_the_platforms_api_server_chain_by_default(cloud: str) -> None:
+    """One widened axis, for the one peer whose certificate the platform issues."""
+    docs = render("dfe-engine", "scale", cloud)
+    env = keyed(docs)[("ConfigMap", "dfe-engine-env")]["data"]
+    entry = json.loads(env["DFE_ENGINE_TLS_EXCEPTIONS"])["kubernetes"]
+    assert entry.pop("reason")
+    assert entry == {"name": "kubernetes-api", "signatures": "public_pki"}
+
+
+def test_a_deploy_repo_sets_the_engine_tls_exceptions() -> None:
     bao = {"name": "estate-bao", "reason": "RSA chain", "signatures": "public_pki"}
-    infra = {
-        "engineTls": {"exceptions": {"kubernetes": _RKE2_API}, "secretsException": bao}
-    }
-    env = keyed(render("dfe-engine", "slim", "local", infra=infra))[
-        ("ConfigMap", "dfe-engine-env")
-    ]["data"]
-    assert json.loads(env["DFE_ENGINE_TLS_EXCEPTIONS"]) == {"kubernetes": _RKE2_API}
+    default = _engine_env()
+    assert list(json.loads(default["DFE_ENGINE_TLS_EXCEPTIONS"])) == ["kubernetes"]
+    assert "DFE_ENGINE_SECRETS_TLS_EXCEPTION" not in default
+
+    exceptions = {"kubernetes": _RKE2_API, "oidc": bao}
+    env = _engine_env(
+        {"engineTls": {"exceptions": exceptions, "secretsException": bao}}
+    )
+    assert json.loads(env["DFE_ENGINE_TLS_EXCEPTIONS"]) == exceptions
     assert json.loads(env["DFE_ENGINE_SECRETS_TLS_EXCEPTION"]) == bao
+
+
+@pytest.mark.parametrize("others", [{}, {"oidc": _RKE2_API}])
+def test_a_deploy_repo_clears_the_kubernetes_exception_with_null(others: dict) -> None:
+    env = _engine_env({"engineTls": {"exceptions": {"kubernetes": None, **others}}})
+    assert json.loads(env.get("DFE_ENGINE_TLS_EXCEPTIONS", "{}")) == others
 
 
 # ---------------------------------------------------------------- expected fails
@@ -863,8 +880,8 @@ def test_a_kafka_mode_the_profile_was_not_built_for_fails(
             "engineTls.exceptions.vault -- the engine takes",
         ),
         (
-            {"exceptions": {"kubernetes": {"name": "rke2-api"}}},
-            "engineTls.exceptions.kubernetes needs a name and a reason",
+            {"exceptions": {"forge": {"name": "estate-forge"}}},
+            "engineTls.exceptions.forge needs a name and a reason",
         ),
         (
             {"exceptions": {"oidc": "public_pki"}},
