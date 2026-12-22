@@ -86,7 +86,7 @@ CASES = {
         ),
         set(),
     ),
-    "no-status": (dict, set()),
+    "just-created": (lambda: None, set()),
 }
 
 
@@ -94,7 +94,7 @@ def _notifications() -> dict:
     return yaml.safe_load(VALUES.read_text(encoding="utf-8"))["notifications"]
 
 
-def _argocd(tmp_path: Path, status: dict, *args: str) -> str:
+def _argocd(tmp_path: Path, status: dict | None, *args: str) -> str:
     values = _notifications()
     config = {
         "apiVersion": "v1",
@@ -112,8 +112,9 @@ def _argocd(tmp_path: Path, status: dict, *args: str) -> str:
         "kind": "Application",
         "metadata": {"name": "dfe-loader", "namespace": "argocd"},
         "spec": {"project": "dfe-apps"},
-        "status": status,
     }
+    if status is not None:
+        app["status"] = status
     # The CLI parses a kubeconfig before it reads the files, and dials nothing.
     nowhere = {
         "apiVersion": "v1",
@@ -150,6 +151,8 @@ def _argocd(tmp_path: Path, status: dict, *args: str) -> str:
         timeout=60,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+    # A condition that errors still answers false and exits 0.
+    assert "failed to execute" not in done.stdout + done.stderr
     return done.stdout
 
 
@@ -174,6 +177,7 @@ def test_the_message_is_json_whatever_the_app_reports(
 ) -> None:
     status = CASES[case][0]()
     out = _argocd(tmp_path, status, "template", "notify", "deploy-problem")
+    status = status or {}
     body = json.loads(out[out.index("{") : out.rindex("}") + 1])
     body = json.loads(body["body"]) if "body" in body else body
     assert body["app"] == "dfe-loader"

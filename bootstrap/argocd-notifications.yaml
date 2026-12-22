@@ -12,24 +12,24 @@ notifications:
     trigger.on-health-degraded: |
       - description: The app is Degraded
         send: [deploy-problem]
-        when: app.status.health.status == 'Degraded' and (app.status.operationState == nil or (app.status.operationState.phase in ['Succeeded', 'Failed', 'Error'] and time.Now().Sub(time.Parse(app.status.operationState.finishedAt)).Minutes() >= 5))
+        when: app.status?.health.status == 'Degraded' and (app.status.operationState == nil or (app.status.operationState.phase in ['Succeeded', 'Failed', 'Error'] and time.Now().Sub(time.Parse(app.status.operationState.finishedAt)).Minutes() >= 5))
     trigger.on-sync-failed: |
       - description: The last sync failed
         send: [deploy-problem]
-        when: app.status.operationState != nil and app.status.operationState.phase in ['Error', 'Failed']
+        when: app.status?.operationState != nil and app.status.operationState.phase in ['Error', 'Failed']
     # An app can read Synced and Healthy while Argo CD cannot render its next revision.
     # Ten minutes, because every app reads this until a bundled deploy's git host is up.
     trigger.on-comparison-error: |
       - description: Argo CD cannot compare the app with git
         send: [deploy-problem]
-        when: any(app.status.conditions ?? [], {.type == 'ComparisonError' and .lastTransitionTime != nil and time.Now().Sub(time.Parse(.lastTransitionTime)).Minutes() >= 10})
+        when: any(app.status?.conditions ?? [], {.type == 'ComparisonError' and .lastTransitionTime != nil and time.Now().Sub(time.Parse(.lastTransitionTime)).Minutes() >= 10})
   templates:
     template.deploy-problem: |
       webhook:
         deploy:
           method: POST
           body: |
-            {{- $status := .app.status }}
+            {{- $status := .app.status | default dict }}
             {{- $operation := $status.operationState | default dict }}
             {{- $errors := list }}
             {{- range $status.conditions }}{{ $errors = append $errors (printf "%s: %s" .type .message) }}{{ end }}
