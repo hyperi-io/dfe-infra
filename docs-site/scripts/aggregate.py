@@ -2079,6 +2079,7 @@ def site_manifest(
     results: Iterable[BuildResult],
     dropped: Iterable[str] = (),
     journeys: Journeys | None = None,
+    own_search: Iterable[str] = (),
 ) -> dict[str, object]:
     """The site.json docusaurus.config.js and build_site.py read.
 
@@ -2087,10 +2088,12 @@ def site_manifest(
         dropped: The released stacks publish.yaml drops, which build_site.py
             redirects to the newest release.
         journeys: The sidebar journeys. None keeps one section per member.
+        own_search: The members whose pages go in a search index of their own.
 
     Returns:
         The site's URL, the newest listed build's name (None without one), every
-        build with its page placements, the dropped stacks, and the journeys.
+        build with its page placements, the dropped stacks, the journeys, and the
+        members with their own search index.
     """
     builds = [
         {
@@ -2112,6 +2115,7 @@ def site_manifest(
         "builds": builds,
         "dropped": sorted(dropped),
         "journeys": journeys.manifest() if journeys else [],
+        "own_search": sorted(own_search),
     }
 
 
@@ -2369,7 +2373,10 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    write_json(args.out / SITE_FILE, site_manifest(results, policy.dropped, journeys))
+    write_json(
+        args.out / SITE_FILE,
+        site_manifest(results, policy.dropped, journeys, policy.latest),
+    )
     return 0
 
 

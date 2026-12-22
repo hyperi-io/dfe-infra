@@ -1636,11 +1636,12 @@ def test_the_manifest_names_the_newest_listed_build() -> None:
         [BuildResult(Build("next", "/next/", False, {}))]
     )
     assert preview_only["newest"] is None
-    assert manifest["dropped"] == []
-    assert aggregate.site_manifest(results, {"2.1.0", "1.9.0"})["dropped"] == [
-        "1.9.0",
-        "2.1.0",
-    ]
+    assert (manifest["dropped"], manifest["own_search"]) == ([], [])
+    full = aggregate.site_manifest(
+        results, {"2.1.0", "1.9.0"}, own_search={"scalo-rs", "grippo-rs"}
+    )
+    assert full["dropped"] == ["1.9.0", "2.1.0"]
+    assert full["own_search"] == ["grippo-rs", "scalo-rs"]
 
 
 @pytest.mark.parametrize(
