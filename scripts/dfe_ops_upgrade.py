@@ -642,7 +642,8 @@ def current_stack(root: dict) -> str:
 
 def flatten_stack(stack: dict) -> dict[str, str]:
     """A stack's pins as dotted keys (bootstrap.X, operators.X, ...), limited
-    to the sections an upgrade-order.yaml step can name."""
+    to the sections an upgrade-order.yaml step can name, plus the one toolbox pin
+    a cluster runs: the Argo CD image."""
     flat: dict[str, str] = {}
     for section in UPGRADE_SECTIONS:
         body = stack.get(section)
@@ -652,6 +653,9 @@ def flatten_stack(stack: dict) -> dict[str, str]:
                     if section == "chart-digests":
                         name = CHART_DIGEST_ALIASES.get(name, name)
                     flat[f"{section}.{name}"] = value
+    argocd_image = (stack.get("toolbox") or {}).get("argocd-cli-image")
+    if argocd_image:
+        flat["toolbox.argocd-cli-image"] = argocd_image
     return flat
 
 

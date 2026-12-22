@@ -5229,14 +5229,13 @@ def test_the_argo_upgrade_runs_the_image_the_target_stack_pins(
 ) -> None:
     monkeypatch.setattr(u, "argocd_installed_by_bootstrap", lambda _kc: (True, "ours"))
     monkeypatch.setattr(u, "read_bootstrap_chart", lambda *_a: ("10.20.6", ""))
-    from_pins = {"bootstrap.argocd": "10.20.6"}
-    to_pins = {"bootstrap.argocd": "10.20.12", "toolbox.argocd-cli-image": ARGO_IMAGE}
+    old = {"bootstrap": {"argocd": "10.20.6"}}
+    new = {
+        "bootstrap": {"argocd": "10.20.12"},
+        "toolbox": {"argocd-cli-image": ARGO_IMAGE, "kubectl": "v1.35.12"},
+    }
 
-    (move,) = [
-        m
-        for m in u.plan_moves(u.load_steps(), from_pins, to_pins)
-        if m.step.key == "bootstrap.argocd"
-    ]
+    (move,) = u.plan_moves(u.load_steps(), u.flatten_stack(old), u.flatten_stack(new))
     _state, detail = u.check_bootstrap_move(None, move)
 
     assert f"--set-string global.image.tag={ARGO_IMAGE} " in detail

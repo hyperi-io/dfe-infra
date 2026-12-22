@@ -631,6 +631,7 @@ def run_bootstrap(
         "SCRIPT_DIR": str(BOOTSTRAP_DIR),
         "VALKEY_SVC": "valkey",
         "ARGOCD_VERSION": "10.9.0",
+        "ARGOCD_IMAGE": "v3.6.7@sha256:" + "a" * 64,
         "DFE_DOMAIN": DOMAIN,
         "POST_READINESS": "true",
         "DFE_DRY_RUN": "true" if dry_run else "false",
