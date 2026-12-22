@@ -61,15 +61,15 @@ spec:
           targetRevision: |-
             {{- $pins := dict
                 "culvert" "sha256:02d94558b674101c9c209b36421e645e573839f6fcf4d8b5524b6dfc6d737ff8"
-                "dfe-archiver" "sha256:5a43bb4b715c2fb01741c646885058ac7f2589681a3404384ac97b75aa2eb508"
+                "dfe-archiver" "sha256:fb235e91335f4ee83fb5d9ee66c24e0363246c4e87853cc70dd49395f3588d72"
                 "dfe-engine" "sha256:23fc2f4537e925dc5988a06807774f5444673e7020be76788cbd4e71702b216c"
-                "dfe-fetcher" "sha256:7397e871436dfa465021bda8b02a9a0f7c38ecfc452b234ae0c846525189dff8"
+                "dfe-fetcher" "sha256:c82272dd9c341220f54a398674675bb14eacd03c68baa52a3e865f67924c7924"
                 "dfe-hyperdx" "sha256:31b5751c7ae7286033e8250b2b9fa0231fe347d8c4eba6f2ede65e87a70cba31"
-                "dfe-loader" "sha256:32ee398dcb58059d597be33b80ad0789a349ec3c56ce4c9ad6d3c65df3d66070"
-                "dfe-receiver" "sha256:0422963998cb492ae8d6cbf9b3ab03537f43f3d18031fb382b5443bd31cc2b80"
+                "dfe-loader" "sha256:707263bd74733d424a2669daf441b0be44107587adab914f768f2c0c5c43a038"
+                "dfe-receiver" "sha256:8bc9d1b886d6a0a9df213eeca9f7e90a374cf860750c8c000fde37436b70263e"
                 "dfe-transform-elastic" "sha256:62f18e6ac07127b35543d220064136b63f30178481a68f03b5105caffac2e9db"
-                "dfe-transform-vector" "sha256:6e91e67223e16eaae30eb165b2099b55777faead06c701a5a69c5ecf8de52d58"
-                "dfe-transform-vrl" "sha256:1e370bfb64adea6919b7412d31b1e511816e7dc4614171fc9c82a986bbc3dda0"
+                "dfe-transform-vector" "sha256:1e00eba3a99997fedb61bb7e389e8c478f83df8c0d87d4894e12f2951d28d425"
+                "dfe-transform-vrl" "sha256:a1d88434af94420cc2ecfe8018716e914ea88b9f14233094e36237a85cc0b92a"
                 "dfe-ui" "sha256:9a0287d3bd16c77a92f8c627ae60ce30929336d968ffbac065091bae592fb555"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}

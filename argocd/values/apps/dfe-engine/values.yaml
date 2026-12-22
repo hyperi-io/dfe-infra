@@ -385,32 +385,32 @@ content:
       kind: emit
       role: contract
       app: dfe-receiver
-      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.8@sha256:ef8f87da4ed4b0f669beebff1052a20b4567140b794fe2a186e047c97bac013a"
+      ref: "ghcr.io/hyperi-io/dfe-receiver:v1.15.74-rc.9@sha256:0d12b9cc49dd243100a32f25fac14da6fcd0d6fb858611ad21c8bde84a2a9555"
     - name: dfe-loader-contract
       kind: emit
       role: contract
       app: dfe-loader
-      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.7@sha256:dae80913c5c2b117437779a56820f654afd10c3711a8f5391a826dd2017f01b5"
+      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.8@sha256:572954420347ba1fd8c5917fe18af860f3c0b488353aa621f440aec7f831fc35"
     - name: dfe-archiver-contract
       kind: emit
       role: contract
       app: dfe-archiver
-      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.7@sha256:a9808de41a938ed13829f94d4c03bf12d3a2cfb3b42480ede00a806f57b200a6"
+      ref: "ghcr.io/hyperi-io/dfe-archiver:v1.7.56-rc.8@sha256:33de908a4e87dec3e79f53006278f0e88b4ae0ce68dfb875f4dcb52fbd514df3"
     - name: dfe-fetcher-contract
       kind: emit
       role: contract
       app: dfe-fetcher
-      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.7@sha256:fd7912f6e225e9f2d223bf5c5c922672ab8c2a6fef9999bc5050a12e001bfad0"
+      ref: "ghcr.io/hyperi-io/dfe-fetcher:v1.4.63-rc.8@sha256:c9c982142d75204e10c874bf085bf4037127657e2ac378784a37c6f38575c298"
     - name: dfe-transform-vrl-contract
       kind: emit
       role: contract
       app: dfe-transform-vrl
-      ref: "ghcr.io/hyperi-io/dfe-transform-vrl:v1.1.53-rc.7@sha256:64ec490066af6eee36105dcf93a7a879a778e3d65f8ec95139e247714def5b72"
+      ref: "ghcr.io/hyperi-io/dfe-transform-vrl:v1.1.53-rc.8@sha256:3d5fc3d7313a4575c06047c8f7700fb5d22ffc97e6604674f5c4593dc6873051"
     - name: dfe-transform-vector-contract
       kind: emit
       role: contract
       app: dfe-transform-vector
-      ref: "ghcr.io/hyperi-io/dfe-transform-vector:v1.0.70-rc.7@sha256:67ea33ae920e2e9f742a3eaf583b59c1db9fd98f498f0fc3b598d92f81822172"
+      ref: "ghcr.io/hyperi-io/dfe-transform-vector:v1.0.70-rc.8@sha256:a64b9c385f48c0fe793e6a97209f26da72b8cb6d5d301e98c04740ee1e3c0128"
     - name: dfe-transform-elastic-contract
       kind: emit
       role: contract
