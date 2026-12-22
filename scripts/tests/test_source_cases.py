@@ -35,6 +35,7 @@ import threading
 import time
 import types
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 
@@ -2024,7 +2025,9 @@ class LocalClickHouse:
         self, table: str, records: list[dict], loaded_hours_ago: int = 0
     ) -> None:
         self.table, self.records = table, records
-        self.loaded = int(time.time()) - loaded_hours_ago * 3600
+        # Text, because 26.3 reads a bare number here as milliseconds.
+        loaded = datetime.now(UTC) - timedelta(hours=loaded_hours_ago)
+        self.loaded = f"{loaded:%Y-%m-%d %H:%M:%S}"
 
     def _line(self, record: dict) -> str:
         return json.dumps({"_timestamp_load": self.loaded, "_json": record})
