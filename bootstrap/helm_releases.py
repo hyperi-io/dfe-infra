@@ -23,6 +23,7 @@ deployment's domain and none was given.
 import argparse
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import argocd_release
 
@@ -42,8 +43,9 @@ class HelmRelease:
         deployment: The Deployment bootstrap.sh's detect-or-install gate reads,
             whose `helm.sh/chart` label names the chart it runs.
         timeout: The --timeout bootstrap.sh gives the install.
-        values: Each value the install sets, as (helm flag, `path=value`);
-            `{domain}` and `{cache_host}` are filled from the deployment.
+        values: Each value the install sets, as (helm flag, `path=value` or a file);
+            `{domain}` and `{cache_host}` are filled from the deployment, and
+            `{bootstrap_dir}` with this directory.
         login_values: The install reads Argo's login from argocd_login.py on stdin.
     """
 
@@ -105,6 +107,7 @@ ARGOCD = HelmRelease(
             r"configs.params.controller\.repo\.server\.timeout\.seconds=60",
         ),
         ("--set-string", r"configs.params.controller\.diff\.server\.side=true"),
+        ("--values", "{bootstrap_dir}/argocd-notifications.yaml"),
     ),
     login_values=True,
 )
@@ -143,7 +146,11 @@ def install_args(
         raise ValueError(
             f"{release.release} sets a value from the deployment's domain, and no --domain was given"
         )
-    fields = {"domain": domain, "cache_host": argocd_release.cache_host(cache_service)}
+    fields = {
+        "domain": domain,
+        "cache_host": argocd_release.cache_host(cache_service),
+        "bootstrap_dir": str(Path(__file__).resolve().parent),
+    }
     args: list[str] = []
     for flag, pair in release.values:
         args += [flag, pair.format_map(fields)]
