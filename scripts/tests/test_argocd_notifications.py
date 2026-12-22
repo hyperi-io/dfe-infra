@@ -69,7 +69,7 @@ CASES = {
         partial(_status, "Degraded", "Synced", "Succeeded"),
         {"on-health-degraded"},
     ),
-    "still-starting": (partial(_status, "Degraded", "Synced", "Succeeded", 1), set()),
+    "still-starting": (partial(_status, "Degraded", "Synced", "Succeeded", 13), set()),
     "mid-sync": (partial(_status, "Degraded", "OutOfSync", "Running"), set()),
     "never-synced": (partial(_status, "Degraded", "Synced"), {"on-health-degraded"}),
     "sync-failed": (

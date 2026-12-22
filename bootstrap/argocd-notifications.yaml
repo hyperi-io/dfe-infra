@@ -8,11 +8,11 @@ notifications:
         - name: Content-Type
           value: application/json
   triggers:
-    # Five minutes from the end of a sync, so an app still starting is not reported.
+    # Fifteen minutes from the end of a sync, which is stack-deploy's readiness limit, so an app still starting is not reported.
     trigger.on-health-degraded: |
       - description: The app is Degraded
         send: [deploy-problem]
-        when: app.status?.health.status == 'Degraded' and (app.status.operationState == nil or (app.status.operationState.phase in ['Succeeded', 'Failed', 'Error'] and time.Now().Sub(time.Parse(app.status.operationState.finishedAt)).Minutes() >= 5))
+        when: app.status?.health.status == 'Degraded' and (app.status.operationState == nil or (app.status.operationState.phase in ['Succeeded', 'Failed', 'Error'] and time.Now().Sub(time.Parse(app.status.operationState.finishedAt)).Minutes() >= 15))
     trigger.on-sync-failed: |
       - description: The last sync failed
         send: [deploy-problem]

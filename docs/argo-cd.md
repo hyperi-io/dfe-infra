@@ -152,7 +152,7 @@ Argo CD can POST a JSON notice to a webhook when an app breaks after a deploy. S
 
 | Trigger | Sent when |
 |---|---|
-| `on-health-degraded` | the app is Degraded five minutes or more after its last sync ended |
+| `on-health-degraded` | the app is Degraded fifteen minutes or more after its last sync ended |
 | `on-sync-failed` | the last sync failed |
 | `on-comparison-error` | Argo CD has been unable to render the app for ten minutes |
 
