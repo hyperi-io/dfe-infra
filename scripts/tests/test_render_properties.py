@@ -76,6 +76,8 @@ ELSEWHERE: dict[tuple[str, str], tuple[str, str | None]] = {
     ),
     ("Secret", "dfe-documentdb-ca"): ("helm/charts/documentdb/values.yaml", None),
     ("Secret", "dfe-kafka-user"): ("helm/charts/kafka/templates/kafka-user.yaml", None),
+    # kafka.tls.caSecretName, which the kafka chart's tls-ca-appns.yaml creates under that name.
+    ("Secret", "dfe-kafka-ca"): ("argocd/values/profile-scale.yaml", None),
     ("Secret", "dfe-deploy-repo-auth"): ("bootstrap/bootstrap.sh", None),
     ("Secret", "ghcr-pull-secret"): ("bootstrap/bootstrap.sh", None),
     # The deployer's own CA bundle, which the scenario names and supplies.
