@@ -747,13 +747,15 @@ class Move:
     """One upgrade-order.yaml step whose pins differ between FROM and TO.
 
     `old`/`new` are the step key's values, and `pins` each digest the step's
-    `image`/`chart` names that moved, as (label, key, old, new).
+    `image`/`chart` names that moved, as (label, key, old, new). `image` is the
+    step's image pin in TO, whether or not it moved.
     """
 
     step: Step
     old: str
     new: str
     pins: tuple[tuple[str, str, str, str], ...] = ()
+    image: str = ""
 
 
 def plan_moves(
@@ -778,7 +780,13 @@ def plan_moves(
         if old == new and not pins:
             continue
         moves.append(
-            Move(step=step, old=old or "(absent)", new=new or "(absent)", pins=pins)
+            Move(
+                step=step,
+                old=old or "(absent)",
+                new=new or "(absent)",
+                pins=pins,
+                image=to_pins.get(step.image, ""),
+            )
         )
     return moves
 
@@ -3167,6 +3175,8 @@ def bootstrap_upgrade_command(
     version: str,
     kubeconfig: str | None,
     argocd_namespace: str = DEFAULT_ARGOCD_NAMESPACE,
+    *,
+    image: str = "",
 ) -> str:
     """The helm upgrade an operator runs to move a bootstrap release to `version`.
 
@@ -3182,7 +3192,10 @@ def bootstrap_upgrade_command(
     """
     kube = ["--kubeconfig", kubeconfig] if kubeconfig else []
     values = helm_releases.install_args(
-        release, domain=_DOMAIN_MARK, cache_service=_cache_service()
+        release,
+        domain=_DOMAIN_MARK,
+        cache_service=_cache_service(),
+        argocd_image=image,
     )
     command = shlex.join(
         [
@@ -3270,7 +3283,7 @@ def check_bootstrap_move(
     seen = f"the cluster runs {running}" if running else why
     return BOOTSTRAP_PENDING, (
         f"{moved}: bootstrap.sh installs it, not Argo, and {seen}. "
-        f"Run{where}: {bootstrap_upgrade_command(release, move.new, kubeconfig, argocd_namespace)}"
+        f"Run{where}: {bootstrap_upgrade_command(release, move.new, kubeconfig, argocd_namespace, image=move.image)}"
     )
 
 
@@ -4915,7 +4928,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
     from_flat, to_flat = flatten_stack(from_pins), flatten_stack(to_pins)
     held = [
         Move(
-            step=step, old=from_flat.get(step.key) or "(absent)", new=to_flat[step.key]
+            step=step,
+            old=from_flat.get(step.key) or "(absent)",
+            new=to_flat[step.key],
+            image=to_flat.get(step.image, ""),
         )
         for step in steps
         if step.key.startswith(BOOTSTRAP_PREFIX)
@@ -4968,7 +4984,11 @@ def _bootstrap_pending(
         release = BOOTSTRAP_RELEASES.get(move.step.key)
         command = (
             bootstrap_upgrade_command(
-                release, move.new, args.kubeconfig, args.argocd_namespace
+                release,
+                move.new,
+                args.kubeconfig,
+                args.argocd_namespace,
+                image=move.image,
             )
             if release
             else "re-run bootstrap/bootstrap.sh"

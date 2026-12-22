@@ -35,6 +35,7 @@ stages:
       key: bootstrap.cert-manager
     "30-argocd":
       key: bootstrap.argocd
+      image: toolbox.argocd-cli-image
   "20-operators":
     "10-envoy-gateway":
       key: operators.envoy-gateway

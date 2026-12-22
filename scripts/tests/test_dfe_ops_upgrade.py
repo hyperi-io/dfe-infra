@@ -709,7 +709,8 @@ def test_every_dfe_component_the_current_stack_pins_moves_with_a_step() -> None:
     assert [
         s.key
         for s in steps
-        if s.image and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
+        if s.image.startswith("digests.")
+        and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
     ] == []
 
 
@@ -4710,6 +4711,7 @@ ARGOCD_UPGRADE = (
     "--values - --wait --timeout 10m"
 )
 ARGO_STEP = u.Step(stage="10-bootstrap", order="30", key="bootstrap.argocd")
+ARGO_IMAGE = "v3.6.7@sha256:" + "a" * 64
 # The user-supplied values bootstrap.sh's step [6/7] installs Argo with.
 BOOTSTRAP_ARGO_VALUES = {
     "redis": {"enabled": False},
@@ -5146,6 +5148,7 @@ def _bootstrap_values(release: u.helm_releases.HelmRelease) -> list[str]:
     )
     env = {
         **os.environ,
+        "ARGOCD_IMAGE": ARGO_IMAGE,
         "SCRIPT_DIR": str(BOOTSTRAP_DIR),
         "DFE_DOMAIN": DOMAIN,
         "VALKEY_SVC": "valkey",
@@ -5187,7 +5190,7 @@ def test_the_printed_upgrade_sets_exactly_what_bootstrap_sh_installs_with(
     assert SPLICE in install
     assert call.split()[1] == release.release
 
-    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc")
+    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc", image=ARGO_IMAGE)
     assert _printed_values(printed) == _bootstrap_values(release)
     assert "--reset-then-reuse-values" not in printed
     assert "--reuse-values" not in printed
@@ -5219,6 +5222,24 @@ def test_the_argo_upgrade_pipes_in_the_login_bootstrap_sh_feeds_its_install(
         in script
     )
     assert re.search(r'--wait --timeout 10m <<<"\$\{ARGOCD_LOGIN_VALUES\}"', script)
+
+
+def test_the_argo_upgrade_runs_the_image_the_target_stack_pins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(u, "argocd_installed_by_bootstrap", lambda _kc: (True, "ours"))
+    monkeypatch.setattr(u, "read_bootstrap_chart", lambda *_a: ("10.20.6", ""))
+    from_pins = {"bootstrap.argocd": "10.20.6"}
+    to_pins = {"bootstrap.argocd": "10.20.12", "toolbox.argocd-cli-image": ARGO_IMAGE}
+
+    (move,) = [
+        m
+        for m in u.plan_moves(u.load_steps(), from_pins, to_pins)
+        if m.step.key == "bootstrap.argocd"
+    ]
+    _state, detail = u.check_bootstrap_move(None, move)
+
+    assert f"--set-string global.image.tag={ARGO_IMAGE} " in detail
 
 
 def test_the_argo_upgrade_follows_a_renamed_cache_service(
@@ -5302,7 +5323,9 @@ def test_the_printed_argo_upgrade_runs_and_hands_helm_what_bootstrap_sh_installs
     monkeypatch.delenv("DFE_VALKEY_SERVICE", raising=False)
     release = u.BOOTSTRAP_RELEASES["bootstrap.argocd"]
     out, helm = _run_printed(
-        tmp_path, u.bootstrap_upgrade_command(release, "10.10.0", None), DOMAIN
+        tmp_path,
+        u.bootstrap_upgrade_command(release, "10.10.0", None, image=ARGO_IMAGE),
+        DOMAIN,
     )
 
     assert out.returncode == 0, out.stderr
