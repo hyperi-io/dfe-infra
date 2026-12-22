@@ -12,9 +12,8 @@
 
     python3 scripts/tests/test_otel_provider_logs.py
 
-Needs `helm` on PATH. The rendered collector configs are also run through
-`otelcol validate` against the pinned image by hand: that needs a container
-runtime, which this file does not.
+Needs `helm` on PATH. test_otel_collector_starts.py runs the rendered configs
+through the pinned image.
 """
 
 from __future__ import annotations
