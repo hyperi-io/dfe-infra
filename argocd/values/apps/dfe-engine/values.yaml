@@ -415,7 +415,7 @@ content:
       kind: emit
       role: contract
       app: dfe-transform-elastic
-      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37-rc.6@sha256:bf33e8d33b5e58df7f9483b49dfcd0ecdb09bcba4910cf41ec8be0eeff9fd9c0"
+      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37-rc.7@sha256:d294eafa6baf2d955506c7a88b9dff2b3af156d043c0df666219682df716280c"
 # The contract's config writable path mounts at /config.
 config:
   mountPath: /config

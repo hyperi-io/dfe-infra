@@ -67,7 +67,7 @@ spec:
                 "dfe-hyperdx" "sha256:31b5751c7ae7286033e8250b2b9fa0231fe347d8c4eba6f2ede65e87a70cba31"
                 "dfe-loader" "sha256:707263bd74733d424a2669daf441b0be44107587adab914f768f2c0c5c43a038"
                 "dfe-receiver" "sha256:8bc9d1b886d6a0a9df213eeca9f7e90a374cf860750c8c000fde37436b70263e"
-                "dfe-transform-elastic" "sha256:62f18e6ac07127b35543d220064136b63f30178481a68f03b5105caffac2e9db"
+                "dfe-transform-elastic" "sha256:5cfbd9e0baa516f82054b71eacdcef1bd377c0cba30c8b85fd25019f36cac5ad"
                 "dfe-transform-vector" "sha256:1e00eba3a99997fedb61bb7e389e8c478f83df8c0d87d4894e12f2951d28d425"
                 "dfe-transform-vrl" "sha256:a1d88434af94420cc2ecfe8018716e914ea88b9f14233094e36237a85cc0b92a"
                 "dfe-ui" "sha256:9a0287d3bd16c77a92f8c627ae60ce30929336d968ffbac065091bae592fb555"
