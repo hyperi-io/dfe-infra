@@ -838,12 +838,11 @@ if [ -n "$KPOD" ]; then
     rpk_produced_check
     loader_group_check "rpk group describe" rpk_group_read
   else
-    # apache/kafka KRaft or Strimzi. Two things the first cut got wrong, both
+    # Kafka, single mode or Strimzi's. Two things the first cut got wrong, both
     # live-proven broken on Strimzi 2026-07-17 (see scripts/deploy_matrix.py
     # _accept_kafka_strimzi, which already had this right):
     #   1. the kafka-*.sh tools are NOT on PATH -- they live in /opt/kafka/bin
-    #      (bare `kafka-topics.sh` -> "not found"; an absolute path works for the
-    #      apache/kafka single-tier image too).
+    #      (bare `kafka-topics.sh` -> "not found").
     #   2. DFE brokers require SASL/SCRAM-SHA-512 on EVERY listener, so an
     #      unauthenticated client just hangs until "Timed out waiting for a node
     #      assignment" -- every check would fail for the wrong reason.
