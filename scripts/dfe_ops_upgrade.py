@@ -223,7 +223,7 @@ import helm_releases  # noqa: E402
 import schema_lock_remedy  # noqa: E402
 import values_migration  # noqa: E402
 import yaml_subset  # noqa: E402
-from deploy_repo_session import BundledRepo, SessionError  # noqa: E402
+from deploy_repo_session import BundledRepo, Session, SessionError  # noqa: E402
 from dfe_ops_readiness_report import pod_ready  # noqa: E402
 
 UPGRADE_ORDER = REPO_ROOT / "upgrade-order.yaml"
@@ -409,14 +409,21 @@ def _absent(err: str) -> bool:
     return "NotFound" in err or "the server doesn't have a resource type" in err
 
 
-# The credential environment of the open --bundled-forgejo session; empty otherwise.
-_GIT_ENV: dict[str, str] = {}
+# The open --bundled-forgejo session, held for the length of one verb.
+_session: Session | None = None
 
 
 def _git(deploy: Path, *args: str) -> subprocess.CompletedProcess:
-    if _GIT_ENV:
-        return _run(["git", "-C", str(deploy), *args], env={**os.environ, **_GIT_ENV})
-    return _run(["git", "-C", str(deploy), *args])
+    cmd = ["git", "-C", str(deploy), *args]
+    if _session is None:
+        return _run(cmd)
+    if args[0] in ("push", "pull"):
+        # An upgrade that moves Forgejo replaces the pod the open route ends at.
+        try:
+            _session.reconnect()
+        except SessionError as err:
+            return subprocess.CompletedProcess(cmd, 1, "", f"fatal: {err}")
+    return _run(cmd, env={**os.environ, **_session.git_env})
 
 
 def _with_bundled_repo(
@@ -425,6 +432,7 @@ def _with_bundled_repo(
     """Run a verb with --deploy attached to the bundled Forgejo deploy repo when --bundled-forgejo is set."""
 
     def run(args: argparse.Namespace) -> int:
+        global _session
         if not args.bundled_forgejo:
             return func(args)
         repo = BundledRepo(
@@ -432,7 +440,7 @@ def _with_bundled_repo(
         )
         try:
             with repo.open(Path(args.deploy)) as session:
-                _GIT_ENV.update(session.git_env)
+                _session = session
                 print(
                     f"dfe-ops upgrade: {args.deploy} is attached to the bundled deploy repo",
                     file=sys.stderr,
@@ -440,7 +448,7 @@ def _with_bundled_repo(
                 try:
                     return func(args)
                 finally:
-                    _GIT_ENV.clear()
+                    _session = None
         except SessionError as err:
             print(f"dfe-ops upgrade: {err}", file=sys.stderr)
             return EXIT_PREFLIGHT_FAILED
