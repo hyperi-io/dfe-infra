@@ -2015,13 +2015,19 @@ class LocalClickHouse:
 
     host = "clickhouse-local"
     database = "default"
-    STRUCTURE = "_raw Nullable(String), _json JSON(max_dynamic_paths = 2048)"
+    STRUCTURE = (
+        "_timestamp_load DateTime64(3, 'UTC'), "
+        "_raw Nullable(String), _json JSON(max_dynamic_paths = 2048)"
+    )
 
-    def __init__(self, table: str, records: list[dict]) -> None:
+    def __init__(
+        self, table: str, records: list[dict], loaded_hours_ago: int = 0
+    ) -> None:
         self.table, self.records = table, records
+        self.loaded = int(time.time()) - loaded_hours_ago * 3600
 
     def _line(self, record: dict) -> str:
-        return json.dumps({"_json": record})
+        return json.dumps({"_timestamp_load": self.loaded, "_json": record})
 
     def query(self, sql: str) -> list[list]:
         # A path of its own: the default one is shared, and a second run holding it
@@ -2144,6 +2150,18 @@ class TestTheQueriesAgainstClickHouse:
             == 1
         )
 
+    @pytest.mark.parametrize(
+        ("hours_ago", "counted"),
+        [(steps.MARKED_WITHIN_HOURS - 1, 1), (steps.MARKED_WITHIN_HOURS + 1, 0)],
+    )
+    def test_only_rows_loaded_within_the_bound_are_read(self, hours_ago, counted):
+        marker = steps.run_marker("src-0123", steps.CORPUS)
+        store = LocalClickHouse(
+            "main", [{steps.MARKER: marker}], loaded_hours_ago=hours_ago
+        )
+
+        assert steps.strayed_rows(store, "src-0123") == counted
+
     def test_a_row_off_the_agent_is_found_by_its_file_path(self):
         shipped = {
             **self.TRANSFORMED,
@@ -2204,13 +2222,15 @@ class LandedRows(LocalClickHouse):
     STRUCTURE = f"{LocalClickHouse.STRUCTURE}, source_ip Nullable(String)"
 
     def _line(self, record: dict) -> str:
-        return json.dumps(record)
+        return json.dumps({"_timestamp_load": self.loaded, **record})
 
 
 _COUNT = re.compile(r"SELECT count\(\) FROM `?([\w-]+)`?(?: WHERE (.+))?")
 _EXTRACT = re.compile(r"JSONExtractString\(toString\(_json\), (.+)\) = '([^']*)'")
 _NOT_NULL = re.compile(r"(\w+) IS NOT NULL")
 _LIKE = re.compile(r"toString\(_json\) LIKE '%([^%']*)%'")
+# Every row a stand-in holds landed during the test.
+_LOADED = re.compile(r"_timestamp_load >= now\(\) - INTERVAL \d+ HOUR")
 
 
 def _holds(row: dict, condition: str) -> bool:
@@ -2220,6 +2240,8 @@ def _holds(row: dict, condition: str) -> bool:
         for key in re.findall(r"'([^']*)'", found.group(1)):
             node = node.get(key) if isinstance(node, dict) else None
         return isinstance(node, str) and node == found.group(2)
+    if _LOADED.fullmatch(condition):
+        return True
     if found := _NOT_NULL.fullmatch(condition):
         return row.get(found.group(1)) is not None
     if found := _LIKE.fullmatch(condition):
