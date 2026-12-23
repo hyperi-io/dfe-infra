@@ -641,10 +641,7 @@ def _accept_kafka_strimzi(cell: Cell, pod: str) -> tuple[bool, str]:
         f"{{ echo 'security.protocol={protocol}'; "
         f"echo 'sasl.mechanism={mechanism}'; "
         f"echo 'sasl.jaas.config={jaas}'; }} > $P; "
-        # Absolute /opt/kafka/bin path works for BOTH the single-tier apache/kafka
-        # image (cwd is not /opt/kafka -> a relative bin/ fails) AND the Strimzi
-        # cluster broker (also /opt/kafka). Was `bin/...` which only worked in the
-        # Strimzi pod (F5).
+        # The Kafka CLIs are not on PATH in the broker image.
         "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --command-config $P "
         f"--create --if-not-exists --topic {topic}; "
         "echo mtx-msg | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 "

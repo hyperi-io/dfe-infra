@@ -266,6 +266,9 @@ secrets:
   backend: openbao
   ref: ""
 
+notifications:
+  webhook_ref: ""
+
 overlay: ""
 
 retention:
