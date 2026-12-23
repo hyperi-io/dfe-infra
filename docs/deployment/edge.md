@@ -50,6 +50,7 @@ One row per mechanism.
 | Receiver on its own load balancer, once senders are named | d | 2 | `loadbalancer`, closed while `allow` is empty | `edge.groups.ingest` |
 | Elastic IPs for the receiver's NLB | d | 1 | on | `edge.aws.receiver_eips` |
 | Receiver on ClusterIP, tunnel-reached | d | 1 | off | `edge.groups.ingest.door: tunnel` |
+| Receiver over the tunnel and the internet | d | 2 | off | `edge.groups.ingest.door: [tunnel, loadbalancer]` |
 | Tunnel on a NodePort, once the tunnel is on | d | 1 | off | the engine's instance values file |
 | Elastic IP forwarder, not tested in this release | d | 2 | `byo` | `edge.ingest.tunnel.address.mode` |
 | Admin reach-back, not tested in this release | d | 1 | on | `edge.ingest.tunnel.admin_peer` |

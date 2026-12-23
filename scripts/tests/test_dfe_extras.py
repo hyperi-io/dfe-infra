@@ -422,7 +422,7 @@ SCENARIOS = [
         "single",
         "local",
         {"exposure": {"groups": {"ingest": {"door": "tunnel"}}}},
-        {"present": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"present": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-tunnel",
     ),
     # No public door renders no tunnel policy either.
@@ -431,7 +431,7 @@ SCENARIOS = [
         "single",
         "local",
         {"exposure": {"groups": {"ingest": {"enabled": False, "door": "tunnel"}}}},
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-ingest-off",
     ),
     pytest.param(
@@ -963,6 +963,23 @@ def test_expected_fail_the_retired_exposure_mode_names_its_door(
             ingest(door="public"),
             'exposure.groups.ingest.door is "public"',
             id="unknown-door",
+        ),
+        pytest.param(
+            ingest(door=["tunnel", "public"]),
+            'exposure.groups.ingest.door is "public"',
+            id="unknown-door-in-a-list",
+        ),
+        pytest.param(
+            ingest(door=[]),
+            "exposure.groups.ingest.door is an empty list",
+            id="no-door-in-the-list",
+        ),
+        pytest.param(
+            ingest(
+                door=["tunnel", "loadbalancer"], allow=SENDERS, deny=["198.51.100.7/32"]
+            ),
+            "on door loadbalancer",
+            id="deny-on-lb-in-a-list",
         ),
         pytest.param(
             ingest(allow=["198.51.100.7"]),

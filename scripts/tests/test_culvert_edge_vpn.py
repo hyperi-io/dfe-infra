@@ -798,7 +798,7 @@ def test_the_receiver_gains_a_third_exposure_rendering() -> None:
         services == ["dfe-receiver"],
         f"got {services}",
     )
-    policy = one(tunnel, "NetworkPolicy", "dfe-receiver-ingest")
+    policy = one(tunnel, "NetworkPolicy", "dfe-receiver-ingest-tunnel")
     rule = policy["spec"]["ingress"][0]
     expect(
         "and admits the tunnel pods by label, in the namespace they run in",

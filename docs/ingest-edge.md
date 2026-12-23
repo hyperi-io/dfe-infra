@@ -2,7 +2,7 @@
 
 `dfe-receiver` takes traffic from outside the cluster and produces to local Kafka, which never faces the network. The web UIs are a separate door with a separate model, in [edge-auth.md](edge-auth.md). The receiver's door is the ingest exposure group, `exposure.groups.ingest` in `argocd/values/common.yaml`, which a deployment sets in its deploy repo's `infra/common.yaml`. The gateway chart reads the same block, so one value decides both charts.
 
-`door` takes one of three values:
+`door` takes one of three values, or a list of them:
 
 - `loadbalancer` (cloud default).
   - Renders, while `allow` names someone, one LoadBalancer per protocol family carrying every public port of the receiver's contract that its config turns on, plus a NetworkPolicy admitting the same ports. With `allow` empty it renders nothing and the receiver stays on ClusterIP.
@@ -13,6 +13,18 @@
 - `tunnel`.
   - The receiver stays on ClusterIP, the door is the edge-fleet tunnel, and the ingest NetworkPolicy admits the tunnel pods, not the world, to the `listeners` marked `exposed`.
   - Client CIDR control is the tunnel's load balancer, plus per-client PKI or OIDC.
+
+A list opens each door it names. `[tunnel, loadbalancer]` takes senders over the VPN and over the internet:
+
+```yaml
+exposure:
+  groups:
+    ingest:
+      door: [tunnel, loadbalancer]
+      allow: [203.0.113.0/24]
+```
+
+`door: tunnel` on its own refuses every send from the internet: no load balancer renders and the NetworkPolicy admits the tunnel pods alone. `allow` is for the load balancer and the gateway, and the tunnel doesn't read it.
 
 `enabled: false` renders no public door on any `door`, and takes the gateway's ingest routes (the receiver's and otel's) off as well.
 
@@ -27,7 +39,8 @@ On AWS the TCP load balancer takes the Elastic IPs the cloud root allocates, one
 - scalo-service's `publicService.*` keys, because nothing builds the receiver's load balancer from them (`loadBalancerIP` is the appset's, carrying the receiver address).
 - `allow` beside any `serviceType` but `LoadBalancer`, where Kubernetes ignores source ranges.
 - An `aws-load-balancer-security-groups` annotation, which replaces the frontend security group the controller fills from `allow`, so the allow list would stop filtering.
-- `deny` on `door: loadbalancer` (see below).
+- `deny` on `door: loadbalancer`, on its own or in a list (see below).
+- An empty `door` list. `enabled: false` is the way to open none.
 
 ## Empty is closed, and a /0 is open
 
@@ -51,7 +64,7 @@ A fresh deploy exposes one listener, `http` 8080, the documented core data path 
 | `gelf` | 12201 |
 | `flow` | 2055, 4739 and 6343, all UDP |
 
-The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml`, and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy of the same name is dfe-extras', on the `exposed` listeners.
+The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml`, and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy, `dfe-receiver-ingest-tunnel`, is dfe-extras', on the `exposed` listeners. With both doors open both render.
 
 ## The deny list
 
@@ -64,7 +77,7 @@ The load balancer door's NetworkPolicy admits each port the load balancers serve
 
 ## The gateway door routes HTTP only
 
-`door: gateway` routes the `http` listener alone, because an HTTPRoute carries HTTP. A gRPC, lumberjack, netflow or syslog listener marked `exposed: true` on this door has no path at all. So the chart **fails the render** and names the listener, rather than deploying something that silently receives nothing. The two ways out are `door: loadbalancer`, or a dedicated Gateway listener with a TCPRoute/UDPRoute of its own.
+`door: gateway` routes the `http` listener alone, because an HTTPRoute carries HTTP. A gRPC, lumberjack, netflow or syslog listener marked `exposed: true` on this door has no path at all. So the chart **fails the render** and names the listener, rather than deploying something that silently receives nothing. The two ways out are to add `loadbalancer` or `tunnel` to the list, or a dedicated Gateway listener with a TCPRoute/UDPRoute of its own.
 
 The gateway renders the receiver route from the same `door`, so there's no second switch to pair with it. On an internet-facing gateway the route refuses to render unless `routes.receiver.authMode` restates a receiver `server.auth.mode` that checks every caller.
 

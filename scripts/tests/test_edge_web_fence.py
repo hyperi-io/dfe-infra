@@ -705,7 +705,7 @@ def test_expected_fail_the_ingest_group_off_takes_both_ingest_routes_away() -> N
     assert not INGEST & names, sorted(names)
 
 
-@pytest.mark.parametrize("door", ["loadbalancer", "tunnel"])
+@pytest.mark.parametrize("door", ["loadbalancer", "tunnel", "{tunnel,loadbalancer}"])
 def test_expected_fail_the_receiver_route_renders_on_the_gateway_door_alone(
     door: str,
 ) -> None:
@@ -718,6 +718,27 @@ def test_expected_fail_the_receiver_route_renders_on_the_gateway_door_alone(
         "routes.receiver.enabled=true",
     )
     assert "receiver" not in {r["metadata"]["name"] for r in of_kind(docs, "HTTPRoute")}
+
+
+def test_the_receiver_route_renders_when_the_list_names_the_gateway() -> None:
+    docs = render("onprem", "--set", "exposure.groups.ingest.door={tunnel,gateway}")
+    assert "receiver" in {r["metadata"]["name"] for r in of_kind(docs, "HTTPRoute")}
+
+
+@pytest.mark.parametrize(
+    ("doors", "message"),
+    [
+        ('exposure.groups.ingest.door=["tunnel","public"]', 'door is "public"'),
+        ("exposure.groups.ingest.door=[]", "door is an empty list"),
+        ('exposure.groups.vpn.door=["culvert"]', "exposure.groups.vpn.door is"),
+    ],
+)
+def test_expected_fail_a_door_list_the_gateway_chart_refuses(
+    doors: str, message: str
+) -> None:
+    out = helm("onprem", "--set-json", doors)
+    assert out.returncode != 0
+    assert message in " ".join(out.stderr.split())
 
 
 def test_an_on_prem_ingest_deny_list_refuses_only_its_own_addresses() -> None:

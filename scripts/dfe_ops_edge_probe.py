@@ -72,7 +72,7 @@ from render_dial import (
     INGEST_AT,
     DialError,
     _edge_cidrs,
-    _ingest_door,
+    _ingest_doors,
     _ingest_retired,
 )
 from yaml_subset import YamlSubsetError, at, split_list
@@ -186,7 +186,7 @@ class EdgeSettings:
     # edge.groups.ingest, the receiver's door; the door defaults to the cloud
     # overlay's, as render_dial.py reads it.
     ingest_enabled: bool = True
-    ingest_door: str = "loadbalancer"
+    ingest_doors: tuple[str, ...] = ("loadbalancer",)
     ingest_allow: tuple[str, ...] = ()
     otel_enabled: bool = False
     # k8s.domain -- the internal wildcard the otel route answers on, which is not
@@ -245,7 +245,7 @@ def parse_edge(tree: dict[str, object]) -> EdgeSettings:
     """Turn a parsed dial into the expectation the checks measure against."""
     try:
         _ingest_retired(tree)
-        ingest_door = _ingest_door(tree)
+        ingest_doors = _ingest_doors(tree)
         ingest_allow = tuple(_edge_cidrs(tree, (*INGEST_AT, "allow")))
     except DialError as error:
         raise EdgeProbeError(str(error)) from error
@@ -279,7 +279,7 @@ def parse_edge(tree: dict[str, object]) -> EdgeSettings:
             for ui in ADMIN_UIS
         },
         ingest_enabled=_flag(tree, (*INGEST_AT, "enabled"), True),
-        ingest_door=ingest_door,
+        ingest_doors=ingest_doors,
         ingest_allow=ingest_allow,
         otel_enabled=_flag(tree, ("edge", "ingest", "otel", "enabled"), False),
         cluster_domain=_scalar(tree, ("k8s", "domain")) or "",
@@ -832,7 +832,7 @@ def check_cidr_filter(settings: EdgeSettings, host: str, address: str) -> Check:
 def check_receiver_private(settings: EdgeSettings, address: str) -> Check:
     """With no public door the receiver publishes no name and answers on none.
 
-    No public door is the ingest group off, door tunnel, or door loadbalancer
+    No public door is the ingest group off, door tunnel alone, or door loadbalancer
     with no allow list, which renders no load balancer at all.
 
     The gateway's own address carries listeners for the HTTP plane only, so a
@@ -843,12 +843,14 @@ def check_receiver_private(settings: EdgeSettings, address: str) -> Check:
     gateway address is dialled only as the second half.
     """
     name = "receiver private"
-    closed = settings.ingest_door == "loadbalancer" and not settings.ingest_allow
-    if settings.ingest_enabled and settings.ingest_door != "tunnel" and not closed:
+    public = [door for door in settings.ingest_doors if door != "tunnel"]
+    if not settings.ingest_allow and "loadbalancer" in public:
+        public.remove("loadbalancer")
+    if settings.ingest_enabled and public:
         return Check(
             name,
             SKIP,
-            f"edge.groups.ingest.door is {settings.ingest_door}"
+            f"edge.groups.ingest.door is {', '.join(settings.ingest_doors)}"
             + (
                 f" admitting {', '.join(settings.ingest_allow)}"
                 if settings.ingest_allow

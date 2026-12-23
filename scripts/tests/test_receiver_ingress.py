@@ -333,7 +333,7 @@ def test_expected_fail_no_door_renders_on_tunnel_or_with_the_group_off() -> None
 
 def test_the_tunnel_door_policy_admits_culvert_not_the_internet() -> None:
     docs = render_app("dfe-receiver", "scale", "aws", infra=ingest(door="tunnel"))
-    policy = one(docs, "NetworkPolicy", "dfe-receiver-ingest")
+    policy = one(docs, "NetworkPolicy", "dfe-receiver-ingest-tunnel")
     rule = policy["spec"]["ingress"][0]
     expect(
         "it admits the culvert pods by label, in their own namespace",
@@ -355,6 +355,36 @@ def test_the_tunnel_door_policy_admits_culvert_not_the_internet() -> None:
         not any("ipBlock" in peer for peer in rule.get("from") or []),
         f"got {rule.get('from')!r}",
     )
+
+
+def test_a_list_of_doors_opens_each_one_and_no_other() -> None:
+    """The tunnel alone, the internet alone, and both: the public Services and the policies of each."""
+    internet = ["dfe-receiver-ingest"]
+    tunnel = ["dfe-receiver-ingest-tunnel"]
+    cells = {
+        "tunnel": (["dfe-receiver"], tunnel),
+        "loadbalancer": (["dfe-receiver", "dfe-receiver-public"], internet),
+        ("tunnel",): (["dfe-receiver"], tunnel),
+        ("tunnel", "loadbalancer"): (
+            ["dfe-receiver", "dfe-receiver-public"],
+            internet + tunnel,
+        ),
+    }
+    for door, wanted in cells.items():
+        named = door if isinstance(door, str) else list(door)
+        docs = render_app(
+            "dfe-receiver", "scale", "aws", infra=ingest(allow=SENDERS, door=named)
+        )
+        names = {
+            kind: sorted(d["metadata"]["name"] for d in docs if d.get("kind") == kind)
+            for kind in ("Service", "NetworkPolicy")
+        }
+        policies = [name for name in names["NetworkPolicy"] if "-ingest" in name]
+        expect(
+            f"door {named} renders its own Services and policies",
+            (names["Service"], policies) == wanted,
+            f"got {(names['Service'], policies)}",
+        )
 
 
 def load_balancer_ports(docs: list[dict]) -> set[tuple[int, str]]:

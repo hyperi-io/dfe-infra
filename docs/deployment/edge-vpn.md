@@ -196,8 +196,8 @@ The tunnel is part of the edge module. With `edge.enabled` off, `argocd/appsets/
 
 `vpn.serverCN` is the name clients dial and the name the server certificate is issued for, so it has to resolve to the LoadBalancer's address. Left empty it derives `{hostnames.vpn}.{domain}` from the deploy-config SSoT.
 
-Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
+Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. For senders on the internet as well, name both doors: `[tunnel, loadbalancer]`. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
 
 Client and key management (issuing a config, revoking one, per-client routes) is culvert's CLI, and the engine and console don't drive it. This chart ships enable, disable and the deployment dials.
 
-The receiver's other two doors, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).
+The receiver's other two doors, opening several at once, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).
