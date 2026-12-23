@@ -249,17 +249,11 @@ class TestTheCaseProvesTheRows:
     @staticmethod
     def counts(*, landed=6, strayed=0, typed=6, timed=6, other_main=1, other_table=0):
         return {
-            "FROM main WHERE JSONExtractString(toString(_json), '_e2e', 'run') = "
-            f"'{RUN}' AND JSONExtractString(toString(_json), '_e2e', 'kind') = "
-            f"'{steps.CORPUS}'": strayed,
+            f"FROM main WHERE {steps.marked(RUN, steps.CORPUS)}": strayed,
             "toUnixTimestamp": timed,
             "isNotNull": typed,
-            f"FROM `main` WHERE JSONExtractString(toString(_json), '_e2e', 'run') = "
-            f"'{RUN}' AND JSONExtractString(toString(_json), '_e2e', 'kind') = "
-            f"'{edgestream.OTHER}'": other_main,
-            f"`edgestream-hub-syslog` WHERE JSONExtractString(toString(_json), '_e2e', "
-            f"'run') = '{RUN}' AND JSONExtractString(toString(_json), '_e2e', 'kind') = "
-            f"'{edgestream.OTHER}'": other_table,
+            f"FROM `main` WHERE {steps.marked(RUN, edgestream.OTHER)}": other_main,
+            f"`edgestream-hub-syslog` WHERE {steps.marked(RUN, edgestream.OTHER)}": other_table,
             "FROM `edgestream-hub-syslog`": landed,
         }
 

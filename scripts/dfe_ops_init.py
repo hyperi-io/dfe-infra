@@ -1066,6 +1066,8 @@ def build_dial_text(a: Answers) -> str:
             "secrets:\n",
             f"  backend: {'aws-sm' if is_aws else 'openbao'}\n",
             '  ref: ""\n\n',
+            "notifications:\n",
+            '  webhook_ref: ""\n\n',
             'overlay: ""\n\n',
             "retention:\n",
             "  default_ttl_days: 90\n\n",

@@ -79,7 +79,7 @@ kafka:
   #     schemaRegistryUrl: ""
   #     properties: {}
 
-# AUTH -- DFE default integrated-app pattern (see docs/ARCHITECTURE.md).
+# AUTH -- DFE default integrated-app pattern (docs/edge-auth.md#per-surface-policy).
 #   primary  = OIDC (auth.type OAUTH2) against the SAME IdP as the rest of the
 #              stack; RBAC maps an OIDC group/claim to ro|rw|admin.
 #   recovery = a local break-glass admin in the secret store; flip auth.type to

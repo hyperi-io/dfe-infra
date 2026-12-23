@@ -30,11 +30,10 @@ extraVolumes:
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
-  # Optional: the kafka chart copies the broker's CA in only where kafka.tls names the TLS listener.
+  # Required on the in-cluster TLS listener (dfe-extras.kafkaListener names it), so the pod waits for the kafka chart to copy the CA.
   - name: dfe-kafka-ca
-    secret:
-      secretName: '{{ dig "tls" "caSecretName" "dfe-kafka-ca" (.Values.kafka | default dict) }}'
-      optional: true
+    '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secret{{ else }}emptyDir{{ end }}':
+      '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secretName{{ else }}sizeLimit{{ end }}': '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}{{ dig "tls" "caSecretName" "dfe-kafka-ca" .Values.kafka }}{{ else }}1Mi{{ end }}'
   # Optional: bootstrap.sh writes it only where Kafka runs TLS 1.2, and OPENSSL_CONF names it there.
   - name: dfe-kafka-openssl
     configMap:
