@@ -50,7 +50,7 @@ TLS 2281, verified against the server certificate's CA. Keeper's raft port 9234 
 
 ### Clients to Strimzi Kafka, scale tier
 
-SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), P-384 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
+SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), SecP384r1MLKEM1024 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
 
 ### Clients to the single-tier broker
 
@@ -256,8 +256,7 @@ Someone who records a connection made on a classical key exchange can decrypt it
 
 | Gap | What it exposes | Rating | Review by |
 |---|---|---|---|
-| Strimzi's 9093 is classical P-384 | Every record on the bus, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
-| Redpanda picks its own key-exchange groups | The same, when its build offers no ML-KEM group | Low | 2027-03-31 |
+| Redpanda picks its own key-exchange groups | Every record on the bus, to someone who can capture traffic inside the cluster, when its build offers no ML-KEM group | Low | 2027-03-31 |
 | Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
 | Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
 | Senders on a named TLS 1.2 exception | The same. No exception is on by default | Medium | 2027-06-30 |

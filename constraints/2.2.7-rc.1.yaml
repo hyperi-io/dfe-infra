@@ -27,11 +27,11 @@ rules:
   strimzi-kafka-ceiling:
     severity: "error"
     when-key: "operators.strimzi-kafka-operator"
-    when-range: ">=1.3.0 <1.4.0"
+    when-range: ">=1.4.0 <1.5.0"
     require-key: "services.kafka-version"
-    require-range: ">=4.2.0 <=4.3.2"
-    reason: "strimzi 1.3 supports Apache Kafka 4.2.0-4.3.2 (4.3.2 default)"
-    source: "https://github.com/strimzi/strimzi-kafka-operator/blob/1.3.1/kafka-versions.yaml"
+    require-range: ">=4.3.0 <=4.4.0"
+    reason: "strimzi 1.4 supports Apache Kafka 4.3.0-4.4.0 (4.4.0 default)"
+    source: "https://github.com/strimzi/strimzi-kafka-operator/blob/1.4.0/kafka-versions.yaml"
 
   clickhouse-operator-server-range:
     severity: "warn"
