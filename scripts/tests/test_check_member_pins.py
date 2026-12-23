@@ -668,9 +668,9 @@ def test_dfe_suite_signals_counts_pin_drift(
         )
 
     monkeypatch.setattr(cmp, "scan", scan)
-    lines, count, read = ds._pin_signals("mem-a", str(members))
-    assert (count, read) == (2, True)
+    lines, count = ds._pin_signals("mem-a", str(members))
+    assert count == 2
     assert (
         lines[0].strip() == "tests/common/mod.rs:3  apache/kafka  tag: 4.2.0 -> 4.3.1"
     )
-    assert ds._pin_signals("dfe-infra", str(members))[1:] == (0, True)
+    assert ds._pin_signals("dfe-infra", str(members))[1] == 0

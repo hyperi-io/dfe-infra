@@ -18,6 +18,7 @@
 #                        the Secret reads empty
 #   ch-login             the only user the in-cluster server accepts
 #   receiver-down        every POST to the receiver fails, so CORE 2 posts nothing
+#   ingest-token         the receiver refuses a POST without this token, as curl reports a 401
 #   strimzi             ns/strimzi exists with one Running broker pod
 #   client-never-ready   the client pod never reports Ready
 #   cred/                the mounted dfe-kafka-user Secret's files
@@ -205,9 +206,15 @@ case "$*" in
             [[ "${args[i]}" == -- ]] && break
         done
         exec env -i PATH="${STUB_DIR}/pod-bin:/usr/bin:/bin" STUB_DIR="${STUB_DIR}" "${pod_env[@]}" "${args[@]:i+1}" ;;
-    *" exec -i deploy/dfe-receiver -- curl "*)
+    *" exec -i deploy/dfe-receiver -c dfe-receiver -- "*)
+        auth=
+        [[ "$*" == *" -- sh -c "* ]] && IFS= read -r auth
         body="$(cat)"
         [[ -f "${STUB_DIR}/receiver-down" ]] && exit 1
+        if [[ -f "${STUB_DIR}/ingest-token" && "${auth}" != "Authorization: Bearer $(cat "${STUB_DIR}/ingest-token")" ]]; then
+            echo "curl: (22) The requested URL returned error: 401" >&2
+            exit 22
+        fi
         echo $(( $(cat "${STUB_DIR}/posted") + 1 )) > "${STUB_DIR}/posted"
         if [[ "${body}" == *'"_raw"'* ]]; then
             echo $(( $(cat "${STUB_DIR}/posted_raw") + 1 )) > "${STUB_DIR}/posted_raw"
@@ -343,6 +350,25 @@ managed_kafka() {
     [[ "${output}" == *"[FAIL] native JSON typed sub-column reads back"* ]]
     [[ "${output}" == *"[FAIL] ClickHouse answers a query (dfe DB present)"* ]]
     [[ "$(cat "${STUB_DIR}/curl.log")" == *"https://ch.example.com:8443/"* ]]
+}
+
+@test "a receiver that wants a token takes DFE_SMOKE_INGEST_TOKEN, never on a command line" {
+    printf '%s' 'fake-ingest-tok' > "${STUB_DIR}/ingest-token"
+    export DFE_SMOKE_INGEST_TOKEN='fake-ingest-tok'
+    run bash "${SMOKE}"
+    [[ "${output}" == *"Vertical integration verified."* ]]
+    [[ "${output}" != *"fake-ingest-tok"* ]]
+    [[ "$(cat "${STUB_DIR}/kubectl.log")" != *"fake-ingest-tok"* ]]
+}
+
+@test "expected failure: a receiver that wants a token names the answer and the setting" {
+    printf '%s' 'fake-ingest-tok' > "${STUB_DIR}/ingest-token"
+    unset DFE_SMOKE_INGEST_TOKEN
+    run bash "${SMOKE}"
+    [ "${status}" -eq 1 ]
+    [[ "${output}" =~ posted\ 0/[1-9] ]]
+    [[ "${output}" == *"first rejected post: curl: (22) The requested URL returned error: 401"* ]]
+    [[ "${output}" == *"set DFE_SMOKE_INGEST_TOKEN"* ]]
 }
 
 @test "an in-cluster ClickHouse is still queried pod by pod with clickhouse-client" {

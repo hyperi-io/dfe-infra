@@ -87,6 +87,7 @@ _ENV_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
     # Which store body bootstrap renders, and which variables it then demands:
     # openbao takes an address and an AppRole, aws-sm takes neither.
     (("secrets", "backend"), "DFE_SECRETS_BACKEND"),
+    (("notifications", "webhook_ref"), "DFE_NOTIFICATIONS_WEBHOOK_REF"),
     # The in-cluster toolbox pod's own dial facts (helm/charts/dfe-toolbox),
     # carried through unchanged: they ARE the chart's own toolbox.pod.* values
     # (real YAML booleans, an empty-or-numeric string), not a render_dial.py
@@ -2102,6 +2103,23 @@ def _tags(dial: dict[str, object], cloud: str) -> dict[str, str]:
     return tags
 
 
+def _notification_refusals(dial: dict[str, object]) -> None:
+    """Refuse a webhook no store can hold, and a production deployment that names none."""
+    ref = _scalar(dial, ("notifications", "webhook_ref"))
+    stored = _scalar(dial, ("secrets", "backend")) != "none"
+    if ref and not stored:
+        raise DialError(
+            "notifications.webhook_ref is a path in the secrets store, and "
+            "secrets.backend none has no store"
+        )
+    if stored and not ref and _scalar(dial, ("tags", "environment")) == "prod":
+        raise DialError(
+            "tags.environment is prod and notifications.webhook_ref is empty -- name the "
+            "secrets-store path of a webhook URL, or an app that breaks after a deploy "
+            "tells nobody"
+        )
+
+
 def _tofu_vars(dial: dict[str, object]) -> tuple[str, dict[str, object]]:
     """Turn the dial into the variable set the cloud root declares.
 
@@ -2118,6 +2136,7 @@ def _tofu_vars(dial: dict[str, object]) -> tuple[str, dict[str, object]]:
     P1-3 -- resolving it needed a single owner, not two files racing to be the
     last one OpenTofu loads).
     """
+    _notification_refusals(dial)
     cloud = _required(dial, ("target", "provision", "cloud"))
     root = TOFU_ROOTS / cloud
     if not root.is_dir():
@@ -2274,6 +2293,7 @@ def main() -> int:
         edge_flags = _edge_flags(dial)
         edge_enums = _edge_enums(dial)
         _edge_refusals(dial, edge_flags)
+        _notification_refusals(dial)
         fence, fence_warnings = web_fence(
             _edge_cidrs(dial, ("edge", "product", "allowed_cidrs")),
             edge_enums["edge.flavour"],

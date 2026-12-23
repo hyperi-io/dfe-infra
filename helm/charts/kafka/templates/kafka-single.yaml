@@ -180,17 +180,20 @@ spec:
         checksum/config: {{ (include (print $.Template.BasePath "/kafka-single-config.yaml") . | fromYaml).data | toYaml | sha256sum }}
     spec:
       {{- include "dfe-common.scheduling" . | nindent 6 }}
-      {{- if $tls }}
-      # The image's appuser group, which reads the 0440 keypair.
+      # uid 1000 owns the files on every volume this tier has written, and its group reads the 0440 keypair.
       securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
-      {{- end }}
       containers:
         - name: kafka
-          image: "apache/kafka:{{ .Values.kafka.version }}{{ with .Values.kafka.imageDigest }}@{{ . }}{{ end }}"
+          image: {{ .Values.kafka.cliImage | quote }}
           command: ["/bin/sh", "/mnt/config/entrypoint.sh"]
           env:
+            # Root owns /opt/kafka in this image, so the default logs directory cannot be created.
+            - name: LOG_DIR
+              value: /tmp/kafka-logs
             - name: KAFKA_USER
               valueFrom:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: username }

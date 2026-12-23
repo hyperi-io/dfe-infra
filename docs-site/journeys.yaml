@@ -49,6 +49,7 @@ sidebar:
     Kafka client settings: ""
     Alert webhooks: ""
     Security: ""
+    Building blocks: ""
 
 # Where each page sits: member (or content-root, the suite's own pages) -> a path
 # under its docs/ -> "Journey / Section". A path ending in / covers a directory,
@@ -192,3 +193,9 @@ placement:
     default: "Operate / Transforms"
   dfe-ui:
     default: "Operate / The console"
+  grippo-rs:
+    default: "Reference / Building blocks"
+  scalo-py:
+    default: "Reference / Building blocks"
+  scalo-rs:
+    default: "Reference / Building blocks"
