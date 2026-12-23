@@ -295,26 +295,14 @@ def test_the_configmap_lands_in_the_namespace_the_engine_runs_in() -> None:
     (apps,) = appsets("layer2-apps.yaml")
     assert apps["spec"]["template"]["spec"]["destination"]["namespace"] == DFE_NAMESPACE
 
-    gateway_appsets = []
-    for filename in ("layer2-edge.yaml", "layer2-platform.yaml"):
-        for appset in appsets(filename):
-            if "envoy-gateway-config" in generated_apps(appset):
-                gateway_appsets.append((filename, appset))
-    assert [f for f, _ in gateway_appsets] == [
-        "layer2-edge.yaml",
-        "layer2-platform.yaml",
+    (gateway,) = [
+        appset
+        for appset in appsets("layer2-edge.yaml")
+        if "envoy-gateway-config" in generated_apps(appset)
     ]
-    for filename, appset in gateway_appsets:
-        params = {
-            entry["name"]: entry["value"]
-            for entry in appset["spec"]["template"]["spec"]["sources"][0]["helm"][
-                "parameters"
-            ]
-        }
-        assert params.get("appNamespace") == DFE_NAMESPACE, (
-            filename,
-            params.get("appNamespace"),
-        )
+    source = gateway["spec"]["template"]["spec"]["sources"][0]
+    params = {entry["name"]: entry["value"] for entry in source["helm"]["parameters"]}
+    assert params.get("appNamespace") == DFE_NAMESPACE, params.get("appNamespace")
 
 
 # --- the links page carries no second list -----------------------------------

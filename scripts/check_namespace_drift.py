@@ -32,8 +32,6 @@ Usage:
 Needs PyYAML (same dependency as the sibling validators).
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -54,6 +52,7 @@ NETPOL_VALUES = REPO_ROOT / "helm" / "charts" / "network-policies" / "values.yam
 OPERATOR_CHARTS = {
     "clickhouse": "clickhouse-operator-helm",
     "strimzi": "strimzi-kafka-operator",
+    "redpanda": "operator",
     # A subchart at its own namespaceOverride.
     "cnpg": "documentdb-operator/cloudnative-pg",
 }
@@ -84,6 +83,10 @@ def _walk_chart_elements(node: object, found: dict[str, set[str]]) -> None:
     """Collect chart -> destination namespaces from every appset list element."""
     if isinstance(node, dict):
         chart, namespace = node.get("chart"), node.get("namespace")
+        source, destination = node.get("source"), node.get("destination")
+        if isinstance(source, dict) and isinstance(destination, dict):
+            # An appset of one chart names it in the template, not in a list.
+            chart, namespace = source.get("chart"), destination.get("namespace")
         # The templated `{{ .chart }}` pair in the generator body consumes the
         # list rather than belonging to it, so it is not a declaration.
         if (
@@ -128,7 +131,11 @@ def compare(
     appsets: dict[str, set[str]],
 ) -> list[str]:
     """Return one message per disagreement; empty means the three agree."""
-    failures: list[str] = []
+    failures: list[str] = [
+        f"{operator}: the appsets install {chart} and the SSoT names no namespace for it"
+        for operator, chart in OPERATOR_CHARTS.items()
+        if chart in appsets and operator not in ssot
+    ]
 
     for operator, namespace in sorted(ssot.items()):
         chart = OPERATOR_CHARTS.get(operator)

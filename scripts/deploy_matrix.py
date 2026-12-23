@@ -17,7 +17,8 @@ a target cluster before the gitops wiring + multi-cloud rollout.
 
 Per cell:
     render            -- helm template (always; fails fast on chart errors)
-    [--apply only]    -- helm upgrade --install into a throwaway namespace
+    [--apply only]    -- the platform's NetworkPolicies on a throwaway namespace,
+                         then helm upgrade --install into it
     wait-ready        -- all pods Ready within a budget
     acceptance        -- mode-appropriate smoke (CH: ping + DDL round-trip;
                          kafka: broker reachable)
@@ -36,10 +37,9 @@ No third-party deps: shells out to helm + kubectl (the tools the cluster needs
 anyway). One subprocess per call; output captured UTF-8 with replacement.
 """
 
-from __future__ import annotations
-
 import argparse
 import base64
+import json
 import os
 import re
 import subprocess
@@ -332,6 +332,33 @@ def render(cell: Cell) -> tuple[bool, str]:
     return True, ""
 
 
+def apply_policies(cell: Cell) -> tuple[bool, str]:
+    """Put the cell's namespace under the policies the platform gives a data namespace.
+
+    common.yaml names where each operator runs, so a cell fails when a policy
+    blocks an operator from the pods it manages.
+    """
+    cmd = [
+        "helm",
+        "upgrade",
+        "--install",
+        f"{cell.release}-policies",
+        str(CHARTS / "network-policies"),
+        "--namespace",
+        cell.namespace,
+        "-f",
+        str(REPO_ROOT / "argocd" / "values" / "common.yaml"),
+        "--set-json",
+        f"dataNamespaces={json.dumps([cell.namespace])}",
+        "--set-json",
+        "dfeNamespaces=[]",
+    ]
+    proc = _run(cmd)
+    if proc.returncode != 0:
+        return False, f"network policies failed: {proc.stderr.strip()[:400]}"
+    return True, ""
+
+
 def apply(cell: Cell) -> tuple[bool, str]:
     """helm upgrade --install the cell into its throwaway namespace."""
     chart_dir = CHARTS / cell.chart
@@ -445,10 +472,13 @@ def _pod_ready(line: str) -> bool:
     if len(cols) < 3:
         return False
     ready, status = cols[1], cols[2]
+    # A finished Job pod stays at 0/1, as ClickHouse's version probe does.
+    if status == "Completed":
+        return True
     if "/" not in ready:
         return False
     have, want = ready.split("/", 1)
-    return have == want and status in {"Running", "Completed"}
+    return have == want and status == "Running"
 
 
 def acceptance(cell: Cell) -> tuple[bool, str]:
@@ -731,6 +761,7 @@ def run_cell(cell: Cell, *, do_apply: bool) -> CellResult:
 
     for step, fn, flag in (
         ("secrets", provision_test_secrets, "applied"),
+        ("policies", apply_policies, "applied"),
         ("apply", apply, "applied"),
         ("wait", wait_ready, "ready"),
         ("acceptance", acceptance, "acceptance"),

@@ -63,6 +63,8 @@ jobs:
             shapes/**
             # test_toolbox_inputs.py walks the base build context.
             docker/dfe-toolbox/**
+            # hyperi-ci lint-iac's settings.
+            .hyperi-ci.yaml
             # test_dfe_stack.py ties the customManager regex to versions.yaml.
             renovate.json
             # test_check_versions_drift.py asserts the operator's dial is ignored from the root.
@@ -209,6 +211,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_submodule_drift.py
+
+      # .hyperi-ci.yaml sets which of its checks run and the values the charts render on.
+      - name: Chart and manifest schemas (kubeconform)
+        run: |
+          uv venv "${RUNNER_TEMP}/lint"
+          uv pip install --python "${RUNNER_TEMP}/lint" --require-hashes -r scripts/tests/requirements-lint.txt
+          "${RUNNER_TEMP}/lint/bin/hyperi-ci" lint-iac .
 
       # Without `--strict` rule violations are advisory, and release.yml runs it strict. No `|| true`, which would also
       # swallow the structural exits.
