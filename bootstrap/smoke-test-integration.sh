@@ -588,6 +588,24 @@ if kubectl -n "$NS_APP" get deploy dfe-engine >/dev/null 2>&1; then
   check "dfe-engine reports schema converged (readyz checks.schema, or ready; detail on GET /api/v1/system/schema)" \
     engine_schema_converged
   echo "  engine /readyz: $(engine_readyz)"
+  # An app whose init container writes no contract still lets the pod start, and the console has no options for it.
+  contract_apps=$(kubectl -n "$NS_APP" get deploy dfe-engine \
+    -o jsonpath='{range .spec.template.spec.initContainers[*]}{.name}{"\n"}{end}' 2>/dev/null |
+    sed -n 's/^content-\(.*\)-contract$/\1/p')
+  # The container's own shell expands the loop, and each app is an argument to it.
+  # shellcheck disable=SC2016,SC2086
+  apps_without_a_contract() {
+    kubectl -n "$NS_APP" exec deploy/dfe-engine -c dfe-engine -- sh -c \
+      'for app; do [ -s "$DFE_ENGINE_APP_CONTRACT_DIR/$app/config-schema.json" ] || echo "$app"; done' \
+      sh $contract_apps 2>&1 || echo "the engine's container could not be read"
+  }
+  every_app_has_a_contract() {
+    missing=$(apps_without_a_contract)
+    [ -z "$missing" ] || { echo "none from: $(echo "$missing" | tr '\n' ' ')"; return 1; }
+  }
+  if [ -n "$contract_apps" ]; then
+    check "every app's config contract reached dfe-engine" every_app_has_a_contract
+  fi
 else
   # Not a skip: no engine means no tables and no topics, and every CORE below
   # would fail for that one reason.

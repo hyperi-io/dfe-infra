@@ -218,13 +218,65 @@ def test_git_calls_carry_the_session_environment_only_while_it_is_open(
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(u, "_run", fake_run)
-    monkeypatch.setitem(u._GIT_ENV, "GIT_CONFIG_COUNT", "1")
+    session = drs.Session("http://127.0.0.1:1/x.git", {"GIT_CONFIG_COUNT": "1"})
+    monkeypatch.setattr(u, "_session", session)
     u._git(Path("d"), "push")
     assert seen[-1] is not None
     assert seen[-1]["GIT_CONFIG_COUNT"] == "1"
-    u._GIT_ENV.clear()
+    monkeypatch.setattr(u, "_session", None)
     u._git(Path("d"), "push")
     assert seen[-1] is None
+
+
+# A forward that serves one pod: it answers until that pod's file is gone, then drops every request.
+FORWARD_TO_ONE_POD = """#!/usr/bin/env python3
+import base64, http.server, json, os, sys
+from pathlib import Path
+if "get" in sys.argv:
+    word = base64.b64encode(b"x").decode()
+    print(json.dumps({"data": {"username": word, "password": word}}))
+    sys.exit()
+pod = next(Path(os.environ["PODS"]).iterdir(), None)
+if pod is None:
+    sys.exit("error: no running pod")
+class Forward(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if pod.exists():
+            super().do_GET()
+    def log_message(self, *_):
+        pass
+os.chdir(os.environ["SERVED"])
+port = int(sys.argv[-1].split(":")[0])
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Forward).serve_forever()
+"""
+
+
+def test_a_pull_survives_a_replaced_forgejo_pod(
+    bare: Path,
+    fake_kubectl: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git(bare, "update-server-info")
+    fake_kubectl.write_text(FORWARD_TO_ONE_POD, encoding="utf-8", newline="\n")
+    pods = tmp_path / "pods"
+    pods.mkdir()
+    (pods / "forgejo-old").touch()
+    monkeypatch.setenv("PODS", str(pods))
+    monkeypatch.setenv("SERVED", str(bare.parent))
+    checkout = tmp_path / "checkout"
+    repo = drs.BundledRepo(owner=".", repo="deploy", ready_timeout=10)
+    with repo.open(checkout) as session:
+        monkeypatch.setattr(u, "_session", session)
+        (pods / "forgejo-old").unlink()
+        dead = u._git(checkout, "ls-remote", "origin")
+        assert "Empty reply from server" in dead.stderr
+        none_running = u._git(checkout, "pull")
+        assert none_running.returncode == 1
+        assert "no running pod" in u._push_failure(none_running)
+        (pods / "forgejo-new").touch()
+        pulled = u._git(checkout, "pull")
+        assert pulled.returncode == 0, pulled.stderr
 
 
 def _args(**over: object) -> argparse.Namespace:
@@ -260,13 +312,14 @@ def test_the_verb_runs_inside_the_session_and_leaves_no_credential_behind(
     monkeypatch.setattr(u, "BundledRepo", FakeRepo)
 
     def verb(_args: argparse.Namespace) -> int:
-        inside.append(dict(u._GIT_ENV))
+        assert u._session is not None
+        inside.append(dict(u._session.git_env))
         raise RuntimeError("the verb blew up")
 
     with pytest.raises(RuntimeError):
         u._with_bundled_repo(verb)(_args())
     assert inside == [{"GIT_CONFIG_COUNT": "1"}]
-    assert u._GIT_ENV == {}
+    assert u._session is None
 
 
 def test_a_session_that_cannot_open_fails_the_verb_before_it_runs(

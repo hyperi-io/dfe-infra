@@ -35,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from _observe_frame import Part, SearchFrame
 from ruamel.yaml import YAML
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -1536,138 +1537,119 @@ def test_expected_fail_no_hyperdx_url_fails_rather_than_skips() -> None:
 # --- the console's Observe search with a marker ---------------------------------------------------
 
 
-class Frame:
-    """HyperDX's search frame, already on the source, recording what was typed where.
-
-    The where box opens on *language*, the label its language switch shows; the
-    fork opens it on SQL for a profile that never chose.
-    """
-
-    url = "https://hyperdx.example/search"
-
-    def __init__(self, language: str = "SQL") -> None:
-        self.language = language
-        self.visited: list[str] = []
-        self.typed: list[tuple[str, str]] = []
-        self.pressed: list[str] = []
-        self._at = ""
-
-    def _here(self, what: str) -> Frame:
-        self.visited.append(what)
-        self._at = what
-        return self
-
-    def get_by_placeholder(self, name: str) -> Frame:
-        return self._here(f"placeholder:{name}")
-
-    def get_by_test_id(self, name: str) -> Frame:
-        return self._here(f"testid:{name}")
-
-    def get_by_label(self, name: str) -> Frame:
-        return self._here(f"label:{name}")
-
-    def get_by_role(self, role: str, name: str = "", exact: bool = False) -> Frame:
-        return self._here(f"{role}:{name}")
-
-    def get_by_text(self, pattern: object) -> Frame:
-        return self._here("text")
-
-    @property
-    def first(self) -> Frame:
-        return self
-
-    def wait_for(self, **_kwargs: object) -> None:
-        return None
-
-    def input_value(self, **_kwargs: object) -> str:
-        return self.language if self._at.startswith("label:") else "main"
-
-    def fill(self, value: str, **_kwargs: object) -> None:
-        self.typed.append((self._at, value))
-
-    def press(self, key: str, **_kwargs: object) -> None:
-        self.pressed.append(key)
-
-    def click(self, **_kwargs: object) -> None:
-        self.visited.append(f"click:{self._at}")
-
-    def count(self) -> int:
-        return 1
-
-    def inner_text(self, **_kwargs: object) -> str:
-        return "1 Results"
+MARKED = "edge acceptance send edgeabc"
+CODE_43 = "Code: 43. DB::Exception: Illegal type JSON of argument of function"
 
 
-def test_the_marker_is_searched_in_the_where_box_before_run() -> None:
-    frame = Frame()
-    assert source_steps.search_results(frame, "main", "edgeabc") == (True, "1 Results")
-    assert frame.typed == [(f"testid:{source_steps.WHERE_INPUT}", "edgeabc")]
-    assert frame.pressed == ["Escape"]
-    assert frame.visited.index(
-        f"testid:{source_steps.WHERE_INPUT}"
-    ) < frame.visited.index("click:button:Run")
+def _search(frame: SearchFrame, marker: str = "edgeabc") -> tuple[bool, bool, str]:
+    return source_steps.search_results(frame, "main", marker)
+
+
+def test_the_marker_is_searched_after_a_word_no_row_carries() -> None:
+    frame = SearchFrame([MARKED, "another send"])
+    picked, found, detail = _search(frame)
+    assert (picked, found) == (True, True)
+    absent, marker = frame.searched
+    assert absent.startswith("absent")
+    assert marker == "edgeabc"
+    assert detail == f"1 row(s) on screen, and none for {absent}"
+
+
+@pytest.mark.parametrize("refused", ["every typed word", "the marker alone"])
+def test_expected_fail_a_refused_search_behind_an_earlier_count(refused: str) -> None:
+    """The page still counts an earlier search's rows, and ClickHouse has refused this one."""
+
+    def refuse(term: str) -> str | None:
+        hit = term == "edgeabc" or (refused == "every typed word" and term)
+        return CODE_43 if hit else None
+
+    frame = SearchFrame([MARKED], refuse=refuse)
+    picked, found, detail = _search(frame)
+    assert (picked, found) == (True, False)
+    assert "HTTP 500" in detail
+    assert CODE_43 in detail
+
+
+def test_expected_fail_an_error_the_page_shows_for_an_accepted_query() -> None:
+    _, found, detail = _search(SearchFrame([MARKED], panel="stream broke off"))
+    assert not found
+    assert "stream broke off" in detail
+
+
+@pytest.mark.parametrize(
+    ("rows", "ignores_term", "want"),
+    [
+        ([MARKED], True, "did not end empty: 1 row(s)"),
+        (["another send"], False, "0 row(s) on screen, no result"),
+    ],
+    ids=["rows-for-a-word-nothing-carries", "no-row-for-the-marker"],
+)
+def test_expected_fail_rows_that_are_not_the_searchs_own(
+    monkeypatch: pytest.MonkeyPatch, rows: list[str], ignores_term: bool, want: str
+) -> None:
+    monkeypatch.setattr(source_steps, "OBSERVE_DEADLINE", 0.0)
+    _, found, detail = _search(SearchFrame(rows, ignores_term=ignores_term))
+    assert not found
+    assert want in detail
+
+
+def test_expected_fail_a_row_without_the_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(source_steps, "OBSERVE_DEADLINE", 0.0)
+    with pytest.raises(source_steps.SearchError, match="none holding edgeabc"):
+        source_steps.wait_found(SearchFrame(), "edgeabc")
 
 
 def test_a_box_the_fork_opened_on_sql_goes_to_lucene_before_the_marker_is_typed() -> (
     None
 ):
     """Only the Lucene box carries the search-input test id; the SQL editor has none."""
-    frame = Frame(language="SQL")
-    assert source_steps.search_results(frame, "main", "edgeabc") == (True, "1 Results")
+    frame = SearchFrame([MARKED], language="SQL")
+    assert _search(frame)[:2] == (True, True)
     switch = frame.visited.index(f"click:label:{source_steps.WHERE_LANGUAGE_LABEL}")
     lucene = frame.visited.index("click:option:Lucene")
     where = frame.visited.index(f"testid:{source_steps.WHERE_INPUT}")
-    assert switch < lucene < where
+    run = frame.visited.index("click:button:Run")
+    assert switch < lucene < where < run
 
 
 def test_a_box_already_on_lucene_is_left_alone() -> None:
-    frame = Frame(language="Lucene")
-    assert source_steps.search_results(frame, "main", "edgeabc") == (True, "1 Results")
+    frame = SearchFrame([MARKED], language="Lucene")
+    assert _search(frame)[:2] == (True, True)
     assert not any(
         v.startswith("click:label:") or v == "click:option:Lucene"
         for v in frame.visited
     )
 
 
-class StuckWhereFrame(Frame):
-    """A frame whose where box never appears, as in a SQL box nobody switched."""
+def test_expected_fail_a_search_that_stops_after_the_pick_never_blames_the_picker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A where box that never appears, as in a SQL box nobody switched."""
 
-    def wait_for(self, **_kwargs: object) -> None:
-        if self._at == f"testid:{source_steps.WHERE_INPUT}":
+    def stuck(part: Part, **_kwargs: object) -> None:
+        if part.at == f"testid:{source_steps.WHERE_INPUT}":
             raise TimeoutError(
                 'Locator.wait_for: Timeout 30000ms exceeded.\n  - waiting for get_by_test_id("search-input")'
             )
 
-
-def test_expected_fail_a_search_that_stops_after_the_pick_never_blames_the_picker() -> (
-    None
-):
-    picked, results = source_steps.search_results(
-        StuckWhereFrame(language="Lucene"), "main", "edgeabc"
-    )
-    assert picked
+    monkeypatch.setattr(Part, "wait_for", stuck)
     status, detail = source_steps.observe_outcome(
-        "main", Frame.url, "", picked, results, "edgeabc"
+        "main", SearchFrame.url, "", *_search(SearchFrame(language="Lucene")), "edgeabc"
     )
     assert status == "failed"
     assert "does not offer" not in detail
     assert detail.startswith(
-        "Observe search over main for edgeabc returned the console could not: TimeoutError"
+        "Observe search over main for edgeabc: the console could not: TimeoutError"
     )
     assert 'get_by_test_id("search-input")' in detail
 
 
-def test_a_search_with_no_marker_never_touches_the_where_box() -> None:
-    frame = Frame()
-    source_steps.search_results(frame, "main")
-    assert frame.typed == []
-    assert not any(v.startswith(("testid:", "label:")) for v in frame.visited)
-
-
 def test_the_observe_row_names_the_marker_it_searched_for() -> None:
     assert source_steps.observe_outcome(
-        "main", Frame.url, "", True, "1 Results", "edgeabc"
-    ) == ("done", "Observe search over main for edgeabc: 1 Results")
+        "main", SearchFrame.url, "", True, True, "1 row(s)", "edgeabc"
+    ) == ("done", "Observe search over main for edgeabc: 1 row(s)")
 
 
 # --- the runner: what a failed step stops ---------------------------------------------------------

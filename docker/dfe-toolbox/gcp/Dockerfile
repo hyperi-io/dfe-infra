@@ -4,7 +4,7 @@
 #
 # ARG default mirrors versions.yaml's toolbox.gcloud pin (drift-checked); the
 # workflow overrides it at build time from the same source.
-ARG BASE_TAG="v1.0.9"
+ARG BASE_TAG="v1.0.10"
 
 FROM ghcr.io/hyperi-io/dfe-toolbox-base:${BASE_TAG}
 

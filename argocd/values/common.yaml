@@ -200,7 +200,12 @@ inClusterTls:
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.
 engineTls:
   # Keyed oidc, kubernetes, forge, hyperdx, registry, synthetic-stream, admin-links, storage or kafka. layer2-apps sets kafka on a managed broker.
-  exceptions: {}
+  exceptions:
+    # The platform issues the API server's certificate. A deploy repo with a P-384 one sets kubernetes: null.
+    kubernetes:
+      name: kubernetes-api
+      reason: The platform issues the API server certificate, RSA 2048 on EKS and ECDSA P-256 on RKE2
+      signatures: public_pki
   # OpenBao, the same entry shape.
   secretsException: {}
 

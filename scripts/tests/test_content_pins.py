@@ -155,6 +155,11 @@ def test_each_pin_renders_its_own_init_container() -> None:
             f"{script}",
         )
         expect(
+            f"{entry['name']} unsets the image's OPENSSL_CONF, which its read-only root can't hold",
+            {"name": "OPENSSL_CONF", "value": ""} in (init.get("env") or []),
+            f"{init.get('env')}",
+        )
+        expect(
             f"{entry['name']} records the pin that wrote it, which the contract does not name",
             "source.json" in script and entry["ref"] in script,
             f"{script}",
