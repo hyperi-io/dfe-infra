@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import http.client
 import json
 import os
 import socket
@@ -115,6 +116,8 @@ class BundledRepo:
     # Set to skip the port-forward and the Secret read: a test's local bare repo.
     url_override: str | None = None
     ready_timeout: float = 30.0
+    # A replaced Forgejo pod pulls its image and migrates before it answers.
+    restart_timeout: float = 300.0
 
     @contextlib.contextmanager
     def open(self, checkout: Path) -> Generator[Session]:
@@ -126,17 +129,14 @@ class BundledRepo:
             return
         user, password = read_admin(self.kubeconfig, self.namespace, self.secret)
         port = free_port()
-        forward = self._forward(port)
+        forward = self._connect(port, self.ready_timeout)
 
         def reconnect() -> None:
-            # kubectl ties a forward to the pod it first picked, so a replaced pod drops every request.
             nonlocal forward
             _stop(forward)
-            forward = self._forward(port)
-            self._wait_ready(port, forward)
+            forward = self._connect(port, self.restart_timeout)
 
         try:
-            self._wait_ready(port, forward)
             session = Session(
                 f"http://127.0.0.1:{port}/{self.owner or user}/{self.repo}.git",
                 git_auth_env(user, password),
@@ -146,6 +146,29 @@ class BundledRepo:
             yield session
         finally:
             _stop(forward)
+
+    def _connect(self, port: int, timeout: float) -> subprocess.Popen:
+        """Forward `port` to Forgejo, opening it again until Forgejo answers through it.
+
+        kubectl ties a forward to the pod it first picked, so one opened while Forgejo
+        restarts can end at the pod on its way out.
+
+        Raises:
+            SessionError: Forgejo did not answer within `timeout` seconds.
+        """
+        deadline = time.monotonic() + timeout
+        reason = "the port never opened"
+        while True:
+            forward = self._forward(port)
+            reason = self._unanswered(port, forward, deadline, reason)
+            if not reason:
+                return forward
+            _stop(forward)
+            if time.monotonic() >= deadline:
+                raise SessionError(
+                    f"{self.namespace}/{self.service} did not answer within {timeout:.0f}s: {reason}"
+                )
+            time.sleep(0.5)
 
     def _forward(self, port: int) -> subprocess.Popen:
         """Start `kubectl port-forward` from `port` to Forgejo."""
@@ -165,27 +188,33 @@ class BundledRepo:
             errors="replace",
         )
 
-    def _wait_ready(self, port: int, forward: subprocess.Popen) -> None:
-        deadline = time.monotonic() + self.ready_timeout
+    def _unanswered(
+        self, port: int, forward: subprocess.Popen, deadline: float, reason: str
+    ) -> str:
+        """Why Forgejo does not answer through `forward`, or empty once it does.
+
+        `reason` is the last forward's, kept where this one meets the deadline first.
+        """
         while time.monotonic() < deadline:
             if forward.poll() is not None:
-                reason = (
-                    (forward.stderr.read() if forward.stderr else "")
-                    .strip()
-                    .splitlines()[-1:]
-                )
-                raise SessionError(
-                    f"port-forward to {self.namespace}/{self.service} exited: {reason or 'no detail'}"
-                )
-            with (
-                contextlib.suppress(OSError),
-                socket.create_connection(("127.0.0.1", port), timeout=1),
-            ):
-                return
+                said = (forward.stderr.read() if forward.stderr else "").strip()
+                return f"port-forward exited: {said.splitlines()[-1:] or 'no detail'}"
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                connection.request("GET", "/api/healthz")
+                status = connection.getresponse().status
+            except ConnectionRefusedError:
+                pass
+            except (OSError, http.client.HTTPException) as err:
+                return f"the connection dropped: {err}"
+            else:
+                if status == http.client.OK:
+                    return ""
+                reason = f"/api/healthz answered {status}"
+            finally:
+                connection.close()
             time.sleep(0.5)
-        raise SessionError(
-            f"port-forward to {self.namespace}/{self.service} not ready after {self.ready_timeout:.0f}s"
-        )
+        return reason
 
     def _attach(self, checkout: Path, session: Session) -> None:
         """Clone `checkout`, or retarget it, fetch, and fast-forward it.

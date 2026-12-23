@@ -330,6 +330,11 @@ output "kms_key_arn" {
   value       = module.cluster.kms_key_arn
 }
 
+output "pushed_secrets_prefix" {
+  description = "On an ephemeral deployment, <path>/pki, where external-secrets pushed the internal CA root. dfe-ops teardown force-deletes every secret under it once tofu destroy succeeds, because nothing in tofu state holds them. Empty on a persistent deployment, whose root outlives the destroy so a rebuild keeps its trust."
+  value       = local.ephemeral ? module.secrets.pushed_name_prefix : ""
+}
+
 output "retained_on_destroy" {
   description = "What tofu destroy forgets on a persistent deployment, as JSON: each resource address lifecycle.destroy keeps (the deployment key and the ClickHouse, CloudTrail and session-log buckets, each with its configuration) mapped to its ARN. Empty on an ephemeral deployment. dfe-ops teardown reads it to pass -suppress-forget-errors and report what stayed."
   value = local.ephemeral ? "" : jsonencode(merge(

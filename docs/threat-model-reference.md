@@ -130,6 +130,14 @@ postman-collection fills its dynamic variables from faker while CI generates the
 
 The fix is faker 10.x, and `postman-collection 5.3.1` calls faker 5's API, so it stays until postman-collection moves.
 
+### GHSA-wp8c-jm64-5g84: parse5 in the docs-site build
+
+Package: `parse5 7.3.0`. Component: the docs-site build, through `cheerio` and `hast-util-raw`. Decision: not reachable.
+
+Two low surrogates in a row make parse5 throw, which would stop the build. It parses our own docs and the engine's OpenAPI spec in CI, no user input reaches it and nothing ships in the deployed stack.
+
+The fix is parse5 8.1.1. `hast-util-raw 9.2.2` accepts it, but `cheerio 1.2.0` still needs parse5 7. Revisit when cheerio moves.
+
 ### RUSTSEC-2024-0449: unsafe-libyaml in dfe-transform-vrl
 
 Package: `unsafe-libyaml 0.2.11`. Component: dfe-transform-vrl, through `vrl 0.35`'s serde_yaml_ng. Decision: accepted.
