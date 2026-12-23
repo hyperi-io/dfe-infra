@@ -62,7 +62,7 @@ Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `a
 - ClickHouse carries no merge past `--clickhouse-merge-threshold` (default 300 seconds), and no `schema_lock` table's quorum names a part every replica has lost
 - all ten Strimzi CRDs store `v1` alone, checked when the plan crosses the conversion
 - the on-prem node capacity holds the new sizing
-- a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step
+- a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step, which includes a ClickHouse move to another LTS line
 
 With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two ClickHouse checks report as skipped, since an external ClickHouse runs no pods for preflight to query. `apply` takes the same flag.
 
