@@ -736,6 +736,11 @@ non_members:
 # ---------------------------------------------------------------------------
 pin_waivers:
 
+  - member: dfe-engine
+    file: tests/support/clickhouse_local.py
+    image: clickhouse/clickhouse-server
+    reason: "Tracks the newest stable ClickHouse, which ClickHouse Cloud runs, so a function a newer server adds fails the engine's build before a caller can use it."
+
   - member: vector-vrl
     file: vector-vrl/tests/conftest.py
     image: timberio/vector
