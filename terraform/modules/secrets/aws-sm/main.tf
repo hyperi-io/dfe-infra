@@ -54,6 +54,10 @@ locals {
   engine_name_prefix = "${local.path}/engine"
   engine_arn_prefix  = "${local.secret_arn_prefix}/engine"
 
+  // external-secrets pushes the internal CA root here, the only path its role writes.
+  pushed_name_prefix = "${local.path}/pki"
+  pushed_arn_prefix  = "${local.secret_arn_prefix}/pki"
+
   // The engine's thin chart names its service account after the component (scalo-service).
   engine_service_account = "dfe-engine"
 
@@ -164,7 +168,7 @@ data "aws_iam_policy_document" "eso" {
     }
   }
 
-  // The gateway chart's PushSecret creates the internal CA root under pki/, tagged managed-by, and nothing else in the store is writable.
+  // The internal-ca chart's PushSecret creates the CA root under pki/, tagged managed-by, and nothing else in the store is writable.
   statement {
     effect = "Allow"
     actions = [
@@ -173,7 +177,7 @@ data "aws_iam_policy_document" "eso" {
       "secretsmanager:TagResource",
       "secretsmanager:DescribeSecret",
     ]
-    resources = ["${local.secret_arn_prefix}/pki/*"]
+    resources = ["${local.pushed_arn_prefix}/*"]
   }
 
   // Decrypt on the deployment's own key only. Without it every read fails,

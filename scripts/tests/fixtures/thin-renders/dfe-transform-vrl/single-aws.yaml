@@ -342,7 +342,6 @@ spec:
           secretName: dfe-transform-vrl-tls
       - name: dfe-kafka-ca
         secret:
-          optional: true
           secretName: dfe-kafka-ca
       - configMap:
           name: dfe-kafka-openssl-tls12

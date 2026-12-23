@@ -253,10 +253,9 @@ spec:
               - fieldRef:
                   fieldPath: metadata.namespace
                 path: namespace
-      - name: dfe-kafka-ca
-        secret:
-          optional: true
-          secretName: dfe-kafka-ca
+      - emptyDir:
+          sizeLimit: 1Mi
+        name: dfe-kafka-ca
       - configMap:
           name: dfe-kafka-openssl-tls12
           optional: true

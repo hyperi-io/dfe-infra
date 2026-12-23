@@ -29,7 +29,8 @@ Six things are checked:
 5. The engine's content init containers run OTHER apps' images, so each one is
    checked against the pin for the app it speaks for.
 6. Every upstream image a chart runs carries the digest versions.yaml certified, or
-   for the MSK bootstrap Job, the digest kafka.cliImage pins, and the DocumentDB CR
+   for the single-mode Kafka broker and the MSK bootstrap Job, the digest
+   kafka.cliImage pins, and the DocumentDB CR
    names its images tag@sha256.
 
     python3 scripts/tests/test_image_digest_pin.py
@@ -326,7 +327,6 @@ THIRD_PARTY_WORKLOADS = [
         "clickhouse/clickhouse-server",
         "clickhouse-version",
     ),
-    ("kafka", ("kafka.mode=single",), "apache/kafka", "kafka-version"),
     (
         "kafka",
         (
@@ -339,7 +339,7 @@ THIRD_PARTY_WORKLOADS = [
     ),
 ]
 
-# The MSK bootstrap Job's render: its image is kafka.cliImage, a chart-values pin with no versions.yaml key.
+# The MSK bootstrap Job's render. It and the single-mode broker run kafka.cliImage, a chart-values pin with no versions.yaml key.
 MSK_BOOTSTRAP = (
     "appNamespace=dfe-aws",
     "kafka.mode=external",
@@ -378,6 +378,35 @@ def test_the_msk_bootstrap_job_runs_the_digest_pinned_cli_image() -> None:
         "the init and main containers both run it",
         len(rendered) == 2 and all(i == want for i in rendered),
         f"wanted {want} twice, got {rendered}",
+    )
+
+
+def test_the_single_mode_broker_runs_the_glibc_cli_image_as_its_volumes_owner() -> None:
+    """Strimzi's image defaults to another uid, which cannot write a volume an earlier stack created as 1000."""
+    values = yaml.safe_load(
+        (CHARTS / "kafka" / "values.yaml").read_text(encoding="utf-8")
+    )
+    (broker,) = [
+        d
+        for d in render("kafka", "kafka.mode=single")
+        if d.get("kind") == "StatefulSet"
+    ]
+    pod = broker["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    expect(
+        "the broker runs kafka.cliImage",
+        container["image"] == values["kafka"]["cliImage"],
+        container["image"],
+    )
+    identity = {
+        k: pod["securityContext"].get(k) for k in ("runAsUser", "runAsGroup", "fsGroup")
+    }
+    expect("as uid and gid 1000", set(identity.values()) == {1000}, f"got {identity}")
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    expect(
+        "with its logs directory outside /opt/kafka, which that uid cannot write",
+        not (env.get("LOG_DIR") or "/opt/kafka").startswith("/opt/kafka"),
+        f"got {env.get('LOG_DIR')}",
     )
 
 

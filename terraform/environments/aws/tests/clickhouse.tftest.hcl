@@ -524,6 +524,11 @@ run "an_ephemeral_destroy_keeps_nothing" {
     condition     = output.retained_on_destroy == ""
     error_message = "an ephemeral deployment's destroy keeps nothing, so dfe-ops tears it down exactly as before"
   }
+
+  assert {
+    condition     = output.pushed_secrets_prefix == "dfe/test/pki" && module.secrets.pushed_name_prefix == output.pushed_secrets_prefix
+    error_message = "an ephemeral teardown clears what external-secrets pushed under <project>/<env>/pki"
+  }
 }
 
 run "a_persistent_destroy_names_what_it_keeps" {
@@ -555,6 +560,11 @@ run "a_persistent_destroy_names_what_it_keeps" {
   assert {
     condition     = module.cloudtrail_bucket[0].retained && module.toolbox_session_logs.retained
     error_message = "a persistent deployment keeps its CloudTrail and session-log buckets through a destroy"
+  }
+
+  assert {
+    condition     = output.pushed_secrets_prefix == ""
+    error_message = "a persistent deployment's internal CA root outlives the destroy, so the teardown clears nothing under pki"
   }
 }
 
