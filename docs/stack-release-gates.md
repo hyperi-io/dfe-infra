@@ -32,7 +32,7 @@ The four kinds of gate:
 - `hotfix-minimum` covers the hotfix apps. `release-gate` requires it on any stack with a `hotfix:` block.
 - `ga-full` covers every pinned DFE image digest. `release-gate --require-ga-gate` requires it at `release` maturity.
 - `upgrade` covers every pinned DFE image digest, for one `--from` edge in `stack.previous`. `release-gate` warns on each untested edge at `release` maturity, and fails once `REFUSE_UNTESTED_EDGES` is on.
-- `cloud` covers every pinned DFE image digest. `release-gate --cloud-baseline` with no stack named takes the newest stack at or below the candidate with a passing `cloud` entry on its digests as the baseline. None fails a release and warns below it.
+- `cloud` covers every pinned DFE image digest. `release-gate --cloud-baseline` with no stack named takes the newest stack at or below the candidate with a passing `cloud` entry on its digests as the baseline. None fails a release and warns below it. The candidate can be its own baseline, and then nothing is compared: after recording its `cloud` gate, change no cloud input before the merge.
 
 `--cloud-baseline <version>` names a baseline by hand and needs no `cloud` entry.
 

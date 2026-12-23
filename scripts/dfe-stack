@@ -2336,6 +2336,9 @@ def cloud_delta(
     """
     base, old = stack_pins(root, baseline)
     cand, new = stack_pins(root, candidate)
+    # A stack is its own baseline once its cloud gate passes, which is before it has a tag to diff.
+    if base == cand:
+        return [], [_reason("stack", f"{cand} is its own baseline")], []
     reasons: list[str] = []
     evidence: list[str] = []
     aws: list[str] = []

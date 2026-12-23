@@ -214,7 +214,7 @@ metadata:
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
 data:
-  # Tenant isolation. docs/deployment/clickhouse.md, Server and Keeper settings.
+  # Tenant isolation. docs/deployment/clickhouse.md#server-settings.
   dfe-custom.xml: |
     <clickhouse>
       <custom_settings_prefixes>SQL_</custom_settings_prefixes>
@@ -265,7 +265,7 @@ data:
         <tcp><type>tcp</type><host>{{ $plainHost }}</host><port>9000</port><description>native protocol</description></tcp>
       </protocols>
     </clickhouse>
-  # Async inserts for every writer. docs/deployment/clickhouse.md, Server and Keeper settings.
+  # Async inserts for every writer. docs/deployment/clickhouse.md#server-settings.
   dfe-users.xml: |
     <clickhouse>
       <profiles>

@@ -14,17 +14,17 @@ extras:
   # The version each component's objects are labelled with, and the engine image tag the hunt runner and keda shim run
   # (image.tag empty takes it). Each is versions.yaml apps.<component>, checked by scripts/check_versions_drift.py.
   appVersions:
-    dfe-engine: "v1.22.96-rc.17"
-    dfe-ui: "v1.7.49-rc.2"
-    dfe-receiver: "v1.15.74-rc.9"
-    dfe-loader: "v1.18.78-rc.8"
-    dfe-archiver: "v1.7.56-rc.8"
-    dfe-fetcher: "v1.4.63-rc.8"
-    dfe-transform-vrl: "v1.1.53-rc.8"
-    dfe-transform-vector: "v1.0.70-rc.8"
-    dfe-transform-elastic: "v1.1.37-rc.7"
+    dfe-engine: "v1.22.96"
+    dfe-ui: "v1.7.49"
+    dfe-receiver: "v1.15.74"
+    dfe-loader: "v1.18.78"
+    dfe-archiver: "v1.7.56"
+    dfe-fetcher: "v1.4.63"
+    dfe-transform-vrl: "v1.1.53"
+    dfe-transform-vector: "v1.0.70"
+    dfe-transform-elastic: "v1.1.37"
     culvert: "v2.1.34"
-    dfe-hyperdx: "v0.3.29-rc.3"
+    dfe-hyperdx: "v0.3.29"
 
   # Each component's defaults. A layer that sets a key wins, false and empty included.
   defaults:
@@ -273,11 +273,11 @@ extras:
       image:
         repository: ""
         tag: ""
-        digest: "sha256:6e4a17fa10d450c0e401e7905b7277ef5ce890a681506055cd5fe63ddd396d3e"
+        digest: "sha256:62ed495aa414a2dfd96097403cc0670ab08c148bea3e3d0b6c40e7926d5fc78b"
         pullPolicy: IfNotPresent
       stackVersion: ""
       profile: ""
-      uiVersion: "v1.7.49-rc.2"           # == versions.yaml apps.dfe-ui
+      uiVersion: "v1.7.49"           # == versions.yaml apps.dfe-ui
       kafka:
         mode: ""
         bootstrapServers: ""
@@ -424,7 +424,7 @@ extras:
           cooldownPeriod: 300
           pollingInterval: 30
           shimAddress: ""
-        # Hunt schedule smoothing, beta and off by default (docs/autoscaling.md).
+        # Hunt schedule smoothing, off by default (docs/autoscaling.md).
         # An empty tunable takes the engine's default.
         smoothing:
           enabled: false
