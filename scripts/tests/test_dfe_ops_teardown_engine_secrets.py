@@ -2,9 +2,10 @@
 #  Project:      dfe-infra
 #  File:         test_dfe_ops_teardown_engine_secrets.py
 #  Purpose:      Prove `dfe-ops teardown --with-terraform` force-deletes the
-#                secrets dfe-engine minted under its prefix once tofu destroy
-#                succeeds, keeps them when it does not, and touches nothing
-#                outside that prefix.
+#                secrets dfe-engine minted under its prefix, and on an ephemeral
+#                deployment the internal CA root external-secrets pushed, once
+#                tofu destroy succeeds, keeps them when it does not, and touches
+#                nothing outside those prefixes.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -20,6 +21,11 @@ the deployment up, and its engine still needs them, so they stay.
 A persistent deployment's destroy forgets its KMS key on purpose (kms.tf), so the
 teardown passes -suppress-forget-errors and ends on what it kept, read from the
 root's retained_on_destroy output.
+
+external-secrets pushes the internal CA root under <path>/pki. An ephemeral
+deployment's root names that path as pushed_secrets_prefix, and the teardown
+clears it with the engine's. A persistent one leaves it empty, so its root
+outlives the destroy and a rebuild keeps its trust.
 
     python3 -m pytest scripts/tests/test_dfe_ops_teardown_engine_secrets.py -q
 """
@@ -65,7 +71,12 @@ PERSISTENT_OUTPUTS = {
     **TF_OUTPUTS,
     "retained_on_destroy": (json.dumps(FORGOTTEN), False),
 }
-EPHEMERAL_OUTPUTS = {**TF_OUTPUTS, "retained_on_destroy": ("", False)}
+PUSHED = "dfe/prod/pki"
+EPHEMERAL_OUTPUTS = {
+    **TF_OUTPUTS,
+    "retained_on_destroy": ("", False),
+    "pushed_secrets_prefix": (PUSHED, False),
+}
 KEPT_LINES = [
     *(f"  kept {address} ({arn})" for address, arn in sorted(FORGOTTEN.items())),
     "  a persistent deployment keeps these through tofu destroy: delete the buckets once nothing needs "
@@ -76,6 +87,12 @@ LISTED = [
     {"Name": f"{PREFIX}/ch/orgs/acme"},
     # The name filter is case-insensitive; this is another deployment's.
     {"Name": "DFE/Prod/engine/jwt/signing-key"},
+]
+
+
+PUSHED_LISTED = [
+    {"Name": f"{PUSHED}/internal-ca-tls"},
+    {"Name": "DFE/Prod/pki/internal-ca-tls"},
 ]
 
 
@@ -102,7 +119,11 @@ class Calls:
         self.seen.append(("aws", [*args, "--region", region]))
         if isinstance(self.listing, Exception):
             raise self.listing
-        return {"SecretList": self.listing} if args[1] == "list-secrets" else {}
+        if args[1] != "list-secrets":
+            return {}
+        # The store answers each prefix with its own names, plus a neighbour's.
+        under = args[args.index("--filters") + 1].removeprefix("Key=name,Values=")
+        return {"SecretList": PUSHED_LISTED if under == f"{PUSHED}/" else self.listing}
 
     def deleted(self) -> list[str]:
         return [
@@ -165,10 +186,16 @@ def test_the_engine_prefix_is_cleared_once_tofu_destroy_succeeds(
     kept: list[str],
 ) -> None:
     """A persistent destroy forgets its key on purpose, so that is no failure, and the
-    teardown ends on what it kept. An ephemeral one runs exactly as it always has."""
+    teardown ends on what it kept."""
     calls = Calls()
     assert _teardown(monkeypatch, calls, outputs, "--force") == 0
-    assert [kind for kind, _cmd in calls.seen] == ["run", "run", "aws", "aws", "aws"]
+    assert [kind for kind, _cmd in calls.seen][:5] == [
+        "run",
+        "run",
+        "aws",
+        "aws",
+        "aws",
+    ]
     assert calls.seen[0][1][-1] == "--force"
     assert calls.seen[1][1] == ["tofu", f"-chdir={TF_DIR}", "destroy", *destroy_flags]
     # The buckets are emptied after destroy.sh and before tofu destroy.
@@ -189,12 +216,69 @@ def test_the_engine_prefix_is_cleared_once_tofu_destroy_succeeds(
         "--include-planned-deletion",
     ]
     assert listing[listing.index("--filters") + 1] == f"Key=name,Values={PREFIX}/"
-    assert calls.deleted() == [f"{PREFIX}/ch/orgs/acme", f"{PREFIX}/jwt/signing-key"]
+    assert calls.deleted()[:2] == [
+        f"{PREFIX}/ch/orgs/acme",
+        f"{PREFIX}/jwt/signing-key",
+    ]
     assert all(
         "--force-delete-without-recovery" in cmd
         for _k, cmd in calls.seen
         if "delete-secret" in cmd
     )
+
+
+@pytest.mark.parametrize(
+    ("outputs", "deleted"),
+    [
+        pytest.param(EPHEMERAL_OUTPUTS, [f"{PUSHED}/internal-ca-tls"], id="ephemeral"),
+        pytest.param(PERSISTENT_OUTPUTS, [], id="persistent"),
+        pytest.param(TF_OUTPUTS, [], id="root-without-the-output"),
+    ],
+)
+def test_an_ephemeral_teardown_clears_the_pushed_ca_root(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    outputs: dict,
+    deleted: list[str],
+) -> None:
+    """A persistent root outlives the destroy, and another deployment's name is never touched."""
+    calls = Calls()
+    assert _teardown(monkeypatch, calls, outputs, "--force") == 0
+    engine = [f"{PREFIX}/ch/orgs/acme", f"{PREFIX}/jwt/signing-key"]
+    assert calls.deleted() == [*engine, *deleted]
+    cleared = "  cleared 1 pushed CA secret(s) in us-west-2"
+    assert (cleared in capsys.readouterr().err.splitlines()) == bool(deleted)
+
+
+def test_expected_fail_a_pushed_root_that_cannot_be_cleared_fails_the_teardown(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """The engine's prefix is still cleared, and the error names the pki path, never its value."""
+    calls = Calls()
+    real = calls.aws
+
+    def aws(args: list[str], region: str) -> dict:
+        if args[1] == "delete-secret" and args[3].startswith(f"{PUSHED}/"):
+            raise dfeops.cloud_sweep.CloudSweepError("AccessDeniedException")
+        return real(args, region)
+
+    monkeypatch.setattr(calls, "aws", aws)
+    assert _teardown(monkeypatch, calls, EPHEMERAL_OUTPUTS, "--force") == 1
+    assert calls.deleted() == [f"{PREFIX}/ch/orgs/acme", f"{PREFIX}/jwt/signing-key"]
+    err = capsys.readouterr().err
+    assert "could not clear the pushed CA secrets in us-west-2" in err
+    assert "under <project>/<env>/pki/" in err
+    assert PUSHED not in err
+
+
+def test_expected_fail_a_failed_ephemeral_destroy_keeps_the_pushed_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deployment is still up, and its cert-manager still signs with that root."""
+    calls = Calls(destroy=1)
+    assert _teardown(monkeypatch, calls, EPHEMERAL_OUTPUTS, "--force") == 1
+    assert calls.deleted() == []
 
 
 def test_expected_fail_a_refused_destroy_deletes_nothing(
@@ -284,6 +368,21 @@ def test_a_dry_run_names_the_prefix_and_deletes_nothing(
     assert PREFIX not in err
 
 
+def test_a_dry_run_names_the_pushed_prefix_on_an_ephemeral_root(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    calls = Calls()
+    assert _teardown(monkeypatch, calls, EPHEMERAL_OUTPUTS, "--dry-run") == 0
+    assert calls.deleted() == []
+    err = capsys.readouterr().err
+    assert (
+        "would then force-delete every secret under pushed_secrets_prefix in us-west-2"
+        in err
+    )
+    assert PUSHED not in err
+
+
 @pytest.mark.parametrize(
     ("outputs", "command"),
     [
@@ -316,7 +415,7 @@ def test_expected_fail_a_store_that_cannot_be_cleared_fails_the_teardown(
     assert _teardown(monkeypatch, calls, TF_OUTPUTS, "--force") == 1
     assert calls.seen[1][1][:3] == ["tofu", f"-chdir={TF_DIR}", "destroy"]
     err = capsys.readouterr().err
-    assert "could not clear dfe-engine's secrets in us-west-2" in err
+    assert "could not clear the dfe-engine secrets in us-west-2" in err
     assert "--force-delete-without-recovery" in err
     assert PREFIX not in err
 
