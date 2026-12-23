@@ -32,7 +32,7 @@ toolbox:
 ```bash
 dfe-ops bastion up [--ttl MIN]      # read the newest AL2023 AMI, apply, wait for Online
 dfe-ops bastion join [--ttl MIN]    # not available in this release
-dfe-ops bastion peers               # the hub's peers and their last handshake
+dfe-ops bastion peers               # the hub's clients, when each was last seen and its pod
 dfe-ops bastion hub <peer>          # reach one appliance through the tunnel
 dfe-ops bastion shell               # a logged interactive shell
 dfe-ops bastion forward <t> <port>  # a tunnel to a named target

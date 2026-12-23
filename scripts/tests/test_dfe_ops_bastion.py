@@ -294,7 +294,11 @@ class FakeCulvert:
         pod_ip: str = "10.20.30.40",
         wg_network: str = "100.64.2.0/24",
         admin_cidr: str = "",
+        openvpn: dict[str, list[tuple[str, str, int]]] | None = None,
     ) -> None:
+        # The OpenVPN clients each pod holds: name, tunnel address, connected since.
+        self.openvpn = openvpn or {}
+        self.pods = list(self.openvpn) or ["dfe-culvert-7d9f"]
         self.tunnel_address = tunnel_address
         self.allocations = {
             "hub-appliance-1": "100.64.2.2",
@@ -314,25 +318,42 @@ class FakeCulvert:
     def _table(self, rows: dict[str, str]) -> str:
         return "".join(f"{key}\t{value}\n" for key, value in rows.items())
 
-    def _pod(self) -> dict[str, object]:
-        env = (
-            [{"name": bastion.WG_NETWORK_ENV, "value": self.wg_network}]
-            if self.wg_network
-            else []
+    def _setting(self, name: str) -> subprocess.CompletedProcess:
+        """printenv in the pod, where the chart's ConfigMap settings land."""
+        value = {
+            bastion.WG_NETWORK_ENV: self.wg_network,
+            bastion.ADMIN_CIDR_ENV: self.admin_cidr,
+            "CULVERT_UDP_NETWORK": "100.64.0.0" if self.openvpn else "",
+        }.get(name, "")
+        if value:
+            return _text(f"{value}\n")
+        return subprocess.CompletedProcess(
+            args=["kubectl"],
+            returncode=1,
+            stdout="",
+            stderr="command terminated with exit code 1",
         )
-        if self.admin_cidr:
-            env.append({"name": bastion.ADMIN_CIDR_ENV, "value": self.admin_cidr})
-        return {
-            "status": {"podIP": self.pod_ip},
-            "spec": {"containers": [{"name": "culvert", "env": env}]},
-        }
+
+    def _status(self, pod: str) -> str:
+        """OpenVPN's version 3 status file, with the lines a reader has to skip."""
+        rows = [
+            f"CLIENT_LIST\t{name}\t203.0.113.9:4711\t{address}\t\t1\t1\tnow\t{since}\tUNDEF"
+            for name, address, since in self.openvpn[pod]
+        ]
+        return "\n".join(["TITLE\tOpenVPN", "HEADER\tCLIENT_LIST\tName", *rows, "END"])
 
     def __call__(self, args: list[str]) -> subprocess.CompletedProcess:
         self.calls.append(args)
-        if "pod" in args and "json" in args:
-            return _text(json.dumps(self._pod()))
+        if "printenv" in args:
+            return self._setting(args[-1])
+        if "/var/log/vpn/status.log" in args:
+            return _text(self._status(args[args.index("--") - 1]))
         if "pods" in args:
-            return _text("dfe-culvert-7d9f")
+            return _text(" ".join(self.pods))
+        if "pod" in args:
+            index = self.pods.index(args[args.index("pod") + 1])
+            address = self.pod_ip if index == 0 else f"10.20.30.{40 + index}"
+            return _text(f"{address} node-{index}")
         if "annotate" in args:
             written = next(
                 arg for arg in args if arg.startswith(bastion.ADMIN_CIDR_ANNOTATION)
@@ -604,13 +625,42 @@ def test_hub_refuses_a_peer_outside_the_range_the_hub_forwards(
     assert "outside the 100.64.9.0/24" in capsys.readouterr().err
 
 
-def test_hub_refuses_when_the_tunnel_runs_no_wireguard_listener(
+def test_hub_routes_one_openvpn_client_at_the_pod_that_holds_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    _mock_kubectl(monkeypatch, FakeCulvert(wg_network=""))
+    """Every pod hands out one range, and a client that moved is still listed on
+    the pod it left, so the route is its own address at the newest holder."""
+    hub = FakeCulvert(
+        wg_network="",
+        openvpn={
+            "dfe-culvert-a": [
+                ("hub-1", "100.64.0.2", 100),
+                ("hub-2", "100.64.0.3", 90),
+            ],
+            "dfe-culvert-b": [("hub-1", "100.64.0.4", 200)],
+        },
+    )
+    _mock_kubectl(monkeypatch, hub)
     _mock_outputs(monkeypatch)
-    assert bastion.cmd_bastion_hub(_args(peer="hub-appliance-1", port=22)) == 1
-    assert "no CULVERT_WG_NETWORK" in capsys.readouterr().err
+    aws_calls = _mock_aws(monkeypatch, *_ssm(""))
+    monkeypatch.setattr(bastion, "_run_interactive", lambda cmd: 0)
+
+    assert bastion.cmd_bastion_hub(_args(peer="hub-1", port=22)) == 0
+    sent = " ".join(" ".join(call) for call in aws_calls)
+    assert "ip route replace 100.64.0.4/32 via 10.20.30.41" in sent
+    assert "node node-1's network interface" in capsys.readouterr().err
+
+
+def test_an_admin_range_the_pod_cannot_answer_for_is_not_reported_gone(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    hub = _mock_kubectl(monkeypatch)
+    unreachable = subprocess.CompletedProcess(
+        args=["kubectl"], returncode=1, stdout="", stderr="unable to upgrade connection"
+    )
+    monkeypatch.setattr(hub, "_setting", lambda name: unreachable)
+    assert bastion._close_admin_hole("culvert", timeout=0) == 1
+    assert "[FAIL] admin range" in capsys.readouterr().err
 
 
 def test_hub_refuses_a_port_outside_the_admin_classs_reach(
