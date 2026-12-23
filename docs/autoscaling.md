@@ -106,7 +106,7 @@ Two triggers render and the HPA takes the higher. The app charts ship `keda.cpu`
 - Its scale-out bound is the HPA sync period twice over plus a pod-start allowance, because above a floor of zero the HPA reads the metric itself and KEDA's pollingInterval plays no part.
 - At scale-out it logs each HPA reading and fails when the pressure reading is under target, so a cpu-driven scale can't pass for a pressure one.
 - It fails an app that wrote no `scaling_pressure` rows, because the shim reads no rows as 0 and that app scales on cpu alone.
-- UNPROVEN (exit 3: the HPA read the pressure over target and left the replicas alone, or an app was off its floor before the run) fails the smoke run like a FAIL does.
+- UNPROVEN (exit 3: the HPA read the pressure over target and left the replicas alone, an app was off its floor before the run, or cpu alone held an app above its floor through scale-in) fails the smoke run like a FAIL does.
 
 ## Which trigger each tier gets
 

@@ -218,6 +218,7 @@ def test_bootstrap_renders_every_template_through_render_env_and_never_envsubst(
         for line in code
         if "render_env.py" in line and not line.lstrip().startswith("echo ")
     ]
-    # The cluster secret, the AWS StorageClass, the MetalLB pool and both secret store bodies.
-    assert len(renders) == 5, renders
+    # The cluster secret, the AWS StorageClass, the MetalLB pool, both secret store bodies
+    # and Argo CD's webhook secret.
+    assert len(renders) == 6, renders
     assert all('python3 "${SCRIPT_DIR}/render_env.py" < "' in line for line in renders)
