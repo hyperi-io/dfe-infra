@@ -175,7 +175,7 @@ spec:
       source:
         repoURL: https://charts.redpanda.com
         chart: operator
-        targetRevision: "26.2.7"
+        targetRevision: "26.2.8"
         helm:
           valuesObject:
             crds:
