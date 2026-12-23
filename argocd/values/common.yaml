@@ -19,6 +19,15 @@ hostnames:
   receiver: receiver
   vpn: vpn
 
+# The image each wait-for-engine init container polls dfe-engine from. See docs/deployment/values-shared.md#shared-facts.
+waitForEngine:
+  image:
+    repository: public.ecr.aws/docker/library/busybox
+    tag: "1.38.0"  # == versions.yaml services.busybox (drift-checked).
+    # == versions.yaml services-digests.busybox (drift-checked).
+    digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+    pullPolicy: IfNotPresent
+
 # OIDC groups that administer the ops surfaces. See docs/deployment/values-shared.md#shared-facts.
 adminGroups:
   - dfe-admins
@@ -62,6 +71,7 @@ exposure:
 operatorNamespaces:
   clickhouse: clickhouse-operator-system
   strimzi: strimzi
+  redpanda: redpanda-operator
   cnpg: cnpg-system
 
 imagePullSecrets: []
