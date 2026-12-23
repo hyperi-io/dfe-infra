@@ -52,9 +52,31 @@ function placeOf(docId, placements) {
 const COMPONENTS = 'Components';
 
 /**
+ * The component categories under their publish.yaml groups, in the order the first
+ * member of each group appears. A category with no group follows, as it came.
+ *
+ * @param {object[]} components The generated component categories, in position order.
+ * @returns {object[]} The group categories, then the ungrouped components.
+ */
+function groupComponents(components) {
+  const groups = new Map();
+  const rest = [];
+  for (const item of components) {
+    const group = item.customProps && item.customProps.group;
+    if (group) {
+      groups.set(group, [...(groups.get(group) || []), item]);
+    } else {
+      rest.push(item);
+    }
+  }
+  const grouped = [...groups].map(([label, items]) => ({type: 'category', label, collapsed: true, items}));
+  return [...grouped, ...rest];
+}
+
+/**
  * The sidebar as top-level pages, each journey with its non-empty sections, then
- * Components: the generated categories as they came, one per component, opening on
- * its landing page. A page sits in its journey section and under its component.
+ * Components: one category per component, opening on its landing page, under the
+ * publish.yaml group it belongs to. A page sits in its journey section and under its component.
  *
  * @param {object[]} items The generated sidebar, API slice already spliced in.
  * @param {{label: string, sections: string[]}[]} journeys The journeys, in order.
@@ -98,7 +120,7 @@ function journeySidebar(items, journeys, placements, memberPaths = []) {
   if (components.length === 0) {
     return [...top, ...journeyItems];
   }
-  return [...top, ...journeyItems, {type: 'category', label: COMPONENTS, collapsed: true, items: components}];
+  return [...top, ...journeyItems, {type: 'category', label: COMPONENTS, collapsed: true, items: groupComponents(components)}];
 }
 
-module.exports = {journeySidebar, placeOf, COMPONENTS};
+module.exports = {journeySidebar, groupComponents, placeOf, COMPONENTS};

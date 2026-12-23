@@ -45,6 +45,32 @@ docs_refs:
 mount_under:
   dfe-hyperdx: "dfe-ui"
 
+# The groups the Components section of the sidebar nests its members under, in
+# sidebar order: group label -> member -> "". A member mounted under another
+# follows its parent. A member in no group sits after the groups.
+sidebar_groups:
+  Infrastructure and deployment:
+    dfe-infra: ""
+    dfe-docker: ""
+    dfe-deploy: ""
+  Control plane:
+    dfe-engine: ""
+    dfe-ui: ""
+    dfe-schemas: ""
+  Data plane:
+    dfe-receiver: ""
+    dfe-fetcher: ""
+    dfe-loader: ""
+    dfe-archiver: ""
+    dfe-transform-vrl: ""
+    dfe-transform-vector: ""
+    dfe-transform-elastic: ""
+  Building blocks:
+    grippo-rs: ""
+    scalo-rs: ""
+    scalo-py: ""
+    culvert: ""
+
 # Pages for the people who build, test and release DFE rather than for an
 # organisation running it: process pages, and the components' developer docs,
 # which stay in their repos. member -> a path under its docs/ -> why it stays

@@ -21,7 +21,7 @@
                            [--skip-cluster-check] [--target-revision <ref>]
     dfe-ops upgrade migrate-values --deploy <dir> [--check]
 
-apply and rollback also take --bundled-forgejo [--forgejo-repo <name>] [--forgejo-owner <user>]
+plan, preflight, apply and rollback also take --bundled-forgejo [--forgejo-repo <name>] [--forgejo-owner <user>]
 when --deploy is a checkout of the bundled in-cluster Forgejo deploy repo.
 
 Every verb takes `--deploy`, a dfe-deploy checkout (its `pins.yaml` names the
@@ -223,7 +223,7 @@ import helm_releases  # noqa: E402
 import schema_lock_remedy  # noqa: E402
 import values_migration  # noqa: E402
 import yaml_subset  # noqa: E402
-from deploy_repo_session import BundledRepo, SessionError  # noqa: E402
+from deploy_repo_session import BundledRepo, Session, SessionError  # noqa: E402
 from dfe_ops_readiness_report import pod_ready  # noqa: E402
 
 UPGRADE_ORDER = REPO_ROOT / "upgrade-order.yaml"
@@ -409,14 +409,21 @@ def _absent(err: str) -> bool:
     return "NotFound" in err or "the server doesn't have a resource type" in err
 
 
-# The credential environment of the open --bundled-forgejo session; empty otherwise.
-_GIT_ENV: dict[str, str] = {}
+# The open --bundled-forgejo session, held for the length of one verb.
+_session: Session | None = None
 
 
 def _git(deploy: Path, *args: str) -> subprocess.CompletedProcess:
-    if _GIT_ENV:
-        return _run(["git", "-C", str(deploy), *args], env={**os.environ, **_GIT_ENV})
-    return _run(["git", "-C", str(deploy), *args])
+    cmd = ["git", "-C", str(deploy), *args]
+    if _session is None:
+        return _run(cmd)
+    if args[0] in ("push", "pull"):
+        # An upgrade that moves Forgejo replaces the pod the open route ends at.
+        try:
+            _session.reconnect()
+        except SessionError as err:
+            return subprocess.CompletedProcess(cmd, 1, "", f"fatal: {err}")
+    return _run(cmd, env={**os.environ, **_session.git_env})
 
 
 def _with_bundled_repo(
@@ -425,6 +432,7 @@ def _with_bundled_repo(
     """Run a verb with --deploy attached to the bundled Forgejo deploy repo when --bundled-forgejo is set."""
 
     def run(args: argparse.Namespace) -> int:
+        global _session
         if not args.bundled_forgejo:
             return func(args)
         repo = BundledRepo(
@@ -432,7 +440,7 @@ def _with_bundled_repo(
         )
         try:
             with repo.open(Path(args.deploy)) as session:
-                _GIT_ENV.update(session.git_env)
+                _session = session
                 print(
                     f"dfe-ops upgrade: {args.deploy} is attached to the bundled deploy repo",
                     file=sys.stderr,
@@ -440,7 +448,7 @@ def _with_bundled_repo(
                 try:
                     return func(args)
                 finally:
-                    _GIT_ENV.clear()
+                    _session = None
         except SessionError as err:
             print(f"dfe-ops upgrade: {err}", file=sys.stderr)
             return EXIT_PREFLIGHT_FAILED
@@ -642,7 +650,8 @@ def current_stack(root: dict) -> str:
 
 def flatten_stack(stack: dict) -> dict[str, str]:
     """A stack's pins as dotted keys (bootstrap.X, operators.X, ...), limited
-    to the sections an upgrade-order.yaml step can name."""
+    to the sections an upgrade-order.yaml step can name, plus the one toolbox pin
+    a cluster runs: the Argo CD image."""
     flat: dict[str, str] = {}
     for section in UPGRADE_SECTIONS:
         body = stack.get(section)
@@ -652,6 +661,9 @@ def flatten_stack(stack: dict) -> dict[str, str]:
                     if section == "chart-digests":
                         name = CHART_DIGEST_ALIASES.get(name, name)
                     flat[f"{section}.{name}"] = value
+    argocd_image = (stack.get("toolbox") or {}).get("argocd-cli-image")
+    if argocd_image:
+        flat["toolbox.argocd-cli-image"] = argocd_image
     return flat
 
 
@@ -747,13 +759,15 @@ class Move:
     """One upgrade-order.yaml step whose pins differ between FROM and TO.
 
     `old`/`new` are the step key's values, and `pins` each digest the step's
-    `image`/`chart` names that moved, as (label, key, old, new).
+    `image`/`chart` names that moved, as (label, key, old, new). `image` is the
+    step's image pin in TO, whether or not it moved.
     """
 
     step: Step
     old: str
     new: str
     pins: tuple[tuple[str, str, str, str], ...] = ()
+    image: str = ""
 
 
 def plan_moves(
@@ -778,7 +792,13 @@ def plan_moves(
         if old == new and not pins:
             continue
         moves.append(
-            Move(step=step, old=old or "(absent)", new=new or "(absent)", pins=pins)
+            Move(
+                step=step,
+                old=old or "(absent)",
+                new=new or "(absent)",
+                pins=pins,
+                image=to_pins.get(step.image, ""),
+            )
         )
     return moves
 
@@ -3167,6 +3187,8 @@ def bootstrap_upgrade_command(
     version: str,
     kubeconfig: str | None,
     argocd_namespace: str = DEFAULT_ARGOCD_NAMESPACE,
+    *,
+    image: str = "",
 ) -> str:
     """The helm upgrade an operator runs to move a bootstrap release to `version`.
 
@@ -3182,7 +3204,10 @@ def bootstrap_upgrade_command(
     """
     kube = ["--kubeconfig", kubeconfig] if kubeconfig else []
     values = helm_releases.install_args(
-        release, domain=_DOMAIN_MARK, cache_service=_cache_service()
+        release,
+        domain=_DOMAIN_MARK,
+        cache_service=_cache_service(),
+        argocd_image=image,
     )
     command = shlex.join(
         [
@@ -3270,7 +3295,7 @@ def check_bootstrap_move(
     seen = f"the cluster runs {running}" if running else why
     return BOOTSTRAP_PENDING, (
         f"{moved}: bootstrap.sh installs it, not Argo, and {seen}. "
-        f"Run{where}: {bootstrap_upgrade_command(release, move.new, kubeconfig, argocd_namespace)}"
+        f"Run{where}: {bootstrap_upgrade_command(release, move.new, kubeconfig, argocd_namespace, image=move.image)}"
     )
 
 
@@ -4127,9 +4152,16 @@ def run_finalise_hook(
     return True, f"{detail} -- marker written: {marker}"
 
 
-def _stage_failed(stage_index: int, reason: str, stage_moves: list[Move]) -> int:
+def _stage_failed(
+    from_name: str, stage_index: int, reason: str, stage_moves: list[Move]
+) -> int:
     print(
         f"dfe-ops upgrade apply FAILED at stage {stage_index}: {reason}",
+        file=sys.stderr,
+    )
+    print(
+        f"  resume: fix that, then run the same apply with --from {from_name}. "
+        "Once the retarget has run, a bare re-run reads FROM as the target and moves nothing",
         file=sys.stderr,
     )
     _print_rollback(stage_moves)
@@ -4601,6 +4633,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  sizing: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "resolver did not accept the migration",
                         stage_moves,
@@ -4620,7 +4653,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 try:
                     written = _write_holds(deploy, hold, hold_version=hold_version)
                 except UpgradeError as err:
-                    return _stage_failed(stage_index, str(err), stage_moves)
+                    return _stage_failed(from_name, stage_index, str(err), stage_moves)
                 print(
                     f"  kafka holds: {', '.join(written) or 'already in place'}",
                     file=sys.stderr,
@@ -4685,6 +4718,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  values: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"a 2.2.0 value key needs a hand edit: {detail}",
                         stage_moves,
@@ -4698,7 +4732,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             added, detail = _stage(deploy)
             if not added:
                 return _stage_failed(
-                    stage_index, f"git add failed: {detail}", stage_moves
+                    from_name, stage_index, f"git add failed: {detail}", stage_moves
                 )
             # A later stage's pin already matches an earlier stage's bump, so
             # this can stage nothing -- commit only when something is staged.
@@ -4713,7 +4747,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 if commit.returncode != 0:
                     failure = _last_line(commit.stderr) or _last_line(commit.stdout)
                     return _stage_failed(
-                        stage_index, f"git commit failed: {failure}", stage_moves
+                        from_name,
+                        stage_index,
+                        f"git commit failed: {failure}",
+                        stage_moves,
                     )
 
         pushed_at: datetime | None = None
@@ -4723,7 +4760,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 pushed_at = _push_moment(deploy)
                 failure = _push(deploy)
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
 
         emit(_wait_line(args, reconciled="any change it pushes" if args.push else ""))
         if not args.dry_run:
@@ -4739,7 +4776,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             print(f"  argo: {detail}", file=sys.stderr)
             if not ok:
                 return _stage_failed(
-                    stage_index, "Argo and the rollouts did not settle", stage_moves
+                    from_name,
+                    stage_index,
+                    "Argo and the rollouts did not settle",
+                    stage_moves,
                 )
 
         for move in stage_moves:
@@ -4767,12 +4807,12 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 # TO's appset renders only the new name, so the rename lands just before the retarget.
                 ok, detail = _rename_services(deploy, renames)
                 if not ok:
-                    return _stage_failed(stage_index, detail, stage_moves)
+                    return _stage_failed(from_name, stage_index, detail, stage_moves)
                 failure, done = _commit_and_push(
                     deploy, f"chore(upgrade): {to_name} rename {detail}", push=args.push
                 )
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
                 print(f"  rename: {detail} -- {done}", file=sys.stderr)
             emit(
                 f"if secret/{ARGO_CLUSTER} targets {from_name}: {retarget_command(args.argocd_namespace, ref, to_name)}"
@@ -4783,7 +4823,9 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                     ok, detail = _recarry_values(deploy, migration, to_name)
                     print(f"  values: {detail}", file=sys.stderr)
                     if not ok:
-                        return _stage_failed(stage_index, detail, stage_moves)
+                        return _stage_failed(
+                            from_name, stage_index, detail, stage_moves
+                        )
                 retargeted_at = change_moment()
                 ok, detail = write_target_revision(
                     args.kubeconfig, args.argocd_namespace, retarget, to_name
@@ -4794,6 +4836,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 )
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "the cluster secret did not take the new target_revision",
                         stage_moves,
@@ -4809,6 +4852,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  argo: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"Argo and the rollouts did not settle on {retarget}",
                         stage_moves,
@@ -4828,7 +4872,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                     rollout_namespace=rollout_namespace,
                 )
                 if failure:
-                    return _stage_failed(stage_index, failure, stage_moves)
+                    return _stage_failed(from_name, stage_index, failure, stage_moves)
 
         # Argo calls the operator Application Healthy as soon as its Deployment
         # is up, which is well before the new operator has reconciled anything.
@@ -4847,6 +4891,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  strimzi: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         "the Strimzi operator did not reconcile every Kafka CR",
                         stage_moves,
@@ -4866,6 +4911,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  kafka: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
+                        from_name,
                         stage_index,
                         f"the brokers did not roll to {kafka_move.new}",
                         stage_moves,
@@ -4883,7 +4929,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 print(f"  kafka: {detail}", file=sys.stderr)
                 if not ok:
                     return _stage_failed(
-                        stage_index, "the metadata version did not move", stage_moves
+                        from_name,
+                        stage_index,
+                        "the metadata version did not move",
+                        stage_moves,
                     )
 
     # A pin this plan does not move can still be one an earlier upgrade left uninstalled.
@@ -4891,7 +4940,10 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
     from_flat, to_flat = flatten_stack(from_pins), flatten_stack(to_pins)
     held = [
         Move(
-            step=step, old=from_flat.get(step.key) or "(absent)", new=to_flat[step.key]
+            step=step,
+            old=from_flat.get(step.key) or "(absent)",
+            new=to_flat[step.key],
+            image=to_flat.get(step.image, ""),
         )
         for step in steps
         if step.key.startswith(BOOTSTRAP_PREFIX)
@@ -4944,7 +4996,11 @@ def _bootstrap_pending(
         release = BOOTSTRAP_RELEASES.get(move.step.key)
         command = (
             bootstrap_upgrade_command(
-                release, move.new, args.kubeconfig, args.argocd_namespace
+                release,
+                move.new,
+                args.kubeconfig,
+                args.argocd_namespace,
+                image=move.image,
             )
             if release
             else "re-run bootstrap/bootstrap.sh"
@@ -5418,7 +5474,8 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         help="where the plan is written (default: .tmp/upgrades/<from>-to-<to>.md in this dfe-infra "
         "checkout, outside the deploy repo, whose untracked files preflight refuses)",
     )
-    plan.set_defaults(func=cmd_upgrade_plan)
+    _add_bundled_args(plan)
+    plan.set_defaults(func=_with_bundled_repo(cmd_upgrade_plan))
 
     preflight = verbs.add_parser(
         "preflight",
@@ -5438,7 +5495,8 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
     _add_deploy_target_args(preflight)
     _add_preflight_args(preflight)
     _add_cloud_arg(preflight)
-    preflight.set_defaults(func=cmd_upgrade_preflight)
+    _add_bundled_args(preflight)
+    preflight.set_defaults(func=_with_bundled_repo(cmd_upgrade_preflight))
 
     apply_ = verbs.add_parser(
         "apply",

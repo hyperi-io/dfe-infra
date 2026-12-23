@@ -3450,7 +3450,10 @@ stacks:
 
 
 def _release_cut_from_rc(
-    apps: str | None, published: dict[str, str], fixture: str = _RC_STACK_FIXTURE
+    apps: str | None,
+    published: dict[str, str],
+    fixture: str = _RC_STACK_FIXTURE,
+    tags: frozenset[str] = frozenset(),
 ) -> tuple[str | None, str]:
     """Cut 9.9.1 at release maturity from an rc stack, and return the refusal and the file after."""
     import argparse
@@ -3466,8 +3469,16 @@ def _release_cut_from_rc(
             tag = published.get(app)
             return (tag, f"sha256:{app}") if tag else None
 
-        original = (stack.REPO_ROOT, stack._latest_published)
+        def tag_exists(org: str, repo: str, tag: str) -> bool:
+            return f"{repo} {tag}" in tags
+
+        original = (
+            stack.REPO_ROOT,
+            stack._latest_published,
+            stack.registry_pins.tag_exists,
+        )
         stack.REPO_ROOT, stack._latest_published = tmp, latest
+        stack.registry_pins.tag_exists = tag_exists
         refusal = None
         try:
             stack.cmd_cut(
@@ -3487,7 +3498,11 @@ def _release_cut_from_rc(
         except SystemExit as exc:
             refusal = str(exc)
         finally:
-            stack.REPO_ROOT, stack._latest_published = original
+            (
+                stack.REPO_ROOT,
+                stack._latest_published,
+                stack.registry_pins.tag_exists,
+            ) = original
         return refusal, (tmp / "versions.yaml").read_text(encoding="utf-8")
 
 
@@ -3511,6 +3526,12 @@ def test_a_release_cut_refuses_to_carry_an_rc_pin_over() -> None:
             None,
             {},
             ["app-a v1.1.0-rc.2", "app-b v2.0.0-rc.1"],
+        ),
+        (
+            "app-a's newest release is older than its rc",
+            None,
+            {"app-a": "v1.0.9", "app-b": "v2.0.0"},
+            ["app-a v1.1.0-rc.2"],
         ),
     ):
         refusal, text = _release_cut_from_rc(apps, published)
@@ -3543,6 +3564,29 @@ def test_a_release_cut_refuses_to_carry_an_rc_pin_over() -> None:
         and "content.dfe-hyperdx v0.3.0-rc.1" in refusal
         and "toolbox.dfe-toolbox v1.0.7-rc.1" in refusal
         and "kubectl" not in refusal,
+        f"{refusal}",
+    )
+
+    only_content = with_content.replace(
+        '      dfe-toolbox: "v1.0.7-rc.1"\n', '      dfe-toolbox: "v1.0.7"\n'
+    )
+    refusal, text = _release_cut_from_rc(
+        None,
+        {"app-a": "v1.1.0", "app-b": "v2.0.0"},
+        only_content,
+        frozenset({"dfe-hyperdx v0.3.0"}),
+    )
+    expect(
+        "a promoted content tag moves to its vX.Y.Z and the release cut writes",
+        refusal is None and 'dfe-hyperdx: "v0.3.0"\n' in text,
+        f"{refusal}",
+    )
+    refusal, _ = _release_cut_from_rc(
+        None, {"app-a": "v1.1.0", "app-b": "v2.0.0"}, only_content
+    )
+    expect(
+        "an unpromoted content tag holds and refuses the cut",
+        refusal is not None and "content.dfe-hyperdx v0.3.0-rc.1" in refusal,
         f"{refusal}",
     )
 
@@ -4867,6 +4911,12 @@ def test_record_gate_writes_a_cloud_gate_the_baseline_then_finds() -> None:
         "and the stack becomes its own baseline",
         stack.cloud_baseline(root, "9.9.9") == "9.9.9",
         after,
+    )
+    reasons, _, aws = stack.cloud_delta(root, "9.9.9", "9.9.9", "no-registry")
+    expect(
+        "which has no cloud delta before its tag exists",
+        (reasons, aws) == ([], []),
+        f"{reasons}\n{aws}",
     )
     unpinned = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n' + _cloud_stack("9.9.9", "")
     refusal, _ = _record_gate(unpinned, "cloud")

@@ -12,8 +12,8 @@ and the identity ESO uses to reach it. One body per backend:
 
 The existing `tf-secrets` module is the openbao body in all but name, and its
 outputs are why this contract exists: it exports `vault_addr`, `eso_role_id`,
-`eso_secret_id`, `eso_policy_name` and `kv_mount_path` -- an OpenBao-shaped
-contract no cloud body can satisfy. The fix is a store-shaped one:
+`eso_secret_id`, `eso_policy_name` and `kv_mount_path` -- an OpenBao-specific
+contract no cloud body can satisfy. The fix is a store-agnostic one:
 `store_config` is OPAQUE to the caller and carries whatever the backend's
 ClusterSecretStore provider block needs.
 
@@ -37,7 +37,7 @@ ClusterSecretStore provider block needs.
 
 Secrets are created at `<prefix>/<project>/<env>/<seed name>`, and ESO's read
 grant is fenced to exactly that path, less `engine/`. With no prefix the path
-starts at `<project>/<env>`, which is the same shape the OpenBao body uses.
+starts at `<project>/<env>`, which is the same path layout the OpenBao body uses.
 
 `<path>/engine/` belongs to dfe-engine: it creates, reads, updates and deletes the secrets it mints there (its JWT signing key, ClickHouse passwords, OIDC client secrets and ingest credential tokens) through an identity of its own. No seed may be named under it, and ESO is denied it.
 
@@ -59,7 +59,7 @@ is not known until apply. The seed NAMES carry the decision instead -- a
 `kafka/<provider>` seed's `password` field comes from `kafka_password`, and a
 body refuses seeds that name one with no password supplied.
 
-Confluent Cloud is the same shape one field wider. The vendor mints the API key
+Confluent Cloud works the same way with one more field. The vendor mints the API key
 and secret inside the managed-kafka body, so the caller hands the key in as
 `kafka_username` and the secret as `kafka_password`, and the
 `kafka/confluent-cloud` seed's `username` field takes the first. A body refuses a

@@ -510,8 +510,31 @@ def _kind_version() -> str:
     return parts[1] if len(parts) > 1 else ""
 
 
+def remote_daemon(daemon_name: str, local_name: str) -> bool:
+    """Return True when the docker daemon names a host other than this machine.
+
+    Args:
+        daemon_name: `docker info --format {{.Name}}` output. Blank reads as local.
+        local_name: This machine's host name.
+
+    Returns:
+        Whether the short names differ.
+    """
+    daemon = daemon_name.strip().lower().split(".")[0]
+    local = local_name.strip().lower().split(".")[0]
+    return bool(daemon) and daemon != local
+
+
 def _capacity_gate(mode: str) -> None:
     """Refuse to start a lane this host cannot carry beside what it already runs."""
+    info = _run(["docker", "info", "--format", "{{.Name}}"])
+    if info.returncode == 0 and remote_daemon(info.stdout, socket.gethostname()):
+        print(
+            f"  capacity check skipped: the docker daemon runs on {info.stdout.strip()}, "
+            "so this machine's memory says nothing about it",
+            file=sys.stderr,
+        )
+        return
     floor = profiles.lane_floor(mode)
     meminfo = Path("/proc/meminfo")
     try:

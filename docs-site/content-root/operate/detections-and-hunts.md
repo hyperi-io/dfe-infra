@@ -101,4 +101,4 @@ The hunt runner is one pod by default. Autoscaling is opt-in, through `huntRunne
 
 ## Conditions
 
-Match conditions use [CEL](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md), Google's Common Expression Language. See [the expression language](../dfe-engine/data-plane/expressions-cel.md) for the subset DFE accepts and where it applies.
+Match conditions use [CEL](https://cel.dev/) ([spec](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)), Google's Common Expression Language. See [the expression language](../dfe-engine/data-plane/expressions-cel.md) for the subset DFE accepts and where it applies.

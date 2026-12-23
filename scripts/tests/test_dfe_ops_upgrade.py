@@ -709,7 +709,8 @@ def test_every_dfe_component_the_current_stack_pins_moves_with_a_step() -> None:
     assert [
         s.key
         for s in steps
-        if s.image and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
+        if s.image.startswith("digests.")
+        and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
     ] == []
 
 
@@ -1342,6 +1343,32 @@ def test_preflight_and_apply_take_the_clickhouse_credentials_and_accept_flags() 
         defaults = parser.parse_args(["upgrade", verb, "--deploy", "d"])
         assert defaults.clickhouse_credentials == "clickhouse-admin-password"
         assert defaults.accept_unsynced == []
+
+
+@pytest.mark.parametrize("verb", ["plan", "preflight", "apply", "rollback"])
+def test_every_verb_that_reads_the_deploy_repo_can_attach_to_the_bundled_one(
+    verb: str,
+) -> None:
+    parser = argparse.ArgumentParser()
+    u.add_upgrade_subparser(parser.add_subparsers())
+    to = ["--to", "1.1.0"] if verb == "rollback" else []
+    args = parser.parse_args(
+        [
+            "upgrade",
+            verb,
+            "--deploy",
+            "d",
+            *to,
+            "--bundled-forgejo",
+            "--forgejo-repo",
+            "r",
+        ]
+    )
+    assert args.bundled_forgejo is True
+    assert args.forgejo_repo == "r"
+    plain = parser.parse_args(["upgrade", verb, "--deploy", "d", *to])
+    assert plain.bundled_forgejo is False
+    assert plain.forgejo_owner is None
 
 
 def test_check_clickhouse_merges_refuses_when_one_pod_of_several_is_merging(
@@ -3902,6 +3929,7 @@ def test_apply_fails_naming_a_rollout_that_does_not_finish_within_the_timeout(
         "deployment/dfe-engine (1 old replica(s) still running)"
     ) in err
     assert "FAILED at stage 1: Argo and the rollouts did not settle" in err
+    assert "run the same apply with --from 1.0.0" in err
     assert "apply OK" not in err
 
 
@@ -4683,6 +4711,7 @@ ARGOCD_UPGRADE = (
     "--values - --wait --timeout 10m"
 )
 ARGO_STEP = u.Step(stage="10-bootstrap", order="30", key="bootstrap.argocd")
+ARGO_IMAGE = "v3.6.7@sha256:" + "a" * 64
 # The user-supplied values bootstrap.sh's step [6/7] installs Argo with.
 BOOTSTRAP_ARGO_VALUES = {
     "redis": {"enabled": False},
@@ -5119,6 +5148,7 @@ def _bootstrap_values(release: u.helm_releases.HelmRelease) -> list[str]:
     )
     env = {
         **os.environ,
+        "ARGOCD_IMAGE": ARGO_IMAGE,
         "SCRIPT_DIR": str(BOOTSTRAP_DIR),
         "DFE_DOMAIN": DOMAIN,
         "VALKEY_SVC": "valkey",
@@ -5160,7 +5190,7 @@ def test_the_printed_upgrade_sets_exactly_what_bootstrap_sh_installs_with(
     assert SPLICE in install
     assert call.split()[1] == release.release
 
-    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc")
+    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc", image=ARGO_IMAGE)
     assert _printed_values(printed) == _bootstrap_values(release)
     assert "--reset-then-reuse-values" not in printed
     assert "--reuse-values" not in printed
@@ -5192,6 +5222,23 @@ def test_the_argo_upgrade_pipes_in_the_login_bootstrap_sh_feeds_its_install(
         in script
     )
     assert re.search(r'--wait --timeout 10m <<<"\$\{ARGOCD_LOGIN_VALUES\}"', script)
+
+
+def test_the_argo_upgrade_runs_the_image_the_target_stack_pins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(u, "argocd_installed_by_bootstrap", lambda _kc: (True, "ours"))
+    monkeypatch.setattr(u, "read_bootstrap_chart", lambda *_a: ("10.20.6", ""))
+    old = {"bootstrap": {"argocd": "10.20.6"}}
+    new = {
+        "bootstrap": {"argocd": "10.20.12"},
+        "toolbox": {"argocd-cli-image": ARGO_IMAGE, "kubectl": "v1.35.12"},
+    }
+
+    (move,) = u.plan_moves(u.load_steps(), u.flatten_stack(old), u.flatten_stack(new))
+    _state, detail = u.check_bootstrap_move(None, move)
+
+    assert f"--set-string global.image.tag={ARGO_IMAGE} " in detail
 
 
 def test_the_argo_upgrade_follows_a_renamed_cache_service(
@@ -5275,7 +5322,9 @@ def test_the_printed_argo_upgrade_runs_and_hands_helm_what_bootstrap_sh_installs
     monkeypatch.delenv("DFE_VALKEY_SERVICE", raising=False)
     release = u.BOOTSTRAP_RELEASES["bootstrap.argocd"]
     out, helm = _run_printed(
-        tmp_path, u.bootstrap_upgrade_command(release, "10.10.0", None), DOMAIN
+        tmp_path,
+        u.bootstrap_upgrade_command(release, "10.10.0", None, image=ARGO_IMAGE),
+        DOMAIN,
     )
 
     assert out.returncode == 0, out.stderr

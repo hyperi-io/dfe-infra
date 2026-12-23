@@ -719,10 +719,11 @@ def _plain(value: object, what: str) -> str:
 def hyperdx_count_sql(
     source: Mapping, run_id: str, window_minutes: int = HYPERDX_WINDOW_MINUTES
 ) -> str:
-    """The count HyperDX's search runs for a bare term over *source*, as its proxy takes it.
+    """A count of the rows carrying the run id over *source*'s own table and time column.
 
-    A bare Lucene term on a JSON implicit column renders as toString(column)
-    ILIKE, which this mirrors over the source's own table and time column.
+    It proves the row landed where the source reads and that HyperDX's proxy
+    answers. It is not the SQL HyperDX writes for a typed search, which the
+    observe step drives.
 
     Raises:
         ValueError: A name from the source, or the run id, is not a plain identifier.

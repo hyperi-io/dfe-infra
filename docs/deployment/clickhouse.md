@@ -48,7 +48,7 @@ In single mode the chart mounts its `dfe-listen.xml` ConfigMap key over the imag
 
 ## History and rationale
 
-Until ClickHouse published an operator, the Kubernetes options were the Altinity operator or building your own. Earlier DFE releases ran HyperI's: an internal operator and a ClickHouse fork on private-cloud deployments, because the Vector-based loader needed the fork's SSD cache in front of bulk storage. The Rust dfe-loader resolved that, which let both go. The official operator plus the `cached-object` model is the supported path.
+Until ClickHouse published an operator, the Kubernetes options were the Altinity operator or building your own. Earlier DFE releases ran HyperI's: an internal operator and a ClickHouse fork on private-cloud deployments, because the Vector-based loader needed the fork's SSD cache in front of bulk storage and its optimised JSON processing pathway. The Rust dfe-loader resolved that, which let both go. The official operator plus the `cached-object` model is the supported path.
 
 The decision record is `versions.yaml`, `operators.clickhouse-operator`: greenfield stack, single-shard topology, DFE owns its DDL, safe Keeper consensus, and ClickHouse partner support. None of that needed Altinity's extra machinery.
 

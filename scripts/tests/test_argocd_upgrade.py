@@ -65,6 +65,9 @@ def _load_release_module():
 argocd_release = _load_release_module()
 
 
+ARGOCD_IMAGE = "v3.6.7@sha256:" + "a" * 64
+
+
 def pinned_version() -> str:
     out = subprocess.run(
         [
@@ -248,6 +251,7 @@ def run_step(
         "SCRIPT_DIR": str(BOOTSTRAP_DIR),
         "VALKEY_SVC": "valkey",
         "ARGOCD_VERSION": pinned_version(),
+        "ARGOCD_IMAGE": ARGOCD_IMAGE,
         "DFE_DOMAIN": DOMAIN,
     }
     out = subprocess.run(
@@ -292,6 +296,7 @@ def test_the_upgrade_carries_the_pinned_chart_and_every_install_flag(
     assert f"global.domain=argocd.{DOMAIN}" in argv
     assert f"externalRedis.host={CACHE_HOST}" in argv
     assert "redis.enabled=false" in argv
+    assert f"global.image.tag={ARGOCD_IMAGE}" in argv
 
 
 def test_the_upgrade_is_the_same_command_as_a_fresh_install(tmp_path: Path) -> None:

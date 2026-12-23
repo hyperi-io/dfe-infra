@@ -40,6 +40,8 @@ hyperdx collections, answering only an exec naming its postgres container. `engi
 dfe-engine deployment whose /readyz reports that schema verdict, and `engine_readyz`
 one whose /readyz is that body verbatim. Each answers only
 an exec naming its thin-chart container (`-c dfe-hyperdx`, `-c dfe-engine`).
+`engine_contracts` maps each app with a contract init container to whether it wrote one, and the
+check's own shell script runs over those files.
 `workloads` adds the ready deployments of the app namespace (name, ready and the endpoint
 they export to), and `metric_services` the ServiceNames with a fresh metric row, after
 `metric_zero_answers` asks that find none, each ask counted as `metrics`.
@@ -66,7 +68,7 @@ SMOKE = REPO_ROOT / "bootstrap" / "smoke-test-integration.sh"
 # times the freshness query returns 0 before it returns 1, which is the collector
 # that has not exported yet; the call count lands in FAKE_KUBECTL_CALLS.
 FAKE_KUBECTL = """#!/usr/bin/env python3
-import json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, tempfile, time
 
 args = sys.argv[1:]
 with open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8") as fh:
@@ -199,6 +201,9 @@ if ("engine_schema" in fixture or "engine_readyz" in fixture) and args[-3:] == [
     "get", "deploy", "dfe-engine"
 ]:
     sys.exit(0)
+if "engine_contracts" in fixture and "get" in args and "initContainers" in args[-1]:
+    print(*(f"content-{app}-contract" for app in fixture["engine_contracts"]), "auth-config-seed", sep="\\n")
+    sys.exit(0)
 
 def engine_python():
     bump("engine_offsets")
@@ -226,12 +231,25 @@ def engine_python():
     sys.exit(done.returncode)
 
 
+def engine_contracts():
+    with tempfile.TemporaryDirectory() as mount:
+        for app in (a for a, wrote in fixture["engine_contracts"].items() if wrote):
+            os.mkdir(os.path.join(mount, app))
+            with open(os.path.join(mount, app, "config-schema.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+        env = {"PATH": os.environ["PATH"], "DFE_ENGINE_APP_CONTRACT_DIR": mount}
+        done = subprocess.run(args[args.index("--") + 1:], env=env, check=False)
+    sys.exit(done.returncode)
+
+
 if "exec" in args:
     if exec_target() == "deploy/dfe-engine":
         if not container_is("dfe-engine"):
             sys.exit(1)
         if "python3" in args:
             engine_python()
+        if "sh" in args:
+            engine_contracts()
         checks = {"clickhouse": True, "schema": fixture.get("engine_schema", False)}
         print(json.dumps(fixture.get("engine_readyz", {"status": "ready", "checks": checks})))
         sys.exit(0)

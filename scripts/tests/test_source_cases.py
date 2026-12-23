@@ -40,13 +40,19 @@ from typing import ClassVar
 
 import pytest
 import yaml
+from _observe_frame import SearchFrame
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 from acceptance import clients, review  # noqa: E402
 from acceptance.source import cases, fetcher, steps, syslog  # noqa: E402
-from acceptance.source.run import build_parser, teardown, walk  # noqa: E402
+from acceptance.source.run import (  # noqa: E402
+    build_parser,
+    remove_run_source,
+    teardown,
+    walk,
+)
 
 PROGRAM = "# a filebeat program\n" * 8
 TABLE = "zone,offset\nUTC,0\n"
@@ -222,10 +228,7 @@ class FakePage:
     def count(self):
         return 1
 
-    # The Observe page: the console embeds HyperDX, and the fake is its own
-    # frame -- one that loaded, offers the source, and answers a search.
-    url = "https://hyperdx.example/search?embed=1"
-
+    # The Observe page: the console embeds HyperDX in a frame of its own.
     def on(self, event, handler):
         return None
 
@@ -236,19 +239,13 @@ class FakePage:
         return self
 
     def content_frame(self):
-        return self
-
-    def wait_for_load_state(self, *a, **k):
-        return None
+        return SearchFrame()
 
     def filter(self, has_text=""):
         return self._guard(f"filter:{has_text}")
 
     def input_value(self, **kwargs):
         return ""
-
-    def inner_text(self, **kwargs):
-        return "3 Results"
 
 
 class FakeDriver:
@@ -2824,15 +2821,15 @@ class TestTheObserveStep:
     FRAME = "https://hyperdx.example/search?embed=1"
 
     def test_rows_in_the_embedded_search_are_the_pass(self):
-        assert steps.observe_outcome("fb1", self.FRAME, "", True, "12 Results") == (
+        assert steps.observe_outcome("fb1", self.FRAME, "", True, True, "12 rows") == (
             "done",
-            "Observe search over fb1: 12 Results",
+            "Observe search over fb1: 12 rows",
         )
 
     def test_a_frame_the_browser_refused_names_the_console_error(self):
         blocked = "Framing 'http://box:8091/' violates the following Content Security Policy directive"
         status, detail = steps.observe_outcome(
-            "fb1", "chrome-error://chromewebdata/", blocked, False, ""
+            "fb1", "chrome-error://chromewebdata/", blocked, False, False, ""
         )
 
         assert status == "failed"
@@ -2840,17 +2837,19 @@ class TestTheObserveStep:
         assert blocked in detail
 
     def test_no_frame_at_all_is_a_failed_row_too(self):
-        assert steps.observe_outcome("fb1", "", "", False, "")[0] == "failed"
+        assert steps.observe_outcome("fb1", "", "", False, False, "")[0] == "failed"
 
     def test_a_picker_without_the_source_is_a_failed_row(self):
-        status, detail = steps.observe_outcome("fb1", self.FRAME, "", False, "")
+        status, detail = steps.observe_outcome("fb1", self.FRAME, "", False, False, "")
 
         assert status == "failed"
         assert "does not offer fb1" in detail
 
     def test_a_pick_that_raised_names_the_exception(self):
         refused = steps.refusal(TimeoutError("Locator.click: Timeout 30000ms exceeded"))
-        status, detail = steps.observe_outcome("fb1", self.FRAME, "", False, refused)
+        status, detail = steps.observe_outcome(
+            "fb1", self.FRAME, "", False, False, refused
+        )
 
         assert status == "failed"
         assert "does not offer fb1" in detail
@@ -2893,41 +2892,43 @@ class TestTheObserveStep:
     def test_the_observe_url_carries_the_window(self, window, url):
         assert steps.observe_url("https://ui.example.com", window) == url
 
-    def test_a_count_with_a_thousands_separator_is_a_pass(self):
-        assert steps.results_count("1,050 Results") == 1050
-        assert steps.observe_outcome("cw1", self.FRAME, "", True, "1,050 Results") == (
-            "done",
-            "Observe search over cw1: 1,050 Results",
-        )
+    def test_a_source_with_no_marker_is_searched_after_the_table_was_emptied(self):
+        frame = SearchFrame(["one", "two"], source="fb1")
 
-    def test_zero_rows_is_a_failed_row_that_quotes_the_line(self):
-        status, detail = steps.observe_outcome("fb1", self.FRAME, "", True, "0 Results")
+        picked, found, detail = steps.search_results(frame, "fb1")
 
-        assert status == "failed"
-        assert "0 Results" in detail
+        assert (picked, found) == (True, True)
+        assert detail.startswith("2 row(s) on screen")
+        absent, everything = frame.searched
+        assert absent.startswith("absent")
+        assert everything == ""
 
-    def test_a_search_that_never_answered_says_so(self):
-        assert (
-            "no results line"
-            in steps.observe_outcome("fb1", self.FRAME, "", True, "")[1]
-        )
+    def test_a_source_with_no_rows_fails_whatever_an_earlier_search_left(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(steps, "OBSERVE_DEADLINE", 0.0)
+        found = steps.search_results(SearchFrame([], source="fb1"), "fb1")
+
+        assert found == (True, False, "0 row(s) on screen, no result")
 
     def test_a_frame_already_open_on_the_source_skips_the_dropdown(self):
         """The frame picks a source of its own; when it is this one there is no option to pick."""
-        frame = FakePage(missing=("option:",))
-        frame.input_value = lambda **kwargs: "fb1"
+        frame = SearchFrame(source="fb1")
 
-        assert steps.search_results(frame, "fb1") == (True, "3 Results")
+        assert steps.search_results(frame, "fb1")[:2] == (True, True)
         assert "option:" not in frame.visited
 
     def test_a_frame_still_loading_its_sources_is_given_time(self, monkeypatch):
         """The picker is empty until the frame's source list arrives, so the step waits for a value."""
-        monkeypatch.setattr(steps.time, "sleep", lambda seconds: None)
-        frame = FakePage(missing=("option:",))
-        values = iter(["", "", "fb1"])
-        frame.input_value = lambda **kwargs: next(values, "fb1")
+        frame = SearchFrame(source="")
+        waits = iter(["", "fb1"])
 
-        assert steps.search_results(frame, "fb1") == (True, "3 Results")
+        def arrive(_seconds):
+            frame.source = next(waits, "fb1")
+
+        monkeypatch.setattr(steps.time, "sleep", arrive)
+
+        assert steps.search_results(frame, "fb1")[:2] == (True, True)
         assert "option:" not in frame.visited
 
 
@@ -3642,6 +3643,79 @@ class TestWhatTheRunTidiesUp:
             )
             == []
         )
+
+
+class ConvergeTick:
+    """An engine whose HyperDX listing drops a deleted source once its clock passes *tick*.
+
+    None never drops it. ``sleep`` and ``monotonic`` stand in for ``steps.time``.
+    """
+
+    TEAM = "dfe_query_reader"
+
+    def __init__(self, name: str, tick: float | None, listing: int) -> None:
+        self.name, self.tick, self.listing = name, tick, listing
+        self.verify, self.token = False, "t"
+        self.clock = 0.0
+
+    def call(self, method, path, body=None):
+        if path != "/hyperdx/sources":
+            return reply(200, {"name": self.name})
+        if self.listing != 200:
+            return reply(self.listing, {})
+        held = self.tick is None or self.clock < self.tick
+        sources = [{"name": self.name}] if held else []
+        return reply(200, {"teams": [{"team_name": self.TEAM, "sources": sources}]})
+
+    def sleep(self, seconds: float) -> None:
+        self.clock += seconds
+
+    def monotonic(self) -> float:
+        return self.clock
+
+
+class TestTheHyperdxSourceRemovedRow:
+    """A held delete leaves HyperDX to the engine's converge tick after the merge.
+
+    The tick lands up to a converge interval later, so one read can fail a delete
+    that finishes seconds after it.
+    """
+
+    NAME = "fb0123abcd"
+
+    @pytest.mark.parametrize(
+        ("tick", "listing", "state"),
+        [
+            pytest.param(0.0, 200, "done", id="gone_on_the_first_read"),
+            pytest.param(5.0, 200, "done", id="gone_on_a_tick_5s_after_the_merge"),
+            pytest.param(60.0, 200, "done", id="gone_a_whole_converge_interval_later"),
+            pytest.param(None, 200, "failed", id="never_gone"),
+            pytest.param(0.0, 404, "skipped", id="no_listing_on_this_engine"),
+        ],
+    )
+    def test_the_row_reads_the_listing_until_the_tick(
+        self, monkeypatch, tick, listing, state
+    ):
+        engine = ConvergeTick(self.NAME, tick, listing)
+        monkeypatch.setattr(steps, "time", engine)
+        monkeypatch.setattr(
+            "acceptance.source.run.remove_source", lambda *_a: f"removed {self.NAME}"
+        )
+        run = types.SimpleNamespace(
+            driver=types.SimpleNamespace(results=[]),
+            engine=engine,
+            args=types.SimpleNamespace(keep=False),
+        )
+        case = types.SimpleNamespace(name=self.NAME, owns_source=True)
+
+        remove_run_source(run, case, "https://dfe.example")
+
+        row = {row.slug: row for row in run.driver.results}["hyperdx-source-removed"]
+        assert row.status == state
+        if state == "failed":
+            bound = steps.HYPERDX_GONE_DEADLINE
+            assert f"{bound:.0f}s after the delete" in row.detail
+            assert engine.clock >= bound, "the row gives up only at its bound"
 
 
 # --- the syslog case ----------------------------------------------------------

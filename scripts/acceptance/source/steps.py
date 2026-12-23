@@ -25,9 +25,12 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import unquote
 
+from acceptance import review
 from acceptance.clients import (
     RECORD_TEXT,
     RUN_NAME,
@@ -63,6 +66,9 @@ IDLE_WINDOW = 120
 # while the instance holds work. scalo exports on a 60 s interval.
 WORK_DEADLINE = 180.0
 WORK_POLL_SECONDS = 15.0
+# A held delete finishes on the engine's converge tick after its review merges,
+# the same tick as a merged deploy, so the HyperDX listing gets the deploy's bound.
+HYPERDX_GONE_DEADLINE = review.DEPLOY_DEADLINE
 # The wrapper an Elastic Agent puts round each vendor line, in the shape of
 # dfe-transform-elastic's tests/envelopes/beats/agent_cisco_ios.json.
 AGENT_NAME = "dfe-acceptance"
@@ -1325,14 +1331,32 @@ def assert_hyperdx_source(engine: Engine, name: str) -> tuple[str, str]:
     )
 
 
-def assert_hyperdx_source_gone(engine: Engine, name: str) -> tuple[str, str]:
-    """The step result for `name` being off every team after teardown."""
-    holding, _, refused = hyperdx_teams_holding(engine, name)
-    if refused:
-        return "skipped", refused
-    if holding:
-        return "failed", f"HyperDX source {name} still on {', '.join(holding)}"
-    return "done", f"HyperDX source {name} is gone from every team"
+def assert_hyperdx_source_gone(
+    engine: Engine, name: str, deadline: float
+) -> tuple[str, str]:
+    """The step result for `name` being off every team after teardown.
+
+    The listing is read until the source goes or *deadline* seconds pass, because
+    a delete held for review leaves HyperDX to the engine's next converge tick.
+    """
+    started = time.monotonic()
+    while True:
+        holding, _, refused = hyperdx_teams_holding(engine, name)
+        if refused:
+            return "skipped", refused
+        waited = time.monotonic() - started
+        if not holding:
+            return (
+                "done",
+                f"HyperDX source {name} is gone from every team after {waited:.0f}s",
+            )
+        if waited >= deadline:
+            return (
+                "failed",
+                f"HyperDX source {name} still on {', '.join(holding)} "
+                f"{deadline:.0f}s after the delete",
+            )
+        time.sleep(review.POLL_SECONDS)
 
 
 def record_hyperdx_source(driver, engine: Engine, name: str, deployed: dict) -> None:
@@ -1352,8 +1376,15 @@ def record_hyperdx_source(driver, engine: Engine, name: str, deployed: dict) -> 
 # The rows were fed minutes ago and HyperDX searches the last fifteen by default,
 # so the wait is for the query to run, not for data to arrive.
 OBSERVE_DEADLINE = 90.0
-# The frame groups thousands with a comma, so "1,050 Results" is a count too.
-RESULTS_LINE = re.compile(r"^([\d,]+) Results?$")
+# What the frame's results table shows once a search has ended. The results count
+# is no evidence: HyperDX keeps the last search's count on screen while the next
+# one runs, and shows a failed search as 0 Results.
+RESULT_ROW = '[data-testid="search-results-table"] [data-testid^="table-row-"]'
+NO_RESULTS = "db-row-table-no-results"
+CHART_ERROR = "chart-error-state"
+ERROR_LABEL = "Error Message:"
+# Where the frame sends every ClickHouse query.
+QUERY_PATH = "/clickhouse-proxy"
 # The search page's where box, by the test id HyperDX's own page objects drive it by.
 # Only the Lucene box carries it.
 WHERE_INPUT = "search-input"
@@ -1364,10 +1395,8 @@ WHERE_LANGUAGE_LABEL = "Query language"
 LUCENE = "Lucene"
 
 
-def results_count(results: str) -> int | None:
-    """The number on the frame's results line, or None when it is not one."""
-    found = RESULTS_LINE.match(results or "")
-    return int(found.group(1).replace(",", "")) if found else None
+class SearchError(Exception):
+    """An Observe search that errored, or ended without the rows it should show."""
 
 
 def observe_outcome(
@@ -1375,7 +1404,8 @@ def observe_outcome(
     frame_url: str,
     blocked: str,
     picked: bool,
-    results: str,
+    found: bool,
+    detail: str,
     marker: str = "",
 ) -> tuple[str, str]:
     """The step result for the console's Observe search over *name*.
@@ -1385,7 +1415,8 @@ def observe_outcome(
         frame_url: Where the HyperDX frame ended up; a chrome-error URL is a frame the browser refused.
         blocked: The console's own error line when it refused the frame.
         picked: Whether the frame's source picker offered the source.
-        results: The frame's results line, such as "12 Results".
+        found: Whether the search showed the rows it should.
+        detail: What the search showed, or why it stopped.
         marker: The term the search was narrowed to; empty searches every row.
 
     Returns:
@@ -1397,17 +1428,12 @@ def observe_outcome(
             f"the HyperDX frame did not load ({blocked or 'no frame on the page'})",
         )
     if not picked:
-        # A refusal in *results* is the exception that stopped the pick, and it
+        # A refusal in *detail* is the exception that stopped the pick, and it
         # names the cause where "does not offer" alone would hide it.
-        why = f" ({results})" if results else ""
+        why = f" ({detail})" if detail else ""
         return "failed", f"the frame's source picker does not offer {name}{why}"
     searched = f"{name} for {marker}" if marker else name
-    if (results_count(results) or 0) > 0:
-        return "done", f"Observe search over {searched}: {results}"
-    return (
-        "failed",
-        f"Observe search over {searched} returned {results or 'no results line'}",
-    )
+    return "done" if found else "failed", f"Observe search over {searched}: {detail}"
 
 
 def hyperdx_frame(page):
@@ -1435,26 +1461,36 @@ def where_on_lucene(frame) -> None:
     option.wait_for(state="hidden", timeout=STEP_TIMEOUT_MS)
 
 
-def search_results(frame, name: str, marker: str = "") -> tuple[bool, str]:
-    """Pick *name* in the frame's source picker, search for *marker*, and read the results line.
+def search_results(frame, name: str, marker: str = "") -> tuple[bool, bool, str]:
+    """Pick *name* in the frame's source picker, and search it for *marker*.
+
+    A search for a word no row carries goes first. It must end empty, which
+    clears the table, so a row the second search shows is that search's own.
 
     Args:
         frame: The HyperDX frame the console embeds.
         name: The source to pick.
-        marker: A term to type in the where box first; empty searches every row.
+        marker: A term to type in the where box; empty searches every row.
 
     Returns:
-        Whether the picker offered the source, and the results line, or the
-        refusal that stopped the search once the source was picked.
+        Whether the picker offered the source, whether the search showed its
+        rows, and what it showed or why it stopped.
     """
     if not pick_source(frame, name):
-        return False, ""
+        return False, False, ""
+    absent = f"absent{uuid.uuid4().hex[:16]}"
     try:
-        return True, run_search(frame, marker)
+        run_search(frame, absent)
+        wait_no_rows(frame, absent)
+        run_search(frame, marker)
+        rows = wait_found(frame, marker)
+    except SearchError as exc:
+        return True, False, str(exc)
     except (
         Exception
     ) as exc:  # a timeout after the pick is the search failing, not the picker
-        return True, refusal(exc)
+        return True, False, refusal(exc)
+    return True, True, f"{rows} row(s) on screen, and none for {absent}"
 
 
 def pick_source(frame, name: str) -> bool:
@@ -1491,30 +1527,97 @@ def pick_source(frame, name: str) -> bool:
     return True
 
 
-def run_search(frame, marker: str = "") -> str:
-    """Search the picked source for *marker*, and read the results line once it counts rows."""
-    if marker:
-        where_on_lucene(frame)
-        where = frame.get_by_test_id(WHERE_INPUT)
-        where.wait_for(state="visible", timeout=STEP_TIMEOUT_MS)
-        where.fill(marker, timeout=STEP_TIMEOUT_MS)
+def asks_for(request, term: str) -> bool:
+    """Whether *request* is a ClickHouse query from the frame that carries *term*."""
+    if QUERY_PATH not in request.url:
+        return False
+    body = (request.post_data_buffer or b"").decode("utf-8", errors="replace")
+    return term in unquote(request.url) or term in body
+
+
+def run_search(frame, term: str) -> None:
+    """Put *term* in the where box and press Run.
+
+    A *term* is one no search in this frame has used, so its query is never
+    served from the frame's cache and ClickHouse's reply to it is waited for.
+
+    Raises:
+        SearchError: ClickHouse refused the query.
+    """
+    where_on_lucene(frame)
+    where = frame.get_by_test_id(WHERE_INPUT)
+    where.wait_for(state="visible", timeout=STEP_TIMEOUT_MS)
+
+    def submit() -> None:
+        where.fill(term, timeout=STEP_TIMEOUT_MS)
         # The box's suggestion popover sits over the Run button until it is dismissed.
         where.press("Escape")
-    frame.get_by_role("button", name="Run", exact=True).click(timeout=STEP_TIMEOUT_MS)
-    line = frame.get_by_text(RESULTS_LINE)
+        run = frame.get_by_role("button", name="Run", exact=True)
+        run.click(timeout=STEP_TIMEOUT_MS)
+
+    if not term:
+        submit()
+        return
+    with frame.page.expect_response(
+        lambda response: asks_for(response.request, term),
+        timeout=OBSERVE_DEADLINE * 1000,
+    ) as replied:
+        submit()
+    reply = replied.value
+    if not reply.ok:
+        said = " ".join(reply.text().split())[:300]
+        raise SearchError(f"the search for {term} got HTTP {reply.status}: {said}")
+
+
+def query_error(frame) -> str:
+    """The query error the frame shows, or an empty string."""
+    label = frame.get_by_text(ERROR_LABEL, exact=True)
+    if label.count():
+        shown = label.first.locator("xpath=following-sibling::*[1]")
+    else:
+        shown = frame.get_by_test_id(CHART_ERROR)
+        if not shown.count():
+            return ""
+    return " ".join(shown.first.inner_text(timeout=2000).split())[:300] or ERROR_LABEL
+
+
+def wait_no_rows(frame, term: str) -> None:
+    """Wait for the search for *term* to end with no rows.
+
+    Raises:
+        SearchError: The frame showed a query error, or rows were still there at the deadline.
+    """
     until = time.monotonic() + OBSERVE_DEADLINE
-    results = ""
     while True:
-        if line.count():
-            try:
-                results = line.first.inner_text(timeout=2000).strip()
-            except Exception:  # the line re-renders between count() and the read
-                pass
-            if (results_count(results) or 0) > 0:
-                return results
+        if error := query_error(frame):
+            raise SearchError(f"the search for {term} failed: {error}")
+        if frame.get_by_test_id(NO_RESULTS).count():
+            return
         if time.monotonic() >= until:
-            return results
-        time.sleep(5)
+            rows = frame.locator(RESULT_ROW).count()
+            raise SearchError(
+                f"the search for {term}, which no row carries, did not end empty: {rows} row(s) on screen"
+            )
+        time.sleep(1)
+
+
+def wait_found(frame, marker: str) -> int:
+    """Wait for the search to show a row, one holding *marker* when there is one, and count the rows on screen.
+
+    Raises:
+        SearchError: The frame showed a query error, or no such row by the deadline.
+    """
+    until = time.monotonic() + OBSERVE_DEADLINE
+    while True:
+        if error := query_error(frame):
+            raise SearchError(f"the search failed: {error}")
+        rows = frame.locator(RESULT_ROW).all_inner_texts()
+        if any(marker in row for row in rows):
+            return len(rows)
+        if time.monotonic() >= until:
+            what = f"none holding {marker}" if rows else "no result"
+            raise SearchError(f"{len(rows)} row(s) on screen, {what}")
+        time.sleep(1)
 
 
 # Padding either side of a run's own event times in the Observe search window.
@@ -1563,7 +1666,7 @@ def record_observe(
             blocked.append(message.text.splitlines()[0])
 
     page.on("console", on_console)
-    frame_url, picked, results = "", False, ""
+    frame_url, picked, found, detail = "", False, False, ""
     try:
         page.goto(
             observe_url(driver.ui, window),
@@ -1573,12 +1676,14 @@ def record_observe(
         frame = hyperdx_frame(page)
         frame_url = frame.url if frame is not None else ""
         if frame is not None and not frame_url.startswith("chrome-error://"):
-            picked, results = search_results(frame, name, marker)
+            picked, found, detail = search_results(frame, name, marker)
     except Exception as exc:
-        results = refusal(exc)
+        detail = refusal(exc)
     finally:
         page.remove_listener("console", on_console)
     driver.record(
         "observe",
-        *observe_outcome(name, frame_url, "; ".join(blocked), picked, results, marker),
+        *observe_outcome(
+            name, frame_url, "; ".join(blocked), picked, found, detail, marker
+        ),
     )

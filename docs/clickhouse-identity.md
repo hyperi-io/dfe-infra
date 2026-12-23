@@ -15,9 +15,7 @@ The deploy layer creates ONE credential, and supplies one password per app. dfe-
 
 > **Coming from a lakehouse?** A warehouse usually splits customers with a secure view or a row access policy per tenant. DFE keeps every tenant in one table. dfe-engine puts a restrictive `_org_id` row policy on every table that has the column, returns nothing from the rest to an org's user, and pins that user to the org's tenant ids. A new customer is a new org and no new SQL. More in [coming from a lakehouse](../docs-site/content-root/coming-from-lakehouse.md#doing-it-the-dfe-way).
 
-Nothing inside a deployment can mint the first privileged account, so something outside must. Everything after that first account is reachable by SQL, and SQL behaves the same on k8s, docker and a local checkout. Putting it anywhere else means writing it three times.
-
-`users.xml` can't express `GRANT`, a role, a quota or a row policy, so the engine is the one layer that can hold the model.
+Why split it this way? The first admin account has to come from outside the deployment because nothing inside has the rights to make it. Every user, role and grant after that is plain SQL. The engine runs the same SQL on k8s, docker and a local checkout. Doing it in the deploy layer would mean writing it three times (Helm, Compose and the local setup). And `users.xml` can't express a `GRANT`, a role, a quota or a row policy anyway.
 
 The one credential is `default`, with a password, on every target.
 

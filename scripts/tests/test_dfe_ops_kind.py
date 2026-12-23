@@ -160,6 +160,23 @@ INSPECT = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("daemon", "local", "remote"),
+    [
+        ("build-01\n", "workstation", True),
+        ("workstation\n", "workstation", False),
+        ("workstation.example.internal\n", "workstation", False),
+        ("WORKSTATION", "workstation.example.internal", False),
+        ("", "workstation", False),
+        ("   \n", "workstation", False),
+    ],
+)
+def test_the_capacity_gate_skips_a_daemon_on_another_host(
+    daemon: str, local: str, remote: bool
+) -> None:
+    assert kind.remote_daemon(daemon, local) is remote
+
+
 def test_network_subnet_takes_the_ipv4_one_beside_ipv6() -> None:
     assert kind.network_subnet(INSPECT) == ipaddress.ip_network("198.51.100.0/24")
 
