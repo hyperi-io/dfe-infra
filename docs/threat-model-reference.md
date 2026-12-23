@@ -74,7 +74,7 @@ SASL_SSL on 9093, the headless Service's Kafka listener, verified against the in
 
 ### Kafka 9092
 
-No in-cluster client dials it. Strimzi and the single tier still bind SCRAM-SHA-512 over SASL_PLAINTEXT there until [#483](https://github.com/hyperi-io/dfe-infra/issues/483) closes it, and the Redpanda cluster's listeners are TLS only.
+Closed. The single and scale tiers serve clients on 9093 alone, and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both, and the kafka chart's notes warn it. The Redpanda cluster's listeners are TLS only.
 
 ### Sender to Push listener, direct transport
 
@@ -223,12 +223,6 @@ The Push hop is plaintext, it's very low to no risk on a cluster that enforces N
 Package: the engine and dfe-hyperdx API listeners. Component: dfe-engine, dfe-ui, dfe-hyperdx and the gateway. Decision: accepted.
 
 The API hops are plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt them just in case in 2.2.7, so every hop is encrypted.
-
-### Design: Kafka's plaintext 9092 listener
-
-Package: Kafka's SASL_PLAINTEXT listener. Component: Kafka, single and scale tiers. Decision: accepted.
-
-The listener is there, it's very low to no risk behind SCRAM, but we will close it just in case in 2.2.7, so every hop is encrypted.
 
 ### Design: receiver ingest in plaintext on the load balancer door
 

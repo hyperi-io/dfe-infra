@@ -417,6 +417,20 @@ kafka_broker_pod() {
   return 1
 }
 
+# The CA the kafka chart copies into the app namespace, as PEM. Empty where kafka.tls is off.
+kafka_ca() {
+  kubectl -n "$NS_APP" get secret "${DFE_KAFKA_CA:-dfe-kafka-ca}" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 --decode 2>/dev/null
+}
+
+# Strimzi names its own bootstrap Service, and the single broker's is the chart's name.
+kafka_bootstrap_service() {
+  if kubectl -n "$NS_KAFKA" get service dfe-kafka-kafka-bootstrap >/dev/null 2>&1; then
+    echo dfe-kafka-kafka-bootstrap
+  else
+    echo dfe-kafka
+  fi
+}
+
 # The kafka chart's own kafka.cliImage, read from the chart so the managed-broker client cannot drift from it.
 kafka_chart_image() {
   local line image="" in_kafka=0
@@ -860,6 +874,8 @@ KPOD=""
 # The namespace the Kafka CLI runs in and the address it dials from there.
 KAFKA_CLI_NS="$NS_KAFKA"
 KAFKA_ADDR="localhost:9092"
+# The CA that signs an in-cluster broker's 9093, empty where the broker serves plaintext 9092.
+KAFKA_CA=""
 KAFKA_CLIENT_WAIT="${DFE_KAFKA_CLIENT_WAIT:-180}"
 if [ "$KAFKA_MODE" = external ]; then
   # A managed broker has no pod to exec into, so the CLI runs beside the apps on their own credential.
@@ -870,6 +886,9 @@ if [ "$KAFKA_MODE" = external ]; then
   kafka_client_up && KPOD="$KAFKA_CLIENT"
 elif kubectl get ns "$NS_KAFKA" >/dev/null 2>&1; then
   KPOD="$(kafka_broker_pod)"
+  KAFKA_CA="$(kafka_ca)"
+  # The certificate names the bootstrap Service, never localhost.
+  [[ -z "${KAFKA_CA}" ]] || KAFKA_ADDR="$(kafka_bootstrap_service).${NS_KAFKA}.svc.cluster.local:9093"
 fi
 if [ -n "$KPOD" ]; then
   # Pick the broker CLI by image: redpanda -> rpk, apache/strimzi and the managed-broker client -> kafka CLI.
@@ -923,10 +942,19 @@ PROPS
       else
         cat <<KPROPS
 {
-  echo 'security.protocol=SASL_PLAINTEXT'
+  if [ -n '${KAFKA_CA:+tls}' ]; then
+    echo 'security.protocol=SASL_SSL'
+    echo 'ssl.truststore.type=PEM'
+    echo "ssl.truststore.location=\$P.pem"
+  else
+    echo 'security.protocol=SASL_PLAINTEXT'
+  fi
   echo 'sasl.mechanism=SCRAM-SHA-512'
   printf 'sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="%s" password="%s";\n' '${DFE_KAFKA_USER:-dfe-kafka-user}' '${KPW}'
 } > \$P
+cat > \$P.pem <<'KCA'
+${KAFKA_CA}
+KCA
 KPROPS
       fi
     }
@@ -938,7 +966,7 @@ P=\$(umask 077; mktemp)
 $(kafka_client_props)
 $1
 rc=\$?
-rm -f \$P
+rm -f \$P \$P.pem
 exit \$rc
 KSH
     }
