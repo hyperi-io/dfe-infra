@@ -71,9 +71,17 @@ def bundle_pem(certificates: list[bytes]) -> str:
     return "".join(ssl.DER_cert_to_PEM_cert(der) for der in certificates)
 
 
+def client_context(pem: str | None = None) -> ssl.SSLContext:
+    """A context that verifies against *pem*, or this host's trust store."""
+    context = ssl.create_default_context(cadata=pem)
+    # The floor of the Go client External Secrets connects with.
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def server_chain(host: str, port: int, timeout: float) -> list[bytes]:
     """The certificates the server sends, leaf first, as DER, with nothing verified."""
-    context = ssl.create_default_context()
+    context = client_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     with (
@@ -85,7 +93,7 @@ def server_chain(host: str, port: int, timeout: float) -> list[bytes]:
 
 def verify_problem(host: str, port: int, timeout: float, pem: str | None) -> str:
     """Why the server does not verify against *pem*, or this host's trust store, else ""."""
-    context = ssl.create_default_context(cadata=pem)
+    context = client_context(pem)
     # External Secrets verifies with Go, which takes a CA that has no key usage extension.
     context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     try:
