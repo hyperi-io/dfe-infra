@@ -286,7 +286,8 @@ exporters:
     # Merged into the exporter's DSN. See docs/observability/otel-collector.md#rows-and-writes.
     connectionParams:
       type_json_skip_duplicated_paths: "1"
-      date_time_input_format: basic
+      input_format_try_infer_dates: "0"
+      input_format_try_infer_datetimes: "0"
 
 # gNMI telemetry from network devices: gnmic subscribes and pushes OTLP to the gateway. See docs/observability/gnmi.md.
 gnmic:
