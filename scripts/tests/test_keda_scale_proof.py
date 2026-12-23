@@ -140,6 +140,8 @@ if "hpa" in args:
         print(hpa.get("desired", ""), end="")
     elif "message" in path:
         print(hpa.get("why", ""), end="")
+    elif "AbleToScale" in path:
+        print(hpa.get("able", ""), end="")
     elif "ScalingActive" in path:
         print(hpa.get("active", ""), end="")
     sys.exit(0)
@@ -733,6 +735,42 @@ def test_a_real_app_that_does_not_scale_back_in_fails_by_name() -> None:
         "FAIL: dfe-loader did not scale back in to 2" in out.stdout,
         out.stdout,
     )
+
+
+def test_only_a_cpu_reading_the_hpa_waits_out_makes_scale_in_unproven() -> None:
+    """A busy node holds an idle app at 2, and pressure that never falls is still the shim's fault."""
+    stabilised = "ScaleDownStabilized"
+    rows = (
+        ("cpu over half its target", "46", stabilised, UNPROVEN),
+        ("cpu on the line", "35", stabilised, 1),
+        ("cpu low, so the pressure held it", "4", stabilised, 1),
+        ("cpu high, but the HPA is not waiting", "46", "ReadyForNewScale", 1),
+    )
+    for name, cpu, able, want in rows:
+        out = run_proof(
+            phase_two(
+                [pressure_app("dfe-loader", min=1)],
+                {"dfe-loader": ["1", "2"]},
+                hpa={**DRIVEN, "cpu": cpu, "able": able},
+            )
+        )
+
+        expect(name, out.returncode == want, f"rc={out.returncode} {out.stdout}")
+        if want == UNPROVEN:
+            expect(
+                "it names the reading and the line it crossed",
+                "UNPROVEN: dfe-loader was still above 1 after 2s: its cpu read 46%"
+                in out.stdout
+                and "at 2 replicas anything over 35% keeps them" in out.stdout,
+                out.stdout,
+            )
+        else:
+            expect(
+                f"{name}: it gives the HPA's own reason",
+                f"FAIL: dfe-loader did not scale back in to 1 within 2s (HPA: {able})"
+                in out.stdout,
+                out.stdout,
+            )
 
 
 def test_an_app_that_writes_no_pressure_of_its_own_fails() -> None:
