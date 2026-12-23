@@ -292,6 +292,8 @@ KAFKA_VERSION_KEY = "services.kafka-version"
 ARGO_CLUSTER = "dfe-cluster"
 TARGET_REVISION_ANNOTATION = "dfe.hyperi.io/target_revision"
 ARGO_REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
+# Argo stamps `<application>:<group>/<kind>:<namespace>/<name>` on what it applies.
+TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
 STACK_VERSION_ANNOTATION = "dfe.hyperi.io/stack_version"
 DFE_NAMESPACE_ANNOTATION = "dfe.hyperi.io/dfe_namespace"
 DOMAIN_ANNOTATION = "dfe.hyperi.io/domain"
@@ -1073,6 +1075,29 @@ def _source_revisions(app: dict) -> list[str]:
     ]
 
 
+def _replacing_move(app: dict, moves: Sequence[Move]) -> Move | None:
+    """The move of this Application's own chart pin, or None when the plan has none.
+
+    A step with a `before` gate or no way back never counts, because it needs a
+    healthy component to start from.
+    """
+    charts = {
+        str(src.get("chart") or PurePosixPath(str(src.get("repoURL"))).name)
+        for src in _sources(app.get("spec") or {})
+        if src.get("chart") or str(src.get("repoURL") or "").startswith("oci://")
+    }
+    return next(
+        (
+            move
+            for move in moves
+            if move.step.key.rpartition(".")[2] in charts
+            and not move.step.before
+            and not move.step.one_way
+        ),
+        None,
+    )
+
+
 def _pinned_chart_as_compared(app: dict) -> bool:
     """Whether every source is a Helm chart and Argo last compared exactly these sources.
 
@@ -1118,12 +1143,16 @@ def check_argo_apps(
     reconciled_after: datetime | None = None,
     start_stalled_syncs: bool = False,
     accept_unsynced: Collection[str] = (),
+    accept_unhealthy: Collection[str] = (),
+    moves: Sequence[Move] = (),
     refreshed: set[str] | None = None,
 ) -> tuple[bool, str]:
     """Every Argo Application in `namespace` is Synced and Healthy.
 
     An Application named in `accept_unsynced` passes while Healthy whatever its sync,
-    so an upgrade can replace a manifest the previous release broke.
+    so an upgrade can replace a manifest the previous release broke. One named in
+    `accept_unhealthy` passes whatever its state, but only when `moves` carries its
+    own chart pin, so an upgrade can replace the release that broke it.
 
     With `start_stalled_syncs` and `reconciled_after`, an Application auto-sync
     compared since then and left OutOfSync gets one sync started first.
@@ -1163,6 +1192,7 @@ def check_argo_apps(
     behind: list[str] = []
     unmoved: list[str] = []
     accepted: list[str] = []
+    unhealthy: list[str] = []
     for app in items:
         name = (app.get("metadata") or {}).get("name", "<unnamed>")
         status = app.get("status") or {}
@@ -1190,7 +1220,15 @@ def check_argo_apps(
         elif sync != "Synced" and health == "Healthy" and name in accept_unsynced:
             accepted.append(f"{name} (sync {sync})")
         elif sync != "Synced" or health != "Healthy":
-            bad.append(f"{name} (sync {sync}, health {health})")
+            state = f"sync {sync}, health {health}"
+            named = name in accept_unhealthy
+            move = _replacing_move(app, moves) if named else None
+            if move:
+                unhealthy.append(f"{name} ({state}, {move.old} -> {move.new})")
+            elif named:
+                bad.append(f"{name} ({state}, and this plan doesn't move its chart)")
+            else:
+                bad.append(f"{name} ({state})")
     if refreshed is not None and reconciled_after is not None:
         ask = [name for name in behind if name not in refreshed]
         if ask:
@@ -1218,6 +1256,10 @@ def check_argo_apps(
         since = ", each reconciled since this change"
     if accepted:
         since += f"; accepted out of sync: {', '.join(accepted)}"
+    if unhealthy:
+        since += (
+            f"; accepted unhealthy, as this plan replaces it: {', '.join(unhealthy)}"
+        )
     return True, f"{len(items)} Application(s) Synced and Healthy{since}"
 
 
@@ -2680,6 +2722,7 @@ def run_preflight(
     backup_marker: str = DEFAULT_BACKUP_MARKER,
     allow_unverified_path: bool = False,
     accept_unsynced: Collection[str] = (),
+    accept_unhealthy: Collection[str] = (),
 ) -> list[tuple[str, bool, str]]:
     """Every preflight check, in report order. Does not print -- the caller
     (cmd_upgrade_preflight, or apply before it acts) owns presentation."""
@@ -2715,7 +2758,11 @@ def run_preflight(
         (
             "argo apps synced and healthy",
             *check_argo_apps(
-                kubeconfig, argocd_namespace, accept_unsynced=accept_unsynced
+                kubeconfig,
+                argocd_namespace,
+                accept_unsynced=accept_unsynced,
+                accept_unhealthy=accept_unhealthy,
+                moves=moves,
             ),
         )
     )
@@ -3519,8 +3566,18 @@ def rollout_pending(item: dict) -> str:
     return ""
 
 
-def check_rollouts(kubeconfig: str | None, namespace: str) -> tuple[bool, str]:
+def _owning_application(workload: dict) -> str:
+    """The Argo Application a workload's tracking id names, or an empty string."""
+    notes = (workload.get("metadata") or {}).get("annotations") or {}
+    return str(notes.get(TRACKING_ANNOTATION) or "").partition(":")[0]
+
+
+def check_rollouts(
+    kubeconfig: str | None, namespace: str, *, skip_apps: Collection[str] = ()
+) -> tuple[bool, str]:
     """Every Deployment and StatefulSet in `namespace` has finished rolling out.
+
+    One an Application in `skip_apps` owns isn't counted.
 
     A namespace holding neither fails: it is the wrong namespace or an empty
     stack, and neither is a settled one. The detail never names `namespace`,
@@ -3537,6 +3594,7 @@ def check_rollouts(kubeconfig: str | None, namespace: str) -> tuple[bool, str]:
     items = doc.get("items") or []
     if not items:
         return False, "no Deployment or StatefulSet in the DFE namespace"
+    items = [item for item in items if _owning_application(item) not in skip_apps]
     pending = []
     for item in items:
         why = rollout_pending(item)
@@ -3683,6 +3741,8 @@ def wait_for_argo(
     rollout_namespace: str = "",
     reconciled_after: datetime | None = None,
     accept_unsynced: Collection[str] = (),
+    accept_unhealthy: Collection[str] = (),
+    moves: Sequence[Move] = (),
     sleep=time.sleep,
     now=time.monotonic,
 ) -> tuple[bool, str]:
@@ -3690,7 +3750,9 @@ def wait_for_argo(
     Healthy (none on `stale_revision`, and each the change can move
     reconciled at or after `reconciled_after`), or `timeout` seconds pass.
 
-    An Application in `accept_unsynced` counts while Healthy whatever its sync.
+    An Application in `accept_unsynced` counts while Healthy whatever its sync. One
+    in `accept_unhealthy` that `moves` replaces counts whatever its state, and its
+    rollouts aren't waited on.
 
     With `reconciled_after`, an Application auto-sync compared since then and
     left OutOfSync gets one sync started, and one last reconciled before it
@@ -3710,11 +3772,15 @@ def wait_for_argo(
             reconciled_after=reconciled_after,
             start_stalled_syncs=True,
             accept_unsynced=accept_unsynced,
+            accept_unhealthy=accept_unhealthy,
+            moves=moves,
             refreshed=refreshed,
         )
         if not ok or not rollout_namespace:
             return ok, detail
-        rolled, rollouts = check_rollouts(kubeconfig, rollout_namespace)
+        rolled, rollouts = check_rollouts(
+            kubeconfig, rollout_namespace, skip_apps=accept_unhealthy
+        )
         return rolled, f"{detail}; {rollouts}"
 
     return _wait_until(
@@ -4159,6 +4225,7 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
         backup_marker=args.backup_marker,
         allow_unverified_path=args.allow_unverified_path,
         accept_unsynced=args.accept_unsynced,
+        accept_unhealthy=args.accept_unhealthy,
         clickhouse_external=clickhouse_external,
     )
     failed = _print_checks(checks)
@@ -4545,6 +4612,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             backup_marker=args.backup_marker,
             allow_unverified_path=args.allow_unverified_path,
             accept_unsynced=args.accept_unsynced,
+            accept_unhealthy=args.accept_unhealthy,
             clickhouse_external=clickhouse_external,
         )
         failed = _print_checks(checks)
@@ -4611,6 +4679,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         )
     current_ref = ""
     retarget: str | None = None
+    accept_unhealthy: Collection[str] = args.accept_unhealthy
     hold: KafkaHold | None = None
     if not args.dry_run and chart_stage in reached:
         try:
@@ -4627,6 +4696,9 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         except UpgradeError as err:
             print(f"dfe-ops upgrade apply: REFUSED -- {err}", file=sys.stderr)
             return EXIT_BLOCKED
+        if not retarget:
+            # The cluster already renders TO, so nothing left to replace excuses an app.
+            accept_unhealthy = ()
         print(f"  target_revision: {retarget_why}", file=sys.stderr)
         print(f"  kafka holds: {hold_why}", file=sys.stderr)
         if retarget and not args.push:
@@ -4867,6 +4939,8 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                 rollout_namespace=rollout_namespace,
                 reconciled_after=pushed_at,
                 accept_unsynced=args.accept_unsynced,
+                accept_unhealthy=accept_unhealthy,
+                moves=moves,
             )
             print(f"  argo: {detail}", file=sys.stderr)
             if not ok:
@@ -4921,6 +4995,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                         return _stage_failed(
                             from_name, stage_index, detail, stage_moves
                         )
+                accept_unhealthy = ()
                 retargeted_at = change_moment()
                 ok, detail = write_target_revision(
                     args.kubeconfig, args.argocd_namespace, retarget, to_name
@@ -5500,6 +5575,14 @@ def _add_preflight_args(parser: argparse.ArgumentParser) -> None:
         metavar="<app>",
         help="pass this Argo Application while it is Healthy but out of sync, for a manifest the "
         "target release replaces (repeatable)",
+    )
+    parser.add_argument(
+        "--accept-unhealthy",
+        action="append",
+        default=[],
+        metavar="<app>",
+        help="pass this Argo Application whatever its state when this upgrade moves its own "
+        "chart, for an app the running release broke (repeatable)",
     )
     parser.add_argument(
         "--clickhouse-namespace",
