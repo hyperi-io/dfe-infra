@@ -36,7 +36,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
    (umask 077 && cp bootstrap/local.env.example bootstrap/local.env)
    ```
 
-2. Fill in `bootstrap/local.env`. `DFE_DOMAIN` is the domain every hostname sits under. `DFE_REPO_URL` is the git repository Argo CD reads the charts from, `https://github.com/hyperi-io/dfe-infra` or your copy of it. Every other key is documented in the file. For `scale`, set `DFE_SECRETS_BACKEND=openbao` and `DFE_VAULT_ADDR`, with the External Secrets AppRole in `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`.
+2. Fill in `bootstrap/local.env`. `DFE_DOMAIN` is the domain every hostname sits under. `DFE_REPO_URL` is the git repository Argo CD reads the charts from, `https://github.com/hyperi-io/dfe-infra` or your copy of it. Every other key is documented in the file. For `scale`, set `DFE_SECRETS_BACKEND=openbao` and `DFE_VAULT_ADDR`, with the External Secrets AppRole in `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`. If a private CA signs OpenBao's certificate, set `DFE_VAULT_CA_FINGERPRINT` to that CA's SHA-384 fingerprint. Without it the first run trusts whichever CA the address sends.
 
 3. Check the cluster. The preflight is read-only.
 

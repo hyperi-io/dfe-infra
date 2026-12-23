@@ -92,6 +92,11 @@
 #   DFE_WORKLOAD_IDENTITY_ANNOTATIONS  JSON map of service → cloud identity annotations
 #
 # Optional:
+#   DFE_VAULT_CA_FINGERPRINT SHA-384 of the CA OpenBao's certificate chains to
+#                            (openssl x509 -fingerprint -sha384). Unset, the
+#                            first run trusts the chain OpenBao sends and prints
+#                            its fingerprints, and later runs hold it to that CA
+#   DFE_VAULT_CA_BUNDLE      that CA as base64 PEM, used as given
 #   DFE_SECRETS_BACKEND      which body the ESO ClusterSecretStore gets: openbao
 #                            (needs DFE_VAULT_ADDR + DFE_VAULT_ROLE_ID and an
 #                            AppRole SecretID), aws-sm (needs none of them --
@@ -1234,10 +1239,12 @@ else
   fi
   python3 "${SCRIPT_DIR}/render_env.py" < "${ESO_STORE_TEMPLATE}" | kubectl apply -f -
   # ESO's vault provider cannot skip TLS verify (the env's VAULT_SKIP_VERIFY is for
-  # terraform, which ESO ignores). Fetch OpenBao's issuing CA from its TLS handshake
-  # and patch it into the store so it can verify the cert. No-op if none is found.
+  # terraform, which ESO ignores), so a private CA goes into the store. A CA already
+  # there stays, and vault_ca.py stops the run when OpenBao no longer matches it.
   if [[ -z "${DFE_VAULT_CA_BUNDLE:-}" ]] && [[ -n "${DFE_VAULT_ADDR:-}" ]]; then
-    DFE_VAULT_CA_BUNDLE=$(echo | openssl s_client -connect "${DFE_VAULT_ADDR#*://}" -showcerts 2>/dev/null | python3 -c "import sys,re,base64; c=re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', sys.stdin.read(), re.S); sys.stdout.write(base64.b64encode(chr(10).join(c[1:]).encode()).decode() if len(c)>1 else '')" || true)
+    stored_ca=$(kubectl get clustersecretstore dfe-secret-store -o jsonpath='{.spec.provider.vault.caBundle}')
+    DFE_VAULT_CA_BUNDLE=$(python3 "${SCRIPT_DIR}/vault_ca.py" --addr "${DFE_VAULT_ADDR}" \
+      --stored "${stored_ca}" --fingerprint "${DFE_VAULT_CA_FINGERPRINT:-}")
   fi
   if [[ -n "${DFE_VAULT_CA_BUNDLE:-}" ]]; then
     kubectl patch clustersecretstore dfe-secret-store --type merge \
