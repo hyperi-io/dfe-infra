@@ -15,7 +15,7 @@ DELETE_TIMEOUT="120s"
 APPLICATIONS_WAIT=300
 # Seconds step 1 gives the load balancer controller to delete what it created.
 LOAD_BALANCERS_WAIT=300
-# Seconds step 1 gives Karpenter to drain and terminate the nodes its pools launched.
+# Seconds step 1 gives Karpenter to terminate the nodes its pools launched and release the pools.
 NODECLAIMS_WAIT=600
 # The namespaces step 4 deletes, then steps 7 and 8. With dfe-* and keda they
 # are every namespace this teardown removes, and the only ones step 1 touches.
@@ -32,6 +32,8 @@ CLUSTER_VPC=""
 CLUSTER_RUN_TAGS=""
 # Where those facts came from, for step 9's report.
 CLUSTER_FACTS_SOURCE="the cluster secret"
+# The Applications a wait gave up on, which no later wait counts.
+OVERDUE_APPLICATIONS=""
 run() {
     if [[ "${DRY_RUN}" == "true" ]]; then
         echo "[DRY-RUN] $*"
@@ -68,10 +70,10 @@ clear_stranded_keda_finalizers() {
 }
 
 # Bounded by the clock, kubectl calls included, and blind to the names in ${1},
-# which are held back. The poll under way at the deadline finishes, so the wait
-# ends within one poll of APPLICATIONS_WAIT.
+# which are held back, and to any an earlier wait gave up on. The poll under way
+# at the deadline finishes, so the wait ends within one poll of APPLICATIONS_WAIT.
 await_applications_gone() {
-    local held="${1:-}" started now deadline nap app remaining
+    local held="${1:-} ${OVERDUE_APPLICATIONS}" started now deadline nap app remaining
     started="$(date +%s)"
     deadline=$((started + APPLICATIONS_WAIT))
     while :; do
@@ -79,7 +81,7 @@ await_applications_gone() {
         remaining=""
         while read -r app; do
             if [[ -n "${app}" && " ${held} " != *" ${app#*/} "* ]]; then
-                remaining="${remaining} ${app}"
+                remaining="${remaining} ${app#*/}"
             fi
         done < <(kubectl -n argocd get applications.argoproj.io -o name 2>/dev/null || true)
         if [[ -z "${remaining}" ]]; then
@@ -91,7 +93,8 @@ await_applications_gone() {
         (( nap <= 5 )) || nap=5
         sleep "${nap}"
     done
-    echo "  WARN: ArgoCD Applications still present after $((now - started))s, continuing"
+    OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS}${remaining}"
+    echo "  WARN: ArgoCD Applications still present after $((now - started))s, continuing:${remaining}"
 }
 
 # Nothing clears resources-finalizer.argocd.argoproj.io once Argo is gone, and an
@@ -322,13 +325,20 @@ delete_applications_in_role() {
 }
 
 # Bounded, and an unreadable answer never reads as gone: a node still running when Karpenter goes holds the subnets tofu destroy deletes.
-await_nodeclaims_gone() {
-    local started now deadline nap claims=""
+# ${1} names the pools' Applications. Karpenter clears an EC2NodeClass's finalizer only after its last NodeClaim, so they outlive the nodes.
+await_pools_gone() {
+    local pools started now deadline nap held left
+    read -ra pools <<<"${1}"
     started="$(date +%s)"
     deadline=$((started + NODECLAIMS_WAIT))
     while :; do
-        if claims="$(kubectl get nodeclaims.karpenter.sh -o name 2>/dev/null)" && [[ -z "${claims}" ]]; then
-            return 0
+        if ! held="$(kubectl get nodeclaims.karpenter.sh -o name 2>/dev/null)"; then
+            held="NodeClaims the cluster would not list"
+        elif [[ -z "${held}" ]]; then
+            held="${1}"
+            if left="$(kubectl -n argocd get applications.argoproj.io "${pools[@]}" --ignore-not-found -o name 2>/dev/null)" && [[ -z "${left}" ]]; then
+                return 0
+            fi
         fi
         now="$(date +%s)"
         (( now < deadline )) || break
@@ -336,8 +346,8 @@ await_nodeclaims_gone() {
         (( nap <= 5 )) || nap=5
         sleep "${nap}"
     done
-    claims="${claims//$'\n'/ }"
-    echo "  WARN: Karpenter still holds ${claims:-NodeClaims the cluster would not list} after $((now - started))s, continuing; step 9 terminates a test run's nodes"
+    OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS} ${1}"
+    echo "  WARN: Karpenter still holds ${held//$'\n'/ } after $((now - started))s, continuing; step 9 terminates a test run's nodes"
 }
 
 # Prints resource|namespace|name|deletionTimestamp|finalizers for each Gateway,
@@ -593,7 +603,7 @@ if [[ "${DRY_RUN}" != "true" ]]; then
     delete_data_resources
     release_drain_blockers
     if delete_applications_in_role pools "${roles}"; then
-        await_nodeclaims_gone
+        await_pools_gone "$(names_in_role pools "${roles}")"
     fi
     # Fully qualified: on a Rancher-managed cluster the bare `app` resolves to
     # app.catalog.cattle.io and every Argo Application survives the teardown.
@@ -603,7 +613,7 @@ else
     echo "[DRY-RUN] delete every Application but the AWS Load Balancer Controller's, Karpenter's, karpenter-pools and the data operators', then every Gateway, LoadBalancer Service, Ingress and TargetGroupBinding in the namespaces this teardown removes, and wait up to ${LOAD_BALANCERS_WAIT}s for the controller's finalizers to clear"
     delete_data_resources
     echo "[DRY-RUN] delete every PodDisruptionBudget and take karpenter.sh/do-not-disrupt off every pod in the namespaces this teardown removes"
-    echo "[DRY-RUN] delete karpenter-pools, and wait up to ${NODECLAIMS_WAIT}s for Karpenter to remove every NodeClaim before its controller goes"
+    echo "[DRY-RUN] delete karpenter-pools, and wait up to ${NODECLAIMS_WAIT}s for Karpenter to remove every NodeClaim and release the pools before its controller goes"
     echo "[DRY-RUN] kubectl -n argocd delete applications.argoproj.io --all --wait=false, the data operators' excepted"
     echo "[DRY-RUN] wait for the Applications to go, clearing finalizer.keda.sh from any KEDA resource still terminating once no KEDA operator pod is running"
 fi
