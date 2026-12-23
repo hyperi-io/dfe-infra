@@ -55,6 +55,7 @@ def _library(root: Path) -> Path:
                 "properties": {
                     "schema_version": {"const": 4},
                     "app_name": {"type": "string"},
+                    "description": {"type": "string"},
                 },
             }
         ),
@@ -250,6 +251,7 @@ def test_assemble_carries_the_lint_skips_outside_the_package(tmp_path: Path) -> 
     [
         ({"app_name": "Bad_Name"}, {}, "not a Kubernetes Service name"),
         ({"schema_version": 5}, {}, "cannot render schema_version 5"),
+        ({"description": 5}, {}, "description: 5 is not of type .string."),
         (
             {"config_schema": {"properties": {"x": {"x-scalo-dial": "huge"}}}},
             {},
