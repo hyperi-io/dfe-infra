@@ -494,7 +494,7 @@ def test_one_switch_reaches_both_charts() -> None:
 def test_every_appset_rendering_either_chart_layers_the_deployers_common_yaml() -> None:
     """The deploy repo turns it on once, in infra/common.yaml, and both charts see it."""
     wanted = {
-        GATEWAY: ("layer2-edge.yaml", "layer2-platform.yaml"),
+        GATEWAY: ("layer2-edge.yaml",),
         COLLECTOR: ("layer2-data.yaml",),
     }
     for app, files in wanted.items():

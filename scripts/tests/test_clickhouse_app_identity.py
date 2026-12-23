@@ -24,7 +24,7 @@ user the engine made for it. What has to hold, and what each check reads:
    namespace never holds it.
 5. A workload on a user the engine creates waits for the engine first, or it
    fails authentication until the engine's reconcile lands. The collector's
-   gateway runs dfe-common.waitForEngine's script on busybox.
+   gateway runs dfe-common.waitForEngine.
 
 Needs `helm` on PATH. The golden checks read fixtures/thin-renders.
 """
@@ -339,13 +339,6 @@ def test_a_collector_off_clickhouse_does_not_wait() -> None:
     assert "initContainers" not in pod_spec(_gateway(docs))
 
 
-# The one line the two waits differ by: busybox carries wget, not curl.
-FETCH_LINES = (
-    'until curl -fsS -o /dev/null --max-time 5 "$URL"; do',
-    'until wget -q -O /dev/null -T 5 "$URL"; do',
-)
-
-
 def _gateway(docs: tuple[dict, ...]) -> dict:
     return next(
         d
@@ -361,12 +354,11 @@ def _wait(doc: dict) -> dict:
 
 
 def _wait_shape(container: dict) -> dict:
-    """The wait with its fetch line and the engine's namespace taken out, the parts both share."""
-    script = container["command"][-1]
-    for line in FETCH_LINES:
-        script = script.replace(line, "<fetch>")
+    """The wait with the engine's namespace taken out, the parts both share."""
     script = re.sub(
-        r"http://dfe-engine\.[a-z0-9-]+\.svc", "http://dfe-engine.<ns>.svc", script
+        r"http://dfe-engine\.[a-z0-9-]+\.svc",
+        "http://dfe-engine.<ns>.svc",
+        container["command"][-1],
     )
     shared = ("resources", "securityContext")
     return {
@@ -388,7 +380,6 @@ def test_the_collector_waits_as_the_apps_do() -> None:
         f"http://dfe-engine.{APP_NAMESPACE}.svc.cluster.local:9090/readyz"
         in gateway["command"][-1]
     )
-    assert FETCH_LINES[1] in gateway["command"][-1]
 
 
 def test_the_collector_waits_on_busybox_through_the_registry_cache() -> None:

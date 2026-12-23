@@ -53,10 +53,19 @@ spec:
       replicas: {{ $replicas }}
       {{- $selector := include "dfe-kafka.poolSelector" (dict "root" $ "pool" "kafka-broker") | fromYaml }}
       {{- $tolerations := dig "tolerations" list (.Values.nodeScheduling | default dict) }}
-      {{- if or $selector $tolerations }}
-      # The chart's schema takes both here, merged into its own pod spec, and refuses them at the top of clusterSpec.
+      {{- $image := .Values.kafka.redpanda.image }}
+      {{- $pinned := printf "%s:%s@%s" $image.repository $image.tag $image.digest }}
+      # The operator's chart merges this into its own pod spec by container name. It refuses scheduling at the top of clusterSpec, and a digest in image.tag.
       podTemplate:
         spec:
+          containers:
+            - name: redpanda
+              image: {{ $pinned }}
+          initContainers:
+            - name: tuning
+              image: {{ $pinned }}
+            - name: redpanda-configurator
+              image: {{ $pinned }}
           {{- with $selector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}
@@ -65,8 +74,7 @@ spec:
           tolerations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- end }}
-    # The operator's chart refuses an image.tag that is not bare semver, so this CR cannot carry kafka.redpanda.image.digest.
+    # Bare semver, all the operator's chart accepts here. podTemplate above carries the digest.
     image:
       repository: {{ .Values.kafka.redpanda.image.repository }}
       tag: {{ .Values.kafka.redpanda.image.tag }}

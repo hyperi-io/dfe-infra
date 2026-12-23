@@ -41,6 +41,11 @@ resource "vault_approle_auth_backend_role" "eso" {
 resource "vault_approle_auth_backend_role_secret_id" "eso" {
   backend   = vault_auth_backend.approle.path
   role_name = vault_approle_auth_backend_role.eso.role_name
+
+  # ESO logs in with this. Replacing it fails every ExternalSecret until bootstrap writes the new one.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "vault_kv_secret_v2" "seed_argocd" {

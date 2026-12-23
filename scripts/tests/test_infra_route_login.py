@@ -125,8 +125,8 @@ def chart_values() -> dict:
 def gateway_appsets() -> list[tuple[str, dict]]:
     """Every (file, ApplicationSet) that generates envoy-gateway-config."""
     found = []
-    for filename in ("layer2-edge.yaml", "layer2-platform.yaml"):
-        text = (APPSETS / filename).read_text(encoding="utf-8")
+    for path in sorted(APPSETS.glob("*.yaml")):
+        filename, text = path.name, path.read_text(encoding="utf-8")
         for doc in yaml.safe_load_all(text):
             if not doc or doc.get("kind") != "ApplicationSet":
                 continue
@@ -282,7 +282,7 @@ def test_a_quoted_bundled_flag_is_refused_by_name() -> None:
     assert "deployRepo.bundled" in refusal("--set-string", "deployRepo.bundled=false")
 
 
-def test_both_gateway_appsets_read_the_label_forgejo_is_deployed_on() -> None:
+def test_the_gateway_appset_reads_the_label_forgejo_is_deployed_on() -> None:
     """The deploy-repo appset and the gateway must key on the same label and value."""
     deploy_repo = yaml.safe_load(
         (APPSETS / "layer2-deploy-repo.yaml").read_text(encoding="utf-8")
@@ -293,7 +293,7 @@ def test_both_gateway_appsets_read_the_label_forgejo_is_deployed_on() -> None:
     assert selector.get(BUNDLED_LABEL) == "true", selector
 
     found = gateway_appsets()
-    assert [f for f, _ in found] == ["layer2-edge.yaml", "layer2-platform.yaml"], found
+    assert [f for f, _ in found] == ["layer2-edge.yaml"], found
     for filename, appset in found:
         params = {
             entry["name"]: entry["value"]

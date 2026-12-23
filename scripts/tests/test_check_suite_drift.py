@@ -352,7 +352,8 @@ def build(
     graph = suite_graph.load(infra / "suite.yaml")
     page = PAGE_HEAD + "".join(
         f"{suite_graph.BEGIN.format(name=name)}\n{suite_graph.END.format(name=name)}\n"
-        for name in suite_graph.OVERVIEW_BLOCKS
+        f"\n*Figure {n}. L4 Detail -- Suite overview, {name.split(':')[1]}.* Up: top of page.\n\n"
+        for n, name in enumerate(suite_graph.OVERVIEW_BLOCKS, start=1)
     )
     for path, text in suite_graph.render_site(graph, page).items():
         _write(infra / path.relative_to(REPO_ROOT), text)
@@ -425,6 +426,14 @@ def _replace_in(relative: str, old: str, new: str) -> Callable[[Path], None]:
     return edit
 
 
+def _append_to(relative: str, more: str) -> Callable[[Path], None]:
+    def edit(infra: Path) -> None:
+        text = (infra / relative).read_text(encoding="utf-8")
+        _write(infra / relative, text + more)
+
+    return edit
+
+
 def _add_page(relative: str, text: str) -> Callable[[Path], None]:
     def edit(infra: Path) -> None:
         _write(infra / relative, text)
@@ -439,20 +448,13 @@ def _remove(relative: str) -> Callable[[Path], None]:
     return edit
 
 
-def check(
-    infra: Path, *args: str, diagram_check: Path | None = None
-) -> tuple[int, str]:
-    """Run the copied check with a PATH holding git and merrow only.
-
-    DIAGRAM_CHECK names the diagram checker. By default it names a file that
-    does not exist, so the result never depends on what the host has installed.
-    """
+def check(infra: Path, *args: str) -> tuple[int, str]:
+    """Run the copied check with a PATH holding git and merrow only."""
     restricted = infra.parent / "restricted-path"
     restricted.mkdir(exist_ok=True)
     env = dict(os.environ)
     tools = [str(Path(tool).parent) for tool in (GIT, MERROW) if tool]
     env["PATH"] = os.pathsep.join(tools) or str(restricted)
-    env["DIAGRAM_CHECK"] = str(diagram_check or infra.parent / "no-diagram-check.py")
     proc = subprocess.run(
         [sys.executable, str(infra / "scripts" / "check_suite_drift.py"), *args],
         capture_output=True,
@@ -502,68 +504,12 @@ def main() -> int:
                 "WARN  chart dfe-orphan" in output,
                 output,
             )
-            expect(
-                "a missing diagram checker is reported, not swallowed",
-                "SKIPPED  diagram source pass" in output,
-                output,
-            )
-            for label, body, want_code, needle in (
-                ("passes", "print('0 failing')\n", 0, "OK -- suite.yaml"),
-                (
-                    "rejects a block",
-                    "print('FAIL  page.md:3')\nprint('        R7 no accTitle')\nraise SystemExit(1)\n",
-                    1,
-                    "diagram_check rejects a diagram -- FAIL  page.md:3 R7 no accTitle",
-                ),
-            ):
-                fake = root / "fake-diagram-check.py"
-                fake.write_text(body, encoding="utf-8", newline="\n")
-                code, output = check(infra, "--repos", repos, diagram_check=fake)
-                expect(
-                    f"an installed diagram checker that {label} decides the run",
-                    code == want_code and needle in output,
-                    f"exit {code}\n{output}",
-                )
-
-            recorder = root / "recording-diagram-check.py"
-            recorder.write_text(
-                "import sys\nfrom pathlib import Path\n"
-                "Path(__file__).with_suffix('.seen').write_text("
-                "'\\n'.join(sys.argv[1:]), encoding='utf-8')\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            code, output = check(infra, "--repos", repos, diagram_check=recorder)
-            seen = sorted(
-                Path(arg).resolve().relative_to(infra.resolve()).as_posix()
-                for arg in recorder.with_suffix(".seen")
-                .read_text(encoding="utf-8")
-                .split()
-                if arg.endswith(".md")
-            )
-            expect(
-                "the diagram source pass reads the suite-graph page, the index and every producer's page",
-                code == 0
-                and seen
-                == [
-                    "docs/suite-graph.md",
-                    "docs/suite-graph/README.md",
-                    "docs/suite-graph/app-b.md",
-                    "docs/suite-graph/lib-a.md",
-                ],
-                f"exit {code}, saw {seen}\n{output}",
-            )
 
             code, output = check(infra, "--repos", repos, "--strict")
             expect(
-                "--strict with the diagram checker absent and the clones present still exits 0",
-                code == 0,
+                "--strict with the clones present exits 0",
+                code == 0 and "0 repo(s) skipped" in output,
                 f"exit {code}\n{output}",
-            )
-            expect(
-                "an absent diagram checker is not counted as a repo skip",
-                "0 repo(s) skipped" in output,
-                output,
             )
 
             code, output = check(infra, "--repos", str(root / "nowhere"), "--strict")
@@ -580,6 +526,14 @@ def main() -> int:
                 f"exit {code}\n{output}",
             )
 
+        _one_case(
+            "a hand-written diagram the standard refuses FAILs, naming the rule",
+            1,
+            "merrow diagram lint rejects one -- FAIL",
+            edit=_append_to(
+                "docs/suite-graph.md", "\n```mermaid\nflowchart LR\n    a --> b\n```\n"
+            ),
+        )
         _one_case(
             "a citation correct on origin/main but wrong in the working tree is OK",
             0,
@@ -717,6 +671,24 @@ def main() -> int:
                 suite=SUITE.replace(
                     '    evidence: "dfe-infra/versions.yaml"\n',
                     f'    evidence: "dfe-infra/versions.yaml:{cite}"\n{extra}',
+                ),
+            )
+        for label, code, needle, token in (
+            ("a whole-file citation holding the token is sound", 0, "OK", "digests"),
+            (
+                "a whole-file citation without the token FAILs, naming it",
+                1,
+                "dfe-infra/versions.yaml: the file doesn't hold 'gone'",
+                "gone",
+            ),
+        ):
+            _one_case(
+                label,
+                code,
+                needle,
+                suite=SUITE.replace(
+                    '    evidence: "dfe-infra/versions.yaml"\n',
+                    f'    evidence: "dfe-infra/versions.yaml"\n    token: "{token}"\n',
                 ),
             )
         _one_case(
