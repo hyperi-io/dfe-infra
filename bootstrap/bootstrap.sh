@@ -152,8 +152,9 @@
 #                            1, so it cannot learn its VPC from metadata; empty
 #                            omits the annotation (non-EKS clouds)
 #   DFE_POD_CIDR, DFE_SERVICE_CIDR  the ranges the cloud root built the cluster
-#                            with, one IPv4 CIDR each, for network-policies'
-#                            networkModel; empty omits the annotation and
+#                            with, one IPv4 CIDR each, for networkModel. An
+#                            empty service range is read off the cluster. One
+#                            still empty omits the annotation, and
 #                            common.yaml's range stands
 #   DFE_KARPENTER_DISCOVERY_TAG      the karpenter.sh/discovery tag value, for
 #                            node-pools' pools.aws.cluster.discoveryTag.
@@ -665,7 +666,8 @@ export DFE_VPC_ID="${DFE_VPC_ID:-}"
 export DFE_VPC_ID_ANNOTATION="${DFE_VPC_ID:+dfe.hyperi.io/vpc_id: \"${DFE_VPC_ID}\"}"
 # The cluster's own pod and Service ranges, each rendered only when set.
 export DFE_POD_CIDR="${DFE_POD_CIDR:-}"
-export DFE_SERVICE_CIDR="${DFE_SERVICE_CIDR:-}"
+# Kubernetes 1.33 up serves its Service range. The first IPv4 one, or nothing on an older cluster.
+export DFE_SERVICE_CIDR="${DFE_SERVICE_CIDR:-$(kubectl get servicecidrs kubernetes -o 'jsonpath={range .spec.cidrs[*]}{@}{"\n"}{end}' 2>/dev/null | grep -F -m 1 . || true)}"
 # Each lands as one ipBlock except entry, which Kubernetes refuses unless it sits strictly inside 0.0.0.0/0.
 dfe_cidr_re='^([0-9]{1,3}\.){3}[0-9]{1,3}/([1-9]|[12][0-9]|3[0-2])$'
 for dfe_range_var in DFE_POD_CIDR DFE_SERVICE_CIDR; do
