@@ -19,6 +19,17 @@ setup() {
     [[ "$output" == *'"192.0.2.11/32"'* ]]
 }
 
+@test "the tunnel's address joins the pool only where the deployment names one" {
+    run env DFE_TUNNEL_POOL_ENTRY='- "192.0.2.12/32"' python3 "${RENDER}" < "${TPL}"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'"192.0.2.11/32"\n    - "192.0.2.12/32"\n'* ]]
+    run env DFE_TUNNEL_POOL_ENTRY="" python3 "${RENDER}" < "${TPL}"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '/32"' <<<"$output")" -eq 2 ]
+    grep -qF 'export DFE_TUNNEL_POOL_ENTRY="${DFE_TUNNEL_ADDRESS:+- \"${DFE_TUNNEL_ADDRESS}/32\"}"' \
+        "${REPO_ROOT}/bootstrap/bootstrap.sh"
+}
+
 @test "nothing is left unsubstituted" {
     run python3 "${RENDER}" < "${TPL}"
     [ "$status" -eq 0 ]

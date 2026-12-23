@@ -133,6 +133,9 @@
 #                            empty lets the pool choose
 #   DFE_RECEIVER_IP          address the receiver's public TCP LoadBalancer must
 #                            take; empty lets the pool choose
+#   DFE_TUNNEL_ADDRESS       address the edge-fleet VPN's LoadBalancer must take;
+#                            empty leaves it to the pool, or to the tunnel's own
+#                            exposure.loadBalancerIP
 #   DFE_LOCAL_PATH_DIR       directory on each node local-path-provisioner creates
 #                            its volumes under, when the bootstrap installs it
 #                            because the cluster has no StorageClass. Unset keeps
@@ -718,12 +721,12 @@ if [[ "${DFE_EDGE_ENABLED}" != "true" && "${DFE_EDGE_ENABLED}" != "false" ]]; th
   echo "ERROR: DFE_EDGE_ENABLED must be true or false (got '${DFE_EDGE_ENABLED}')" >&2
   exit 1
 fi
-# The fleet tunnel's own address and the zone its forwarder is pinned to
-# (terraform/modules/edge/aws). Both empty on edge.tunnel.address.mode byo,
-# where the deployer already holds the address, and on every flavour with no
-# forwarder at all -- each renders blank then, same as the karpenter facts.
+# The fleet tunnel's own address: the forwarder's Elastic IP on AWS
+# (terraform/modules/edge/aws), the one the tunnel's LoadBalancer asks for elsewhere.
+# The zone is where the AWS forwarder sits. Either renders blank when empty.
 export DFE_TUNNEL_ADDRESS="${DFE_TUNNEL_ADDRESS:-}"
 export DFE_TUNNEL_ADDRESS_ANNOTATION="${DFE_TUNNEL_ADDRESS:+dfe.hyperi.io/tunnel_address: \"${DFE_TUNNEL_ADDRESS}\"}"
+export DFE_TUNNEL_POOL_ENTRY="${DFE_TUNNEL_ADDRESS:+- \"${DFE_TUNNEL_ADDRESS}/32\"}"
 export DFE_TUNNEL_ZONE="${DFE_TUNNEL_ZONE:-}"
 export DFE_TUNNEL_ZONE_ANNOTATION="${DFE_TUNNEL_ZONE:+dfe.hyperi.io/tunnel_zone: \"${DFE_TUNNEL_ZONE}\"}"
 # The toolbox instance's own /32, which is the only shape culvert's admin hole

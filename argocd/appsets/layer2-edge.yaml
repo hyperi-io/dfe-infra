@@ -233,6 +233,13 @@ spec:
               nodeSelector:
                 topology.kubernetes.io/zone: {{ $tunnelZone | quote }}
               {{- end }}
+              {{- $tunnelAddress := index .metadata.annotations "dfe.hyperi.io/tunnel_address" }}
+              {{- if $tunnelAddress }}
+              # The address clients dial. A NodePort tunnel ignores it, because the
+              # AWS forwarder holds that address in front of the nodes.
+              exposure:
+                loadBalancerIP: {{ $tunnelAddress | quote }}
+              {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
               {{- $scaled := or (dig "keda" "enabled" false .) (gt (int (dig "replicaCount" 1 .)) 1) }}
               {{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}
