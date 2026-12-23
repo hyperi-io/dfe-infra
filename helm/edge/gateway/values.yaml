@@ -486,8 +486,8 @@ routes:
       purpose: Every web surface this deployment exposes, with a reachability check
 
   # dfe-receiver ingest on receiver.{domain}, rendered only while
-  # exposure.groups.ingest.door is gateway: any other door would make this a second
-  # door around it. Only the receiver's http listener is routable here.
+  # exposure.groups.ingest.door names gateway: without it this would be a second
+  # door around the ones it does name. Only the receiver's http listener is routable here.
   receiver:
     class: ingest
     enabled: true

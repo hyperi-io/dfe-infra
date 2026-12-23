@@ -1895,7 +1895,7 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
         "receiver.{domain} route, so senders posting there repoint to the load balancer's address, and door "
         "gateway drops the load balancer, so its senders repoint to receiver.{domain}. "
         f"Under {to_stack} the cloud's own door applies, and door loadbalancer with an empty allow renders no "
-        "load balancer at all. Set exposure.groups.ingest.door (loadbalancer, gateway or tunnel) and "
+        "load balancer at all. Set exposure.groups.ingest.door (loadbalancer, gateway, tunnel or a list of them) and "
         f"exposure.groups.ingest.allow (the senders' CIDRs) in {COMMON_OVERLAY.as_posix()}. "
         f"An explicit block, even allow: [], passes. See {INGEST_DOOR_DOC}."
     )

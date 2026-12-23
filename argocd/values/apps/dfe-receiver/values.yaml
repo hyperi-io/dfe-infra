@@ -29,7 +29,8 @@ extraObjects:
     {{- $exposure := .Values.exposure | default dict -}}
     {{- $ingest := dig "groups" "ingest" dict $exposure -}}
     {{- $allow := $ingest.allow | default list -}}
-    {{- if and (eq (toString $ingest.enabled) "true") (eq (toString $ingest.door) "loadbalancer") $allow -}}
+    {{- $doors := ternary $ingest.door (list (toString $ingest.door)) (kindIs "slice" $ingest.door) -}}
+    {{- if and (eq (toString $ingest.enabled) "true") (has "loadbalancer" $doors) $allow -}}
     {{- $pub := $exposure.public | default dict -}}
     {{- $type := toString ($pub.serviceType | default "LoadBalancer") -}}
     {{- $address := (.Values.publicService | default dict).loadBalancerIP | default $pub.loadBalancerIP -}}

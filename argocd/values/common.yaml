@@ -40,7 +40,7 @@ exposure:
       enabled: true
       allow: []
       deny: []
-      door: loadbalancer  # loadbalancer | gateway | tunnel
+      door: loadbalancer  # loadbalancer | gateway | tunnel, or a list such as [tunnel, loadbalancer]
     console:
       enabled: true
       allow: []
