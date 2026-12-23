@@ -1,0 +1,4 @@
+# actionlint 1.7.12 predates GitHub's hosted ubuntu-26.04 runner, so it reports the label as unknown.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
