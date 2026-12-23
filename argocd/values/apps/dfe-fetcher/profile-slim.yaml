@@ -5,3 +5,9 @@ extraEnv:
 secrets:
   kafka:
     enabled: false
+
+# slim may run on a cluster with no StorageClass, so a replaced pod loses its cursor. See docs/deployment/values-tiers-apps.md#the-fetchers-cursor.
+writablePaths:
+  cursor:
+    persistence:
+      enabled: false
