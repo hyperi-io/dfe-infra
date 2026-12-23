@@ -354,6 +354,7 @@ from dfe_ops_diagnostics import BUDGET as DIAGNOSTICS_BUDGET  # noqa: E402
 from dfe_ops_diagnostics import LOG_MINUTES as DIAGNOSTICS_LOG_MINUTES  # noqa: E402
 from dfe_ops_diagnostics import add_diagnostics_subparser  # noqa: E402
 from dfe_ops_edge_probe import add_admin_probe_subparser, add_edge_probe_subparser  # noqa: E402
+from dfe_ops_engine_kube import add_engine_kube_subparser  # noqa: E402
 from dfe_ops_failure_evidence import add_failure_evidence_subparser, safe_name  # noqa: E402
 from dfe_ops_init import add_init_subparser  # noqa: E402
 from dfe_ops_kind import add_kind_subparser  # noqa: E402
@@ -7466,6 +7467,7 @@ def build_parser() -> argparse.ArgumentParser:
     # toolbox instance (terraform/modules/toolbox/aws). Registered from
     # dfe_ops_bastion.
     add_bastion_subparser(sub)
+    add_engine_kube_subparser(sub)
 
     # edge-probe -- what an unauthenticated caller outside the cluster reaches,
     # which no render assertion can answer. Registered from dfe_ops_edge_probe.
