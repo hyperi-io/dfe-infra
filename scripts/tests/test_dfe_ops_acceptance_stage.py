@@ -22,6 +22,7 @@ leave a destroy behind it whatever it reports.
 import argparse
 import importlib.machinery
 import importlib.util
+import json
 import subprocess
 import sys
 import types
@@ -618,6 +619,7 @@ def _acceptance(
     expect: int = 0,
     secrets: dict[tuple[str, str, str], str] | None = None,
     down: tuple[str, ...] = (),
+    config_maps: tuple[dict, ...] = (),
 ) -> tuple[list[tuple], dict[str, str]]:
     """Run cmd_acceptance --suite source with the cluster stubbed out.
 
@@ -628,6 +630,7 @@ def _acceptance(
         expect: The exit code the run is meant to give.
         secrets: What the cluster's Secrets hold, by (namespace, name, key).
         down: Forwards whose endpoint never answers.
+        config_maps: The app namespace's ConfigMaps.
 
     Returns:
         The forwards it started and the env the source runner was handed,
@@ -638,6 +641,8 @@ def _acceptance(
 
     class Done:
         returncode = 0
+        stdout = json.dumps({"items": list(config_maps)})
+        stderr = ""
 
     def fake_run(cmd, *, env=None, **_kwargs):
         if "run.py" in str(cmd[1]):
@@ -682,6 +687,13 @@ def _acceptance(
     )
     assert dfeops.cmd_acceptance(args) == expect
     return forwards, seen.get("env", {})
+
+
+def test_a_config_map_over_the_gate_fails_a_run_whose_suites_passed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    big = {"metadata": {"name": "dfe-loader-config"}, "data": {"k": "x" * 600_000}}
+    _acceptance(monkeypatch, tmp_path, expect=1, config_maps=(big,))
 
 
 def test_with_no_password_given_the_suite_moves_the_admin_to_the_one_ui_would(

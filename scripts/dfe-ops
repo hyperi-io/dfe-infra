@@ -342,6 +342,7 @@ import argo_sync  # noqa: E402
 import capacity  # noqa: E402
 import cloud_sweep  # noqa: E402
 import composition  # noqa: E402
+import dfe_ops_config_size as config_size  # noqa: E402
 import dfe_ops_pod_logs as pod_logs  # noqa: E402
 import envfile  # noqa: E402
 import private_file  # noqa: E402
@@ -2844,6 +2845,9 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         )
         return 1
 
+    sizes = config_size.Sizes(kube, namespace)
+    sampler = threading.Thread(target=sizes.watch, args=(stop,), daemon=True)
+    sampler.start()
     rc = 0
     for step in steps:
         print(f"\n>>> acceptance suite: {step}", file=sys.stderr)
@@ -3006,7 +3010,8 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             # A deployment nobody could onboard is not one to keep testing.
             break
     stop.set()
-    return rc
+    sampler.join(timeout=config_size.SAMPLE_SECONDS)
+    return rc or sizes.report()
 
 
 # --- creds subcommand (where every login of this deploy comes from) ----------
@@ -7468,6 +7473,7 @@ def build_parser() -> argparse.ArgumentParser:
     # dfe_ops_bastion.
     add_bastion_subparser(sub)
     add_engine_kube_subparser(sub)
+    config_size.add_config_size_subparser(sub)
 
     # edge-probe -- what an unauthenticated caller outside the cluster reaches,
     # which no render assertion can answer. Registered from dfe_ops_edge_probe.

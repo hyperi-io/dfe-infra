@@ -523,7 +523,9 @@ def _acceptance(
             seen["argv"] = list(cmd)
             seen["env"] = dict(env or {})
             seen["repo_while_running"] = repo.content
-        return types.SimpleNamespace(returncode=runner_rc)
+        return types.SimpleNamespace(
+            returncode=runner_rc, stdout='{"items": []}', stderr=""
+        )
 
     monkeypatch.setattr(dfeops, "_forward", lambda *args, **_k: forwards.append(args))
     monkeypatch.setattr(dfeops, "_forward_ready", lambda *_a, **_k: True)

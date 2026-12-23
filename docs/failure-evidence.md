@@ -28,6 +28,10 @@ After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV
 
 `dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with no such series passes: it has made no call yet, or its release has no such metric.
 
+## The readiness gate's ConfigMap size check
+
+`dfe-ops config-size` FAILS when a ConfigMap in the app namespace holds more than 512 KiB. Kubernetes refuses one past 1 MiB, and an app's sources and routes all sit in one. `dfe-ops acceptance` samples the sizes every 15 seconds and judges the largest it saw, because a suite deletes the sources it deploys.
+
 ## When a stage fails
 
 The cycle runs `dfe-ops failure-evidence` once before the destroy, so the evidence outlives the cluster. It writes one file per capture into a timestamped directory under `--evidence-dir` (default `failure-evidence/` under `--acceptance-shots-dir`). The captures:
