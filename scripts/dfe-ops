@@ -3958,17 +3958,39 @@ def _leaf_pem(url: str, timeout: float = 10.0) -> str:
     return ssl.DER_cert_to_PEM_cert(der) if der else ""
 
 
-def kubernetes_tls_verdict(pem: str) -> tuple[str, str]:
-    """(level, message) on whether the engine's cnsa2 profile takes the API server's leaf.
+def kubernetes_exception_cleared(engine_env: dict[str, str] | None) -> bool:
+    """Whether a deployed engine runs without the kubernetes TLS exception.
 
-    cnsa2 takes an ECDSA P-384 leaf signed with SHA-384. Anything else needs
-    common.yaml engineTls.exceptions.kubernetes, which the message spells out.
+    Args:
+        engine_env: The dfe-engine-env ConfigMap's data, or None where no engine is
+            deployed and common.yaml's default applies.
+    """
+    if engine_env is None:
+        return False
+    exceptions = json.loads(engine_env.get("DFE_ENGINE_TLS_EXCEPTIONS") or "{}")
+    return not exceptions.get("kubernetes")
+
+
+def kubernetes_tls_verdict(pem: str, *, cleared: bool = False) -> tuple[str, str]:
+    """(level, message) on whether the engine takes the API server's leaf.
+
+    cnsa2 takes an ECDSA P-384 leaf signed with SHA-384. Any other needs
+    engineTls.exceptions.kubernetes, which common.yaml sets by default.
+
+    Args:
+        pem: The leaf the API server serves, or empty when none was read.
+        cleared: The running engine has no kubernetes exception.
     """
     text = _cert_field(pem, "-text")
     if not text:
+        if not cleared:
+            return "ok", (
+                "API server leaf not read, and engineTls.exceptions.kubernetes covers "
+                "an RSA or ECDSA one"
+            )
         return "warn", (
-            "could not read the API server's certificate, so whether the engine needs "
-            "engineTls.exceptions.kubernetes is unknown"
+            "could not read the API server's certificate, and the running engine has no "
+            "engineTls.exceptions.kubernetes, so whether it needs one is unknown"
         )
     key = re.search(r"Public Key Algorithm: (\S+)", text)
     bits = re.search(r"Public-Key: \((\d+) bit\)", text)
@@ -3978,15 +4000,15 @@ def kubernetes_tls_verdict(pem: str) -> tuple[str, str]:
     leaf = f"{kinds.get(found[0], found[0] + ' ')}{found[1]}"
     if found == ("id-ecPublicKey", "384", "ecdsa-with-SHA384"):
         return "ok", f"API server leaf is {leaf} signed with SHA-384, which cnsa2 takes"
-    entry = {
-        "name": "kubernetes-api",
-        "reason": f"API server serves an {leaf} chain",
-        "signatures": "public_pki",
-    }
+    if not cleared:
+        return "ok", (
+            f"API server leaf is {leaf} ({found[2]}), which engineTls.exceptions.kubernetes covers"
+        )
     return "warn", (
-        f"API server leaf is {leaf} ({found[2]}), which the engine's cnsa2 profile rejects. "
-        f"Set engineTls.exceptions.kubernetes in the deploy repo's infra/common.yaml: "
-        f"{json.dumps(entry)}"
+        f"API server leaf is {leaf} ({found[2]}), and the running engine has no "
+        "engineTls.exceptions.kubernetes, which an engine on cnsa2 needs to reach it. "
+        "The stack sets it by default, so take any `kubernetes: null` under "
+        "engineTls.exceptions out of the deploy repo's infra/common.yaml"
     )
 
 
@@ -5185,7 +5207,15 @@ def cmd_preflight(args: argparse.Namespace) -> int:
         fail(f"API server {git_version} is below the supported floor {floor_text}")
     if "+rke2" in git_version:
         ok("RKE2 distribution detected (the on-prem baseline)")
-    level, msg = kubernetes_tls_verdict(_leaf_pem(_api_server_url(base)))
+    rc, engine_env, _ = _kubectl_json(
+        [*base, "-n", namespace], "get", "configmap", "dfe-engine-env"
+    )
+    cleared = kubernetes_exception_cleared(
+        (engine_env.get("data") or {}) if rc == 0 else None
+    )
+    level, msg = kubernetes_tls_verdict(
+        _leaf_pem(_api_server_url(base)), cleared=cleared
+    )
     {"ok": ok, "warn": warn}[level](msg)
     # bootstrap's ImageVolume verdict, read from the cluster `base` aims at, with the
     # override taken from the env file the way stack-deploy hands it to bootstrap.

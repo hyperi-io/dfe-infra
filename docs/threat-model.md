@@ -148,6 +148,7 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | Advisory or design | Component | Decision |
 |---|---|---|
 | GHSA-qxc2-j82w-r537, faker | docs-site build | Not reachable |
+| GHSA-wp8c-jm64-5g84, parse5 | docs-site build | Not reachable |
 | RUSTSEC-2024-0449, unsafe-libyaml | dfe-transform-vrl | Accepted |
 | VRL functions a transform author can call | dfe-transform-vrl | Accepted, narrowed |
 | Fetcher credential references | dfe-fetcher, dfe-engine | Accepted |

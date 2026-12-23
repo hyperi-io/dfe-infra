@@ -160,6 +160,6 @@ dashboards:
   mountPath: /etc/hyperdx/dashboards
   image:
     repository: ""
-    tag: "v1.22.96-rc.14"
+    tag: "v1.22.96"
     # Runs the engine image: versions.yaml digests.dfe-engine.
-    digest: "sha256:c4c9afc2ea74accf7098365b91f704979db5f02686bb449d2035f5762c1c9b5a"
+    digest: "sha256:62ed495aa414a2dfd96097403cc0670ab08c148bea3e3d0b6c40e7926d5fc78b"

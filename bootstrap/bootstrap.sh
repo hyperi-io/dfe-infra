@@ -285,6 +285,7 @@ fi
 CERT_MANAGER_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" bootstrap.cert-manager)
 EXTERNAL_SECRETS_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" bootstrap.external-secrets)
 ARGOCD_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" bootstrap.argocd)
+ARGOCD_IMAGE=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" toolbox.argocd-cli-image)
 LOCAL_PATH_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" bootstrap.local-path-provisioner)
 METALLB_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" "${version_args[@]}" bootstrap.metallb)
 # The operator app pins current's release whatever DFE_STACK_VERSION names, and [1d/7] lays its CRDs.
@@ -292,7 +293,7 @@ ENVOY_GATEWAY_VERSION=$(python3 "${SCRIPT_DIR}/read_versions.py" --file "${REPO_
 # The chart argocd/bootstrap/envoy-gateway-app.yaml installs.
 ENVOY_GATEWAY_OCI_REPO="registry-1.docker.io/envoyproxy"
 ENVOY_GATEWAY_CHART="gateway-helm"
-echo "Versions (from versions.yaml): cert-manager=${CERT_MANAGER_VERSION} eso=${EXTERNAL_SECRETS_VERSION} argocd=${ARGOCD_VERSION} local-path=${LOCAL_PATH_VERSION} metallb=${METALLB_VERSION} envoy-gateway=${ENVOY_GATEWAY_VERSION}"
+echo "Versions (from versions.yaml): cert-manager=${CERT_MANAGER_VERSION} eso=${EXTERNAL_SECRETS_VERSION} argocd=${ARGOCD_VERSION} (${ARGOCD_IMAGE%%@*}) local-path=${LOCAL_PATH_VERSION} metallb=${METALLB_VERSION} envoy-gateway=${ENVOY_GATEWAY_VERSION}"
 
 # Each operator below states its own Kubernetes window, so an under-floor cluster
 # fails inside one of them naming that operator rather than the cluster.
@@ -1486,7 +1487,7 @@ dfe_argocd_login_values() {
   python3 "${SCRIPT_DIR}/argocd_login.py" values --domain "${DFE_DOMAIN}"
 }
 dfe_argocd_upgrade() {
-  dfe_release_values argocd --domain "${DFE_DOMAIN}" --cache-service "${VALKEY_SVC}"
+  dfe_release_values argocd --domain "${DFE_DOMAIN}" --cache-service "${VALKEY_SVC}" --argocd-image "${ARGOCD_IMAGE}"
   run helm upgrade --install argocd argo/argo-cd \
     --namespace argocd --create-namespace \
     --version "${ARGOCD_VERSION}" \
