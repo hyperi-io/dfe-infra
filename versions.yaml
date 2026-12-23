@@ -20798,7 +20798,7 @@ stacks:
       keda: "2.21.1"
       metrics-server: "3.14.0"
       reloader: "2.2.21"
-      strimzi-kafka-operator: "1.4.0"
+      strimzi-kafka-operator: "1.4.0"  # 2026-12-14, fixes GHSA-mh47-7843-39r6 in the Cruise Control scale runs. Clears the 7-day cooldown.
       clickhouse-operator: "0.0.9"  # 2026-12-10, first release after 26.8 LTS. Clears the 7-day cooldown.
       redpanda-operator: "26.2.8"  # 2026-12-14, appVersion v26.2.8, the broker the apps test against. Clears the 7-day cooldown.
       # renovate: datasource=github-releases depName=kubernetes-sigs/aws-load-balancer-controller
