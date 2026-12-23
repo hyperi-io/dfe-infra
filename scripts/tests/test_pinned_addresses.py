@@ -237,7 +237,7 @@ def test_the_cluster_secret_carries_both_addresses() -> None:
 
 def test_the_appsets_pass_the_addresses_to_the_charts() -> None:
     wanted = {
-        "layer2-platform.yaml": (
+        "layer2-edge.yaml": (
             "envoyGateway.service.loadBalancerIP",
             "dfe.hyperi.io/gateway_address",
         ),
@@ -247,7 +247,10 @@ def test_the_appsets_pass_the_addresses_to_the_charts() -> None:
         ),
     }
     for filename, (param, annotation) in wanted.items():
-        appset = yaml.safe_load((APPSETS / filename).read_text(encoding="utf-8"))
+        # The gateway's ApplicationSet comes first in layer2-edge.yaml.
+        appset = next(
+            yaml.safe_load_all((APPSETS / filename).read_text(encoding="utf-8"))
+        )
         params = {}
         for source in appset["spec"]["template"]["spec"]["sources"]:
             for entry in source.get("helm", {}).get("parameters", []):
