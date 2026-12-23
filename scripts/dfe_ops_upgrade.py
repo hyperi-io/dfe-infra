@@ -1791,7 +1791,9 @@ def check_node_capacity(kubeconfig: str | None, nodes_file: Path) -> tuple[bool,
 def check_backup_marker(
     deploy: Path, moves: list[Move], marker: str = DEFAULT_BACKUP_MARKER
 ) -> tuple[bool, str]:
-    irreversible = [move for move in moves if move.step.one_way]
+    irreversible = [
+        move for move in moves if move.step.one_way or rollback_boundary(move)
+    ]
     if not irreversible:
         return True, "no one-way step in this plan -- no backup marker required"
     marker_path = deploy / marker
@@ -5053,7 +5055,7 @@ def _version_parts(value: str) -> list[str]:
 def rollback_boundary(move: Move) -> str | None:
     """Why reversing `move` crosses a line its component can't go back over, or None.
 
-    In a rollback `move.old` is the target's value and `move.new` the running one.
+    `move.old` is the value a rollback returns to and `move.new` the one it leaves.
     """
     step = move.step
     old, new = _version_parts(move.old), _version_parts(move.new)

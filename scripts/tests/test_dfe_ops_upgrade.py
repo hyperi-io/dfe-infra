@@ -1709,45 +1709,62 @@ def test_check_node_capacity_fail(
     assert "REFUSED" in detail
 
 
-def test_check_backup_marker_not_required_when_no_one_way_step(deploy: Path) -> None:
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.clickhouse-version",
-        rollback="within the same LTS line only",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is True
-    assert "no one-way step" in detail
+@pytest.mark.parametrize(
+    ("key", "finalise", "rollback", "old", "new", "one_way"),
+    [
+        pytest.param("services.otel-collector", "", "", "1", "2", False, id="no-note"),
+        pytest.param(
+            "services.clickhouse-version",
+            "",
+            "within the same LTS line only",
+            "26.3.42.3",
+            "26.3.77.6",
+            False,
+            id="clickhouse-same-line",
+        ),
+        pytest.param(
+            "services.clickhouse-version",
+            "",
+            "within the same LTS line only",
+            "26.3.77.6",
+            "26.8.66.20",
+            True,
+            id="clickhouse-next-line",
+        ),
+        pytest.param(
+            u.STRIMZI_OPERATOR_KEY, "", "", "0.51.0", "1.2.0", True, id="strimzi-crds"
+        ),
+        pytest.param(
+            "services.kafka-version", "one way", "none", "a", "b", True, id="finalise"
+        ),
+    ],
+)
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_move_with_no_way_back_needs_a_backup_marker(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    key: str,
+    finalise: str,
+    rollback: str,
+    old: str,
+    new: str,
+    one_way: bool,
+    marked: bool,
+) -> None:
+    monkeypatch.setattr(u, "rollback_boundary", REAL_ROLLBACK_BOUNDARY)
+    if marked:
+        marker = deploy / u.DEFAULT_BACKUP_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("ok\n", encoding="utf-8")
+    step = u.Step(stage="s", order="o", key=key, finalise=finalise, rollback=rollback)
 
+    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old=old, new=new)])
 
-def test_check_backup_marker_required_and_missing(deploy: Path) -> None:
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.kafka-version",
-        finalise="one way",
-        rollback="none",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is False
-    assert "services.kafka-version" in detail
-
-
-def test_check_backup_marker_required_and_present(deploy: Path) -> None:
-    marker = deploy / u.DEFAULT_BACKUP_MARKER
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("ok\n", encoding="utf-8")
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.kafka-version",
-        finalise="one way",
-        rollback="none",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is True
-    assert "backup marker present" in detail
+    assert ok is (marked or not one_way), detail
+    if not one_way:
+        assert "no one-way step" in detail
+    else:
+        assert ("backup marker present" if marked else key) in detail
 
 
 # ---------------------------------------------------------------------------
