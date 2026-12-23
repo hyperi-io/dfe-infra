@@ -3879,11 +3879,7 @@ def test_an_emitted_override_renders_one_valid_image_reference() -> None:
     rc, _, fragment = _resolve_over(_override_pins(current), emit=True)
     expect("an override is drift, exit 2", rc == 2, f"exit {rc}")
     values = yaml.safe_load(fragment)
-    rendered = [
-        image
-        for image in images(render_app("dfe-receiver", "slim", "local", overlay=values))
-        if "/dfe-receiver" in image
-    ]
+    rendered = images(render_app("dfe-receiver", "slim", "local", overlay=values))
     want = f"{REGISTRY}/dfe-receiver:{_OVERRIDE_TAG}@{_OVERRIDE_DIGEST}"
     expect(
         "the chart renders the override tag and digest once",
