@@ -146,6 +146,20 @@ These behaviours show up on a live cluster, and the first two clear on their own
 - KEDA owns replica counts, so Argo ignores them and never fights the autoscaler.
 - `Synced` isn't health. An Application can be Synced and Degraded with every pod failing its image pull. Read the pods.
 
+## Notices when an app breaks
+
+Argo CD can POST a JSON notice to a webhook when an app breaks after a deploy. Store the webhook's URL in the secrets store under the key `url`, and name its path in the dial as `notifications.webhook_ref`. A production dial (`tags.environment: prod`) with a secrets store is refused until it names one.
+
+| Trigger | Sent when |
+|---|---|
+| `on-health-degraded` | the app is Degraded fifteen minutes or more after its last sync ended |
+| `on-sync-failed` | the last sync failed |
+| `on-comparison-error` | Argo CD has been unable to render the app for ten minutes |
+
+The body holds `text`, `app`, `health`, `sync`, `lastSync`, `message`, `errors` and `url`, the app's page in Argo CD. A receiver that needs another format, email included, takes a relay of your own.
+
+Bootstrap sets this up only on an Argo CD it installed. On one it adopted, the notifications stay with that Argo CD's owner.
+
 ## Key metrics
 
 Each Application's sync and health status in Argo CD is the health signal, and `dfe-ops upgrade preflight` fails the upgrade while any Application is not Synced and Healthy ([upgrades](deployment/upgrades.md#dfe-ops-upgrade)). `bootstrap/smoke-test-integration.sh` checks dfe-engine's schema readiness before it looks at any pipeline, and dfe-engine's `GET /api/v1/system/schema` lists each object it applied.
