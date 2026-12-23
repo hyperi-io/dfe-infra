@@ -186,11 +186,12 @@ def test_network_subnet_refuses_a_network_with_no_ipv4() -> None:
         kind.network_subnet([{"IPAM": {"Config": [{"Subnet": "fc00::/64"}]}}])
 
 
-def test_front_door_takes_the_top_two_free_addresses() -> None:
+def test_front_door_takes_the_top_three_free_addresses() -> None:
     subnet = ipaddress.ip_network("198.51.100.0/24")
     assert kind.front_door_addresses(subnet, set()) == (
         "198.51.100.254",
         "198.51.100.253",
+        "198.51.100.252",
     )
 
 
@@ -200,6 +201,7 @@ def test_front_door_skips_an_address_a_container_already_holds() -> None:
     assert kind.front_door_addresses(subnet, taken) == (
         "198.51.100.253",
         "198.51.100.252",
+        "198.51.100.251",
     )
 
 
@@ -210,7 +212,7 @@ def test_front_door_refuses_a_subnet_too_small_to_share() -> None:
 
 def test_front_door_refuses_a_full_subnet() -> None:
     subnet = ipaddress.ip_network("198.51.100.0/28")
-    with pytest.raises(kind.KindError, match="no two free"):
+    with pytest.raises(kind.KindError, match="no three free"):
         kind.front_door_addresses(subnet, set(subnet.hosts()))
 
 
@@ -293,12 +295,18 @@ def test_kind_facts_are_forced_over_the_operator_files() -> None:
         "DFE_CA_PERSIST": "true",
     }
     defaults, facts = kind.plan_env(
-        _up_args(), operator, {}, "198.51.100.254", "198.51.100.253"
+        _up_args(),
+        operator,
+        {},
+        "198.51.100.254",
+        "198.51.100.253",
+        "198.51.100.252",
     )
     assert facts["DFE_CLOUD"] == kind.DEFAULT_CLOUD_OVERLAY
     assert facts["DFE_STORAGE_CLASS"] == kind.DEFAULT_STORAGE_CLASS
     assert facts["DFE_GATEWAY_IP"] == "198.51.100.254"
     assert facts["DFE_RECEIVER_IP"] == "198.51.100.253"
+    assert facts["DFE_TUNNEL_ADDRESS"] == "198.51.100.252"
     assert facts["DFE_KUBE_CONTEXT"] == "kind-dfe-kind"
     assert facts["DFE_DNS_PROVIDER"] == "none"
     assert facts["DFE_CONFIG_REPO_URL"] == ""
@@ -308,12 +316,12 @@ def test_kind_facts_are_forced_over_the_operator_files() -> None:
 
 
 def test_ca_persist_is_an_explicit_opt_in() -> None:
-    _, facts = kind.plan_env(_up_args(ca_persist=True), {}, {}, "a", "b")
+    _, facts = kind.plan_env(_up_args(ca_persist=True), {}, {}, "a", "b", "c")
     assert facts["DFE_CA_PERSIST"] == "true"
 
 
 def test_an_unset_flag_is_a_default_the_operator_may_override() -> None:
-    defaults, facts = kind.plan_env(_up_args(), {}, {}, "a", "b")
+    defaults, facts = kind.plan_env(_up_args(), {}, {}, "a", "b", "c")
     assert defaults["DFE_NAMESPACE"] == kind.DEFAULT_NAMESPACE
     assert defaults["DFE_ENV"] == kind.DEFAULT_ENV
     assert defaults["DFE_REPO_URL"] == "https://git.example.com/org/dfe-infra.git"
@@ -328,7 +336,9 @@ def test_a_given_flag_beats_the_operator_files() -> None:
         repo_url="ssh://git.example.com/o/r.git",
         base_domain="kind.example.com",
     )
-    defaults, facts = kind.plan_env(args, {"DFE_NAMESPACE": "dfe-estate"}, {}, "a", "b")
+    defaults, facts = kind.plan_env(
+        args, {"DFE_NAMESPACE": "dfe-estate"}, {}, "a", "b", "c"
+    )
     assert facts["DFE_NAMESPACE"] == "dfe-kind"
     assert facts["DFE_ENV"] == "test"
     assert facts["DFE_REPO_URL"] == "ssh://git.example.com/o/r.git"
@@ -338,7 +348,7 @@ def test_a_given_flag_beats_the_operator_files() -> None:
 
 def test_no_base_domain_is_added_beside_a_declared_domain() -> None:
     defaults, facts = kind.plan_env(
-        _up_args(), {"DFE_DOMAIN": "dfe.example.com"}, {}, "a", "b"
+        _up_args(), {"DFE_DOMAIN": "dfe.example.com"}, {}, "a", "b", "c"
     )
     assert "DFE_BASE_DOMAIN" not in defaults
     assert "DFE_BASE_DOMAIN" not in facts
@@ -350,7 +360,7 @@ def test_in_cluster_service_names_come_from_the_refs_env_template() -> None:
         "DFE_OTEL_ENDPOINT": "otel.otel.svc.cluster.local:4317",
         "DFE_VAULT_ADDR": "https://bao.example.com:8200",
     }
-    defaults, facts = kind.plan_env(_up_args(), {}, template, "a", "b")
+    defaults, facts = kind.plan_env(_up_args(), {}, template, "a", "b", "c")
     assert defaults["DFE_CLICKHOUSE_HOST"] == "ch.clickhouse.svc.cluster.local"
     assert defaults["DFE_OTEL_ENDPOINT"] == "otel.otel.svc.cluster.local:4317"
     # A template placeholder for anything else would reach a real deploy.

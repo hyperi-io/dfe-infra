@@ -15,7 +15,7 @@ Two doors, both on one public LoadBalancer:
 | WireGuard | 51820/udp | the fast one, and the one a small appliance can run |
 | OpenVPN | 1194/udp | the compatible one, and the one with OIDC login |
 
-The chart defaults to the LoadBalancer. On AWS it bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
+The chart defaults to the LoadBalancer. `DFE_TUNNEL_ADDRESS` in the deployment's env file fixes its address, and `exposure.loadBalancerIP` in the tunnel's values file does where that is empty. On AWS a load balancer bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
 
 A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default because TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off because it needs a publicly trusted certificate and buys an ingest fleet nothing.
 
