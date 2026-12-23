@@ -34,9 +34,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The push that cuts a release starts this workflow before Stack Release has made the tag the build fetches.
+  released:
+    name: check the current release has its tag
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.tag.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for the tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          current="$(sed -n 's/^current: "\([^"]*\)".*/\1/p' versions.yaml)"
+          test -n "$current"
+          build=true
+          # The site builds no release candidate, so only a release waits.
+          if [[ "$EVENT" == push && "$current" != *-rc.* ]]; then
+            found=0
+            git ls-remote --exit-code --tags origin "refs/tags/$current" || found=$?
+            case "$found" in
+              0) ;;
+              # git's own code for no matching ref.
+              2)
+                build=false
+                echo "::notice::$current has no tag yet, so the run after Stack Release deploys this commit"
+                ;;
+              *) exit "$found" ;;
+            esac
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   site:
     name: build, and deploy from main
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    needs: released
+    if: ${{ needs.released.outputs.build == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

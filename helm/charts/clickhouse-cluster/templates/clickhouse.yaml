@@ -87,7 +87,7 @@ spec:
     {{- end }}
     extraConfig:
       # Tenant isolation needs SQL_. custom_ must stay: the operator injects custom_operator_reload_revision.
-      # docs/deployment/clickhouse.md, Server and Keeper settings.
+      # docs/deployment/clickhouse.md#server-settings.
       custom_settings_prefixes: SQL_,custom_
       access_control_improvements:
         select_from_system_db_requires_grant: true
@@ -102,7 +102,7 @@ spec:
       {{- with (include "dfe-clickhouse.systemLogs" . | trim) }}
       {{- . | nindent 6 }}
       {{- end }}
-    # docs/deployment/clickhouse.md, Server and Keeper settings.
+    # docs/deployment/clickhouse.md#server-settings.
     extraUsersConfig:
       profiles:
         default:

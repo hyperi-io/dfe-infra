@@ -112,11 +112,11 @@ clickhouse:
     # Bucket and prefix with a trailing slash, e.g. https://my-bucket.s3.ap-southeast-2.amazonaws.com/clickhouse/
     endpoint: ""
     region: ""
-    # AWS only. true leaves the credential to EKS Pod Identity. docs/deployment/storage.md, Dimension 4: credential binding.
+    # AWS only. true leaves the credential to EKS Pod Identity. docs/deployment/storage.md#dimension-4-credentials-and-granularity.
     usePodIdentity: false
     # cached-object only. Required under cache.volume: instance-store, optional under pvc.
     cacheSize: ""
-    # cached-object only: the read-through cache. docs/deployment/storage.md, Dimension 4: cache placement.
+    # cached-object only: the read-through cache. docs/deployment/storage.md#dimension-4-cache-object-store-and-requests.
     cache:
       # pvc or instance-store. instance-store needs cacheSize, cluster mode and the node-pools chart's clickhouse pool.
       volume: pvc
@@ -137,11 +137,11 @@ clickhouse:
     remoteKey: ""
     accessKeyProperty: access_key_id
     secretKeyProperty: secret_access_key
-    # Unset, a read against an unreachable store blocks for minutes. docs/deployment/storage.md, Dimension 4: request bounds.
+    # Unset, a read against an unreachable store blocks for minutes. docs/deployment/storage.md#dimension-4-cache-object-store-and-requests.
     retryAttempts: ""
     connectTimeoutMs: ""
     requestTimeoutMs: ""
-  # cached-object only. Kept out of objectStore so it stays changeable after deploy. docs/deployment/storage.md, Dimension 4: request bounds.
+  # cached-object only. Kept out of objectStore so it stays changeable after deploy. docs/deployment/clickhouse-object-store.md#request-bounds-on-the-object-disk.
   objectStoreTuning:
     # Parts under this many uncompressed bytes are written Compact: about 60 objects, not one per column stream. Empty keeps the server's 10 MiB.
     minBytesForWidePart: 1073741824
@@ -171,25 +171,25 @@ clickhouse:
     limits:
       cpu: "4"
       memory: 8Gi
-  # Cluster mode only. docs/deployment/clickhouse.md, Server and Keeper settings.
+  # Cluster mode only. docs/deployment/clickhouse.md#server-settings.
   serverProfile:
     concurrentThreadsSoftLimitRatioToCores: 2
     maxServerMemoryUsageToRamRatio: 0.8
     backgroundPoolSizeFloor: 16
     backgroundPoolSizePerCore: 2
-  # Both modes, in the `default` profile. docs/deployment/clickhouse.md, Server and Keeper settings.
+  # Both modes, in the `default` profile. docs/deployment/clickhouse.md#server-settings.
   userProfile:
     asyncInsert: 1
     # 0 is refused at render: the loader would commit a Kafka offset on an unflushed insert.
     waitForAsyncInsert: 1
     # basic keeps an RFC 3339 string in a JSON column as text. ClickHouse defaults to best_effort since 26.5, which stores a DateTime64.
     dateTimeInputFormat: basic
-  # Both modes. docs/deployment/clickhouse.md, Server and Keeper settings.
+  # Both modes. docs/deployment/clickhouse.md#server-settings.
   serverLog:
     level: information
     size: 50M
     count: 3
-  # Days each system log table keeps, both modes. 0 means no TTL. docs/deployment/clickhouse.md, Retention.
+  # Days each system log table keeps, both modes. 0 means no TTL. docs/deployment/clickhouse-retention.md#retention.
   systemLogTTLDays:
     asynchronous_metric_log: 7
     metric_log: 7

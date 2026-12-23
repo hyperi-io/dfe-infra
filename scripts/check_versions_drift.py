@@ -397,13 +397,6 @@ CHECKS += [
         Path("helm/charts/kafka/values.yaml"),
         r"name: dfe-kafka\n\s*version:\s*\"([^\"]+)\"",
     ),
-    # apache/kafka at that version, which the single-mode broker runs.
-    Check(
-        "kafka image digest (kafka values)",
-        "services-digests.kafka-version",
-        Path("helm/charts/kafka/values.yaml"),
-        r'name: dfe-kafka\n\s*version:[^\n]*\n(?:\s*#[^\n]*\n)*\s*imageDigest:\s*"([^"]+)"',
-    ),
     Check(
         "strimzi kafka image tag (kafka values)",
         "services.strimzi-kafka",
@@ -536,15 +529,27 @@ CHECKS += [
         Path("helm/charts/otel-collector/Chart.yaml"),
         r"appVersion:\s*\"([^\"]+)\"",
     ),
-    # The gateway's wait for the engine runs on busybox, the collector image having no shell.
+    # Every wait-for-engine init container runs on busybox.
     Check(
-        "otel gateway wait-for-engine busybox tag",
+        "wait-for-engine busybox tag",
+        "services.busybox",
+        Path("argocd/values/common.yaml"),
+        r"library/busybox\n\s*tag:\s*\"([^\"]+)\"",
+    ),
+    Check(
+        "wait-for-engine busybox digest",
+        "services-digests.busybox",
+        Path("argocd/values/common.yaml"),
+        r'library/busybox\n\s*tag:[^\n]*\n(?:\s*#[^\n]*\n)*\s*digest:\s*"([^"]+)"',
+    ),
+    Check(
+        "otel chart default wait-for-engine busybox tag",
         "services.busybox",
         Path("helm/charts/otel-collector/values.yaml"),
         r"library/busybox\n\s*tag:\s*\"([^\"]+)\"",
     ),
     Check(
-        "otel gateway wait-for-engine busybox digest",
+        "otel chart default wait-for-engine busybox digest",
         "services-digests.busybox",
         Path("helm/charts/otel-collector/values.yaml"),
         r'library/busybox\n\s*tag:[^\n]*\n(?:\s*#[^\n]*\n)*\s*digest:\s*"([^"]+)"',

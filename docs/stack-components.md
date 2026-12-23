@@ -71,15 +71,15 @@ The operator chart's appVersion isn't ours to move. We own the SERVICE version, 
 
 - SSoT logical version: `services.kafka-version` (held at the pinned Strimzi operator's ceiling).
 - k8s: `helm/charts/kafka` values `kafka.version` -> Strimzi Kafka CR `spec.kafka.version`. Strimzi then pulls an internal `quay.io/strimzi/kafka:*-kafka-<kafka-version>` image of its OWN for the brokers. Operator: `operators.strimzi-kafka-operator` (k8s-only).
-- Kafka CLI: `kafka.cliImage` in `helm/charts/kafka` values names a `quay.io/strimzi/kafka:<strimzi>-kafka-<kafka-version>@digest` image for the MSK bootstrap Job and the smoke-test and diagnostics client pods. Its `-kafka-` suffix is held to `kafka.version` by `scripts/tests/test_smoke_kafka_client_image.py`. SSoT: `services.strimzi-kafka`. docker: `STRIMZI_KAFKA_VERSION` -> `quay.io/strimzi/kafka:<ver>@digest`.
+- Single mode and the Kafka CLI: `kafka.cliImage` in `helm/charts/kafka` values names a `quay.io/strimzi/kafka:<strimzi>-kafka-<kafka-version>@digest` image for the single-mode broker, the MSK bootstrap Job and the smoke-test and diagnostics client pods. Its `-kafka-` suffix is held to `kafka.version` by `scripts/tests/test_smoke_kafka_client_image.py`. SSoT: `services.strimzi-kafka`. docker: `STRIMZI_KAFKA_VERSION` -> `quay.io/strimzi/kafka:<ver>@digest`.
 - docker: `APACHE_KAFKA_VERSION` -> `apache/kafka:<ver>@digest`.
-- Cascade: TWO BROKER IMAGES for one logical number (strimzi-internal vs apache/kafka). Same logical 4.x, two renderers that each know their image. Collapse the two into one image name and one of the two paths stops resolving. That's why the model is "logical version, two renderings".
+- Cascade: TWO BROKER IMAGES for one logical number (Strimzi's on k8s, apache/kafka on docker). Same logical 4.x, two renderers that each know their image. Collapse the two into one image name and one of the two paths stops resolving. That's why the model is "logical version, two renderings".
 - OPERATOR CEILING (hard rule): each Strimzi release supports a fixed set of Kafka versions and no others, the set strimzi's kafka-versions.yaml lists. The logical `kafka-version` must never exceed what the pinned strimzi operator supports, or the k8s path breaks. The org preset bounds Renovate to that ceiling (see "Renovate and the operator ceilings"). Bump it by hand, verified against strimzi's kafka-versions.yaml, in lockstep with the operator.
 
 **Redpanda (opt-in, BSL)**
 
 - SSoT logical version: `services.redpanda-version`.
-- k8s: `helm/charts/kafka` values `kafka.redpanda.image.tag` -> Redpanda CR `spec.clusterSpec.image.tag`. Operator: `operators.redpanda-operator` (k8s-only, opt-in). The broker tag is PAIRED with the operator chart, so move them together (bounded in the org preset as well, for the same reason as kafka).
+- k8s: `helm/charts/kafka` values `kafka.redpanda.image.tag` -> Redpanda CR `spec.clusterSpec.image.tag`, with the digest on each broker container under `statefulset.podTemplate`. Operator: `operators.redpanda-operator` (k8s-only, opt-in). The broker tag is PAIRED with the operator chart, so move them together (bounded in the org preset as well, for the same reason as kafka).
 - docker: `REDPANDA_VERSION` -> `docker.redpanda.com/redpandadata/redpanda:<ver>@digest`.
 - Cascade: SAME image both sides. One number, both refs.
 

@@ -10,6 +10,7 @@ setup() {
 
 engine_env() {
     helm template test "${REPO_ROOT}/helm/charts/dfe-extras/" \
+        -f "${REPO_ROOT}/argocd/values/common.yaml" \
         --set chartName=dfe-engine \
         --show-only templates/engine-env.yaml "$@"
 }

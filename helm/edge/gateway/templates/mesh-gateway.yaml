@@ -76,6 +76,9 @@ metadata:
   namespace: {{ $gw.namespace }}
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # Ahead of the object whose parametersRef names it: Envoy Gateway can reject a missing EnvoyProxy and never look again.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   {{- with include "envoy-gateway-config.backendTlsSettings" . }}
   {{- . | nindent 2 }}

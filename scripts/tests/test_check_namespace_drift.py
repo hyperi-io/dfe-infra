@@ -22,8 +22,6 @@ no mess to clean up.
 No third-party deps and no test runner, matching the check it tests.
 """
 
-from __future__ import annotations
-
 import importlib.util
 import sys
 from pathlib import Path
@@ -121,6 +119,24 @@ def test_unmapped_operator_is_not_a_silent_pass() -> None:
     )
 
 
+def test_an_installed_operator_the_ssot_omits_is_caught() -> None:
+    """An appset of one chart, the shape the Redpanda operator is installed by."""
+    found: dict[str, set[str]] = {}
+    nsdrift._walk_chart_elements(
+        {
+            "source": {"chart": "operator"},
+            "destination": {"namespace": "redpanda-operator"},
+        },
+        found,
+    )
+    problems = nsdrift.compare(SSOT, NETPOL, {**APPSETS, **found})
+    expect(
+        "an operator with no SSoT entry is caught",
+        any("redpanda" in p for p in problems),
+        f"got {problems}",
+    )
+
+
 def test_a_subchart_is_held_to_its_own_namespace_override() -> None:
     """CloudNativePG runs where the operator chart's values put it, not in the release namespace."""
     found: dict[str, set[str]] = {}
@@ -153,6 +169,7 @@ def main() -> int:
         test_netpol_missing_an_operator()
         test_operator_absent_from_every_appset()
         test_unmapped_operator_is_not_a_silent_pass()
+        test_an_installed_operator_the_ssot_omits_is_caught()
         test_a_subchart_is_held_to_its_own_namespace_override()
         return summary()
 

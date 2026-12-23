@@ -58,13 +58,16 @@ Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `a
 - the path is verified and the deploy repo is clean
 - the ingest door (`exposure.groups.ingest`) and the web plane (`exposure.groups` console and api) are stated when the move crosses the stack that changed them
 - every old value key can be carried onto its thin-chart key, checked when the move crosses `since` in `values-migrations.yaml`
+- the cluster secret has its `dfe.hyperi.io/edge` label, `true` or `false`, because a secret without it would lose its gateway
 - the cluster answers, every Argo Application is Synced and Healthy, and no KafkaRebalance is running
 - ClickHouse carries no merge past `--clickhouse-merge-threshold` (default 300 seconds), and no `schema_lock` table's quorum names a part every replica has lost
 - all ten Strimzi CRDs store `v1` alone, checked when the plan crosses the conversion
 - the on-prem node capacity holds the new sizing
-- a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step
+- a backup marker exists at `--backup-marker` (default `upgrades/.backup-ok`) when the plan carries a one-way step, which includes a ClickHouse move to another LTS line
 
 With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two ClickHouse checks report as skipped, since an external ClickHouse runs no pods for preflight to query. `apply` takes the same flag.
+
+`plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. `dfe-ops init` wrote "1.2" up to 2.2.5. The upgrade never changes it.
 
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 

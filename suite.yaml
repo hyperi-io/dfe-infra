@@ -49,7 +49,8 @@
 # edge's `source`, and it is the only second reference an edge ever carries.
 #
 # A cited line range must hold the producer's `package` or node name, or the
-# edge's `token` where the lines say something else.
+# edge's `token` where the lines say something else. A citation of the whole file
+# is searched for the `token` too, so a file that moves often needs no line.
 #
 # The cycle table the tooling walks is `edges` grouped by `from`, joined to
 # `edge_kinds` for the check text and the gates: `dfe-stack suite --cycles`.
@@ -734,7 +735,17 @@ non_members:
 # the stack moves, and a waiver that pinned a version would go stale with it.
 # A waiver that excuses no finding fails the scan, so none outlives its pin.
 # ---------------------------------------------------------------------------
-pin_waivers: []
+pin_waivers:
+
+  - member: dfe-engine
+    file: tests/support/clickhouse_local.py
+    image: clickhouse/clickhouse-server
+    reason: "Tracks the newest stable ClickHouse, which ClickHouse Cloud runs, so a function a newer server adds fails the engine's build before a caller can use it."
+
+  - member: vector-vrl
+    file: vector-vrl/tests/conftest.py
+    image: timberio/vector
+    reason: "The same Vector release on the Debian variant: vector-vrl's CI and build/vector_pin.py both read the -debian suffix off this tag, and its daily check moves it."
 
 # ---------------------------------------------------------------------------
 # EDGES -- build-cycle dependencies. Producer -> consumer. Every one cites the
@@ -1025,7 +1036,7 @@ edges:
     kind: mirrored-logic
     type: potential
     evidence: "dfe-engine/src/dfe_engine/services/routing_models.py:252-345"
-    source: "dfe-loader/src/config/pipeline.rs:105"
+    source: "dfe-loader/src/config/pipeline.rs"
     token: "RoutingConfig"
     note: "The engine restates the loader's RoutingConfig and TableColumn by hand, and every ExternalTopic field except autoparse. serde drops an unknown key, so a field the engine adds that the struct lacks never takes effect. The engine's TestLoaderRoutingAgainstRustContract reads pipeline.rs from a checkout or the release producer_contract.py pins. It reads RoutingConfig only. It checks that every key the engine emits is a field of the struct and that the defaults the loader declares as plain literals agree. It doesn't check types, a field the engine lacks, or the other two structs."
   - from: dfe-receiver
@@ -1038,7 +1049,7 @@ edges:
     kind: mirrored-logic
     type: potential
     evidence: "dfe-engine/src/dfe_engine/services/routing_models.py:125-249"
-    source: "dfe-receiver/src/config/mod.rs:2378"
+    source: "dfe-receiver/src/config/mod.rs"
     token: "RoutingConfig"
     note: "The engine restates the receiver's RoutingConfig and DestinationsConfig, and its validators refuse a destination the receiver could not resolve. The receiver's RoutingConfig refuses an unknown key, and its DestinationsConfig reads any other key as a named destination."
   - from: dfe-fetcher

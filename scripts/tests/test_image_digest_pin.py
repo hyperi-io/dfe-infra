@@ -29,7 +29,8 @@ Six things are checked:
 5. The engine's content init containers run OTHER apps' images, so each one is
    checked against the pin for the app it speaks for.
 6. Every upstream image a chart runs carries the digest versions.yaml certified, or
-   for the MSK bootstrap Job, the digest kafka.cliImage pins, and the DocumentDB CR
+   for the single-mode Kafka broker and the MSK bootstrap Job, the digest
+   kafka.cliImage pins, and the DocumentDB CR
    names its images tag@sha256.
 
     python3 scripts/tests/test_image_digest_pin.py
@@ -60,7 +61,7 @@ CONTENT_REGISTRY = "ghcr.io/hyperi-io"
 # Containers in a DFE chart running an upstream image: their pin is a
 # services-digests key, not the chart's own app digest, so the app-wide
 # assertions skip them and each is checked against its own key instead.
-THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init"})
+THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init", "wait-for-engine"})
 
 # Containers running ANOTHER app's pinned image -- the engine's content init
 # containers and the hyperdx dashboards init container -- which the app-wide sweep
@@ -119,7 +120,10 @@ def images(docs: list[dict], want_container: str | None = None) -> list[str]:
     found: list[str] = []
     for doc in docs:
         spec = doc.get("spec", {})
-        pod = spec.get("template", {}).get("spec") or spec.get("spec")
+        # A Redpanda CR holds its broker pod's overrides under clusterSpec.
+        cluster = spec.get("clusterSpec", {}).get("statefulset", {})
+        template = spec.get("template") or cluster.get("podTemplate") or {}
+        pod = template.get("spec") or spec.get("spec")
         if not isinstance(pod, dict):
             continue
         for key in ("initContainers", "containers"):
@@ -326,7 +330,6 @@ THIRD_PARTY_WORKLOADS = [
         "clickhouse/clickhouse-server",
         "clickhouse-version",
     ),
-    ("kafka", ("kafka.mode=single",), "apache/kafka", "kafka-version"),
     (
         "kafka",
         (
@@ -337,9 +340,20 @@ THIRD_PARTY_WORKLOADS = [
         "docker.redpanda.com/redpandadata/redpanda",
         "redpanda-version",
     ),
+    (
+        "kafka",
+        (
+            "kafka.mode=cluster",
+            "kafka.provider=redpanda",
+            "kafka.redpanda.acceptLicense=true",
+            "appNamespace=dfe-local",
+        ),
+        "docker.redpanda.com/redpandadata/redpanda",
+        "redpanda-version",
+    ),
 ]
 
-# The MSK bootstrap Job's render: its image is kafka.cliImage, held to services.strimzi-kafka by check_versions_drift.py.
+# The MSK bootstrap Job's render. It and the single-mode broker run kafka.cliImage, held to services.strimzi-kafka by check_versions_drift.py.
 MSK_BOOTSTRAP = (
     "appNamespace=dfe-aws",
     "kafka.mode=external",
@@ -378,6 +392,35 @@ def test_the_msk_bootstrap_job_runs_the_digest_pinned_cli_image() -> None:
         "the init and main containers both run it",
         len(rendered) == 2 and all(i == want for i in rendered),
         f"wanted {want} twice, got {rendered}",
+    )
+
+
+def test_the_single_mode_broker_runs_the_glibc_cli_image_as_its_volumes_owner() -> None:
+    """Strimzi's image defaults to another uid, which cannot write a volume an earlier stack created as 1000."""
+    values = yaml.safe_load(
+        (CHARTS / "kafka" / "values.yaml").read_text(encoding="utf-8")
+    )
+    (broker,) = [
+        d
+        for d in render("kafka", "kafka.mode=single")
+        if d.get("kind") == "StatefulSet"
+    ]
+    pod = broker["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    expect(
+        "the broker runs kafka.cliImage",
+        container["image"] == values["kafka"]["cliImage"],
+        container["image"],
+    )
+    identity = {
+        k: pod["securityContext"].get(k) for k in ("runAsUser", "runAsGroup", "fsGroup")
+    }
+    expect("as uid and gid 1000", set(identity.values()) == {1000}, f"got {identity}")
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    expect(
+        "with its logs directory outside /opt/kafka, which that uid cannot write",
+        not (env.get("LOG_DIR") or "/opt/kafka").startswith("/opt/kafka"),
+        f"got {env.get('LOG_DIR')}",
     )
 
 

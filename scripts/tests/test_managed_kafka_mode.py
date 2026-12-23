@@ -902,6 +902,12 @@ def test_every_kafka_client_reads_the_mounted_operator_config() -> None:
             and mounts[0].get("readOnly") is True,
             f"volume {volume!r}, mounts {mounts!r}",
         )
+        ca = next((v for v in pod["volumes"] if v["name"] == "dfe-kafka-ca"), {})
+        expect(
+            f"{service} waits for no broker CA, which a managed deploy never creates",
+            "emptyDir" in ca and "secret" not in ca,
+            f"got {ca!r}",
+        )
         env = effective_env(docs, object_id(workload))
         expect(
             f"{service} on msk tls12 sets OPENSSL_CONF to it",

@@ -46,6 +46,9 @@ spec:
     metadata:
       labels:
         {{- include "dfe-common.labels" . | nindent 8 }}
+      annotations:
+        # The config is mounted by subPath, which a running pod never sees change.
+        checksum/config: {{ (include (print $.Template.BasePath "/clickhouse-single-config.yaml") . | fromYaml).data | toYaml | sha256sum }}
     spec:
       {{- with .Values.clickhouse.serviceAccount.name }}
       serviceAccountName: {{ . }}
@@ -206,101 +209,4 @@ spec:
           requests:
             storage: {{ .Values.clickhouse.tieredBlock.coldSize }}
     {{- end }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ .Values.clickhouse.name }}-custom-config
-  labels:
-    {{- include "dfe-common.labels" . | nindent 4 }}
-data:
-  # Tenant isolation. docs/deployment/clickhouse.md, Server and Keeper settings.
-  dfe-custom.xml: |
-    <clickhouse>
-      <custom_settings_prefixes>SQL_</custom_settings_prefixes>
-      <access_control_improvements>
-        <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
-        <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
-      </access_control_improvements>
-    </clickhouse>
-  # Keeper, macros, a one-node cluster and SQL users in Keeper. docs/deployment/clickhouse.md, What a self-hosted server provides.
-  # The identity is hidden, or preprocessed_configs holds it in clear. 127.0.0.1, not localhost: some clusters resolve localhost to ::1 alone.
-  dfe-replication.xml: |
-    <clickhouse>
-      <keeper_server>
-        <tcp_port>9181</tcp_port>
-        <server_id>1</server_id>
-        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
-        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
-        <four_letter_word_white_list>{{ .Values.clickhouse.keeper.fourLetterWords }}</four_letter_word_white_list>
-        <raft_configuration>
-          <server><id>1</id><hostname>127.0.0.1</hostname><port>9234</port></server>
-        </raft_configuration>
-      </keeper_server>
-      <zookeeper>
-        <node><host>127.0.0.1</host><port>9181</port></node>
-        <identity from_env="DFE_KEEPER_IDENTITY" hide_in_preprocessed="1"/>
-      </zookeeper>
-      <macros><cluster>dfe</cluster><shard>01</shard><replica>r1</replica></macros>
-      <remote_servers>
-        <dfe><shard><internal_replication>true</internal_replication><replica><host>127.0.0.1</host><port>9000</port></replica></shard></dfe>
-      </remote_servers>
-      <user_directories replace="replace">
-        <users_xml><path>users.xml</path></users_xml>
-        <replicated><zookeeper_path>/clickhouse/access/</zookeeper_path></replicated>
-      </user_directories>
-    </clickhouse>
-  # Replaces the image's docker_related_config.xml. docs/deployment/clickhouse.md, What a self-hosted server provides.
-  dfe-listen.xml: |
-    <clickhouse>
-      <listen_host>127.0.0.1</listen_host>
-      <listen_try>1</listen_try>
-      <interserver_listen_host>127.0.0.1</interserver_listen_host>
-      <http_port remove="remove"/>
-      <tcp_port remove="remove"/>
-      <!-- The client listeners are IPv4 only: a :: entry fails with EAI in docker and EADDRINUSE on kind. TLS required keeps the plaintext pair on loopback. -->
-      {{- $plainHost := ternary "127.0.0.1" "0.0.0.0" (eq $required "true") }}
-      <protocols>
-        <http><type>http</type><host>{{ $plainHost }}</host><port>8123</port><description>http</description></http>
-        <tcp><type>tcp</type><host>{{ $plainHost }}</host><port>9000</port><description>native protocol</description></tcp>
-      </protocols>
-    </clickhouse>
-  # Async inserts for every writer. docs/deployment/clickhouse.md, Server and Keeper settings.
-  dfe-users.xml: |
-    <clickhouse>
-      <profiles>
-        <default>
-          <async_insert>{{ .Values.clickhouse.userProfile.asyncInsert }}</async_insert>
-          <wait_for_async_insert>{{ .Values.clickhouse.userProfile.waitForAsyncInsert }}</wait_for_async_insert>
-          <date_time_input_format>{{ .Values.clickhouse.userProfile.dateTimeInputFormat }}</date_time_input_format>
-        </default>
-      </profiles>
-    </clickhouse>
-  dfe-logger.yaml: |
-    logger:
-      {{- include "dfe-clickhouse.logger" .Values.clickhouse.serverLog | nindent 6 }}
-  {{- with (include "dfe-clickhouse.systemLogs" . | trim) }}
-  dfe-system-logs.yaml: |
-    {{- . | nindent 4 }}
-  {{- end }}
-  {{- with (include "dfe-clickhouse.storageConfiguration" .) }}
-  dfe-storage.yaml: |
-    {{- . | nindent 4 }}
-  {{- end }}
-  {{- if $tls }}
-  # https_port would bind loopback only (dfe-listen.xml), so HTTPS and native TLS are protocols with their own host.
-  dfe-tls.xml: |
-    <clickhouse>
-      <protocols>
-        <https><type>tls</type><impl>http</impl><host>0.0.0.0</host><port>8443</port><description>https</description></https>
-        <tcp_secure><type>tls</type><impl>tcp</impl><host>0.0.0.0</host><port>9440</port><description>native protocol over TLS</description></tcp_secure>
-      </protocols>
-      <openSSL>
-        <server>
-          <certificateFile>/etc/clickhouse-server/tls/tls.crt</certificateFile>
-          <privateKeyFile>/etc/clickhouse-server/tls/tls.key</privateKeyFile>
-        </server>
-      </openSSL>
-    </clickhouse>
-  {{- end }}
 {{- end }}

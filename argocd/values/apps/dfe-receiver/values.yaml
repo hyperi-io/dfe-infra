@@ -86,11 +86,10 @@ extraVolumes:
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
-  # Optional: the kafka chart copies the broker's CA in only where kafka.tls names the TLS listener.
+  # Required on the in-cluster TLS listener (dfe-extras.kafkaListener names it), so the pod waits for the kafka chart to copy the CA.
   - name: dfe-kafka-ca
-    secret:
-      secretName: '{{ dig "tls" "caSecretName" "dfe-kafka-ca" (.Values.kafka | default dict) }}'
-      optional: true
+    '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secret{{ else }}emptyDir{{ end }}':
+      '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secretName{{ else }}sizeLimit{{ end }}': '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}{{ dig "tls" "caSecretName" "dfe-kafka-ca" .Values.kafka }}{{ else }}1Mi{{ end }}'
   # Optional: bootstrap.sh writes it only where Kafka runs TLS 1.2, and OPENSSL_CONF names it there.
   - name: dfe-kafka-openssl
     configMap:
@@ -143,8 +142,8 @@ keda:
 initContainers:
   # BEGIN fragment wait-for-engine -- rendered by `python3 scripts/composition.py --write-fragments`
   - name: wait-for-engine
-    image: '{{ include "scalo-service.image" . }}'
-    imagePullPolicy: '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
+    image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ .digest }}{{ end }}'
+    imagePullPolicy: '{{ .Values.waitForEngine.image.pullPolicy }}'
     securityContext:
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: true
@@ -166,7 +165,7 @@ initContainers:
         URL="http://{{ .Values.waitForEngine.service }}.{{ .Values.waitForEngine.namespace | default .Release.Namespace }}.svc.cluster.local:{{ .Values.waitForEngine.port }}/readyz"
         DEADLINE=$(( $(date +%s) + {{ .Values.waitForEngine.timeoutSeconds }} ))
         echo "waiting for ${URL}"
-        until curl -fsS -o /dev/null --max-time 5 "$URL"; do
+        until wget -q -O /dev/null -T 5 "$URL"; do
           if [ "$(date +%s)" -ge "$DEADLINE" ]; then
             echo "dfe-engine did not report ready at ${URL} within {{ .Values.waitForEngine.timeoutSeconds }}s -- GET /api/v1/system/schema on the engine says why" >&2
             exit 1

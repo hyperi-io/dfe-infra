@@ -17,7 +17,8 @@ a target cluster before the gitops wiring + multi-cloud rollout.
 
 Per cell:
     render            -- helm template (always; fails fast on chart errors)
-    [--apply only]    -- helm upgrade --install into a throwaway namespace
+    [--apply only]    -- the platform's NetworkPolicies on a throwaway namespace,
+                         then helm upgrade --install into it
     wait-ready        -- all pods Ready within a budget
     acceptance        -- mode-appropriate smoke (CH: ping + DDL round-trip;
                          kafka: broker reachable)
@@ -36,10 +37,9 @@ No third-party deps: shells out to helm + kubectl (the tools the cluster needs
 anyway). One subprocess per call; output captured UTF-8 with replacement.
 """
 
-from __future__ import annotations
-
 import argparse
 import base64
+import json
 import os
 import re
 import subprocess
@@ -249,8 +249,7 @@ def _mode_flag(cell: Cell) -> list[str]:
     # credential is projected for the apps to read. In a live cluster the appset
     # supplies it from the target's dfe.hyperi.io/dfe_namespace annotation; the
     # matrix deploys the chart standalone, so the credential belongs in the cell's
-    # OWN namespace. Setting it here fixes both the render (dry-run) and the apply
-    # path, and is harmless on the kafka cells that never enter that branch.
+    # OWN namespace. The single tier makes no copy there.
     if cell.chart == "kafka":
         flags += ["--set", f"appNamespace={cell.namespace}"]
     return flags
@@ -329,6 +328,33 @@ def render(cell: Cell) -> tuple[bool, str]:
     drift = assert_derived_auth(cell, proc.stdout)
     if drift:
         return False, f"derived auth wrong: {drift}"
+    return True, ""
+
+
+def apply_policies(cell: Cell) -> tuple[bool, str]:
+    """Put the cell's namespace under the policies the platform gives a data namespace.
+
+    common.yaml names where each operator runs, so a cell fails when a policy
+    blocks an operator from the pods it manages.
+    """
+    cmd = [
+        "helm",
+        "upgrade",
+        "--install",
+        f"{cell.release}-policies",
+        str(CHARTS / "network-policies"),
+        "--namespace",
+        cell.namespace,
+        "-f",
+        str(REPO_ROOT / "argocd" / "values" / "common.yaml"),
+        "--set-json",
+        f"dataNamespaces={json.dumps([cell.namespace])}",
+        "--set-json",
+        "dfeNamespaces=[]",
+    ]
+    proc = _run(cmd)
+    if proc.returncode != 0:
+        return False, f"network policies failed: {proc.stderr.strip()[:400]}"
     return True, ""
 
 
@@ -445,10 +471,13 @@ def _pod_ready(line: str) -> bool:
     if len(cols) < 3:
         return False
     ready, status = cols[1], cols[2]
+    # A finished Job pod stays at 0/1, as ClickHouse's version probe does.
+    if status == "Completed":
+        return True
     if "/" not in ready:
         return False
     have, want = ready.split("/", 1)
-    return have == want and status in {"Running", "Completed"}
+    return have == want and status == "Running"
 
 
 def acceptance(cell: Cell) -> tuple[bool, str]:
@@ -612,10 +641,7 @@ def _accept_kafka_strimzi(cell: Cell, pod: str) -> tuple[bool, str]:
         f"{{ echo 'security.protocol={protocol}'; "
         f"echo 'sasl.mechanism={mechanism}'; "
         f"echo 'sasl.jaas.config={jaas}'; }} > $P; "
-        # Absolute /opt/kafka/bin path works for BOTH the single-tier apache/kafka
-        # image (cwd is not /opt/kafka -> a relative bin/ fails) AND the Strimzi
-        # cluster broker (also /opt/kafka). Was `bin/...` which only worked in the
-        # Strimzi pod (F5).
+        # The Kafka CLIs are not on PATH in the broker image.
         "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --command-config $P "
         f"--create --if-not-exists --topic {topic}; "
         "echo mtx-msg | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 "
@@ -731,6 +757,7 @@ def run_cell(cell: Cell, *, do_apply: bool) -> CellResult:
 
     for step, fn, flag in (
         ("secrets", provision_test_secrets, "applied"),
+        ("policies", apply_policies, "applied"),
         ("apply", apply, "applied"),
         ("wait", wait_ready, "ready"),
         ("acceptance", acceptance, "acceptance"),

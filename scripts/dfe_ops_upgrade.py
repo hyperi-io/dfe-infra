@@ -306,7 +306,7 @@ HOLD_MARK = "# dfe-ops upgrade hold"
 # The deploy repo's shared values overlay, layered by every layer 2 appset.
 COMMON_OVERLAY = Path("infra") / "common.yaml"
 # Old deploy.service -> new, for each app a stack renamed. A stack whose chart-digests
-# carry the new name alone renders only it (docs/deployment/upgrades.md, "From 2.2.1").
+# carry the new name alone renders only it.
 RENAMED_SERVICES = {"hyperdx": "dfe-hyperdx"}
 # The forgejo chart's deployRepo.seedMarker: every app the deploy repo has been offered.
 SEED_MARKER = ".seeded-apps"
@@ -333,11 +333,17 @@ WEB_GROUPS = {
 WEB_GROUP_KEYS = ("enabled", "allow", "allowPublic")
 INTERNET_FACING_PATH = ("envoyGateway", "service", "internetFacing")
 CLOUD_ANNOTATION = "dfe.hyperi.io/cloud"
+# The label layer2-edge.yaml selects on, true or false.
+EDGE_LABEL = "dfe.hyperi.io/edge"
 # The cluster's own egress, comma-separated, which layer2-edge.yaml hands the gateway as exposure.selfRanges.
 SELF_RANGES_ANNOTATION = "dfe.hyperi.io/edge_self_ranges"
 # The gateway's values below the deploy repo's, layered in layer2-edge.yaml's order.
 GATEWAY_CHART_VALUES = REPO_ROOT / "helm" / "edge" / "gateway" / "values.yaml"
 ARGO_VALUES = REPO_ROOT / "argocd" / "values"
+# The gateway chart's TLS minimums: the public listener's, then every other edge listener's.
+TLS_FLOOR_KEYS = (("ui", "tls", "min_version"), ("tls", "edge", "minVersion"))
+# What deployment.yaml calls the public one (render_dial.py's _EDGE_ALIASES).
+DIAL_TLS_FLOOR = ("edge", "product", "tls", "min_version")
 # The clouds layer2-edge.yaml gives argocd/values/edge-onprem.yaml.
 ONPREM_CLOUDS = ("local", "local-dfe", "rancher")
 _CLOUD_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -1215,6 +1221,22 @@ def check_argo_apps(
     return True, f"{len(items)} Application(s) Synced and Healthy{since}"
 
 
+def check_edge_label(kubeconfig: str | None, namespace: str) -> tuple[bool, str]:
+    """Fail a cluster secret whose edge label is unset: layer2-edge.yaml would generate no gateway for it."""
+    try:
+        label = _cluster_secret_metadata(kubeconfig, namespace, "labels", EDGE_LABEL)
+    except UpgradeError as exc:
+        return False, str(exc)
+    if label in ("true", "false"):
+        return True, f"{EDGE_LABEL}={label}"
+    return False, (
+        f"secret/{ARGO_CLUSTER} in {namespace} has {EDGE_LABEL}={label!r}, not true or false. "
+        "The target stack would delete the live Gateway, its routes and its certificates. "
+        "Every stack since 2.2.0 writes the label, and no upgrade path starts before 2.2.0: "
+        "deploy the target stack on a new cluster and move to it"
+    )
+
+
 def check_no_kafka_rebalance(kubeconfig: str | None) -> tuple[bool, str]:
     rc, doc, err = _kubectl_json(
         kubeconfig, "get", "kafkarebalances.kafka.strimzi.io", "-A"
@@ -1791,7 +1813,9 @@ def check_node_capacity(kubeconfig: str | None, nodes_file: Path) -> tuple[bool,
 def check_backup_marker(
     deploy: Path, moves: list[Move], marker: str = DEFAULT_BACKUP_MARKER
 ) -> tuple[bool, str]:
-    irreversible = [move for move in moves if move.step.one_way]
+    irreversible = [
+        move for move in moves if move.step.one_way or rollback_boundary(move)
+    ]
     if not irreversible:
         return True, "no one-way step in this plan -- no backup marker required"
     marker_path = deploy / marker
@@ -2203,6 +2227,64 @@ def exposure_checks(
             ),
         ),
     ]
+
+
+def low_tls_floors(deploy: Path, dial: str | None) -> list[str]:
+    """One line for each edge TLS minimum the deployment sets below the gateway chart's.
+
+    A lower minimum can be there for clients that have no TLS 1.3, so this is a
+    report and never a refusal. The gateway reads the deploy repo's overlays and
+    never deployment.yaml, which `dfe-ops init` wrote with "1.2" up to 2.2.5.
+
+    Args:
+        deploy: The deploy repo checkout.
+        dial: The deployment.yaml to read as well, or None.
+
+    Returns:
+        The lines, empty when nothing is set lower.
+    """
+    chart = GATEWAY_CHART_VALUES.read_text(encoding="utf-8")
+    overlays = _read_layers(deploy, (deploy / COMMON_OVERLAY, deploy / GATEWAY_OVERLAY))
+    public, _edge = TLS_FLOOR_KEYS
+    settings = [(key, key, *_layered(overlays, key)) for key in TLS_FLOOR_KEYS]
+    if dial is not None:
+        path = Path(dial)
+        layers = _read_layers(path.parent, (path,))
+        settings += [
+            (key, public, *_layered(layers, key)) for key in (DIAL_TLS_FLOOR, public)
+        ]
+
+    lines: list[str] = []
+    for key, chart_key, value, source in settings:
+        default = yaml_subset.value_at(chart, chart_key) or ""
+        floor = _major_minor(default)
+        found = _major_minor(value)
+        if not value or floor is None or (found is not None and found >= floor):
+            continue
+        lines.append(
+            f"{source} sets {'.'.join(key)} to {value}, and the gateway chart's default is {default}"
+        )
+    return lines
+
+
+def render_tls_floors(deploy: Path, dial: str | None) -> str:
+    """The plan's section on edge TLS minimums, with what to do about a low one."""
+    heading = "## edge TLS minimum\n\n"
+    unread = "" if dial else "deployment.yaml not read: no --dial given\n"
+    low = low_tls_floors(deploy, dial)
+    if not low:
+        return f"{heading}nothing sets one below the gateway chart's default\n{unread}"
+    lines = "\n".join(f"[WARN] {line}" for line in low)
+    return (
+        f"{heading}{lines}\n{unread}\n"
+        "The upgrade changes none of these. Raise each one, or keep it for clients "
+        "that have no TLS 1.3.\n"
+    )
+
+
+def _print_tls_floors(deploy: Path, dial: str | None) -> None:
+    for line in low_tls_floors(deploy, dial):
+        print(f"[WARN] edge TLS minimum: {line}")
 
 
 # --- the 2.2.0 values migration (scripts/values_migration.py) ------------------
@@ -2627,6 +2709,9 @@ def run_preflight(
     )
     checks.append(("cluster reachable", *check_cluster_reachable(kubeconfig)))
     checks.append(
+        ("edge label set", *check_edge_label(kubeconfig, argocd_namespace)),
+    )
+    checks.append(
         (
             "argo apps synced and healthy",
             *check_argo_apps(
@@ -2977,7 +3062,14 @@ def _cluster_secret_annotation(
     kubeconfig: str | None, namespace: str, annotation: str
 ) -> str:
     """One annotation on the cluster secret, empty when unset. Raises UpgradeError when unreadable."""
-    jsonpath = "jsonpath={.metadata.annotations." + annotation.replace(".", "\\.") + "}"
+    return _cluster_secret_metadata(kubeconfig, namespace, "annotations", annotation)
+
+
+def _cluster_secret_metadata(
+    kubeconfig: str | None, namespace: str, field: str, key: str
+) -> str:
+    """One label or annotation on the cluster secret, empty when unset. Raises UpgradeError when unreadable."""
+    jsonpath = f"jsonpath={{.metadata.{field}." + key.replace(".", "\\.") + "}"
     result = _kubectl(
         kubeconfig,
         "-n",
@@ -2991,7 +3083,7 @@ def _cluster_secret_annotation(
     )
     if result.returncode != 0:
         raise UpgradeError(
-            f"cannot read {annotation} on secret/{ARGO_CLUSTER} in {namespace}: "
+            f"cannot read {key} on secret/{ARGO_CLUSTER} in {namespace}: "
             f"{_last_line(result.stderr) or 'kubectl failed'}"
         )
     return (result.stdout or "").strip()
@@ -3953,6 +4045,7 @@ def cmd_upgrade_plan(args: argparse.Namespace) -> int:
     sections.append(f"## exposure checks\n\n{lines}\n")
     if not all(ok for _name, ok, _detail in exposure):
         blocked = True
+    sections.append(render_tls_floors(deploy, args.dial))
 
     values_section, values_blocked = render_values_section(deploy, from_name, to_name)
     sections.append(values_section)
@@ -4069,6 +4162,7 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
         clickhouse_external=clickhouse_external,
     )
     failed = _print_checks(checks)
+    _print_tls_floors(deploy, args.dial)
     print()
     if failed:
         print(
@@ -4454,6 +4548,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             clickhouse_external=clickhouse_external,
         )
         failed = _print_checks(checks)
+        _print_tls_floors(deploy, args.dial)
         if failed:
             print(
                 f"dfe-ops upgrade apply: REFUSED -- {failed} preflight check(s) failed",
@@ -5053,7 +5148,7 @@ def _version_parts(value: str) -> list[str]:
 def rollback_boundary(move: Move) -> str | None:
     """Why reversing `move` crosses a line its component can't go back over, or None.
 
-    In a rollback `move.old` is the target's value and `move.new` the running one.
+    `move.old` is the value a rollback returns to and `move.new` the one it leaves.
     """
     step = move.step
     old, new = _version_parts(move.old), _version_parts(move.new)

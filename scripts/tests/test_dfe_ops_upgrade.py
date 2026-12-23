@@ -1102,6 +1102,35 @@ def test_check_argo_apps_some_unhealthy(monkeypatch: pytest.MonkeyPatch) -> None
     assert "a (sync OutOfSync, health Progressing)" in detail
 
 
+@pytest.mark.parametrize("label", ["true", "false"])
+def test_an_edge_label_either_way_passes(
+    monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    calls = _mock_run(monkeypatch, _proc(0, stdout=label))
+    ok, detail = u.check_edge_label("kc", "argocd")
+    assert ok is True
+    assert detail == f"dfe.hyperi.io/edge={label}"
+    assert calls[0][-1] == "jsonpath={.metadata.labels.dfe\\.hyperi\\.io/edge}"
+
+
+@pytest.mark.parametrize(
+    ("proc", "why"),
+    [
+        (_proc(0, stdout=""), "would delete the live Gateway"),
+        (_proc(0, stdout="yes"), "dfe.hyperi.io/edge='yes', not true or false"),
+        (_proc(1, stderr="Unable to connect"), "Unable to connect"),
+    ],
+    ids=["unset", "not-a-switch", "unreadable"],
+)
+def test_expected_fail_a_cluster_secret_that_would_lose_its_gateway(
+    monkeypatch: pytest.MonkeyPatch, proc: subprocess.CompletedProcess, why: str
+) -> None:
+    _mock_run(monkeypatch, proc)
+    ok, detail = u.check_edge_label("kc", "argocd")
+    assert ok is False
+    assert why in detail
+
+
 def test_check_no_kafka_rebalance_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
@@ -1709,45 +1738,62 @@ def test_check_node_capacity_fail(
     assert "REFUSED" in detail
 
 
-def test_check_backup_marker_not_required_when_no_one_way_step(deploy: Path) -> None:
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.clickhouse-version",
-        rollback="within the same LTS line only",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is True
-    assert "no one-way step" in detail
+@pytest.mark.parametrize(
+    ("key", "finalise", "rollback", "old", "new", "one_way"),
+    [
+        pytest.param("services.otel-collector", "", "", "1", "2", False, id="no-note"),
+        pytest.param(
+            "services.clickhouse-version",
+            "",
+            "within the same LTS line only",
+            "26.3.42.3",
+            "26.3.77.6",
+            False,
+            id="clickhouse-same-line",
+        ),
+        pytest.param(
+            "services.clickhouse-version",
+            "",
+            "within the same LTS line only",
+            "26.3.77.6",
+            "26.8.66.20",
+            True,
+            id="clickhouse-next-line",
+        ),
+        pytest.param(
+            u.STRIMZI_OPERATOR_KEY, "", "", "0.51.0", "1.2.0", True, id="strimzi-crds"
+        ),
+        pytest.param(
+            "services.kafka-version", "one way", "none", "a", "b", True, id="finalise"
+        ),
+    ],
+)
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_move_with_no_way_back_needs_a_backup_marker(
+    monkeypatch: pytest.MonkeyPatch,
+    deploy: Path,
+    key: str,
+    finalise: str,
+    rollback: str,
+    old: str,
+    new: str,
+    one_way: bool,
+    marked: bool,
+) -> None:
+    monkeypatch.setattr(u, "rollback_boundary", REAL_ROLLBACK_BOUNDARY)
+    if marked:
+        marker = deploy / u.DEFAULT_BACKUP_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("ok\n", encoding="utf-8")
+    step = u.Step(stage="s", order="o", key=key, finalise=finalise, rollback=rollback)
 
+    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old=old, new=new)])
 
-def test_check_backup_marker_required_and_missing(deploy: Path) -> None:
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.kafka-version",
-        finalise="one way",
-        rollback="none",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is False
-    assert "services.kafka-version" in detail
-
-
-def test_check_backup_marker_required_and_present(deploy: Path) -> None:
-    marker = deploy / u.DEFAULT_BACKUP_MARKER
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("ok\n", encoding="utf-8")
-    step = u.Step(
-        stage="s",
-        order="o",
-        key="services.kafka-version",
-        finalise="one way",
-        rollback="none",
-    )
-    ok, detail = u.check_backup_marker(deploy, [u.Move(step=step, old="a", new="b")])
-    assert ok is True
-    assert "backup marker present" in detail
+    assert ok is (marked or not one_way), detail
+    if not one_way:
+        assert "no one-way step" in detail
+    else:
+        assert ("backup marker present" if marked else key) in detail
 
 
 # ---------------------------------------------------------------------------
@@ -4708,6 +4754,7 @@ ARGOCD_UPGRADE = (
     "--set-string 'configs.params.controller\\.self\\.heal\\.timeout\\.seconds=30' "
     "--set-string 'configs.params.controller\\.repo\\.server\\.timeout\\.seconds=60' "
     "--set-string 'configs.params.controller\\.diff\\.server\\.side=true' "
+    f"--values {shlex.quote(str(BOOTSTRAP_DIR / 'argocd-notifications.yaml'))} "
     "--values - --wait --timeout 10m"
 )
 ARGO_STEP = u.Step(stage="10-bootstrap", order="30", key="bootstrap.argocd")
@@ -5552,6 +5599,7 @@ def test_preflight_runs_the_conversion_check_with_the_operator_move(
     for name in (
         "check_deploy_clean",
         "check_cluster_reachable",
+        "check_edge_label",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
@@ -6915,6 +6963,7 @@ def _ingest_upgrade(
         "check_deploy_clean",
         "check_web_plane",
         "check_cluster_reachable",
+        "check_edge_label",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
@@ -7732,6 +7781,119 @@ def test_apply_refuses_a_closed_web_plane_and_moves_nothing(
     assert "[FAIL] web plane (exposure.groups console and api)" in captured.out
     assert "REFUSED -- 1 preflight check(s) failed" in captured.err
     assert (deploy / "pins.yaml").read_text(encoding="utf-8") == pins
+
+
+# The edge block `dfe-ops init` wrote on 2.2.5.
+DIAL_225 = """edge:
+  enabled: true
+  flavour: onprem
+  product:
+    public: true
+    domain: "example.com"
+    tls:
+      min_version: "1.2"
+      hsts: true
+"""
+FLOOR_LINE = "to 1.2, and the gateway chart's default is 1.3"
+
+
+@pytest.mark.parametrize(
+    ("common", "gateway", "dial", "expected"),
+    [
+        pytest.param("", "", None, [], id="nothing-set"),
+        pytest.param(
+            "",
+            "",
+            DIAL_225,
+            [f"deployment.yaml sets edge.product.tls.min_version {FLOOR_LINE}"],
+            id="225-dial",
+        ),
+        pytest.param("", "", DIAL_225.replace("1.2", "1.3"), [], id="dial-raised"),
+        pytest.param(
+            "",
+            "",
+            "ui:\n  tls:\n    min_version: '1.2'\n",
+            [f"deployment.yaml sets ui.tls.min_version {FLOOR_LINE}"],
+            id="dial-by-chart-name",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "1.2"\n',
+            "",
+            None,
+            [f"infra/common.yaml sets ui.tls.min_version {FLOOR_LINE}"],
+            id="common-public",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "1.2"\n',
+            'ui:\n  tls:\n    min_version: "1.3"\n',
+            None,
+            [],
+            id="gateway-overlay-wins",
+        ),
+        pytest.param(
+            "",
+            'tls:\n  edge:\n    minVersion: "1.2"\n',
+            None,
+            [f"infra/envoy-gateway-config.yaml sets tls.edge.minVersion {FLOOR_LINE}"],
+            id="gateway-admin",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "Auto"\n',
+            "",
+            None,
+            [
+                "infra/common.yaml sets ui.tls.min_version to Auto, and the gateway chart's default is 1.3"
+            ],
+            id="not-a-version",
+        ),
+    ],
+)
+def test_low_tls_floors_names_each_minimum_below_the_chart(
+    tmp_path: Path,
+    deploy: Path,
+    common: str,
+    gateway: str,
+    dial: str | None,
+    expected: list[str],
+) -> None:
+    _write_common(deploy, common)
+    if gateway:
+        (deploy / "infra").mkdir(exist_ok=True)
+        (deploy / u.GATEWAY_OVERLAY).write_text(gateway, encoding="utf-8")
+    dial_path = None
+    if dial is not None:
+        dial_path = tmp_path / "deployment.yaml"
+        dial_path.write_text(dial, encoding="utf-8")
+
+    found = u.low_tls_floors(deploy, None if dial_path is None else str(dial_path))
+
+    assert found == expected
+
+
+def test_a_225_dial_is_reported_by_each_verb_and_never_blocks_or_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    deploy: Path,
+    order_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    _web_upgrade(monkeypatch, tmp_path, deploy, order_path, INGEST_AND_WEB)
+    dial = tmp_path / "deployment.yaml"
+    dial.write_text(DIAL_225, encoding="utf-8")
+    line = f"deployment.yaml sets edge.product.tls.min_version {FLOOR_LINE}"
+    target = {"deploy": str(deploy), "to": "2.2.1-rc.8", "cloud": "aws"}
+
+    assert u.cmd_upgrade_plan(_plan_args(dial=str(dial), **target)) == u.EXIT_OK
+    assert f"## edge TLS minimum\n\n[WARN] {line}\n" in capsys.readouterr().out
+
+    assert u.cmd_upgrade_preflight(_apply_args(dial=str(dial), **target)) == u.EXIT_OK
+    assert f"[WARN] edge TLS minimum: {line}\n" in capsys.readouterr().out
+
+    assert u.cmd_upgrade_plan(_plan_args(**target)) == u.EXIT_OK
+    out = capsys.readouterr().out
+    assert "deployment.yaml not read: no --dial given" in out
+    assert "[WARN]" not in out
+    assert dial.read_text(encoding="utf-8") == DIAL_225
 
 
 @pytest.mark.parametrize("verb", ["plan", "preflight", "apply"])

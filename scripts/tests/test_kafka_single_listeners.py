@@ -51,8 +51,6 @@ def single(provider: str, sets: tuple[str, ...]) -> tuple[dict, ...]:
         "template",
         "kafka",
         str(chart_dir("kafka")),
-        "--show-only",
-        "templates/kafka-single.yaml",
         "--set",
         "kafka.mode=single",
         "--set",

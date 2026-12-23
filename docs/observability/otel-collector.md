@@ -11,7 +11,7 @@
 
 The gateway's `exporters.clickhouse` is the default sink. `exporters.hyperdx` pushes OTLP to a dfe-hyperdx collector instead and stays off, because the dfe-hyperdx image has no OTLP listener.
 
-The gateway has an init container that waits for dfe-engine's `/readyz`, up to `waitForEngine.timeoutSeconds`. The engine creates the otel tables, and the exporter's `create_schema` is off, so its only SQL is INSERT. The collector image has no shell, so the wait runs on busybox's `wget`. It renders only while the gateway talks to ClickHouse.
+The gateway has an init container that waits for dfe-engine's `/readyz`, up to `waitForEngine.timeoutSeconds`. The engine creates the otel tables, and the exporter's `create_schema` is off, so its only SQL is INSERT. It renders only while the gateway talks to ClickHouse.
 
 With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gateway.pdb`, `maxUnavailable` 1). A budget on one replica would block every drain, so nothing renders below 2. The DaemonSet has none.
 

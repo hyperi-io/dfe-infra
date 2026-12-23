@@ -281,15 +281,10 @@ def validate(graph: dict) -> list[str]:
             problems.append(f"{where}: kind {edge.get('kind')!r} is not in edge_kinds")
         if edge.get("type") not in EDGE_TYPES:
             problems.append(f"{where}: type must be one of {', '.join(EDGE_TYPES)}")
-        if "token" in edge:
-            cites_a_line = any(
-                _CITED_LINE.search(str(edge.get(side) or ""))
-                for side in ("evidence", "source")
-            )
-            if not isinstance(edge["token"], str) or not edge["token"].strip():
-                problems.append(f"{where}: `token` is empty or not a string")
-            elif not cites_a_line:
-                problems.append(f"{where}: `token` needs a cited line to look in")
+        if "token" in edge and (
+            not isinstance(edge["token"], str) or not edge["token"].strip()
+        ):
+            problems.append(f"{where}: `token` is empty or not a string")
         if not edge.get("evidence"):
             problems.append(f"{where}: no evidence cited")
         elif edge.get("kind") in PACKAGE_KINDS and _CITED_LINE.search(

@@ -1048,14 +1048,10 @@ def cmd_suite(args: argparse.Namespace) -> int:
         return 1
     page = suite_graph.DOCS_PAGE
     if args.check_docs:
-        # One docs check, in check_suite_drift.py: it also runs the Mermaid
-        # linter where the host has one, and it survives a missing page.
         # Imported here, not at the top: only --check-docs needs it.
         import check_suite_drift
 
-        fails, skipped = check_suite_drift.check_docs(graph)
-        for line in skipped:
-            print(f"skipped: {line}")
+        fails = check_suite_drift.check_docs(graph)
         for line in check_suite_drift.check_overview_blocks():
             print(f"warning: {line}")
         for line in fails:

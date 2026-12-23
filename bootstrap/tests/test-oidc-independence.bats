@@ -61,6 +61,7 @@ setup() {
     # a provider's credential is a secretKeyRef the thin chart's extraEnv carries,
     # so it never appears here, and nothing here points the engine at itself.
     run helm template test "${REPO_ROOT}/helm/charts/dfe-extras/" \
+        -f "${REPO_ROOT}/argocd/values/common.yaml" \
         --show-only templates/engine-env.yaml \
         --set chartName=dfe-engine \
         --set oidc.enabled=true \
@@ -99,6 +100,7 @@ setup() {
     [ "$exit_code" -eq 0 ]
 
     helm template test "${REPO_ROOT}/helm/charts/dfe-extras/" \
+        -f "${REPO_ROOT}/argocd/values/common.yaml" \
         --set chartName=dfe-engine || exit_code=$?
     [ "$exit_code" -eq 0 ]
 }

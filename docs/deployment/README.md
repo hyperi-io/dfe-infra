@@ -101,7 +101,7 @@ flowchart TB
 
 - Bootstrap (`bootstrap/bootstrap.sh`) probes each dependency: StorageClass, cert-manager, External Secrets and Argo CD. A healthy controller on the cluster is adopted, otherwise we install our copy. What we installed is upgraded in place on every re-run, so a chart pin or an install flag reaches a live cluster. Argo CD is recognised by its release values, the Valkey cache by its labels, and cert-manager, External Secrets and MetalLB by the `dfe.hyperi.io/installed-by-bootstrap` annotation on their namespace. An adopted one is never reconfigured.
 - Layer 1 (`argocd/appsets/layer1-addons.yaml`, `layer2-data.yaml` and, on `scale`, `layer-scale.yaml`) is the addons and the backing services: ClickHouse, DocumentDB and Kafka where the tier has one. Only `layer2-data.yaml` adds the deploy repo's `infra/` overlay to its base charts.
-- `layer2-platform.yaml` adds the platform charts (`internal-ca`, `network-policies`, the Gateway config) with the same `infra/` overlay.
+- `layer2-platform.yaml` adds the platform charts (`internal-ca`, `network-policies`, the toolbox) and `layer2-edge.yaml` the gateway and the tunnel, both with the same `infra/` overlay.
 - Layer 2 (`argocd/appsets/layer2-apps.yaml`) is one Application per deploy-repo `values/*-values.yaml`, dfe-hyperdx included. Each is the component's thin chart over OCI, pinned by digest, beside `helm/charts/dfe-extras`, with the `$values` overlay layered last.
 
 The reasoning behind each ApplicationSet is in [ApplicationSets](appsets.md).
@@ -236,6 +236,7 @@ Pages to run and upgrade a deployment:
 
 | Page | Covers |
 |---|---|
+| [day-to-day.md](day-to-day.md) | check health, change a setting, restart, scale and read logs |
 | [toolbox.md](toolbox.md) | the troubleshooting image, pod and AWS bastion |
 | [stack-versioning.md](stack-versioning.md) | one pin selects a certified stack |
 | [upgrades.md](upgrades.md) | upgrade paths |
@@ -254,6 +255,7 @@ Pages for Kafka, ClickHouse and the managed backends:
 | [clickhouse.md](clickhouse.md) | ClickHouse targets |
 | [clickhouse-object-store.md](clickhouse-object-store.md) | ClickHouse on an object store |
 | [clickhouse-retention.md](clickhouse-retention.md) | ClickHouse retention and disk sizing |
+| [clickhouse-backup.md](clickhouse-backup.md) | ClickHouse backup and restore |
 | [clickhouse-keeper.md](clickhouse-keeper.md) | ClickHouse Keeper |
 | [clickhouse-tiering.md](clickhouse-tiering.md) | ClickHouse storage tiering |
 | [managed-backends.md](managed-backends.md) | managed Kafka, ClickHouse and object storage |

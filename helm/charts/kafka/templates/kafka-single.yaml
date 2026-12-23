@@ -159,65 +159,6 @@ spec:
             storage: {{ .Values.kafka.storage.size }}
 {{- else }}
 ---
-# Apache Kafka KRaft standalone: the broker Strimzi manages, run without the operator, as one combined broker and controller. The entrypoint formats storage and adds the SCRAM user (--add-scram).
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $name }}-config
-  labels:
-    {{- include "dfe-common.labels" . | nindent 4 }}
-data:
-  server.properties.template: |
-    process.roles=broker,controller
-    node.id=1
-    controller.quorum.voters=1@localhost:9094
-    # The controller listener is PLAINTEXT with no authorizer, so it binds loopback: the broker in this pod is the only quorum voter.
-    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://127.0.0.1:9094{{ if $tls }},SASL_SSL://:9093{{ end }}
-    advertised.listeners=SASL_PLAINTEXT://{{ $fqdn }}:9092{{ if $tls }},SASL_SSL://{{ $fqdn }}:9093{{ end }}
-    listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
-    controller.listener.names=CONTROLLER
-    inter.broker.listener.name=SASL_PLAINTEXT
-    sasl.enabled.mechanisms=SCRAM-SHA-512
-    sasl.mechanism.inter.broker.protocol=SCRAM-SHA-512
-    listener.name.sasl_plaintext.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
-    {{- if $tls }}
-    listener.name.sasl_ssl.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
-    listener.name.sasl_ssl.ssl.keystore.type=PEM
-    listener.name.sasl_ssl.ssl.keystore.location=/tmp/kafka-tls/keystore.pem
-    {{- end }}
-    log.dirs=/var/lib/kafka/data
-    offsets.topic.replication.factor=1
-    transaction.state.log.replication.factor=1
-    transaction.state.log.min.isr=1
-    default.replication.factor=1
-    min.insync.replicas=1
-    # No thread-pool dials: this tier runs on a 2-core broker, where they only add context switching.
-    num.partitions={{ include "dfe-kafka.partitions" . }}
-    log.retention.ms={{ include "dfe-kafka.retentionMs" . }}
-    log.retention.bytes={{ include "dfe-kafka.retentionBytes" . }}
-    message.max.bytes={{ include "dfe-kafka.messageMaxBytes" . }}
-    replica.fetch.max.bytes={{ include "dfe-kafka.messageMaxBytes" . }}
-    # On: this tier has no topic operator to create the receiver's dynamic {source}_land topics.
-    auto.create.topics.enable={{ .Values.kafka.profile.single.autoCreateTopics }}
-  entrypoint.sh: |
-    #!/bin/sh
-    set -e
-    DATA=/var/lib/kafka/data
-    CONF=/tmp/server.properties
-    sed -e "s|__USER__|${KAFKA_USER}|g" -e "s|__PASSWORD__|${KAFKA_PASSWORD}|g" \
-      /mnt/config/server.properties.template > "$CONF"
-    if [ -f /mnt/tls/tls.crt ]; then
-      mkdir -p /tmp/kafka-tls
-      (umask 077 && cat /mnt/tls/tls.key /mnt/tls/tls.crt > /tmp/kafka-tls/keystore.pem)
-      cp /mnt/tls/tls.crt /tmp/kafka-tls/loaded.crt
-    fi
-    if [ ! -f "$DATA/meta.properties" ]; then
-      CID=$(/opt/kafka/bin/kafka-storage.sh random-uuid)
-      /opt/kafka/bin/kafka-storage.sh format -t "$CID" -c "$CONF" \
-        --add-scram "SCRAM-SHA-512=[name=${KAFKA_USER},password=${KAFKA_PASSWORD}]"
-    fi
-    exec /opt/kafka/bin/kafka-server-start.sh "$CONF"
----
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -234,19 +175,25 @@ spec:
     metadata:
       labels:
         {{- include "dfe-common.labels" . | nindent 8 }}
+      annotations:
+        # The broker reads its config only at start.
+        checksum/config: {{ (include (print $.Template.BasePath "/kafka-single-config.yaml") . | fromYaml).data | toYaml | sha256sum }}
     spec:
       {{- include "dfe-common.scheduling" . | nindent 6 }}
-      {{- if $tls }}
-      # The image's appuser group, which reads the 0440 keypair.
+      # uid 1000 owns the files on every volume this tier has written, and its group reads the 0440 keypair.
       securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
-      {{- end }}
       containers:
         - name: kafka
-          image: "apache/kafka:{{ .Values.kafka.version }}{{ with .Values.kafka.imageDigest }}@{{ . }}{{ end }}"
+          image: {{ .Values.kafka.cliImage | quote }}
           command: ["/bin/sh", "/mnt/config/entrypoint.sh"]
           env:
+            # Root owns /opt/kafka in this image, so the default logs directory cannot be created.
+            - name: LOG_DIR
+              value: /tmp/kafka-logs
             - name: KAFKA_USER
               valueFrom:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: username }
