@@ -1052,7 +1052,7 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
 @pytest.mark.parametrize(
     ("overlay", "message"),
     [
-        ({"replicas": 2}, "replicas is 2"),
+        ({"replicaCount": 2}, "several pods with a wireguard listener"),
         (
             {"pki": {"mode": "external"}},
             "pki.mode is external with no pki.existingSecret",

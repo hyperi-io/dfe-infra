@@ -142,7 +142,7 @@ The NetworkPolicy bites because the culvert pods have `dfe.hyperi.io/egress-scop
 
 Past that, culvert authenticates each client:
 
-- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`. BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory, so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
+- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`. With one pod, BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory, so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for a one-pod tunnel on every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
 - OIDC. `vpn.oidc.enabled` with the issuer and client id, the client secret riding a pre-created Secret. It sits under `vpn` so the cloud overlays' top-level `oidc.enabled`, the gateway's edge OIDC ([aws-operations.md](aws-operations.md#admin-ui-exposure)), can't reach the tunnel. The client completes its login against the server's callback port, so add `{ name: oauth2-udp, port: 9000, protocol: TCP, exposed: true }` to `listeners`. The chart fails the render without it, and fails it outright if a values file still sets the old `oidc.issuer` or `oidc.clientId`.
 
 ## Reaching an appliance from the bastion
@@ -159,11 +159,25 @@ A `/32` goes stale, because every `dfe-ops bastion up` rebuilds the instance. `u
 
 So there's no hole at all when no bastion is up, and the one that exists names a single address. A packet reaches an appliance when something ROUTES the client range at the culvert pod, which takes the host network namespace. An ordinary pod can't do that from its own network namespace, and node root can. Behind that stands the appliance's ssh and TLS authentication.
 
-## One replica, and why
+## One pod or several
 
-The chart fails the render on more than one pod. WireGuard mints its server key inside the pod and sources it from no secrets backend, so a second replica issues client configs the first rejects and allocates the same tunnel addresses. OpenVPN alone can scale out on shared external PKI, but this chart runs the pair. The `replicas` key is deliberately not spelled `replicaCount`, because the scale profiles set that for every app and this one can't take it.
+A tunnel runs one pod unless you ask for more. WireGuard needs that, because each pod mints its own server key and a client config works against one key. An upgrade then drops every client until the new pod is up.
 
-The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID` and `SETUID`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
+OpenVPN on external PKI can run several, so an upgrade or a lost node costs a client a few seconds. Give the tunnel's values file:
+
+```yaml
+keda:
+  enabled: true        # two to six pods on CPU, set by minReplicaCount and maxReplicaCount
+listeners:
+  - { name: openvpn-udp, port: 1194, protocol: UDP, exposed: true, nodePort: 31194 }
+pki:
+  mode: external
+  existingSecret: dfe-culvert-pki   # ca.crt, server.crt, server.key, tc.key and crl.pem
+```
+
+The render fails where several pods can't work: a WireGuard listener, local PKI, `vpn.oidc.enabled`, or the PKI volume. To revoke a client, update `crl.pem` in the Secret. Each pod picks it up in about two minutes.
+
+The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
 
 ## Turning it on
 

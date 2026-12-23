@@ -29,9 +29,12 @@ scalo-service library (_weave.library).
     python3 scripts/tests/test_culvert_edge_vpn.py
 """
 
+import functools
 import ipaddress
+import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -39,7 +42,7 @@ import yaml
 from _charts import chart_dir
 from _expect import expect, standalone, summary
 from _gate import APPSETS, CLOUDS, INSTANCE, PROFILES, effective_env, golden
-from _weave import render_app, weave
+from _weave import CONTRACTS, render_app, weave
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 VALUES = REPO_ROOT / "argocd" / "values"
@@ -83,18 +86,29 @@ def default() -> list[dict]:
     return golden("culvert", "slim", "local")
 
 
-def render(overlay: dict) -> list[dict]:
+def render(overlay: dict, **options: object) -> list[dict]:
     """culvert on slim, on-prem, with ``overlay`` over the instance values it needs there."""
     body = {**INSTANCE["culvert"]["local"], **overlay}
     return render_app(
-        "culvert", "slim", "local", appset=APPSETS["culvert"], overlay=body
+        "culvert", "slim", "local", appset=APPSETS["culvert"], overlay=body, **options
     )
 
 
-def fails(overlay: dict) -> str:
+@functools.cache
+def _scalable() -> tuple[tempfile.TemporaryDirectory, Path]:
+    """culvert's contract without its one-pod flag, in a scratch directory."""
+    contract = json.loads((CONTRACTS / "culvert.json").read_text(encoding="utf-8"))
+    contract["singleton"] = False
+    scratch = tempfile.TemporaryDirectory(prefix="dfe-culvert-")
+    path = Path(scratch.name) / "culvert.json"
+    path.write_text(json.dumps(contract), encoding="utf-8", newline="\n")
+    return scratch, path
+
+
+def fails(overlay: dict, **options: object) -> str:
     """The message of a render that MUST fail."""
     try:
-        render(overlay)
+        render(overlay, **options)
     except weave().WeaveError as refused:
         return str(refused)
     raise SystemExit(f"culvert was expected to refuse {overlay}")
@@ -475,7 +489,7 @@ def test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart() -> None:
         "the appset turns the thin chart's pki volume on off the cloud fact",
         '{{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}' in appset
         and "writablePaths:\n                pki:\n                  persistence:\n"
-        "                    enabled: true"
+        "                    enabled: {{ not $scaled }}"
         in appset,
         "no cloud-gated writablePaths.pki block in layer2-edge.yaml",
     )
@@ -637,27 +651,96 @@ def test_the_old_oidc_path_is_refused_by_name() -> None:
     )
 
 
-def test_it_holds_at_one_replica() -> None:
-    err = fails({"replicas": 2})
-    expect(
-        "a second replica is refused",
-        "WireGuard mints its server key" in err,
-        err.strip()[-200:],
-    )
+# OpenVPN alone on external PKI, which is what several pods can serve.
+SEVERAL_PODS = {
+    "keda": {"enabled": True},
+    "listeners": [
+        {"name": "openvpn-udp", "port": 1194, "protocol": "UDP", "exposed": True}
+    ],
+    "pki": {"mode": "external", "existingSecret": "dfe-culvert-pki"},
+}
+
+
+def test_several_pods_are_refused_where_only_one_can_work() -> None:
+    oidc = {
+        "enabled": True,
+        "issuer": "https://idp.example.com",
+        "clientId": "dfe-culvert",
+        "existingSecret": "culvert-oidc",
+    }
+    claim = {"pki": {"persistence": {"enabled": True}}}
+    for case, overlay, reason in (
+        (
+            "WireGuard",
+            {**SEVERAL_PODS, "listeners": INSTANCE["culvert"]["local"]["listeners"]},
+            "mints its own WireGuard server key",
+        ),
+        ("local PKI", {**SEVERAL_PODS, "pki": {"mode": "local"}}, "mint its own CA"),
+        (
+            "OIDC sign-in",
+            {
+                **SEVERAL_PODS,
+                "vpn": {"oidc": oidc},
+                "listeners": [*SEVERAL_PODS["listeners"], OIDC_LISTENERS[2]],
+            },
+            "browser's sign-in reply",
+        ),
+        ("a claim", {**SEVERAL_PODS, "writablePaths": claim}, "can mount that claim"),
+        (
+            "a fixed count",
+            {**SEVERAL_PODS, "keda": {}, "replicaCount": 2, "pki": {"mode": "local"}},
+            "mint its own CA",
+        ),
+    ):
+        err = fails(overlay, contract=_scalable()[1])
+        expect(f"several pods with {case} are refused", reason in err, err[-300:])
+
+
+def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
+    """The scale profile sets two replicas for every app, and WireGuard can't take them."""
+    options = {"appset": APPSETS["culvert"], "contract": _scalable()[1]}
+    for cloud in CLOUDS:
+        alone = INSTANCE["culvert"].get(cloud, {})
+        still = render_app("culvert", "scale", cloud, overlay=alone, **options)
+        kinds = {doc["kind"] for doc in still}
+        replicas = one(still, "Deployment", "dfe-culvert")["spec"]["replicas"]
+        expect(
+            f"scale/{cloud}: one pod until an instance asks",
+            replicas == 1 and "ScaledObject" not in kinds,
+            f"got {replicas} replicas, {sorted(kinds)}",
+        )
+        several = render_app("culvert", "scale", cloud, overlay=SEVERAL_PODS, **options)
+        scaler = one(several, "ScaledObject", "dfe-culvert-scaler")["spec"]
+        bounds = (scaler["minReplicaCount"], scaler["maxReplicaCount"])
+        expect(
+            f"scale/{cloud}: KEDA holds two to six pods on CPU",
+            bounds == (2, 6) and [t["type"] for t in scaler["triggers"]] == ["cpu"],
+            f"got {scaler}",
+        )
+        strategy = one(several, "Deployment", "dfe-culvert")["spec"]["strategy"]
+        kinds = {doc["kind"] for doc in several}
+        expect(
+            f"scale/{cloud}: a new pod starts before an old one stops",
+            strategy["type"] == "RollingUpdate"
+            and "PodDisruptionBudget" in kinds
+            and "PersistentVolumeClaim" not in kinds,
+            f"got {strategy}, {sorted(kinds)}",
+        )
 
 
 def test_it_replaces_in_place_and_rolls_on_a_config_change() -> None:
-    """The contract declares culvert a singleton, so it replaces in place on every
-    profile and cloud, and a config change checksums into the pod template."""
+    """One pod holding its volume can't run beside its replacement, and a config
+    change checksums into the pod template."""
     for profile in PROFILES:
         for cloud in CLOUDS:
-            spec = one(golden("culvert", profile, cloud), "Deployment", "dfe-culvert")[
-                "spec"
-            ]
+            docs = golden("culvert", profile, cloud)
+            if not any(doc["kind"] == "PersistentVolumeClaim" for doc in docs):
+                continue
+            strategy = one(docs, "Deployment", "dfe-culvert")["spec"]["strategy"]
             expect(
                 f"{profile}/{cloud}: it replaces in place",
-                spec["strategy"] == {"type": "Recreate"},
-                f"got {spec['strategy']!r}",
+                strategy == {"type": "Recreate"},
+                f"got {strategy!r}",
             )
     before = one(default(), "Deployment", "dfe-culvert")["spec"]["template"]["metadata"]
     after = one(
@@ -812,7 +895,8 @@ def main() -> int:
         test_every_moved_oidc_field_is_refused_on_the_old_path()
         test_the_cascades_edge_oidc_switch_is_harmless_to_the_tunnel()
         test_the_old_oidc_path_is_refused_by_name()
-        test_it_holds_at_one_replica()
+        test_several_pods_are_refused_where_only_one_can_work()
+        test_an_openvpn_tunnel_scales_only_where_it_asks_to()
         test_it_replaces_in_place_and_rolls_on_a_config_change()
         test_it_renders_on_every_profile_it_is_offered_in()
         test_the_receiver_gains_a_third_exposure_rendering()

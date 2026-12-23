@@ -157,9 +157,14 @@ ADMIN_REACH = (22, 443)
 # reached; hyperi-io/culvert#40 is the peer class that would carry it, and
 # `join` refuses until it lands. `hub` routes instead and needs none of it.
 ADMIN_PEER_SUPPORTED = False
-# The WireGuard /24 culvert carves out of vpn.clientCIDR, read off the pod's own
-# environment rather than recomputed here (dfe-extras culvert-env.yaml).
+# The /24 each tunnel takes out of vpn.clientCIDR, as the pod runs with it
+# rather than recomputed here (dfe-extras culvert-env.yaml).
 WG_NETWORK_ENV = "CULVERT_WG_NETWORK"
+# Each OpenVPN listener's network, and the status file listing its clients.
+OPENVPN_LISTENERS = {
+    "CULVERT_UDP_NETWORK": "/var/log/vpn/status.log",
+    "CULVERT_TCP_NETWORK": "/var/log/vpn/status-tcp.log",
+}
 
 
 class BastionError(RuntimeError):
@@ -385,8 +390,8 @@ def _namespace(args: argparse.Namespace) -> str:
     return getattr(args, "namespace", None) or CULVERT_NAMESPACE
 
 
-def _culvert_pod(namespace: str) -> str:
-    """The running culvert pod, by the chart's own selector labels."""
+def _culvert_pods(namespace: str) -> list[str]:
+    """The running culvert pods, by the chart's own selector labels."""
     result = _kubectl(
         [
             "-n",
@@ -397,16 +402,21 @@ def _culvert_pod(namespace: str) -> str:
             CULVERT_SELECTOR,
             "--field-selector=status.phase=Running",
             "-o",
-            "jsonpath={.items[0].metadata.name}",
+            "jsonpath={.items[*].metadata.name}",
         ]
     )
-    pod = result.stdout.strip()
-    if result.returncode != 0 or not pod:
+    pods = result.stdout.split()
+    if result.returncode != 0 or not pods:
         raise BastionError(
             f"no running culvert pod in namespace {namespace} -- the fleet tunnel is"
             " an opt-in app (docs/deployment/edge-vpn.md), so deploy it before joining"
         )
-    return pod
+    return pods
+
+
+def _culvert_pod(namespace: str) -> str:
+    """The culvert pod WireGuard runs in: a tunnel with WireGuard has one pod."""
+    return _culvert_pods(namespace)[0]
 
 
 def _culvert(namespace: str, pod: str, argv: list[str]) -> str:
@@ -419,67 +429,55 @@ def _culvert(namespace: str, pod: str, argv: list[str]) -> str:
     return result.stdout
 
 
-def _pod_body(namespace: str, pod: str) -> dict:
-    """One `kubectl get pod -o json`, parsed -- the single read every fact
-    below comes off, because a second call could answer about a different pod
-    after a roll."""
-    result = _kubectl(["-n", namespace, "get", "pod", pod, "-o", "json"])
+def _pod_setting(namespace: str, pod: str, name: str) -> str:
+    """One setting culvert is running with, or "" when it is unset.
+
+    Asked of the pod rather than read off its spec, because the chart passes the
+    settings through a ConfigMap the spec only names.
+    """
+    result = _kubectl(["-n", namespace, "exec", pod, "--", "printenv", name])
+    if result.returncode == 0:
+        return result.stdout.strip()
+    # printenv exits 1 for an unset name, which kubectl reports on stderr.
+    if "exit code 1" in result.stderr:
+        return ""
+    raise BastionError(
+        f"cannot read {name} from the culvert pod {pod}: {result.stderr.strip()}"
+    )
+
+
+def _pod_place(namespace: str, pod: str) -> tuple[str, str]:
+    """The culvert pod's own address, and the node it runs on."""
+    place = "jsonpath={.status.podIP} {.spec.nodeName}"
+    result = _kubectl(["-n", namespace, "get", "pod", pod, "-o", place])
     if result.returncode != 0:
         raise BastionError(
             f"cannot read the culvert pod {pod}: {result.stderr.strip()}"
         )
-    try:
-        body = json.loads(result.stdout or "{}")
-    except json.JSONDecodeError as error:
-        raise BastionError(
-            f"the culvert pod {pod} returned no readable JSON"
-        ) from error
-    return body if isinstance(body, dict) else {}
-
-
-def _pod_env(body: dict) -> dict[str, str]:
-    """The first container's environment, as a flat map."""
-    containers = (body.get("spec") or {}).get("containers") or [{}]
-    return {
-        str(item.get("name")): str(item.get("value", ""))
-        for item in containers[0].get("env") or []
-    }
-
-
-def _route_facts(namespace: str, pod: str) -> tuple[str, str]:
-    """The culvert pod's own address and the client range it forwards into."""
-    body = _pod_body(namespace, pod)
-
-    pod_ip = str((body.get("status") or {}).get("podIP") or "")
+    pod_ip, _, node = result.stdout.strip().partition(" ")
     if not pod_ip:
         raise BastionError(
             f"the culvert pod {pod} carries no podIP yet -- wait for it to be Running"
         )
-
-    env = _pod_env(body)
-    client_range = env.get(WG_NETWORK_ENV, "")
-    if not client_range:
-        raise BastionError(
-            f"the culvert pod {pod} carries no {WG_NETWORK_ENV}, so the tunnel runs no WireGuard"
-            " listener and there is no client range to route"
-        )
-
-    # Both values are read off a pod spec and then spliced into a root shell
-    # command over SSM, so anyone able to create a pod matching the selector
-    # chooses what is run -- they are parsed here rather than trusted.
+    # Spliced into a root shell command over SSM, so anyone able to create a pod
+    # matching the selector chooses it -- parsed here rather than trusted.
     try:
         ipaddress.ip_address(pod_ip)
     except ValueError as error:
         raise BastionError(
             f"the culvert pod {pod} reports {pod_ip!r} as its podIP, which is not an address"
         ) from error
+    return pod_ip, node
+
+
+def _client_range(pod: str, name: str, value: str) -> str:
+    """A tunnel's client range, parsed for the same reason as the pod's address."""
     try:
-        ipaddress.ip_network(client_range, strict=False)
+        return str(ipaddress.ip_network(value, strict=False))
     except ValueError as error:
         raise BastionError(
-            f"the culvert pod {pod} carries {WG_NETWORK_ENV}={client_range!r}, which is not a CIDR"
+            f"the culvert pod {pod} carries {name}={value!r}, which is not a CIDR"
         ) from error
-    return pod_ip, client_range
 
 
 def _covers(client_range: str, address: str) -> bool:
@@ -543,13 +541,13 @@ def _write_admin_cidr(value: str) -> None:
         )
 
 
-def _live_admin_cidr(namespace: str) -> str | None:
-    """What culvert is RUNNING with, or None when the tunnel is not deployed."""
+def _live_admin_cidrs(namespace: str) -> set[str] | None:
+    """What the culvert pods are RUNNING with, or None when no tunnel is deployed."""
     try:
-        pod = _culvert_pod(namespace)
+        pods = _culvert_pods(namespace)
     except BastionError:
         return None
-    return _pod_env(_pod_body(namespace, pod)).get(ADMIN_CIDR_ENV, "")
+    return {_pod_setting(namespace, pod, ADMIN_CIDR_ENV) for pod in pods}
 
 
 def _wait_for_admin_cidr(
@@ -567,10 +565,14 @@ def _wait_for_admin_cidr(
     """
     deadline = time.monotonic() + timeout
     while True:
-        live = _live_admin_cidr(namespace)
+        try:
+            live = _live_admin_cidrs(namespace)
+        except BastionError:
+            # A pod that cannot answer mid-roll proves neither state.
+            live = set()
         if live is None:
             return None
-        if live == expected:
+        if live == {expected}:
             return True
         if time.monotonic() >= deadline:
             return False
@@ -622,7 +624,7 @@ def _close_admin_hole(namespace: str, *, timeout: float) -> int:
         return 0
     if not landed:
         print(
-            f"  [FAIL] admin range: culvert still carries {ADMIN_CIDR_ENV} -- remove the"
+            f"  [FAIL] admin range: culvert was not seen without {ADMIN_CIDR_ENV} -- remove the"
             f" {ADMIN_CIDR_ANNOTATION} annotation on {CLUSTER_SECRET} by hand",
             file=sys.stderr,
         )
@@ -674,8 +676,58 @@ def _handshake(epoch: str) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
 
 
+def _openvpn_clients(status: str) -> list[dict[str, str]]:
+    """The clients in one OpenVPN status file (version 3, tab separated)."""
+    clients: list[dict[str, str]] = []
+    for line in status.splitlines():
+        fields = line.split("\t")
+        if fields[0] != "CLIENT_LIST" or len(fields) < 9 or not fields[8].isdigit():
+            continue
+        clients.append(
+            {
+                "name": fields[1],
+                "address": fields[3],
+                "seen": f"connected {_handshake(fields[8])}",
+                "since": fields[8],
+            }
+        )
+    return clients
+
+
+def _fleet(namespace: str) -> list[dict[str, str]]:
+    """Every client on every pod, with the pod holding it and its tunnel's range.
+
+    A client that moved stays listed on its old pod until that pod times it out,
+    so the newest connection under an OpenVPN name wins.
+    """
+    peers: list[dict[str, str]] = []
+    clients: dict[str, dict[str, str]] = {}
+    for pod in _culvert_pods(namespace):
+        wireguard = _pod_setting(namespace, pod, WG_NETWORK_ENV)
+        if wireguard:
+            tunnel = {
+                "pod": pod,
+                "range": _client_range(pod, WG_NETWORK_ENV, wireguard),
+            }
+            peers += [
+                {**peer, "seen": f"handshake {peer['handshake']}", **tunnel}
+                for peer in _peers(namespace, pod)
+            ]
+        for name, status_file in OPENVPN_LISTENERS.items():
+            network = _pod_setting(namespace, pod, name)
+            if not network:
+                continue
+            tunnel = {"pod": pod, "range": _client_range(pod, name, f"{network}/24")}
+            status = _culvert(namespace, pod, ["cat", status_file])
+            for client in _openvpn_clients(status):
+                held = clients.get(client["name"])
+                if held is None or int(client["since"]) > int(held["since"]):
+                    clients[client["name"]] = {**client, **tunnel}
+    return sorted([*peers, *clients.values()], key=lambda peer: peer["name"])
+
+
 def _peers(namespace: str, pod: str) -> list[dict[str, str]]:
-    """Every peer on the hub: name, tunnel address and last handshake.
+    """Every WireGuard peer on the hub: name, tunnel address and last handshake.
 
     Joined on the tunnel address rather than read out of wg0.conf, because that
     file carries the server's own private key and none of this needs it.
@@ -990,17 +1042,17 @@ def cmd_bastion_join(args: argparse.Namespace) -> int:
 def cmd_bastion_peers(args: argparse.Namespace) -> int:
     namespace = _namespace(args)
     try:
-        peers = _peers(namespace, _culvert_pod(namespace))
+        peers = _fleet(namespace)
     except BastionError as error:
         print(f"dfe-ops bastion: {error}", file=sys.stderr)
         return 1
     if not peers:
         print("dfe-ops bastion: the hub has no peers", file=sys.stderr)
         return 0
-    print(f"{'name':<28} {'tunnel address':<16} last handshake", file=sys.stderr)
+    print(f"{'name':<28} {'tunnel address':<16} {'last seen':<32} pod", file=sys.stderr)
     for peer in peers:
         print(
-            f"{peer['name']:<28} {peer['address']:<16} {peer['handshake']}",
+            f"{peer['name']:<28} {peer['address']:<16} {peer['seen']:<32} {peer['pod']}",
             file=sys.stderr,
         )
     return 0
@@ -1019,20 +1071,24 @@ def cmd_bastion_hub(args: argparse.Namespace) -> int:
                 f"port {args.port} is outside the admin class's reach {list(ADMIN_REACH)}"
                 " (peers.classes.admin.reach in dfe-extras' culvert defaults)"
             )
-        pod = _culvert_pod(namespace)
-        peers = _peers(namespace, pod)
+        peers = _fleet(namespace)
         peer = next((p for p in peers if p["name"] == args.peer), None)
         if peer is None:
             names = ", ".join(p["name"] for p in peers) or "(none)"
             raise BastionError(
                 f"unknown peer {args.peer!r} -- the hub carries: {names}"
             )
-        pod_ip, client_range = _route_facts(namespace, pod)
+        client_range = peer["range"]
         if not _covers(client_range, peer["address"]):
             raise BastionError(
                 f"peer {peer['name']} is at {peer['address']}, outside the {client_range} the hub"
                 " forwards -- a route to that range would not carry it"
             )
+        # Every pod hands out the same range, so with several the route is this
+        # client's address alone, at the pod that holds it.
+        if len(_culvert_pods(namespace)) > 1:
+            client_range = f"{peer['address']}/32"
+        pod_ip, node = _pod_place(namespace, peer["pod"])
         _program_hub_route(instance_id, client_range, pod_ip)
     except BastionError as error:
         print(f"dfe-ops bastion: {error}", file=sys.stderr)
@@ -1043,7 +1099,7 @@ def cmd_bastion_hub(args: argparse.Namespace) -> int:
     # address is not known then. The logged shell is the session that can.
     print(
         f"dfe-ops bastion: {client_range} routed at the culvert pod {pod_ip}; {peer['name']} is at"
-        f" {peer['address']}:{args.port} through the tunnel, last handshake {peer['handshake']}",
+        f" {peer['address']}:{args.port} through the tunnel, {peer['seen']}",
         file=sys.stderr,
     )
     reach = (
@@ -1056,7 +1112,7 @@ def cmd_bastion_hub(args: argparse.Namespace) -> int:
     # DESTINATION up, so the tunnel range also needs a VPC route at the culvert
     # node's interface with that interface's source/destination check off.
     print(
-        f"The VPC must also route {client_range} at the culvert node's network interface, with that"
+        f"The VPC must also route {client_range} at node {node}'s network interface, with that"
         " interface's source/destination check off, or the packet never leaves the subnet.",
         file=sys.stderr,
     )
