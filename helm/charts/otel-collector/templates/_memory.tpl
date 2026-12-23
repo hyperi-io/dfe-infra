@@ -50,11 +50,25 @@ GOMEMLIMIT: the Go soft heap ceiling, the same 80% the memory_limiter enforces.
 {{- end -}}
 
 {{/*
-sending_queue depth in batches: a quarter of the container limit in MiB, taking
-a 1024-record batch of log lines as about a MiB.
+sending_queue depth in records: a quarter of the container limit, taking 1024
+log lines as about a MiB.
 */}}
-{{- define "otel-collector.queueSize" -}}
-{{- div (atoi (include "otel-collector.memMib" .)) 4 -}}
+{{- define "otel-collector.queueRecords" -}}
+{{- mul (div (atoi (include "otel-collector.memMib" .)) 4) 1024 -}}
+{{- end -}}
+
+{{/*
+An exporter's sending_queue, which also batches, from (dict "batching" .Values.batching
+"records" <queue depth> "minRecords" <batch size>). Depth and batch count records, so the
+depth bounds memory whatever size of request arrives.
+*/}}
+{{- define "otel-collector.sendingQueue" -}}
+sending_queue:
+  sizer: items
+  queue_size: {{ .records }}
+  batch:
+    flush_timeout: {{ .batching.flushTimeout }}
+    min_size: {{ .minRecords }}
 {{- end -}}
 
 {{/*
