@@ -55,7 +55,7 @@ GATEWAY_NAMESPACE = "envoy-gateway-system"
 EDGE_TLS = "dfe-wildcard-tls"
 # Scopes the gateway chart requests when a provider names none.
 DEFAULT_SCOPES = ["openid", "email", "profile", "groups"]
-# dfe-engine's infrastructure read-only group (docs/control-plane/rbac-vocabulary.md).
+# dfe-engine's infrastructure read-only group (dfe-engine/docs/control-plane/rbac-vocabulary.md).
 # Argo's admins are adminGroups, read off the policy the gateway renders from it.
 VIEWER_GROUP = "dfe-infra-viewers"
 ADMIN_ROLE = "role:admin"

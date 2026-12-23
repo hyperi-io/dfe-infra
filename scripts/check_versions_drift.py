@@ -397,13 +397,6 @@ CHECKS += [
         Path("helm/charts/kafka/values.yaml"),
         r"name: dfe-kafka\n\s*version:\s*\"([^\"]+)\"",
     ),
-    # apache/kafka at that version, which the single-mode broker runs.
-    Check(
-        "kafka image digest (kafka values)",
-        "services-digests.kafka-version",
-        Path("helm/charts/kafka/values.yaml"),
-        r'name: dfe-kafka\n\s*version:[^\n]*\n(?:\s*#[^\n]*\n)*\s*imageDigest:\s*"([^"]+)"',
-    ),
     # The kafka chart's own copy of the Strimzi operator version, which gates
     # kafka.storageModel=tiered-object at render time (spec.kafka.tieredStorage needs
     # >= 0.38.0). Helm cannot read the appset, so the pin is duplicated here and

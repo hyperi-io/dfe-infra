@@ -782,7 +782,7 @@ registry: ghcr.io/hyperi-io
 ## expands into the per-component version set. track-latest is the opt-in daemon
 ## roll to the newest certified stack tag.
 version:
-  pin: 2.2.6-rc.15
+  pin: 2.2.6
   # track: latest
   # allow_prerelease: "false"
 
@@ -818,6 +818,13 @@ secrets:
   backend: openbao           # openbao | aws-sm | none (bootstrap.sh accepts these three)
   ref: ""                    # base path; estate context, blank in the template
 
+## NOTIFICATIONS -- where Argo CD posts a JSON notice when an app is Degraded, its
+## sync failed or its chart will not render. webhook_ref is the secrets-store path
+## of the webhook URL, held under the key url. Empty sends nothing, and is refused
+## when tags.environment is prod and secrets.backend is not none.
+notifications:
+  webhook_ref: ""
+
 ## OVERLAY -- optional private-context ref (fleet-scale ops, per-env config repo).
 ## Blank in the committed template; its value points at a private repo.
 overlay: ""
@@ -827,7 +834,7 @@ overlay: ""
 ## a dfe-schemas definition, that declares its own TTL overrides it. Read by both
 ## platforms: k8s -> DFE_CLICKHOUSE_DEFAULT_TTL_DAYS, docker-vm the same key.
 ## Retention is time-only, so the ClickHouse volume has to hold the whole
-## window: docs/deployment/clickhouse.md, "Sizing the disk".
+## window: docs/deployment/clickhouse-retention.md#sizing-the-disk.
 retention:
   default_ttl_days: 90
 
