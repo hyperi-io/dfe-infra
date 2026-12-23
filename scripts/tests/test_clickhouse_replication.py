@@ -75,8 +75,9 @@ READ_ONLY_WORDS = {
     "wchs",
 }
 
-# The keys clickhouse-operator v0.0.8 writes itself (templates/base.yaml.tmpl, cluster.yaml.tmpl).
-OPERATOR_VERSION = "0.0.8"
+# The keys clickhouse-operator v0.0.9 writes itself (templates/base.yaml.tmpl, cluster.yaml.tmpl).
+# It also writes one merge_tree setting, which our own merge_tree keys merge with.
+OPERATOR_VERSION = "0.0.9"
 OPERATOR_OWNED = ("macros", "remote_servers", "user_directories", "zookeeper")
 
 
