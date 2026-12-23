@@ -15,7 +15,7 @@ The gateway has an init container that waits for dfe-engine's `/readyz`, up to `
 
 With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gateway.pdb`, `maxUnavailable` 1). A budget on one replica would block every drain, so nothing renders below 2. The DaemonSet has none.
 
-`gateway.debugExporter` adds the `debug` exporter to the traces and logs pipelines. It prints a line per batch, so it is off.
+`gateway.debugExporter` adds the `debug` exporter to the traces and logs pipelines. It prints a line per request, so it is off.
 
 ## Memory and retry limits
 
@@ -23,9 +23,11 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 - `memory_limiter` `limit_mib` is 80% of it, and `spike_limit_mib` is 20%.
 - `GOMEMLIMIT` is the same 80%. The Go runtime otherwise sizes its heap against the node, not the container.
-- The DaemonSet's and provider-logs' export queue holds one batch per 4 MiB of the limit. A batch is 1024 records.
+- The DaemonSet's and provider-logs' export queue holds a quarter of the limit, counted as 1024 records a MiB.
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
+
+Each exporter batches in its own queue. ClickHouse takes an insert of 8,192 records or more and an OTLP hop 1,024 or more, because a gRPC message is capped at 4 MiB. A smaller batch goes 5 seconds after its first record. `batching` in the chart's values sets all three.
 
 Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 

@@ -285,7 +285,9 @@ edge:
       ## family, its source ranges `allow` -- tier 2, billed per GB processed,
       ## bucket L against terabytes a day. gateway: receiver.<domain> on the
       ## gateway, http only, the on-prem default. tunnel: no public door.
-      door: loadbalancer       # loadbalancer | gateway | tunnel
+      ## A list opens several, so [tunnel, loadbalancer] takes senders over
+      ## the VPN and the internet.
+      door: loadbalancer       # loadbalancer | gateway | tunnel, or a list
       ## CIDRs. EMPTY IS CLOSED on door loadbalancer (no load balancer renders)
       ## and on an internet-facing gateway; on-prem the gateway fences nothing.
       ## A /0 admits the whole internet and render_dial.py warns.

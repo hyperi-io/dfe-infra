@@ -143,6 +143,31 @@ def test_a_root_that_names_neither_writes_neither() -> None:
 
 
 @pytest.mark.parametrize(
+    ("serves", "named", "wanted"),
+    [
+        ("10.43.0.0/16", "", "10.43.0.0/16"),
+        ("fd00::/108\n10.43.0.0/16", "", "10.43.0.0/16"),
+        ("10.43.0.0/16", SERVICE, SERVICE),
+        ("fd00::/108", "", ""),
+    ],
+    ids=["read off the cluster", "dual stack", "the root's own wins", "IPv6 alone"],
+)
+def test_an_unnamed_service_range_is_read_off_the_cluster(
+    tmp_path: Path, serves: str, named: str, wanted: str
+) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(
+        f"#!/bin/sh\n[ \"$2 $3\" = 'servicecidrs kubernetes' ] && echo '{serves}'\n",
+        encoding="utf-8",
+    )
+    kubectl.chmod(0o755)
+    done = _run_block(PATH=f"{tmp_path}:/usr/bin:/bin", DFE_SERVICE_CIDR=named)
+    assert done.returncode == 0, done.stderr
+    line = done.stdout.splitlines()[1]
+    assert line == (f'{SERVICE_KEY}: "{wanted}"' if wanted else "")
+
+
+@pytest.mark.parametrize(
     "value",
     ["10.90.0.0", "10.90.0.0/16,10.91.0.0/16", "0.0.0.0/0", "10.90.0.0/33", "fd00::/8"],
 )

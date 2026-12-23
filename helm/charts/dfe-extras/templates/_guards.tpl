@@ -63,6 +63,16 @@ template reads it.
 {{- end -}}
 
 {{/*
+dfe-extras.ingestDoors -- the doors exposure.groups.ingest.door names, one or a list, as {"items": [...]}.
+*/}}
+{{- define "dfe-extras.ingestDoors" -}}
+{{- $ingest := .Values.exposure.groups.ingest | default dict -}}
+{{- $doors := list -}}
+{{- range ternary $ingest.door (list (toString $ingest.door)) (kindIs "slice" $ingest.door) }}{{ $doors = append $doors (toString .) }}{{ end -}}
+{{- dict "items" (uniq $doors) | toJson -}}
+{{- end -}}
+
+{{/*
 dfe-extras.receiverExposureGuard -- the receiver's door, refused where it would
 not do what it says.
 
@@ -78,9 +88,9 @@ Kubernetes filters on loadBalancerSourceRanges for a LoadBalancer only, a named 
 them, and a deny list on that door could land only in the receiver's server.ip_filter, which no values layer
 reaches, so each is refused rather than ignored.
 
-Door gateway routes through an HTTPRoute serving the listener named `http`, so any other exposed listener has no
-path and the render fails. Door tunnel is not caught: the tunnel delivers a client onto the pod network and it
-dials the ClusterIP.
+Door gateway on its own routes through an HTTPRoute serving the listener named `http`, so any other exposed
+listener has no path and the render fails. Beside another door it isn't caught: the tunnel delivers a client
+onto the pod network and it dials the ClusterIP, and the load balancer carries every public port.
 */}}
 {{- define "dfe-extras.receiverExposureGuard" -}}
 {{- if not (kindIs "invalid" .Values.exposure.mode) }}
@@ -93,9 +103,14 @@ dials the ClusterIP.
 {{- if not (kindIs "bool" $ingest.enabled) }}
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.enabled is %v (a %s), not a bool -- a quoted \"false\" is truthy and would open the door. Write true or false unquoted" $ingest.enabled (kindOf $ingest.enabled)) }}
 {{- end }}
-{{- $door := toString $ingest.door }}
+{{- $doors := (include "dfe-extras.ingestDoors" . | fromJson).items }}
+{{- if not $doors }}
+{{- fail "dfe-receiver: exposure.groups.ingest.door is an empty list -- name loadbalancer, gateway or tunnel, or set exposure.groups.ingest.enabled: false for no door" }}
+{{- end }}
+{{- range $door := $doors }}
 {{- if not (has $door (list "loadbalancer" "gateway" "tunnel")) }}
-{{- fail (printf "dfe-receiver: exposure.groups.ingest.door is %q -- it takes loadbalancer, gateway or tunnel" $door) }}
+{{- fail (printf "dfe-receiver: exposure.groups.ingest.door is %q -- it takes loadbalancer, gateway or tunnel, or a list of them" $door) }}
+{{- end }}
 {{- end }}
 {{- range $list := list "allow" "deny" }}
 {{- $value := index $ingest $list }}
@@ -122,7 +137,7 @@ dials the ClusterIP.
 {{- fail (printf "dfe-receiver: publicService.%s is set, and nothing renders the receiver's load balancer from it -- set exposure.public.%s instead (docs/ingest-edge.md)" $key (get $renamed $key | default $key)) }}
 {{- end }}
 {{- end }}
-{{- $loadbalancer := and $ingest.enabled (eq $door "loadbalancer") }}
+{{- $loadbalancer := and $ingest.enabled (has "loadbalancer" $doors) }}
 {{- $type := toString ($pub.serviceType | default "LoadBalancer") }}
 {{- if and $loadbalancer $ingest.allow (ne $type "LoadBalancer") }}
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.allow is set with exposure.public.serviceType %q, and Kubernetes only filters on loadBalancerSourceRanges for a LoadBalancer -- set serviceType: LoadBalancer, or exposure.groups.ingest.door: tunnel and put the allow list in front of the node ports yourself" $type) }}
@@ -146,7 +161,7 @@ dials the ClusterIP.
 {{- fail "dfe-receiver: exposure.public.eipAllocations is set and exposure.public.annotations does not set service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing -- an Elastic IP attaches only to an internet-facing NLB" }}
 {{- end }}
 {{- end }}
-{{- if and $ingest.enabled (eq $door "gateway") }}
+{{- if and $ingest.enabled (eq (join "," $doors) "gateway") }}
 {{- range .Values.listeners }}
 {{- if and .exposed (ne .name "http") }}
 {{- fail (printf "dfe-receiver: listener %q (%v/%s) is exposed but exposure.groups.ingest.door is gateway, and the cluster Gateway routes only the http listener. Either set door: loadbalancer so it gets the receiver's own load balancer, or add a dedicated Gateway listener plus a TCPRoute/UDPRoute for it and mark this listener exposed: false." .name .port (.protocol | default "TCP")) }}

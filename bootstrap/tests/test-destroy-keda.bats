@@ -19,6 +19,7 @@
 #   nodeclaim-polls    how many NodeClaim listings still show two NodeClaims once
 #                      karpenter-pools is deleted; before that they always show
 #   nodeclaims-unreadable  listing the NodeClaims fails
+#   pools-polls        how many listings of the karpenter-pools Application still show it
 #   owner-patch-refused  patching an Application by its plain name fails
 #   pdbs               "<namespace>|<name>" PodDisruptionBudgets
 #   pods               "<namespace>|<name>|<karpenter.sh/do-not-disrupt>" pods
@@ -122,6 +123,12 @@ case "$*" in
         ;;
     "-n "*" delete services "*)
         cat "${STUB_DIR}/held-polls" > "${STUB_DIR}/deleted-${2}-${5}" 2>/dev/null || echo 0 > "${STUB_DIR}/deleted-${2}-${5}"
+        ;;
+    "-n argocd get applications.argoproj.io karpenter-pools-dfe-aws-test "*)
+        left="$(cat "${STUB_DIR}/pools-polls" 2>/dev/null || echo 0)"
+        (( left > 0 )) || exit 0
+        echo $((left - 1)) > "${STUB_DIR}/pools-polls"
+        echo application.argoproj.io/karpenter-pools-dfe-aws-test
         ;;
     "-n argocd get applications.argoproj.io "*)
         if [[ -f "${STUB_DIR}/stuck" && ! -f "${STUB_DIR}/patched" ]]; then
@@ -748,6 +755,43 @@ instances() {
     [ "${BASH_REMATCH[1]}" -le 605 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io --all --wait=false"* ]]
     [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "Karpenter's controller goes only once the pools' Application is gone, as it alone clears their finalizers" {
+    karpenter_deployment 1
+    echo 2 > "${STUB_DIR}/pools-polls"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    local log_text last_pools controller
+    log_text="$(log)"
+    last_pools="$(last_line_of '-n argocd get applications.argoproj.io karpenter-pools-dfe-aws-test --ignore-not-found -o name' "${log_text}")"
+    controller="$(line_of '-n argocd delete applications.argoproj.io --all' "${log_text}")"
+    [ -n "${last_pools}" ]
+    [ "${last_pools}" -lt "${controller}" ]
+    # Two listings still show it, the third finds it gone.
+    [ "$(grep -c -- '^-n argocd get applications.argoproj.io karpenter-pools-dfe-aws-test' <<<"${log_text}")" -eq 3 ]
+    [[ "${output}" != *"WARN"* ]]
+}
+
+@test "a pools Application that never goes is named at 600s, and no later wait counts it" {
+    data_operators_on_karpenter 0
+    echo 100000 > "${STUB_DIR}/pools-polls"
+    echo application.argoproj.io/karpenter-pools-dfe-aws-test > "${STUB_DIR}/held-apps"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ karpenter-pools-dfe-aws-test\ after\ ([0-9]+)s ]]
+    [ "${BASH_REMATCH[1]}" -ge 600 ]
+    [ "${BASH_REMATCH[1]}" -le 605 ]
+    [[ "${output}" != *"Applications still present"* ]]
+}
+
+@test "an Application step 1 gave up on is named, and step 3 doesn't wait for it again" {
+    data_operators
+    stick '["example.com/other"]'
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"-n argocd delete applications.argoproj.io strimzi-kafka-operator-dfe-aws-test"* ]]
+    [ "$(grep -c -- 'WARN: ArgoCD Applications still present after [0-9]*s, continuing: dfe-receiver$' <<<"${output}")" -eq 1 ]
 }
 
 @test "a NodeClaim list the cluster will not answer is never read as gone" {

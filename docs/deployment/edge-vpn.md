@@ -15,7 +15,7 @@ Two doors, both on one public LoadBalancer:
 | WireGuard | 51820/udp | the fast one, and the one a small appliance can run |
 | OpenVPN | 1194/udp | the compatible one, and the one with OIDC login |
 
-The chart defaults to the LoadBalancer. On AWS it bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
+The chart defaults to the LoadBalancer. `DFE_TUNNEL_ADDRESS` in the deployment's env file fixes its address, and `exposure.loadBalancerIP` in the tunnel's values file does where that is empty. On AWS a load balancer bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
 
 A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default because TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off because it needs a publicly trusted certificate and buys an ingest fleet nothing.
 
@@ -142,7 +142,7 @@ The NetworkPolicy bites because the culvert pods have `dfe.hyperi.io/egress-scop
 
 Past that, culvert authenticates each client:
 
-- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`. BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory, so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
+- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`. With one pod, BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory, so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for a one-pod tunnel on every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
 - OIDC. `vpn.oidc.enabled` with the issuer and client id, the client secret riding a pre-created Secret. It sits under `vpn` so the cloud overlays' top-level `oidc.enabled`, the gateway's edge OIDC ([aws-operations.md](aws-operations.md#admin-ui-exposure)), can't reach the tunnel. The client completes its login against the server's callback port, so add `{ name: oauth2-udp, port: 9000, protocol: TCP, exposed: true }` to `listeners`. The chart fails the render without it, and fails it outright if a values file still sets the old `oidc.issuer` or `oidc.clientId`.
 
 ## Reaching an appliance from the bastion
@@ -159,11 +159,25 @@ A `/32` goes stale, because every `dfe-ops bastion up` rebuilds the instance. `u
 
 So there's no hole at all when no bastion is up, and the one that exists names a single address. A packet reaches an appliance when something ROUTES the client range at the culvert pod, which takes the host network namespace. An ordinary pod can't do that from its own network namespace, and node root can. Behind that stands the appliance's ssh and TLS authentication.
 
-## One replica, and why
+## One pod or several
 
-The chart fails the render on more than one pod. WireGuard mints its server key inside the pod and sources it from no secrets backend, so a second replica issues client configs the first rejects and allocates the same tunnel addresses. OpenVPN alone can scale out on shared external PKI, but this chart runs the pair. The `replicas` key is deliberately not spelled `replicaCount`, because the scale profiles set that for every app and this one can't take it.
+A tunnel runs one pod unless you ask for more. WireGuard needs that, because each pod mints its own server key and a client config works against one key. An upgrade then drops every client until the new pod is up.
 
-The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID` and `SETUID`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
+OpenVPN on external PKI can run several, so an upgrade or a lost node costs a client a few seconds. Give the tunnel's values file:
+
+```yaml
+keda:
+  enabled: true        # two to six pods on CPU, set by minReplicaCount and maxReplicaCount
+listeners:
+  - { name: openvpn-udp, port: 1194, protocol: UDP, exposed: true, nodePort: 31194 }
+pki:
+  mode: external
+  existingSecret: dfe-culvert-pki   # ca.crt, server.crt, server.key, tc.key and crl.pem
+```
+
+The render fails where several pods can't work: a WireGuard listener, local PKI, `vpn.oidc.enabled`, or the PKI volume. To revoke a client, update `crl.pem` in the Secret. Each pod picks it up in about two minutes.
+
+The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
 
 ## Turning it on
 
@@ -182,8 +196,8 @@ The tunnel is part of the edge module. With `edge.enabled` off, `argocd/appsets/
 
 `vpn.serverCN` is the name clients dial and the name the server certificate is issued for, so it has to resolve to the LoadBalancer's address. Left empty it derives `{hostnames.vpn}.{domain}` from the deploy-config SSoT.
 
-Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
+Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. For senders on the internet as well, name both doors: `[tunnel, loadbalancer]`. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
 
 Client and key management (issuing a config, revoking one, per-client routes) is culvert's CLI, and the engine and console don't drive it. This chart ships enable, disable and the deployment dials.
 
-The receiver's other two doors, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).
+The receiver's other two doors, opening several at once, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).

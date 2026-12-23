@@ -422,7 +422,7 @@ SCENARIOS = [
         "single",
         "local",
         {"exposure": {"groups": {"ingest": {"door": "tunnel"}}}},
-        {"present": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"present": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-tunnel",
     ),
     # No public door renders no tunnel policy either.
@@ -431,7 +431,7 @@ SCENARIOS = [
         "single",
         "local",
         {"exposure": {"groups": {"ingest": {"enabled": False, "door": "tunnel"}}}},
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-ingest-off",
     ),
     pytest.param(
@@ -965,6 +965,23 @@ def test_expected_fail_the_retired_exposure_mode_names_its_door(
             id="unknown-door",
         ),
         pytest.param(
+            ingest(door=["tunnel", "public"]),
+            'exposure.groups.ingest.door is "public"',
+            id="unknown-door-in-a-list",
+        ),
+        pytest.param(
+            ingest(door=[]),
+            "exposure.groups.ingest.door is an empty list",
+            id="no-door-in-the-list",
+        ),
+        pytest.param(
+            ingest(
+                door=["tunnel", "loadbalancer"], allow=SENDERS, deny=["198.51.100.7/32"]
+            ),
+            "on door loadbalancer",
+            id="deny-on-lb-in-a-list",
+        ),
+        pytest.param(
             ingest(allow=["198.51.100.7"]),
             'carries "198.51.100.7", which is not a CIDR',
             id="bare-address",
@@ -1052,7 +1069,7 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
 @pytest.mark.parametrize(
     ("overlay", "message"),
     [
-        ({"replicas": 2}, "replicas is 2"),
+        ({"replicaCount": 2}, "several pods with a wireguard listener"),
         (
             {"pki": {"mode": "external"}},
             "pki.mode is external with no pki.existingSecret",

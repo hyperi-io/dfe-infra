@@ -1,14 +1,28 @@
 {{/*
 dfe-extras.culvertGuards -- culvert's render-time refusals, as the culvert chart
-made them: a second replica, OIDC with no callback listener or no Secret, the
+made them: several pods where only one can work, OIDC with no callback listener or no Secret, the
 retired top-level OIDC fields, external PKI with no Secret, the admin peer beside
 appliance isolation switched off or with nothing to reach, an admin range that
 names a peer source or the whole internet, no exposed listener, and an allow-list
 on a Service type that does not filter. This file emits no object.
 */}}
 {{- define "dfe-extras.culvertGuards" -}}
-{{- if gt (int (.Values.replicas | default 1)) 1 }}
-{{- fail (printf "culvert: replicas is %d. WireGuard mints its server key in the pod, so a second replica issues client configs the first rejects and allocates the same tunnel addresses. Hold at one replica." (int .Values.replicas)) }}
+{{- $keda := .Values.keda | default dict }}
+{{- $scaled := or $keda.enabled (.Values.autoscaling | default dict).enabled (gt (int (.Values.replicaCount | default 1)) 1) }}
+{{- if $scaled }}
+{{- if fromYaml (include "dfe-extras.culvert.listener" (dict "ctx" . "name" "wireguard")) }}
+{{- fail "culvert: several pods with a wireguard listener. Each pod mints its own WireGuard server key, so a client config works against one pod only. Leave wireguard out of listeners, or run one pod." }}
+{{- end }}
+{{- if ne .Values.pki.mode "external" }}
+{{- fail (printf "culvert: several pods with pki.mode %q. Each pod would mint its own CA. Set pki.mode: external and name the Secret in pki.existingSecret, or run one pod." .Values.pki.mode) }}
+{{- end }}
+{{- if .Values.vpn.oidc.enabled }}
+{{- fail "culvert: several pods with vpn.oidc.enabled. The browser's sign-in reply can reach a pod that does not hold the connection. Turn vpn.oidc.enabled off, or run one pod." }}
+{{- end }}
+{{- $claim := dig "pki" "persistence" "enabled" false (.Values.writablePaths | default dict) }}
+{{- if $claim }}
+{{- fail "culvert: several pods with writablePaths.pki.persistence.enabled. One node at a time can mount that claim, so the others never start. Turn it off: external PKI reads its files from the Secret." }}
+{{- end }}
 {{- end }}
 {{- if and .Values.vpn.oidc.enabled (not (fromYaml (include "dfe-extras.culvert.listener" (dict "ctx" . "name" "oauth2-udp")))) }}
 {{- fail "culvert: vpn.oidc.enabled with no listener named oauth2-udp. The client completes the login against the server's callback port, so add { name: oauth2-udp, port: 9000, protocol: TCP, exposed: true } to listeners." }}

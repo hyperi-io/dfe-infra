@@ -2,6 +2,13 @@
 
 fullnameOverride: dfe-culvert
 
+# One pod, whatever the profile sets. An OpenVPN instance can scale: docs/deployment/edge-vpn.md#one-pod-or-several.
+replicaCount: 1
+keda:
+  enabled: false
+  minReplicaCount: 2
+  maxReplicaCount: 6
+
 # The profile file alone, so the profiles the image ships stay beside it.
 configMount:
   subPath: true
@@ -27,6 +34,8 @@ extraEnv:
   CULVERT_OTEL_PROTOCOL: grpc
   # Serves /metrics, or the scrape gets a 404.
   CULVERT_METRICS_ENABLED: "true"
+  # Kubernetes drops a stopping pod's UDP clients at once, so a drain only delays telling them to reconnect.
+  CULVERT_DRAIN_SECONDS: "0"
 
 secrets:
   oauth2:

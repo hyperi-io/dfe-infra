@@ -25,10 +25,11 @@ commit. What it adds is only what a kind cluster lacks:
     self-signed ones carry no IP SAN and metrics-server refuses them;
   * the StorageClass the cloud overlay's charts ask for, served by the
     provisioner kind already runs for its own default class;
-  * the two front-door addresses (gateway, receiver), taken from the top of
-    that network's subnet, for the MetalLB that bootstrap installs to announce.
+  * the three front-door addresses (gateway, receiver, fleet tunnel), taken
+    from the top of that network's subnet, for the MetalLB that bootstrap
+    installs to announce.
 
-On Linux both addresses are reachable from the host. Docker Desktop cannot route
+On Linux all three addresses are reachable from the host. Docker Desktop cannot route
 to a container network, so there the services are reached with port-forwards,
 which `dfe-ops acceptance` opens itself. `dfe-ops ui` drives the console through
 its gateway hostname, so it needs that name to resolve from the host.
@@ -113,7 +114,7 @@ CHECK_TOOLS = REPO_ROOT / "bootstrap" / "check_tools.py"
 # Required by bootstrap, recorded on the cluster secret, and named identically on
 # every cluster, so they are read from the ref's own env template.
 TEMPLATE_KEYS = ("DFE_CLICKHOUSE_HOST", "DFE_OTEL_ENDPOINT")
-# A subnet this small leaves no room above the node addresses for the two doors.
+# A subnet this small leaves no room above the node addresses for the front doors.
 MIN_SUBNET_ADDRESSES = 16
 KUBELET_SERVING_PATCH = "kind: KubeletConfiguration\nserverTLSBootstrap: true\n"
 KUBELET_SERVING_SIGNER = "kubernetes.io/kubelet-serving"
@@ -246,25 +247,25 @@ def network_addresses(inspect: list[dict]) -> set[ipaddress.IPv4Address]:
 
 def front_door_addresses(
     subnet: ipaddress.IPv4Network, taken: set[ipaddress.IPv4Address]
-) -> tuple[str, str]:
-    """(gateway, receiver): the two highest free host addresses in the subnet.
+) -> tuple[str, str, str]:
+    """(gateway, receiver, tunnel): the three highest free host addresses in the subnet.
 
     Docker hands out node addresses from the bottom of the range, so the top is
     where a LoadBalancer address cannot collide with a node joining later.
     """
     if subnet.num_addresses < MIN_SUBNET_ADDRESSES:
         raise KindError(
-            f"subnet {subnet} is too small to hold the nodes and two front-door addresses"
+            f"subnet {subnet} is too small to hold the nodes and three front-door addresses"
         )
     picked: list[str] = []
     candidate = subnet.broadcast_address - 1
-    while len(picked) < 2 and candidate > subnet.network_address + 1:
+    while len(picked) < 3 and candidate > subnet.network_address + 1:
         if candidate not in taken:
             picked.append(str(candidate))
         candidate -= 1
-    if len(picked) < 2:
-        raise KindError(f"subnet {subnet} has no two free addresses at its top")
-    return picked[0], picked[1]
+    if len(picked) < 3:
+        raise KindError(f"subnet {subnet} has no three free addresses at its top")
+    return picked[0], picked[1], picked[2]
 
 
 def check_in_subnet(address: str, subnet: ipaddress.IPv4Network, flag: str) -> None:
@@ -326,6 +327,7 @@ def plan_env(
     template_env: dict[str, str],
     gateway_ip: str,
     receiver_ip: str,
+    tunnel_ip: str,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """(defaults, facts): the env files loaded first and last around the operator's.
 
@@ -362,6 +364,7 @@ def plan_env(
             "DFE_STORAGE_CLASS": args.storage_class,
             "DFE_GATEWAY_IP": gateway_ip,
             "DFE_RECEIVER_IP": receiver_ip,
+            "DFE_TUNNEL_ADDRESS": tunnel_ip,
             "DFE_KUBE_CONTEXT": f"kind-{args.name}",
             # No cloud identity exists on a docker node.
             "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
@@ -842,10 +845,13 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
         derived = front_door_addresses(subnet, network_addresses(inspect))
         gateway_ip = args.gateway_ip or derived[0]
         receiver_ip = args.receiver_ip or derived[1]
+        tunnel_ip = args.tunnel_ip or derived[2]
         check_in_subnet(gateway_ip, subnet, "--gateway-ip")
         check_in_subnet(receiver_ip, subnet, "--receiver-ip")
+        check_in_subnet(tunnel_ip, subnet, "--tunnel-ip")
         print(
-            f"  front door on {subnet}: gateway {gateway_ip}, receiver {receiver_ip}",
+            f"  front door on {subnet}: gateway {gateway_ip}, receiver {receiver_ip}, "
+            f"tunnel {tunnel_ip}",
             file=sys.stderr,
         )
 
@@ -854,7 +860,7 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
         template_env = envfile.parse_env_file(template) if template.is_file() else {}
         args.default_repo_url = _default_repo_url(args.remote)
         defaults, facts = plan_env(
-            args, operator_env, template_env, gateway_ip, receiver_ip
+            args, operator_env, template_env, gateway_ip, receiver_ip, tunnel_ip
         )
         defaults_file = root / "kind-defaults.env"
         facts_file = root / "kind-facts.env"
@@ -869,6 +875,7 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
                 "mode": args.mode,
                 "gateway_ip": gateway_ip,
                 "receiver_ip": receiver_ip,
+                "tunnel_ip": tunnel_ip,
                 "env_files": [
                     str(defaults_file),
                     *[str(Path(p).resolve()) for p in args.env_file],
@@ -899,7 +906,10 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
     print(f"  cluster:    {args.name} (network {state['network']})", file=sys.stderr)
     print(f"  deployed:   {args.mode} from {args.ref} at {commit}", file=sys.stderr)
     print(f"  kubeconfig: {kubeconfig}", file=sys.stderr)
-    print(f"  gateway:    {gateway_ip}   receiver: {receiver_ip}", file=sys.stderr)
+    print(
+        f"  gateway:    {gateway_ip}   receiver: {receiver_ip}   tunnel: {tunnel_ip}",
+        file=sys.stderr,
+    )
     print(f"  env files:  {env_flags}", file=sys.stderr)
     print(f"  status:     dfe-ops kind status --name {args.name}", file=sys.stderr)
     print(f"  remove:     dfe-ops kind down --name {args.name}", file=sys.stderr)
@@ -1232,6 +1242,11 @@ def add_kind_subparser(sub: argparse._SubParsersAction) -> None:
         "--receiver-ip",
         default=None,
         help="receiver LoadBalancer address (default: the next free address below the gateway's)",
+    )
+    up.add_argument(
+        "--tunnel-ip",
+        default=None,
+        help="fleet tunnel LoadBalancer address (default: the next free address below the receiver's)",
     )
     up.add_argument(
         "--api-port",

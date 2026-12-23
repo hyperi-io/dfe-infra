@@ -236,7 +236,7 @@ sequenceDiagram
 
 Every UI and the engine API answer through the Envoy Gateway (`helm/edge/gateway/`) on the wildcard `*.<DFE_DOMAIN>`. The console is `dfe.<DFE_DOMAIN>`. cert-manager issues the TLS, and [deploy-tls-trust.md](../deploy-tls-trust.md) covers trusting it.
 
-Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending. `DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
+Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending. `DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. `DFE_TUNNEL_ADDRESS` adds the [edge-fleet VPN's](edge-vpn.md) to the pool, and the tunnel asks for it. A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
 
 ## Tear down
 

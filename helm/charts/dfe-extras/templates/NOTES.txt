@@ -1,12 +1,13 @@
 {{- define "dfe-extras.receiver.notes" -}}
 {{- $ingest := .Values.exposure.groups.ingest | default dict }}
 {{- $allow := $ingest.allow | default list }}
-{{- if and $ingest.enabled (eq (toString $ingest.door) "loadbalancer") }}
+{{- $doors := (include "dfe-extras.ingestDoors" . | fromJson).items }}
+{{- if and $ingest.enabled (has "loadbalancer" $doors) }}
 {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) }}
 {{- $everyone := list }}
 {{- range $allow }}{{ if hasSuffix "/0" (toString .) }}{{ $everyone = append $everyone (toString .) }}{{ end }}{{ end }}
 {{- if not $allow }}
-INGEST CLOSED. exposure.groups.ingest.door is loadbalancer and exposure.groups.ingest.allow
+INGEST CLOSED{{ if gt (len $doors) 1 }} on the load balancer{{ end }}. exposure.groups.ingest.door is {{ join ", " $doors }} and exposure.groups.ingest.allow
 is empty, so the receiver renders no load balancer. Set exposure.groups.ingest.allow to
 the senders' ranges.
 {{- else if $everyone }}
@@ -17,7 +18,7 @@ receiver's own caller check only. Name the senders' ranges instead.
 The receiver's load balancer admits {{ join "," $allow }} and refuses every other address.
 {{- end }}
 {{- if and $allow (ne (toString (dig "server" "tls" "enabled" false $config)) "true") }}
-WARNING: ingest is plaintext. exposure.groups.ingest.door is loadbalancer and config.server.tls
+WARNING: ingest is plaintext. exposure.groups.ingest.door is {{ join ", " $doors }} and config.server.tls
 is not enabled, so the load balancer passes senders' TCP straight through to a receiver listener
 that takes plain HTTP. Use exposure.groups.ingest.door: gateway, or enable config.server.tls.
 {{- end }}

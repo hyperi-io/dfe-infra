@@ -233,17 +233,26 @@ spec:
               nodeSelector:
                 topology.kubernetes.io/zone: {{ $tunnelZone | quote }}
               {{- end }}
+              {{- $tunnelAddress := index .metadata.annotations "dfe.hyperi.io/tunnel_address" }}
+              {{- if $tunnelAddress }}
+              # The address clients dial. A NodePort tunnel ignores it, because the
+              # AWS forwarder holds that address in front of the nodes.
+              exposure:
+                loadBalancerIP: {{ $tunnelAddress | quote }}
+              {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
+              {{- $scaled := or (dig "keda" "enabled" false .) (gt (int (dig "replicaCount" 1 .)) 1) }}
               {{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}
               # culvert writes its revocations and its WireGuard peer
               # allocations into the pod's PKI directory, so a restart without a
               # volume re-issues a revoked peer's address and forgets which
               # appliance is which. On-prem is left alone because not every
               # cluster has a StorageClass (apps/culvert/local.yaml, rancher.yaml).
+              # Off for an instance that scales: one node at a time mounts the claim.
               writablePaths:
                 pki:
                   persistence:
-                    enabled: true
+                    enabled: {{ not $scaled }}
               {{- end }}
               {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
               {{- if $adminCIDR }}
@@ -297,17 +306,24 @@ spec:
               - name: dfeNamespace
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/dfe_namespace" }}'
             values: |
+              {{- $serviceCIDR := index .metadata.annotations "dfe.hyperi.io/service_cidr" }}
+              {{- if $serviceCIDR }}
+              # The route culvert pushes to its clients, so a wrong range leaves them no way to the receiver.
+              networkModel:
+                serviceCIDR: {{ $serviceCIDR | quote }}
+              {{- end }}
               {{- $tunnelZone := index .metadata.annotations "dfe.hyperi.io/tunnel_zone" }}
               {{- if $tunnelZone }}
               nodeSelector:
                 topology.kubernetes.io/zone: {{ $tunnelZone | quote }}
               {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
+              {{- $scaled := or (dig "keda" "enabled" false .) (gt (int (dig "replicaCount" 1 .)) 1) }}
               {{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}
               writablePaths:
                 pki:
                   persistence:
-                    enabled: true
+                    enabled: {{ not $scaled }}
               {{- end }}
               {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
               {{- if $adminCIDR }}
@@ -330,7 +346,7 @@ spec:
       destination:
         server: '{{ .server }}'
         namespace: culvert
-      # The chart holds at one replica, so no KEDA scale needs protecting. The block matches layer2-apps.
+      # KEDA owns the count where an instance scales, as in layer2-apps.
       ignoreDifferences:
         - group: apps
           kind: Deployment

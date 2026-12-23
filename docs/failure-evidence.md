@@ -24,6 +24,10 @@ When the gate times out it runs `dfe-ops readiness-report` once, because a ready
 
 After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV the cluster secret's `dfe.hyperi.io/env` derives. The dev values pass through and anything else is `production`. scalo keys its production-only refusals on APP_ENV, so a pod without it runs as development. A wrong value FAILS everywhere. A pod that sets none, or a sidecar on the app's image without it, FAILS outside the dev values and warns inside them.
 
+## The readiness gate's engine Kubernetes API check
+
+`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with no such series passes: it has made no call yet, or its release has no such metric.
+
 ## When a stage fails
 
 The cycle runs `dfe-ops failure-evidence` once before the destroy, so the evidence outlives the cluster. It writes one file per capture into a timestamped directory under `--evidence-dir` (default `failure-evidence/` under `--acceptance-shots-dir`). The captures:
@@ -49,7 +53,7 @@ Each of those pod reports has the containers' logs as well: the previous run of 
 
 With `--diagnostics-dir DIR`, the cycle runs `dfe-ops diagnostics` before the destroy on a failed stage from `deploy+e2e` on, and on a passing cycle under the label `passed`. The source suite runs it too, before it removes its source and that source's transform pods. Each run writes `DIR/<UTC time>-<label>/`:
 
-- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, argocd-server and the bundled Forgejo (the push webhook's two ends), every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
+- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, argocd-server and the bundled Forgejo (the push webhook's two ends), Argo CD's application controller (when it compared each Application, and why), every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
 - `workloads.txt`, `events/` and `argo-applications.txt`.
 - `kafka/` (group and topic offsets, broker API versions, the loader group read step by step).
 

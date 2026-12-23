@@ -243,7 +243,7 @@ def test_parse_edge_reads_the_dials_own_key_names() -> None:
     assert settings.admin_uis_external is False
     assert settings.admin_uis_public == dict.fromkeys(probe.ADMIN_UIS, False)
     assert settings.ingest_enabled is True
-    assert settings.ingest_door == "tunnel"
+    assert settings.ingest_doors == ("tunnel",)
     assert settings.ingest_allow == ()
     assert settings.otel_enabled is False
     assert settings.cluster_domain == "cluster.example.test"
@@ -267,7 +267,7 @@ def test_parse_edge_takes_the_deployments_own_defaults_for_an_absent_block() -> 
     assert settings.admin_uis_external is False
     # common.yaml's door, read the way render_dial.py reads it, closed with no senders.
     assert settings.ingest_enabled is True
-    assert settings.ingest_door == "loadbalancer"
+    assert settings.ingest_doors == ("loadbalancer",)
     assert settings.ingest_allow == ()
 
 
@@ -701,25 +701,30 @@ def test_receiver_skips_when_no_public_domain_is_named(
 
 
 @pytest.mark.parametrize(
-    ("door", "allow", "said"),
+    ("doors", "allow", "said"),
     [
         (
-            "loadbalancer",
+            ("loadbalancer",),
             ("198.51.100.0/24",),
             "edge.groups.ingest.door is loadbalancer admitting 198.51.100.0/24",
         ),
         (
-            "gateway",
+            ("gateway",),
             (),
             "edge.groups.ingest.door is gateway -- a public door is intended",
+        ),
+        (
+            ("loadbalancer", "tunnel"),
+            ("198.51.100.0/24",),
+            "edge.groups.ingest.door is loadbalancer, tunnel admitting 198.51.100.0/24",
         ),
     ],
 )
 def test_receiver_skips_when_a_public_door_is_intended(
-    door: str, allow: tuple[str, ...], said: str
+    doors: tuple[str, ...], allow: tuple[str, ...], said: str
 ) -> None:
     check = probe.check_receiver_private(
-        _settings(ingest_door=door, ingest_allow=allow), "127.0.0.1"
+        _settings(ingest_doors=doors, ingest_allow=allow), "127.0.0.1"
     )
     assert check.verdict == probe.SKIP
     assert said in check.evidence
@@ -728,14 +733,15 @@ def test_receiver_skips_when_a_public_door_is_intended(
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"ingest_door": "loadbalancer", "ingest_allow": ()},
+        {"ingest_doors": ("loadbalancer",), "ingest_allow": ()},
+        {"ingest_doors": ("loadbalancer", "tunnel"), "ingest_allow": ()},
         {
-            "ingest_door": "loadbalancer",
+            "ingest_doors": ("loadbalancer",),
             "ingest_allow": ("198.51.100.0/24",),
             "ingest_enabled": False,
         },
     ],
-    ids=["closed-load-balancer-door", "group-off"],
+    ids=["closed-load-balancer-door", "closed-beside-the-tunnel", "group-off"],
 )
 def test_expected_fail_a_door_with_no_senders_is_probed_as_private(
     overrides: dict, monkeypatch: pytest.MonkeyPatch

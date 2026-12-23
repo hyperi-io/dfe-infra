@@ -169,8 +169,6 @@ extras:
         extraEgress: []
       otel:
         endpoint: ""
-      # One replica only: WireGuard mints its server key in the pod.
-      replicas: 1
       vpn:
         clientCIDR: "100.64.0.0/10"
         serverCN: ""

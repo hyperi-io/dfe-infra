@@ -71,6 +71,10 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 
+`--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It passes only when this upgrade moves the app's own chart, and the PASS line names the app, its state and the two versions. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
+
+The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that when the broken Application isn't one of the DFE apps, because ClickHouse, Kafka and the other services have to be Healthy before they move.
+
 ## What apply does
 
 `apply` runs preflight, reads the cluster secret and the Kafka CRs, and stops before anything moves if either is in a state it can't move. For each stage it then:

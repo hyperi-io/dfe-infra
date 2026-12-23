@@ -270,7 +270,7 @@ def test_the_env_contract_documents_the_new_keys() -> None:
 
 
 # --- something on-prem has to be able to hand the addresses out --------------
-def test_the_metallb_pool_holds_the_two_pinned_addresses() -> None:
+def test_the_metallb_pool_holds_the_pinned_addresses() -> None:
     """A pinned loadBalancerIP is unassignable unless a pool holds that address."""
     body = METALLB_POOL.read_text(encoding="utf-8")
     for var in ("${DFE_GATEWAY_IP}", "${DFE_RECEIVER_IP}"):
@@ -501,7 +501,7 @@ def main() -> int:
         test_the_cluster_secret_carries_both_addresses()
         test_the_appsets_pass_the_addresses_to_the_charts()
         test_the_env_contract_documents_the_new_keys()
-        test_the_metallb_pool_holds_the_two_pinned_addresses()
+        test_the_metallb_pool_holds_the_pinned_addresses()
         test_bootstrap_installs_metallb_on_prem_only()
         test_bootstrap_applies_the_pool_only_with_both_addresses()
         test_destroy_leaves_the_loadbalancer_provider_alone()
