@@ -4912,6 +4912,12 @@ def test_record_gate_writes_a_cloud_gate_the_baseline_then_finds() -> None:
         stack.cloud_baseline(root, "9.9.9") == "9.9.9",
         after,
     )
+    reasons, _, aws = stack.cloud_delta(root, "9.9.9", "9.9.9", "no-registry")
+    expect(
+        "which has no cloud delta before its tag exists",
+        (reasons, aws) == ([], []),
+        f"{reasons}\n{aws}",
+    )
     unpinned = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n' + _cloud_stack("9.9.9", "")
     refusal, _ = _record_gate(unpinned, "cloud")
     expect(
