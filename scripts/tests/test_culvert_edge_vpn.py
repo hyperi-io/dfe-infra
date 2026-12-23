@@ -237,6 +237,22 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
     assert "loadBalancerIP" not in node_port
 
 
+def test_clients_are_routed_at_the_clusters_own_service_range() -> None:
+    """The receiver's ClusterIP sits in that range, so the default routes a client nowhere on another."""
+    fact = {"dfe.hyperi.io/service_cidr": "198.51.100.0/24"}
+    stale = {"networkModel": {"serviceCIDR": "203.0.113.0/24"}}
+    chosen = {"routes": {"destinations": ["192.0.2.0/24"]}}
+    for docs, wanted in (
+        (render({}, annotations=fact), "198.51.100.0/24"),
+        (render(stale, annotations=fact), "198.51.100.0/24"),
+        (render(chosen, annotations=fact), "192.0.2.0/24"),
+        (render(stale), "203.0.113.0/24"),
+    ):
+        env = env_of(docs)
+        assert env["CULVERT_PUSH_ROUTES"] == wanted
+        assert env["CULVERT_ALLOWED_DESTINATIONS"].startswith(f"{wanted}:8080/tcp")
+
+
 def test_the_pods_reach_the_receiver_and_nothing_else() -> None:
     for profile in PROFILES:
         for cloud in CLOUDS:

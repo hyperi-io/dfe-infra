@@ -62,7 +62,7 @@ The engine dials its peers on cnsa2. `engineTls.exceptions` names a peer whose c
 
 ## Network ranges
 
-`networkModel` holds the ranges the CNI and kube-proxy hand out, as the cluster was installed. A deployment on different ranges changes them here and nowhere else. network-policies carves them out of every internet allow, so a compromised pod can't reach pod or service space, and culvert pushes the service range as the route a tunnel client may take. A cloud root that knows its ranges writes them onto the cluster secret, and `layer2-platform.yaml` lays them over these.
+`networkModel` holds the ranges the CNI and kube-proxy hand out, as the cluster was installed. A deployment on different ranges changes them here and nowhere else. network-policies carves them out of every internet allow, so a compromised pod can't reach pod or service space, and culvert pushes the service range as the route a tunnel client may take. A cloud root that knows its ranges writes them onto the cluster secret, and `layer2-platform.yaml` and `layer2-edge.yaml` lay them over these. With no root to name it, bootstrap reads the service range off a cluster on Kubernetes 1.33 or later.
 
 AWS carves out the link-local range and nothing else. Pods take VPC addresses from the private subnets that MSK brokers and PrivateLink endpoints share, so carving the pod range cuts every in-VPC backend off its clients. The service range stays, because the VPC CNI policy agent turns an `except` into a deny over every other rule on the pod and cuts off kube-dns (aws/aws-network-policy-agent#326).
 

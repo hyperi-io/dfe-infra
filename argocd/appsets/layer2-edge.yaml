@@ -306,6 +306,12 @@ spec:
               - name: dfeNamespace
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/dfe_namespace" }}'
             values: |
+              {{- $serviceCIDR := index .metadata.annotations "dfe.hyperi.io/service_cidr" }}
+              {{- if $serviceCIDR }}
+              # The route culvert pushes to its clients, so a wrong range leaves them no way to the receiver.
+              networkModel:
+                serviceCIDR: {{ $serviceCIDR | quote }}
+              {{- end }}
               {{- $tunnelZone := index .metadata.annotations "dfe.hyperi.io/tunnel_zone" }}
               {{- if $tunnelZone }}
               nodeSelector:

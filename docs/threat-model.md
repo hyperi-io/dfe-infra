@@ -161,3 +161,4 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | Receiver ingest in plaintext on the load balancer door | dfe-receiver | Accepted, narrowed |
 | Unsigned container images | every DFE image | Mitigated, not fixed |
 | Plaintext OTLP from the apps to the collector | every DFE app, OTel collector | Accepted |
+| Connections and signatures below CNSA 2.0 | Kafka, the edge, the receiver, the VPN, cert-manager, dfe-engine | Accepted |
