@@ -59,7 +59,7 @@ That commit moves the one `base.dfe-infra` pin, so every stage reverses at once.
 
 `dfe-ops upgrade preflight` (which `apply` runs first) checks a backup marker file at `--backup-marker` (default `upgrades/.backup-ok` in the deploy repo) whenever the plan carries a one-way step (`check_backup_marker` in `scripts/dfe_ops_upgrade.py`), which is the `40-kafka-brokers` step in `upgrade-order.yaml`. The marker says a backup was taken, and nothing in this repo takes it. The deploy-repo-clean check skips it while it's untracked. The ClickHouse and Keeper backups below are advice, and preflight doesn't look for them. Before creating the marker:
 
-- Keeper and ClickHouse share the `services.clickhouse-version` pin, so take a Keeper snapshot and a ClickHouse backup before either scope moves. Neither is scripted here.
+- Keeper and ClickHouse share the `services.clickhouse-version` pin, so take a Keeper snapshot and a [ClickHouse backup](clickhouse-backup.md) before either scope moves. Neither is scripted here.
 - The deploy repo commit the first stage makes (`chore(upgrade): <stack> stage <n> -- <keys>`) is the config-side restore point. It has the whole pin move ([upgrades.md](upgrades.md#what-apply-does)), so `git revert` of it, or a hand edit of `pins.yaml`, returns every component to the stack pinned before the upgrade.
 - The committed `sizing/resolved.yaml`, as it stood before a `--dial` <!-- doc-paths: ignore -->
   re-resolve, is the sizing-side restore point `--previous` diffs the next resolve against, whichever direction a field moves.

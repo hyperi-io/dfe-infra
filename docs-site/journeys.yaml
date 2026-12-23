@@ -45,6 +45,7 @@ sidebar:
     Common header: ""
     ClickHouse: ""
     Fetcher: ""
+    Metrics: ""
     Kafka client settings: ""
     Alert webhooks: ""
     Security: ""
@@ -75,11 +76,13 @@ placement:
     operate/monitoring.md: "Operate / Monitoring"
     operate/day-to-day.md: "Operate / Day to day and troubleshooting"
     operate/lakehouse-export.md: "Operate / Archiving"
+    reference/metrics.md: "Reference / Metrics"
     ai-agents.md: "Reference / Using the docs with an AI agent"
   culvert:
     default: "Deploy / Remote access (culvert, optional)"
   dfe-archiver:
     default: "Operate / Archiving"
+    metrics.md: "Reference / Metrics"
   dfe-deploy:
     default: "Deploy / The deploy repo"
   dfe-docker:
@@ -147,6 +150,7 @@ placement:
     deployment/clickhouse-tiering.md: "Deploy / ClickHouse"
     deployment/clickhouse-object-store.md: "Deploy / ClickHouse"
     deployment/clickhouse-retention.md: "Deploy / ClickHouse"
+    deployment/clickhouse-backup.md: "Operate / Day to day and troubleshooting"
     deployment/clickhouse-keeper.md: "Deploy / ClickHouse"
     deployment/storage.md: "Deploy / ClickHouse"
     deployment/node-autoscaling.md: "Operate / Scaling"
@@ -156,6 +160,7 @@ placement:
     deployment/values-clouds-edge.md: "Reference / Configuration"
     deployment/values-tiers-apps.md: "Reference / Configuration"
     deployment/appsets.md: "Reference / Configuration"
+    deployment/day-to-day.md: "Operate / Day to day and troubleshooting"
     deployment/toolbox.md: "Operate / Day to day and troubleshooting"
     its-always-dns.md: "Operate / Day to day and troubleshooting"
     and-if-its-not-dns-its-pki.md: "Operate / Day to day and troubleshooting"
@@ -174,6 +179,7 @@ placement:
     transport/COMMON-HEADER.md: "Reference / Common header"
   dfe-receiver:
     default: "Operate / Sources"
+    metrics.md: "Reference / Metrics"
     HARDENING.md: "Deploy / Exposure and access"
   dfe-schemas:
     default: "Reference / Schemas"
