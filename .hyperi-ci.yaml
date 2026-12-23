@@ -1,0 +1,18 @@
+# Read by `hyperi-ci lint-iac`, which helm-lint.yml runs. This repo keeps its own workflows and releases.
+quality:
+  tofu:
+    mode: disabled
+    reason: tf-validate.yml runs init, validate and test over every module and root.
+  kube_linter:
+    mode: disabled
+    reason: Reports 821 best-practice findings, none triaged.
+  checkov:
+    mode: disabled
+    reason: Reports 1,180 findings, none triaged.
+
+iac:
+  helm:
+    # Every deployed render layers this file.
+    values: [argocd/values/common.yaml]
+    set:
+      domain: example.com

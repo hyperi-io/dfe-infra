@@ -236,6 +236,7 @@ Pages to run and upgrade a deployment:
 
 | Page | Covers |
 |---|---|
+| [day-to-day.md](day-to-day.md) | check health, change a setting, restart, scale and read logs |
 | [toolbox.md](toolbox.md) | the troubleshooting image, pod and AWS bastion |
 | [stack-versioning.md](stack-versioning.md) | one pin selects a certified stack |
 | [upgrades.md](upgrades.md) | upgrade paths |
@@ -254,6 +255,7 @@ Pages for Kafka, ClickHouse and the managed backends:
 | [clickhouse.md](clickhouse.md) | ClickHouse targets |
 | [clickhouse-object-store.md](clickhouse-object-store.md) | ClickHouse on an object store |
 | [clickhouse-retention.md](clickhouse-retention.md) | ClickHouse retention and disk sizing |
+| [clickhouse-backup.md](clickhouse-backup.md) | ClickHouse backup and restore |
 | [clickhouse-keeper.md](clickhouse-keeper.md) | ClickHouse Keeper |
 | [clickhouse-tiering.md](clickhouse-tiering.md) | ClickHouse storage tiering |
 | [managed-backends.md](managed-backends.md) | managed Kafka, ClickHouse and object storage |
