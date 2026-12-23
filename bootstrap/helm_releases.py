@@ -43,7 +43,8 @@ class HelmRelease:
             whose `helm.sh/chart` label names the chart it runs.
         timeout: The --timeout bootstrap.sh gives the install.
         values: Each value the install sets, as (helm flag, `path=value`);
-            `{domain}` and `{cache_host}` are filled from the deployment.
+            `{domain}` and `{cache_host}` are filled from the deployment, and
+            `{argocd_image}` from the stack's pin.
         login_values: The install reads Argo's login from argocd_login.py on stdin.
     """
 
@@ -94,6 +95,8 @@ ARGOCD = HelmRelease(
         ("--set", "externalRedis.port=6379"),
         # argocd-cm's url, on the label the gateway publishes Argo under (hostnames.argocd).
         ("--set-string", "global.domain=argocd.{domain}"),
+        # The image the toolbox takes its argocd CLI from, so the server and the CLI run one version.
+        ("--set-string", "global.image.tag={argocd_image}"),
         # The gateway terminates TLS, and a TLS-serving argocd-server redirects plain HTTP to itself.
         ("--set-string", r"configs.params.server\.insecure=true"),
         ("--set-string", r"configs.params.reposerver\.disable\.git\.modules=true"),
@@ -124,6 +127,7 @@ def install_args(
     *,
     domain: str = "",
     cache_service: str = argocd_release.DEFAULT_CACHE_SERVICE,
+    argocd_image: str = "",
 ) -> list[str]:
     """The value arguments one install passes helm, in the order bootstrap.sh passes them.
 
@@ -131,6 +135,7 @@ def install_args(
         release: The release being installed.
         domain: The deployment's domain (DFE_DOMAIN).
         cache_service: The Valkey Service in the Argo namespace (DFE_VALKEY_SERVICE).
+        argocd_image: The stack's toolbox.argocd-cli-image, as `tag@digest`. Empty keeps the chart's own.
 
     Returns:
         Each `--set`/`--set-string` flag followed by its `path=value`, then
@@ -143,9 +148,15 @@ def install_args(
         raise ValueError(
             f"{release.release} sets a value from the deployment's domain, and no --domain was given"
         )
-    fields = {"domain": domain, "cache_host": argocd_release.cache_host(cache_service)}
+    fields = {
+        "argocd_image": argocd_image,
+        "cache_host": argocd_release.cache_host(cache_service),
+        "domain": domain,
+    }
     args: list[str] = []
     for flag, pair in release.values:
+        if "{argocd_image}" in pair and not argocd_image:
+            continue
         args += [flag, pair.format_map(fields)]
     if release.login_values:
         args += ["--values", "-"]
@@ -171,10 +182,18 @@ def main() -> int:
         default=argocd_release.DEFAULT_CACHE_SERVICE,
         help="the Valkey Service in the argocd namespace Argo is wired to (DFE_VALKEY_SERVICE)",
     )
+    listed.add_argument(
+        "--argocd-image",
+        default="",
+        help="the Argo CD image to run, as tag@digest (default: the chart's own)",
+    )
     args = parser.parse_args()
     try:
         values = install_args(
-            RELEASES[args.release], domain=args.domain, cache_service=args.cache_service
+            RELEASES[args.release],
+            domain=args.domain,
+            cache_service=args.cache_service,
+            argocd_image=args.argocd_image,
         )
     except ValueError as exc:
         print(f"helm_releases.py: {exc}", file=sys.stderr)
