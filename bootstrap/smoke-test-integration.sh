@@ -771,26 +771,50 @@ echo "=== CORE 2: data path (receiver -> [kafka ->] loader -> ClickHouse) ==="
 # would route to smoke_land -- a topic nobody consumes -- and the row would never
 # arrive, failing the CORE data path for a reason that is purely the test's.
 MARK="smoke-$(tr -dc a-f0-9 </dev/urandom | head -c8)"
+# A listener with an ingest credential rejects a post without a token, so
+# DFE_SMOKE_INGEST_TOKEN takes the one the engine returned when it was made.
+INGEST_TOKEN="${DFE_SMOKE_INGEST_TOKEN:-}"
+# Post stdin to the receiver. The token rides stdin ahead of the body, never a command line.
+post_event() {
+  if [[ -z "${INGEST_TOKEN}" ]]; then
+    kubectl -n "${NS_APP}" exec -i deploy/dfe-receiver -c dfe-receiver -- \
+      curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- \
+      http://localhost:8080/ingest
+    return
+  fi
+  # shellcheck disable=SC2016  # the pod's shell expands ${auth}
+  { printf 'Authorization: Bearer %s\n' "${INGEST_TOKEN}"; cat; } |
+    kubectl -n "${NS_APP}" exec -i deploy/dfe-receiver -c dfe-receiver -- sh -c 'IFS= read -r auth
+exec curl -fsS -o /dev/null -X POST -H "Content-Type: application/json" -H @/dev/fd/3 --data-binary @- http://localhost:8080/ingest 3<<EOF
+${auth}
+EOF'
+}
 # Post every fixture line with __MARK__ replaced by this run's marker. --data-binary
 # @- feeds the JSON on stdin so a payload containing quotes/apostrophes (the Vogon
 # poem) survives without shell-escaping. sent counts lines tried, posted counts 2xx,
 # raw_sent counts the lines that carry a _raw field of their own.
-sent=0; posted=0; raw_sent=0
+sent=0; posted=0; raw_sent=0; refusal=""
 if [ -r "$POST_FIXTURE" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$line" ] && continue
     sent=$((sent+1))
     case "$line" in *'"_raw"'*) raw_sent=$((raw_sent+1)) ;; esac
-    if printf '%s' "${line//__MARK__/$MARK}" | kubectl -n "$NS_APP" exec -i deploy/dfe-receiver -- \
-         curl -fsS -X POST -H 'Content-Type: application/json' --data-binary @- \
-         http://localhost:8080/ingest >/dev/null 2>&1; then
+    if answer="$(printf '%s' "${line//__MARK__/$MARK}" | post_event 2>&1)"; then
       posted=$((posted+1))
+    else
+      refusal="${refusal:-${answer}}"
     fi
   done < "$POST_FIXTURE"
 else
   echo "  [WARN] POST fixture not readable at $POST_FIXTURE -- CORE 2 will FAIL loudly" >&2
 fi
 echo "  posted ${posted}/${sent} fixture events (marker ${MARK})"
+if [[ "${posted}" -lt "${sent}" ]]; then
+  first_line_of "first rejected post" "${refusal}"
+  if [[ "${refusal}" == *"error: 401"* ]]; then
+    echo "    the receiver's http listener needs a token: set DFE_SMOKE_INGEST_TOKEN to an ingest credential's"
+  fi
+fi
 # Rows of this run on the first ClickHouse node.
 marker_rows() {
   chq "SELECT count() FROM ${CH_DATA_TABLE} WHERE ${MARK_PREDICATE//__MARK__/$MARK}"
