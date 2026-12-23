@@ -734,7 +734,12 @@ non_members:
 # the stack moves, and a waiver that pinned a version would go stale with it.
 # A waiver that excuses no finding fails the scan, so none outlives its pin.
 # ---------------------------------------------------------------------------
-pin_waivers: []
+pin_waivers:
+
+  - member: vector-vrl
+    file: vector-vrl/tests/conftest.py
+    image: timberio/vector
+    reason: "The same Vector release on the Debian variant: vector-vrl's CI and build/vector_pin.py both read the -debian suffix off this tag, and its daily check moves it."
 
 # ---------------------------------------------------------------------------
 # EDGES -- build-cycle dependencies. Producer -> consumer. Every one cites the
