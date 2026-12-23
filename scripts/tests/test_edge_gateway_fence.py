@@ -249,6 +249,31 @@ def _gateway(*extra: str) -> list[dict]:
     return [doc for doc in yaml.safe_load_all(out.stdout) if doc]
 
 
+def test_every_proxy_syncs_before_the_object_naming_it() -> None:
+    """A GatewayClass read before its EnvoyProxy exists stays Accepted=False until the controller restarts."""
+    docs = _gateway("--set", "mesh.enabled=true")
+
+    def wave(doc: dict) -> int:
+        notes = doc["metadata"].get("annotations") or {}
+        return int(notes.get("argocd.argoproj.io/sync-wave", "0"))
+
+    proxies = {d["metadata"]["name"]: d for d in docs if d["kind"] == "EnvoyProxy"}
+    named = {}
+    for doc in docs:
+        if doc["kind"] not in ("GatewayClass", "Gateway"):
+            continue
+        spec = doc["spec"]
+        ref = spec.get("parametersRef") or spec.get("infrastructure", {}).get(
+            "parametersRef"
+        )
+        if ref:
+            named[ref["name"]] = doc
+    assert len(proxies) == 2
+    assert named.keys() == proxies.keys()
+    for name, doc in named.items():
+        assert wave(proxies[name]) < wave(doc), name
+
+
 def _source_ranges(docs: list[dict]) -> list[str]:
     proxy = next(d for d in docs if d["kind"] == "EnvoyProxy")
     return proxy["spec"]["provider"]["kubernetes"]["envoyService"].get(
