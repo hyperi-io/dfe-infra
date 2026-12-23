@@ -36,7 +36,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
    (umask 077 && cp bootstrap/local.env.example bootstrap/local.env)
    ```
 
-2. Fill in `bootstrap/local.env`. `DFE_DOMAIN` is the domain every hostname sits under. `DFE_REPO_URL` is the git repository Argo CD reads the charts from, `https://github.com/hyperi-io/dfe-infra` or your copy of it. Every other key is documented in the file. For `scale`, set `DFE_SECRETS_BACKEND=openbao` and `DFE_VAULT_ADDR`, with the External Secrets AppRole in `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`.
+2. Fill in `bootstrap/local.env`. `DFE_DOMAIN` is the domain every hostname sits under. `DFE_REPO_URL` is the git repository Argo CD reads the charts from, `https://github.com/hyperi-io/dfe-infra` or your copy of it. Every other key is documented in the file. For `scale`, set `DFE_SECRETS_BACKEND=openbao` and `DFE_VAULT_ADDR`, with the External Secrets AppRole in `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`. If a private CA signs OpenBao's certificate, set `DFE_VAULT_CA_FINGERPRINT` to that CA's SHA-384 fingerprint. Without it the first run trusts whichever CA the address sends.
 
 3. Check the cluster. The preflight is read-only.
 
@@ -67,6 +67,24 @@ bash bootstrap/deploy.sh --cloud local
 - The OpenBao token goes in `VAULT_TOKEN`, never a file in the repo. With none set, the provider reads `~/.vault-token`.
 - `deploy.sh` reads `terraform/environments/local/.env`, not `bootstrap/local.env`. That file supplies `DFE_REGISTRY`, which bootstrap needs and OpenTofu does not output, and its `DFE_SECRETS_BACKEND` reaches the root as `secrets_backend` (`openbao` or `none`).
 - `--dry-run` runs `tofu plan` in place of the apply. `--skip-terraform` reuses the state you have.
+
+You choose where the OpenTofu state lives. By default it's `terraform.tfstate` in that directory, on the machine that ran the apply and nowhere else. Lose the file and OpenTofu tries to create objects OpenBao already holds, then stops on "path is already in use". Back it up, because it holds secrets and git ignores it.
+
+To share the state, write `terraform/environments/local/backend_override.tf` before the first run. Git ignores that file too. Any OpenTofu backend works:
+
+```hcl
+terraform {
+  backend "s3" {
+    bucket       = "<your state bucket>"
+    key          = "dfe/local/terraform.tfstate"
+    region       = "<region>"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+```
+
+With state already on disk, `tofu init -migrate-state` copies it across.
 
 ## What you see
 
@@ -227,7 +245,7 @@ python3 scripts/dfe-ops teardown
 
 It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place.
 
-After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount carries `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy refuses the mount until you deal with it in the state or in OpenBao. Skip the flag and the mount and AppRoles stay in OpenBao.
+After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount and the External Secrets login carry `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy stops until you take both out of the state with `tofu state rm`. Skip the flag and the mount and AppRoles stay in OpenBao.
 
 Then check by hand:
 

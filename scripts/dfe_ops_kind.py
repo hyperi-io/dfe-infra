@@ -691,6 +691,34 @@ def _read_state(name: str) -> dict:
         return {}
 
 
+def other_daemon(state: dict, current: dict) -> str:
+    """Return why *state*'s cluster is out of reach of the *current* docker daemon, else "".
+
+    A state written before the daemon was recorded names none and gives "".
+    """
+    made_on = state.get("docker") or {}
+    if not made_on or made_on["id"] == current["id"]:
+        return ""
+    return (
+        f"kind cluster {state.get('name')} is on the docker daemon {made_on['name']}, "
+        f"and docker here is {current['name']}; point docker at {made_on['name']} and run this again"
+    )
+
+
+def _docker_daemon() -> dict:
+    done = _run(["docker", "info", "--format", "{{.ID}} {{.Name}}"])
+    if done.returncode != 0:
+        raise KindError(f"cannot read the docker daemon: {done.stderr.strip()}")
+    daemon_id, _, name = done.stdout.strip().partition(" ")
+    return {"id": daemon_id, "name": name}
+
+
+def _require_own_daemon(state: dict) -> None:
+    """Raise KindError when *state*'s cluster is on another docker daemon."""
+    if state and (problem := other_daemon(state, _docker_daemon())):
+        raise KindError(problem)
+
+
 def _write_state(name: str, state: dict) -> None:
     private_file.write_private(
         state_dir(name) / "state.json", json.dumps(state, indent=2) + "\n"
@@ -722,6 +750,7 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
     kubeconfig = root / "kubeconfig"
     network = args.network or args.name
     try:
+        _require_own_daemon(_read_state(args.name))
         existing = args.name in _clusters()
         if existing and not _read_state(args.name):
             raise KindError(
@@ -751,6 +780,7 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
                 "network_created": not network_existed,
                 "kubeconfig": str(kubeconfig),
                 "node_image": args.node_image,
+                "docker": _docker_daemon(),
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
             # Written before the create, so a create that fails half way is still
@@ -926,6 +956,7 @@ def _reachable(address: str, port: int) -> bool:
 def cmd_kind_status(args: argparse.Namespace) -> int:
     state = _read_state(args.name)
     try:
+        _require_own_daemon(state)
         present = args.name in _clusters()
     except KindError as exc:
         print(f"kind status: {exc}", file=sys.stderr)
@@ -1024,6 +1055,7 @@ def cmd_kind_down(args: argparse.Namespace) -> int:
     problems = 0
 
     try:
+        _require_own_daemon(state)
         present = args.name in _clusters()
     except KindError as exc:
         print(f"kind down: {exc}", file=sys.stderr)

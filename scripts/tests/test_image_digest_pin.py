@@ -60,7 +60,7 @@ CONTENT_REGISTRY = "ghcr.io/hyperi-io"
 # Containers in a DFE chart running an upstream image: their pin is a
 # services-digests key, not the chart's own app digest, so the app-wide
 # assertions skip them and each is checked against its own key instead.
-THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init"})
+THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init", "wait-for-engine"})
 
 # Containers running ANOTHER app's pinned image -- the engine's content init
 # containers and the hyperdx dashboards init container -- which the app-wide sweep
@@ -119,7 +119,10 @@ def images(docs: list[dict], want_container: str | None = None) -> list[str]:
     found: list[str] = []
     for doc in docs:
         spec = doc.get("spec", {})
-        pod = spec.get("template", {}).get("spec") or spec.get("spec")
+        # A Redpanda CR holds its broker pod's overrides under clusterSpec.
+        cluster = spec.get("clusterSpec", {}).get("statefulset", {})
+        template = spec.get("template") or cluster.get("podTemplate") or {}
+        pod = template.get("spec") or spec.get("spec")
         if not isinstance(pod, dict):
             continue
         for key in ("initContainers", "containers"):
@@ -333,6 +336,17 @@ THIRD_PARTY_WORKLOADS = [
             "kafka.mode=single",
             "kafka.provider=redpanda",
             "kafka.redpanda.acceptLicense=true",
+        ),
+        "docker.redpanda.com/redpandadata/redpanda",
+        "redpanda-version",
+    ),
+    (
+        "kafka",
+        (
+            "kafka.mode=cluster",
+            "kafka.provider=redpanda",
+            "kafka.redpanda.acceptLicense=true",
+            "appNamespace=dfe-local",
         ),
         "docker.redpanda.com/redpandadata/redpanda",
         "redpanda-version",

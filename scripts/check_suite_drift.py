@@ -23,7 +23,8 @@
 
     python3 scripts/check_suite_drift.py [--repos DIR] [--ref REF] [--strict]
 
-FAIL (exit 1): a structural problem, a citation whose file no longer exists, a
+FAIL (exit 1): a structural problem, a citation whose file no longer exists or
+no longer holds the text its edge names, a
 cargo-dep or python-dep citation whose manifest no longer declares the
 producer's package with a version range, a member whose Cargo.lock or uv.lock
 resolves a producer's `package` with no edge from that producer to it, an
@@ -70,7 +71,6 @@ producer in Cargo.lock, a python one in uv.lock. scalo-rs and scalo-py are both
 """
 
 import argparse
-import os
 import re
 import shutil
 import subprocess
@@ -262,7 +262,12 @@ def check_citations(graph: dict, clones: Clones) -> list[str]:
             if end is not None and len(_split_lines(content)) < end:
                 fails.append(f"{where}: file has fewer than {end} lines")
                 continue
-            if start is not None:
+            if start is None:
+                token = edge.get("token")
+                if token and _squash(token) not in _squash(content):
+                    fails.append(f"{where}: the file doesn't hold {token!r}")
+                    continue
+            else:
                 needle = _needle(graph, edge)
                 cited = "\n".join(_split_lines(content)[start - 1 : end])
                 if _squash(needle) not in _squash(cited):
@@ -499,16 +504,16 @@ def check_overview_blocks() -> list[str]:
     ]
 
 
-def check_docs(graph: dict) -> tuple[list[str], list[str]]:
-    """The suite-graph pages match the file, and pass the diagram checker's source pass where it is installed."""
+def check_docs(graph: dict) -> list[str]:
+    """The suite-graph pages match the file and pass merrow's source lint."""
     rel = DOCS_PAGE.relative_to(REPO_ROOT)
     if not DOCS_PAGE.exists():
-        return [f"{rel} is missing"], []
+        return [f"{rel} is missing"]
     text = DOCS_PAGE.read_text(encoding="utf-8", errors="replace")
     try:
         fresh = suite_graph.render_site(graph, text)
     except ValueError as exc:
-        return [f"{rel}: {exc}"], []
+        return [f"{rel}: {exc}"]
     fix = "run `dfe-stack suite --render-docs`"
     fails: list[str] = []
     present: list[Path] = []
@@ -525,15 +530,10 @@ def check_docs(graph: dict) -> tuple[list[str], list[str]]:
         for path in suite_graph.stale_pages(fresh)
     ]
     if fails:
-        return fails, []
-    checker = Path(
-        os.environ.get("DIAGRAM_CHECK")
-        or Path.home() / ".local/share/hyperi-ai/tools/diagram_check.py"
-    )
-    if not checker.is_file():
-        return [], [f"diagram source pass: {checker} is not installed"]
+        return fails
+    lint = ["merrow", "diagram", "lint", "--no-render"]
     proc = subprocess.run(
-        [sys.executable, str(checker), "--no-render", *map(str, present)],
+        [*lint, "--profile", suite_graph.HOUSE_PROFILE, *map(str, present)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -541,16 +541,10 @@ def check_docs(graph: dict) -> tuple[list[str], list[str]]:
     )
     if proc.returncode != 0:
         lines = (proc.stdout + proc.stderr).splitlines()
-        fail = next(
-            (i for i, line in enumerate(lines) if line.startswith("FAIL")), None
-        )
-        detail = (
-            " ".join(x.strip() for x in lines[fail : fail + 2])
-            if fail is not None
-            else "see its output"
-        )
-        return [f"suite-graph pages: diagram_check rejects a diagram -- {detail}"], []
-    return [], []
+        at = next((i for i, line in enumerate(lines) if line.startswith("FAIL")), 0)
+        detail = " ".join(line.strip() for line in lines[at : at + 2])
+        return [f"suite-graph pages: merrow diagram lint rejects one -- {detail}"]
+    return []
 
 
 def main() -> int:
@@ -578,7 +572,6 @@ def main() -> int:
     graph = suite_graph.load()
     fails = [f"structure: {p}" for p in suite_graph.validate(graph)]
     warns: list[str] = []
-    tool_skipped: list[str] = []
     git = shutil.which("git") if args.ref else None
     clones = Clones(args.repos.resolve(), args.ref, git)
     if not fails:
@@ -596,16 +589,12 @@ def main() -> int:
             fails += check_image_pins(graph, stack)
             fails += check_non_members(graph, charts | pins)
         warns += check_overview_blocks()
-        f, s = check_docs(graph)
-        fails += f
-        tool_skipped += s
+        fails += check_docs(graph)
 
     for line in warns:
         print(f"WARN  {line}")
     for line in fails:
         print(f"FAIL  {line}")
-    for line in tool_skipped:
-        print(f"SKIPPED  {line}")
     no_clone = sorted(clones.no_clone)
     no_ref = sorted(clones.no_ref)
     if no_clone:

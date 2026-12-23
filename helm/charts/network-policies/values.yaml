@@ -34,6 +34,7 @@ dataNamespaces:
 operatorNamespaces:
   strimzi: strimzi
   clickhouse: clickhouse-operator-system
+  redpanda: redpanda-operator
   # CloudNativePG, which polls each DocumentDB instance on its status port 8000.
   cnpg: cnpg-system
 
