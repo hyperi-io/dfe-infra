@@ -110,50 +110,16 @@ set, else clickhouse.serviceUsers.otelWriter. The admin account is refused.
 {{- end -}}
 
 {{/*
-otel-collector.waitForEngine -- dfe-common.waitForEngine's init container, on
-busybox's wget. Rendered only while the gateway connects to ClickHouse, and
-test_clickhouse_app_identity.py holds the script to the library's. See
-docs/clickhouse-identity.md.
+otel-collector.waitForEngine -- dfe-common.waitForEngine, rendered only while the
+gateway connects to ClickHouse. The engine runs in the app namespace, not this
+one. See docs/clickhouse-identity.md.
 */}}
 {{- define "otel-collector.waitForEngine" -}}
-{{- $w := .Values.waitForEngine | default dict -}}
-{{- $enabled := true -}}
-{{- if hasKey $w "enabled" -}}{{- $enabled = $w.enabled -}}{{- end -}}
-{{- if and $enabled (or .Values.exporters.clickhouse.enabled .Values.clusterTelemetry.clickhouse.enabled) }}
-{{- $service := $w.service | default "dfe-engine" -}}
-{{- $namespace := $w.namespace | default .Values.appNamespace | default (include "dfe-common.namespace" .) -}}
-{{- $port := $w.port | default 9090 -}}
-{{- $timeout := $w.timeoutSeconds | default 600 -}}
-{{- $interval := $w.intervalSeconds | default 5 -}}
-{{- $image := $w.image | default dict -}}
-{{- if not (and $image.repository $image.tag $image.digest) -}}
-{{- fail "waitForEngine.image needs a repository, tag and digest: versions.yaml services.busybox and services-digests.busybox" -}}
-{{- end }}
-initContainers:
-  - name: wait-for-engine
-    image: {{ printf "%s:%s@%s" $image.repository $image.tag $image.digest | quote }}
-    imagePullPolicy: {{ $image.pullPolicy | default "IfNotPresent" }}
-    {{- include "dfe-common.containerSecurityContext" . | nindent 4 }}
-    {{- with $w.resources }}
-    resources:
-      {{- toYaml . | nindent 6 }}
-    {{- end }}
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -eu
-        URL="http://{{ $service }}.{{ $namespace }}.svc.cluster.local:{{ $port }}/readyz"
-        DEADLINE=$(( $(date +%s) + {{ $timeout }} ))
-        echo "waiting for ${URL}"
-        until wget -q -O /dev/null -T 5 "$URL"; do
-          if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-            echo "dfe-engine did not report ready at ${URL} within {{ $timeout }}s -- GET /api/v1/system/schema on the engine says why" >&2
-            exit 1
-          fi
-          sleep {{ $interval }}
-        done
-        echo "dfe-engine is ready"
+{{- if or .Values.exporters.clickhouse.enabled .Values.clusterTelemetry.clickhouse.enabled }}
+{{- $wait := deepCopy (.Values.waitForEngine | default dict) -}}
+{{- $_ := set $wait "namespace" ($wait.namespace | default .Values.appNamespace | default (include "dfe-common.namespace" .)) -}}
+{{- $values := merge (dict "waitForEngine" $wait) (omit .Values "waitForEngine") -}}
+{{- include "dfe-common.waitForEngine" (dict "Values" $values "Chart" .Chart "Release" .Release "Template" .Template) -}}
 {{- end }}
 {{- end -}}
 
