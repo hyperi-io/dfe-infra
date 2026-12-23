@@ -472,10 +472,13 @@ def _pod_ready(line: str) -> bool:
     if len(cols) < 3:
         return False
     ready, status = cols[1], cols[2]
+    # A finished Job pod stays at 0/1, as ClickHouse's version probe does.
+    if status == "Completed":
+        return True
     if "/" not in ready:
         return False
     have, want = ready.split("/", 1)
-    return have == want and status in {"Running", "Completed"}
+    return have == want and status == "Running"
 
 
 def acceptance(cell: Cell) -> tuple[bool, str]:
