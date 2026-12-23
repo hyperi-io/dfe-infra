@@ -333,6 +333,8 @@ WEB_GROUPS = {
 WEB_GROUP_KEYS = ("enabled", "allow", "allowPublic")
 INTERNET_FACING_PATH = ("envoyGateway", "service", "internetFacing")
 CLOUD_ANNOTATION = "dfe.hyperi.io/cloud"
+# The label layer2-edge.yaml selects on, true or false.
+EDGE_LABEL = "dfe.hyperi.io/edge"
 # The cluster's own egress, comma-separated, which layer2-edge.yaml hands the gateway as exposure.selfRanges.
 SELF_RANGES_ANNOTATION = "dfe.hyperi.io/edge_self_ranges"
 # The gateway's values below the deploy repo's, layered in layer2-edge.yaml's order.
@@ -1213,6 +1215,22 @@ def check_argo_apps(
     if accepted:
         since += f"; accepted out of sync: {', '.join(accepted)}"
     return True, f"{len(items)} Application(s) Synced and Healthy{since}"
+
+
+def check_edge_label(kubeconfig: str | None, namespace: str) -> tuple[bool, str]:
+    """Fail a cluster secret whose edge label is unset: layer2-edge.yaml would generate no gateway for it."""
+    try:
+        label = _cluster_secret_metadata(kubeconfig, namespace, "labels", EDGE_LABEL)
+    except UpgradeError as exc:
+        return False, str(exc)
+    if label in ("true", "false"):
+        return True, f"{EDGE_LABEL}={label}"
+    return False, (
+        f"secret/{ARGO_CLUSTER} in {namespace} has {EDGE_LABEL}={label!r}, not true or false. "
+        "The target stack would delete the live Gateway, its routes and its certificates. "
+        "Every stack since 2.2.0 writes the label, and no upgrade path starts before 2.2.0: "
+        "deploy the target stack on a new cluster and move to it"
+    )
 
 
 def check_no_kafka_rebalance(kubeconfig: str | None) -> tuple[bool, str]:
@@ -2627,6 +2645,9 @@ def run_preflight(
     )
     checks.append(("cluster reachable", *check_cluster_reachable(kubeconfig)))
     checks.append(
+        ("edge label set", *check_edge_label(kubeconfig, argocd_namespace)),
+    )
+    checks.append(
         (
             "argo apps synced and healthy",
             *check_argo_apps(
@@ -2977,7 +2998,14 @@ def _cluster_secret_annotation(
     kubeconfig: str | None, namespace: str, annotation: str
 ) -> str:
     """One annotation on the cluster secret, empty when unset. Raises UpgradeError when unreadable."""
-    jsonpath = "jsonpath={.metadata.annotations." + annotation.replace(".", "\\.") + "}"
+    return _cluster_secret_metadata(kubeconfig, namespace, "annotations", annotation)
+
+
+def _cluster_secret_metadata(
+    kubeconfig: str | None, namespace: str, field: str, key: str
+) -> str:
+    """One label or annotation on the cluster secret, empty when unset. Raises UpgradeError when unreadable."""
+    jsonpath = f"jsonpath={{.metadata.{field}." + key.replace(".", "\\.") + "}"
     result = _kubectl(
         kubeconfig,
         "-n",
@@ -2991,7 +3019,7 @@ def _cluster_secret_annotation(
     )
     if result.returncode != 0:
         raise UpgradeError(
-            f"cannot read {annotation} on secret/{ARGO_CLUSTER} in {namespace}: "
+            f"cannot read {key} on secret/{ARGO_CLUSTER} in {namespace}: "
             f"{_last_line(result.stderr) or 'kubectl failed'}"
         )
     return (result.stdout or "").strip()

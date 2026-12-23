@@ -21,26 +21,9 @@ spec:
               revision: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_revision" }}'
               files:
                 - path: "values/*-values.yaml"
-                # culvert is generated below for clusters the edge module does not reach. One generator owns it.
+                # layer2-edge.yaml generates culvert, and one generator owns it.
                 - path: "values/culvert-*-values.yaml"
                   exclude: true
-    # culvert for clusters the edge module does not reach, until dfe-infra#342 retires this bridge.
-    # DoesNotExist, not NotIn: edge set to false is a deliberate off and gets no tunnel from here either.
-    - matrix:
-        generators:
-          - clusters:
-              selector:
-                matchLabels:
-                  argocd.argoproj.io/secret-type: cluster
-                  dfe.hyperi.io/managed: "true"
-                matchExpressions:
-                  - key: dfe.hyperi.io/edge
-                    operator: DoesNotExist
-          - git:
-              repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_url" }}'
-              revision: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_revision" }}'
-              files:
-                - path: "values/culvert-*-values.yaml"
   template:
     metadata:
       # Argo's tracking id is built from the name, so a rename rebuilds every object.

@@ -17,9 +17,11 @@ restarts it under the pod's restartPolicy and the pod sits in
 Init:CrashLoopBackOff. The app container never starts against an absent schema,
 and the pod converges on its own the moment the engine reports ready.
 
+It runs on an image of its own, so no app image has to carry a shell or a fetcher.
+
 Reads .Values.waitForEngine (enabled, service, namespace, port, timeoutSeconds,
-intervalSeconds, resources), each with a default here so a chart that declares
-none still renders the working shape.
+intervalSeconds, resources, image). The image has no default: the render fails
+without its repository, tag and digest. argocd/values/common.yaml sets them.
 
 Usage:
   spec:
@@ -36,10 +38,14 @@ Usage:
 {{- $port := $w.port | default 8000 -}}
 {{- $timeout := $w.timeoutSeconds | default 600 -}}
 {{- $interval := $w.intervalSeconds | default 5 -}}
+{{- $image := $w.image | default dict -}}
+{{- if not (and $image.repository $image.tag $image.digest) -}}
+{{- fail "waitForEngine.image needs a repository, tag and digest: versions.yaml services.busybox and services-digests.busybox" -}}
+{{- end }}
 initContainers:
   - name: wait-for-engine
-    image: {{ include "dfe-common.image" . | quote }}
-    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    image: {{ printf "%s:%s@%s" $image.repository $image.tag $image.digest | quote }}
+    imagePullPolicy: {{ $image.pullPolicy | default "IfNotPresent" }}
     {{- include "dfe-common.containerSecurityContext" . | nindent 4 }}
     {{- with $w.resources }}
     resources:
@@ -53,7 +59,7 @@ initContainers:
         URL="http://{{ $service }}.{{ $namespace }}.svc.cluster.local:{{ $port }}/readyz"
         DEADLINE=$(( $(date +%s) + {{ $timeout }} ))
         echo "waiting for ${URL}"
-        until curl -fsS -o /dev/null --max-time 5 "$URL"; do
+        until wget -q -O /dev/null -T 5 "$URL"; do
           if [ "$(date +%s)" -ge "$DEADLINE" ]; then
             echo "dfe-engine did not report ready at ${URL} within {{ $timeout }}s -- GET /api/v1/system/schema on the engine says why" >&2
             exit 1
