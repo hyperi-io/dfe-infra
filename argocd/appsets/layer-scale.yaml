@@ -31,7 +31,7 @@ spec:
                 # dfe-mesh-operators below carries the same pin and chartValuesYaml.
                 - chart: clickhouse-operator-helm
                   repo: ghcr.io/clickhouse
-                  version: "0.0.8"
+                  version: "0.0.9"
                   namespace: clickhouse-operator-system
                   wave: "3"
                   appProject: infra
@@ -101,7 +101,7 @@ spec:
                 # Same pin and chartValuesYaml as dfe-scale-operators.
                 - chart: clickhouse-operator-helm
                   repo: ghcr.io/clickhouse
-                  version: "0.0.8"
+                  version: "0.0.9"
                   namespace: clickhouse-operator-system
                   wave: "3"
                   appProject: infra

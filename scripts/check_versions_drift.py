@@ -1144,6 +1144,7 @@ UNCONSUMED: dict[str, str] = {
     "platform.rke2": "bootstrap/check_platform.py reads it at runtime; no hardcoded copy",
     "platform.rancher": "DECLARED, not checked: nothing in a cluster reports the Rancher managing it, so there is no second copy to drift against",
     "platform.eks": "render_dial.py reads it at runtime as the floor for an aws dial's kubernetes_version; no hardcoded copy",
+    "platform.amd64-cpu": "DECLARED, not checked: the Kubernetes API reports a node's architecture and no CPU flags, so docs/deployment/on-prem.md gives the command",
     "bootstrap.cert-manager": "bootstrap.sh reads it at runtime (read_versions.py); no hardcoded copy",
     "bootstrap.external-secrets": "bootstrap.sh reads it at runtime; no hardcoded copy",
     "bootstrap.argocd": "bootstrap.sh reads it at runtime; no hardcoded copy",

@@ -202,7 +202,7 @@ In DFE mode webhooks, the `/alerts` route, MCP and the external API are engine-o
 
 ### Design: operator Keeper policy trusts a label anywhere
 
-Package: `clickhouse-operator 0.0.8`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
+Package: `clickhouse-operator`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
 
 The operator's managed Keeper NetworkPolicy (`networkpolicy.go` in its controller package) matches its label in any namespace. The policy the `KeeperCluster` turns on admits any pod labelled `clickhouse.com/role: operator`, from any namespace, to 2181, 2281 and 9123. So whoever can create a pod in any namespace can send Keeper four-letter words and create znodes at its root.
 
