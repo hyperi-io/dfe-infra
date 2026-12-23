@@ -56,7 +56,7 @@ def _engine_checkout_is_the_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dfeops, "_checkout_gate", lambda *_args: 0)
 
 
-from acceptance import clients, footprint  # noqa: E402
+from acceptance import clients, deploy_repo, footprint  # noqa: E402
 from acceptance.edge import run as edge_run  # noqa: E402
 from acceptance.edge import steps as edge  # noqa: E402
 from acceptance.onboarding import wizard  # noqa: E402
@@ -242,13 +242,13 @@ exposure:
 
 
 def test_an_absent_overlay_becomes_one_naming_the_sender_alone() -> None:
-    text, allow = dfeops.ingest_allow_document(None, [SENDER])
+    text, allow = deploy_repo.admitting(None, [SENDER])
     assert allow == [SENDER]
     assert _yaml(text) == {"exposure": {"groups": {"ingest": {"allow": [SENDER]}}}}
 
 
 def test_the_deployers_own_overlay_keeps_its_comments_keys_and_senders() -> None:
-    text, allow = dfeops.ingest_allow_document(DEPLOYED, [SENDER])
+    text, allow = deploy_repo.admitting(DEPLOYED, [SENDER])
     assert allow == ["192.0.2.0/24", SENDER]
     doc = _yaml(text)
     assert doc["clickhouse"] == {"mode": "cluster"}
@@ -261,8 +261,8 @@ def test_the_deployers_own_overlay_keeps_its_comments_keys_and_senders() -> None
 
 
 def test_writing_the_sender_twice_names_it_once() -> None:
-    once, _ = dfeops.ingest_allow_document(DEPLOYED, [SENDER])
-    twice, allow = dfeops.ingest_allow_document(once, [SENDER])
+    once, _ = deploy_repo.admitting(DEPLOYED, [SENDER])
+    twice, allow = deploy_repo.admitting(once, [SENDER])
     assert allow == ["192.0.2.0/24", SENDER]
     assert twice == once
 
@@ -271,7 +271,7 @@ def test_writing_the_sender_twice_names_it_once() -> None:
     "text", ["exposure:\n", "exposure:\n  groups:\n", "{}\n", "\n"]
 )
 def test_an_empty_branch_is_filled_rather_than_refused(text: str) -> None:
-    rendered, allow = dfeops.ingest_allow_document(text, [SENDER])
+    rendered, allow = deploy_repo.admitting(text, [SENDER])
     assert allow == [SENDER]
     assert _yaml(rendered)["exposure"]["groups"]["ingest"]["allow"] == [SENDER]
 
@@ -287,8 +287,8 @@ def test_an_empty_branch_is_filled_rather_than_refused(text: str) -> None:
 def test_expected_fail_an_overlay_of_another_shape_is_refused_not_overwritten(
     text: str,
 ) -> None:
-    with pytest.raises(dfeops.EdgeSuiteError) as refused:
-        dfeops.ingest_allow_document(text, [SENDER])
+    with pytest.raises(deploy_repo.DeployRepoError) as refused:
+        deploy_repo.admitting(text, [SENDER])
     assert dfeops.INGEST_ALLOW_FILE in str(refused.value)
 
 
@@ -345,34 +345,33 @@ DEPLOY_VALUES = [
 ]
 
 
-def test_an_absent_overlay_is_written_and_restored_by_deleting_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _opened(repo: DeployRepo) -> tuple[deploy_repo.DeployRepo, list[str]]:
+    ours = deploy_repo.DeployRepo(DEPLOY_VALUES, repo)
+    text, allow = deploy_repo.admitting(ours.original(deploy_repo.COMMON), [SENDER])
+    ours.change(deploy_repo.COMMON, text, "acceptance: admit the sender")
+    return ours, allow
+
+
+def test_an_absent_overlay_is_written_and_restored_by_deleting_it() -> None:
     repo = DeployRepo(None)
-    monkeypatch.setattr(dfeops, "_run_text", repo)
-    allow, original = dfeops.open_ingest(DEPLOY_VALUES, [SENDER], {})
-    assert (allow, original) == ([SENDER], None)
+    ours, allow = _opened(repo)
+    assert allow == [SENDER]
     assert _yaml(repo.content)["exposure"]["groups"]["ingest"]["allow"] == [SENDER]
     assert all(cmd[: len(DEPLOY_VALUES)] == DEPLOY_VALUES for cmd in repo.calls)
 
-    ok, line = dfeops.restore_ingest(DEPLOY_VALUES, original, {})
-    assert ok, line
+    restored, said = ours.restore()
+    assert restored, said
     assert repo.content is None
     assert repo.actions == ["get", "put", "delete"]
 
 
-def test_an_existing_overlay_is_merged_and_restored_byte_for_byte(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_existing_overlay_is_merged_and_restored_byte_for_byte() -> None:
     repo = DeployRepo(DEPLOYED)
-    monkeypatch.setattr(dfeops, "_run_text", repo)
-    allow, original = dfeops.open_ingest(DEPLOY_VALUES, [SENDER], {})
-    assert original == DEPLOYED
+    ours, allow = _opened(repo)
     assert allow == ["192.0.2.0/24", SENDER]
     assert SENDER in repo.content
 
-    ok, _ = dfeops.restore_ingest(DEPLOY_VALUES, original, {})
-    assert ok
+    assert ours.restore()[0]
     assert repo.content == DEPLOYED
 
 
@@ -384,23 +383,32 @@ def test_an_existing_overlay_is_merged_and_restored_byte_for_byte(
     ],
 )
 def test_expected_fail_a_deploy_repo_that_refuses_stops_the_suite(
-    monkeypatch: pytest.MonkeyPatch, repo: DeployRepo, said: str
+    repo: DeployRepo, said: str
 ) -> None:
-    monkeypatch.setattr(dfeops, "_run_text", repo)
-    with pytest.raises(dfeops.EdgeSuiteError) as refused:
-        dfeops.open_ingest(DEPLOY_VALUES, [SENDER], {})
+    with pytest.raises(deploy_repo.DeployRepoError) as refused:
+        _opened(repo)
     assert said in str(refused.value)
-    assert dfeops.INGEST_ALLOW_FILE in str(refused.value)
+    assert deploy_repo.COMMON in str(refused.value)
 
 
-def test_expected_fail_a_restore_the_repo_refuses_says_the_door_stays_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(dfeops, "_run_text", DeployRepo(None, delete_rc=1))
-    ok, line = dfeops.restore_ingest(DEPLOY_VALUES, None, {})
-    assert not ok
-    assert "could NOT restore" in line
-    assert "HTTP 403" in line
+def test_expected_fail_a_restore_the_repo_refuses_says_what_stays_open() -> None:
+    ours, _ = _opened(DeployRepo(None, delete_rc=1))
+    restored, said = ours.restore()
+    assert not restored
+    assert "could NOT restore" in said[0]
+    assert "HTTP 403" in said[0]
+
+
+def test_files_go_back_in_the_reverse_of_the_order_they_changed() -> None:
+    """The receiver's values name listeners only the doors in infra/common.yaml admit."""
+    repo = DeployRepo(DEPLOYED)
+    ours = deploy_repo.DeployRepo(DEPLOY_VALUES, repo)
+    for path in ("first.yaml", "second.yaml"):
+        ours.change(path, "a: 1\n", "acceptance: change it")
+    before = len(repo.calls)
+    ours.restore()
+    paths = [cmd[cmd.index("put") + 1] for cmd in repo.calls[before:]]
+    assert paths == ["second.yaml", "first.yaml"]
 
 
 def test_deploy_values_reads_its_credential_from_the_cluster_acceptance_names(
