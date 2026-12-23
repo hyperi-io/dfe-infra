@@ -229,6 +229,7 @@ clusterTelemetry:
 # The discovery scope for platformComponents.
 operatorNamespaces:
   clickhouse: clickhouse-operator-system
+  redpanda: redpanda-operator
   strimzi: strimzi
   cnpg: cnpg-system
 

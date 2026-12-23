@@ -119,7 +119,10 @@ def images(docs: list[dict], want_container: str | None = None) -> list[str]:
     found: list[str] = []
     for doc in docs:
         spec = doc.get("spec", {})
-        pod = spec.get("template", {}).get("spec") or spec.get("spec")
+        # A Redpanda CR holds its broker pod's overrides under clusterSpec.
+        cluster = spec.get("clusterSpec", {}).get("statefulset", {})
+        template = spec.get("template") or cluster.get("podTemplate") or {}
+        pod = template.get("spec") or spec.get("spec")
         if not isinstance(pod, dict):
             continue
         for key in ("initContainers", "containers"):
@@ -333,6 +336,17 @@ THIRD_PARTY_WORKLOADS = [
             "kafka.mode=single",
             "kafka.provider=redpanda",
             "kafka.redpanda.acceptLicense=true",
+        ),
+        "docker.redpanda.com/redpandadata/redpanda",
+        "redpanda-version",
+    ),
+    (
+        "kafka",
+        (
+            "kafka.mode=cluster",
+            "kafka.provider=redpanda",
+            "kafka.redpanda.acceptLicense=true",
+            "appNamespace=dfe-local",
         ),
         "docker.redpanda.com/redpandadata/redpanda",
         "redpanda-version",

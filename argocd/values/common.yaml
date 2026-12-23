@@ -62,6 +62,7 @@ exposure:
 operatorNamespaces:
   clickhouse: clickhouse-operator-system
   strimzi: strimzi
+  redpanda: redpanda-operator
   cnpg: cnpg-system
 
 imagePullSecrets: []
