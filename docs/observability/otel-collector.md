@@ -41,7 +41,7 @@ Every exporter has a retry ceiling, and data queued past it is dropped. The alte
 - `filelog` keeps its read offsets in `daemonset.checkpoint.hostPath` on the node, so they outlive the pod. Without a checkpoint, a restart re-ingests every pod log on the node, which fills the export queue and OOMs the collector. `start_at: end` applies to the first run only.
 - `daemonset.priorityClass` ranks the pod above pods that name no class, so a full node evicts one of those to fit it. The value stays under the 1,000,000,000 ceiling on a user-defined class, and the API server refuses a change to it, so a new value means a new name. `create: false` uses a class the cluster already has, and with it an empty `name` renders no class.
 - The container name is `otel-collector`, and the `filelog` exclude pattern is built from the same helper. Kubelet builds the log path from the container name, and a mismatch makes the collector ship its own logs.
-- The `kubeletstats` receiver runs with the `receiver.kubeletstats.cpuUsageScrapeBased` gate off. That keeps CPU usage on the kubelet's `UsageNanoCores`. The gate derives it from `cpu.time` and drops the first scrape after a start.
+- The `kubeletstats` receiver derives CPU usage from two consecutive `cpu.time` samples, so the first scrape after a start has no CPU usage.
 
 Probes use the `health_check` extension on `healthCheckPort`. Each config enables the extension in `service.extensions`, and a probe against a collector without it dials a closed port and kills the pod.
 

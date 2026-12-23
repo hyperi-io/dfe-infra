@@ -40,6 +40,7 @@ HYPERDX = "hyperdx logs in to its DocumentDB store and pings it"
 REFUSED = "MongoServerError (code 18): Invalid key"
 COLLECTIONS = "hyperdx's collections are in the DocumentDB store's PostgreSQL"
 ENGINE_SCHEMA = "dfe-engine reports schema converged"
+CONTRACTS = "every app's config contract reached dfe-engine"
 
 
 def smoke(fixture: dict, **env: str) -> str:
@@ -150,6 +151,18 @@ def test_a_status_only_readyz_is_judged_on_its_status() -> None:
         expect(
             f"{body} gives {verdict}", f"[{verdict}] {ENGINE_SCHEMA}" in stdout, stdout
         )
+
+
+def test_an_app_whose_contract_never_arrived_fails_and_is_named() -> None:
+    cases = (
+        ({"dfe-loader": True, "dfe-receiver": True}, "PASS", ""),
+        ({"dfe-loader": False, "dfe-receiver": True}, "FAIL", "none from: dfe-loader"),
+    )
+    for wrote, verdict, names in cases:
+        fixture = {"engine_schema": True, "engine_contracts": wrote}
+        stdout = smoke(fixture, DFE_ENGINE_WAIT="0")
+        expect(f"{wrote} gives {verdict}", f"[{verdict}] {CONTRACTS}" in stdout, stdout)
+        expect("a missing app is named", names in stdout, stdout)
 
 
 def main() -> int:

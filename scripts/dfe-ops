@@ -794,14 +794,14 @@ def _teardown_facts(tf_dir: str) -> dict[str, str]:
     return facts
 
 
-def list_engine_secrets(prefix: str, region: str) -> list[str]:
-    """Every secret name under ``prefix``, sorted; values are never read.
+def list_secrets_under(prefix: str, region: str) -> list[str]:
+    """Every secret name under ``prefix``, sorted. Values are never read.
 
     The name filter is a case-insensitive prefix match, so each name is checked
     again here, case-sensitively.
 
     Args:
-        prefix: The root's DFE_ENGINE_SECRETS_PREFIX, ``<path>/engine``.
+        prefix: A root output naming a store path, such as DFE_ENGINE_SECRETS_PREFIX.
         region: The region the store is in.
 
     Returns:
@@ -828,14 +828,14 @@ def list_engine_secrets(prefix: str, region: str) -> list[str]:
     )
 
 
-def purge_engine_secrets(prefix: str, region: str) -> list[str]:
-    """Force-delete every secret dfe-engine minted under ``prefix``; the names deleted.
+def purge_secrets_under(prefix: str, region: str) -> list[str]:
+    """Force-delete every secret under ``prefix`` and return the names deleted.
 
-    The engine creates them itself, so they sit outside tofu state and a destroy
-    leaves them behind.
+    dfe-engine and external-secrets create theirs from inside the cluster, so they
+    sit outside tofu state and a destroy leaves them behind.
 
     Args:
-        prefix: The root's DFE_ENGINE_SECRETS_PREFIX, ``<path>/engine``.
+        prefix: A root output naming a store path, such as DFE_ENGINE_SECRETS_PREFIX.
         region: The region the store is in.
 
     Returns:
@@ -844,7 +844,7 @@ def purge_engine_secrets(prefix: str, region: str) -> list[str]:
     Raises:
         cloud_sweep.CloudSweepError: A list or delete call failed.
     """
-    names = list_engine_secrets(prefix, region)
+    names = list_secrets_under(prefix, region)
     for name in names:
         cloud_sweep.run_aws(
             [
@@ -859,14 +859,15 @@ def purge_engine_secrets(prefix: str, region: str) -> list[str]:
     return names
 
 
-def _destroy_inputs(tf_dir: str) -> tuple[str, str, dict[str, object]] | None:
-    """The root's engine prefix, region and retained_on_destroy, read before the destroy empties its state.
+def _destroy_inputs(tf_dir: str) -> tuple[str, str, dict[str, object], str] | None:
+    """The root outputs a teardown needs, read before the destroy empties its state.
 
-    retained_on_destroy maps each address a persistent destroy forgets to its ARN.
+    They are DFE_ENGINE_SECRETS_PREFIX, DFE_REGION, retained_on_destroy and
+    pushed_secrets_prefix. retained_on_destroy maps each address a persistent destroy forgets to its ARN.
+    pushed_secrets_prefix is set on an ephemeral AWS deployment alone.
 
-    Returns ("", region, {}) for a root that names no prefix and keeps nothing
-    (every cloud but AWS, and an ephemeral AWS deployment), and None when the
-    outputs cannot be read.
+    Returns ("", region, {}, "") for a root that names neither prefix and keeps
+    nothing (every cloud but AWS), and None when the outputs cannot be read.
     """
     try:
         outputs = {
@@ -895,6 +896,7 @@ def _destroy_inputs(tf_dir: str) -> tuple[str, str, dict[str, object]] | None:
         outputs.get("DFE_ENGINE_SECRETS_PREFIX", ""),
         outputs.get("DFE_REGION", ""),
         retained if isinstance(retained, dict) else {},
+        outputs.get("pushed_secrets_prefix", ""),
     )
 
 
@@ -914,26 +916,26 @@ def _report_retained(retained: dict[str, object]) -> None:
 # Messages below name the output, not its value, so nothing read under a secrets key is printed.
 
 
-def _purge_engine_store(prefix: str, region: str) -> int:
-    """Clear dfe-engine's own secrets after a successful destroy; 0 when nothing is left behind."""
+def _purge_store(prefix: str, region: str, label: str, leaf: str) -> int:
+    """Clear the ``label`` secrets under ``<path>/<leaf>`` after a successful destroy, 0 when none is left."""
     try:
-        names = purge_engine_secrets(prefix, region)
+        names = purge_secrets_under(prefix, region)
     except cloud_sweep.CloudSweepError as exc:
         print(
-            f"ERROR: could not clear dfe-engine's secrets in {region}: {exc}\n"
+            f"ERROR: could not clear the {label} secrets in {region}: {exc}\n"
             "       The destroy succeeded, so the prefix is no longer a tofu output: list what sits "
-            "under <project>/<env>/engine/ and delete each with --force-delete-without-recovery",
+            f"under <project>/<env>/{leaf}/ and delete each with --force-delete-without-recovery",
             file=sys.stderr,
         )
         return 1
-    print(f"  cleared {len(names)} dfe-engine secret(s) in {region}", file=sys.stderr)
+    print(f"  cleared {len(names)} {label} secret(s) in {region}", file=sys.stderr)
     return 0
 
 
 def _report_engine_store_kept(prefix: str, region: str, tf_dir: str) -> None:
     """Say what a destroy that did not succeed left in the engine's store."""
     try:
-        left = len(list_engine_secrets(prefix, region))
+        left = len(list_secrets_under(prefix, region))
     except cloud_sweep.CloudSweepError as exc:
         print(
             f"  WARN: could not list dfe-engine's secrets in {region}: {exc}",
@@ -1025,7 +1027,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     tf_dir = args.tf_dir or str(REPO_ROOT / "terraform" / "environments" / args.cloud)
     tf_cmd = [args.tf_bin, f"-chdir={tf_dir}", "destroy"]
     inputs = _destroy_inputs(tf_dir)
-    prefix, region, retained = inputs or ("", "", {})
+    prefix, region, retained, pushed = inputs or ("", "", {}, "")
     if args.force and not args.dry_run:
         tf_cmd.append("-auto-approve")  # non-interactive teardown when --force
     if retained:
@@ -1036,6 +1038,11 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         if prefix:
             print(
                 f"[dry-run] would then force-delete every secret under DFE_ENGINE_SECRETS_PREFIX in {region}",
+                file=sys.stderr,
+            )
+        if pushed:
+            print(
+                f"[dry-run] would then force-delete every secret under pushed_secrets_prefix in {region}",
                 file=sys.stderr,
             )
         return rc
@@ -1049,7 +1056,10 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         return destroyed
     if inputs is None:
         return 1
-    purged = _purge_engine_store(prefix, region) if prefix else 0
+    # A failed purge still lets the other run, and fails the teardown.
+    purged = _purge_store(prefix, region, "dfe-engine", "engine") if prefix else 0
+    if pushed:
+        purged |= _purge_store(pushed, region, "pushed CA", "pki")
     _report_retained(retained)
     return purged
 
@@ -3958,17 +3968,39 @@ def _leaf_pem(url: str, timeout: float = 10.0) -> str:
     return ssl.DER_cert_to_PEM_cert(der) if der else ""
 
 
-def kubernetes_tls_verdict(pem: str) -> tuple[str, str]:
-    """(level, message) on whether the engine's cnsa2 profile takes the API server's leaf.
+def kubernetes_exception_cleared(engine_env: dict[str, str] | None) -> bool:
+    """Whether a deployed engine runs without the kubernetes TLS exception.
 
-    cnsa2 takes an ECDSA P-384 leaf signed with SHA-384. Anything else needs
-    common.yaml engineTls.exceptions.kubernetes, which the message spells out.
+    Args:
+        engine_env: The dfe-engine-env ConfigMap's data, or None where no engine is
+            deployed and common.yaml's default applies.
+    """
+    if engine_env is None:
+        return False
+    exceptions = json.loads(engine_env.get("DFE_ENGINE_TLS_EXCEPTIONS") or "{}")
+    return not exceptions.get("kubernetes")
+
+
+def kubernetes_tls_verdict(pem: str, *, cleared: bool = False) -> tuple[str, str]:
+    """(level, message) on whether the engine takes the API server's leaf.
+
+    cnsa2 takes an ECDSA P-384 leaf signed with SHA-384. Any other needs
+    engineTls.exceptions.kubernetes, which common.yaml sets by default.
+
+    Args:
+        pem: The leaf the API server serves, or empty when none was read.
+        cleared: The running engine has no kubernetes exception.
     """
     text = _cert_field(pem, "-text")
     if not text:
+        if not cleared:
+            return "ok", (
+                "API server leaf not read, and engineTls.exceptions.kubernetes covers "
+                "an RSA or ECDSA one"
+            )
         return "warn", (
-            "could not read the API server's certificate, so whether the engine needs "
-            "engineTls.exceptions.kubernetes is unknown"
+            "could not read the API server's certificate, and the running engine has no "
+            "engineTls.exceptions.kubernetes, so whether it needs one is unknown"
         )
     key = re.search(r"Public Key Algorithm: (\S+)", text)
     bits = re.search(r"Public-Key: \((\d+) bit\)", text)
@@ -3978,15 +4010,15 @@ def kubernetes_tls_verdict(pem: str) -> tuple[str, str]:
     leaf = f"{kinds.get(found[0], found[0] + ' ')}{found[1]}"
     if found == ("id-ecPublicKey", "384", "ecdsa-with-SHA384"):
         return "ok", f"API server leaf is {leaf} signed with SHA-384, which cnsa2 takes"
-    entry = {
-        "name": "kubernetes-api",
-        "reason": f"API server serves an {leaf} chain",
-        "signatures": "public_pki",
-    }
+    if not cleared:
+        return "ok", (
+            f"API server leaf is {leaf} ({found[2]}), which engineTls.exceptions.kubernetes covers"
+        )
     return "warn", (
-        f"API server leaf is {leaf} ({found[2]}), which the engine's cnsa2 profile rejects. "
-        f"Set engineTls.exceptions.kubernetes in the deploy repo's infra/common.yaml: "
-        f"{json.dumps(entry)}"
+        f"API server leaf is {leaf} ({found[2]}), and the running engine has no "
+        "engineTls.exceptions.kubernetes, which an engine on cnsa2 needs to reach it. "
+        "The stack sets it by default, so take any `kubernetes: null` under "
+        "engineTls.exceptions out of the deploy repo's infra/common.yaml"
     )
 
 
@@ -5185,7 +5217,15 @@ def cmd_preflight(args: argparse.Namespace) -> int:
         fail(f"API server {git_version} is below the supported floor {floor_text}")
     if "+rke2" in git_version:
         ok("RKE2 distribution detected (the on-prem baseline)")
-    level, msg = kubernetes_tls_verdict(_leaf_pem(_api_server_url(base)))
+    rc, engine_env, _ = _kubectl_json(
+        [*base, "-n", namespace], "get", "configmap", "dfe-engine-env"
+    )
+    cleared = kubernetes_exception_cleared(
+        (engine_env.get("data") or {}) if rc == 0 else None
+    )
+    level, msg = kubernetes_tls_verdict(
+        _leaf_pem(_api_server_url(base)), cleared=cleared
+    )
     {"ok": ok, "warn": warn}[level](msg)
     # bootstrap's ImageVolume verdict, read from the cluster `base` aims at, with the
     # override taken from the env file the way stack-deploy hands it to bootstrap.
@@ -6669,7 +6709,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-terraform",
         action="store_true",
         help="also destroy terraform state and, once that succeeds, force-delete the secrets "
-        "dfe-engine minted outside it (the root's DFE_ENGINE_SECRETS_PREFIX, AWS only)",
+        "dfe-engine minted outside it (the root's DFE_ENGINE_SECRETS_PREFIX, AWS only) and, on an "
+        "ephemeral deployment, the internal CA root external-secrets pushed (pushed_secrets_prefix)",
     )
     td.add_argument(
         "--cloud", default="local", help="terraform env for --with-terraform"

@@ -38,3 +38,8 @@ output "engine_name_prefix" {
   description = "<path>/engine: every secret dfe-engine mints is named under it, and no seed is."
   value       = local.engine_name_prefix
 }
+
+output "pushed_name_prefix" {
+  description = "<path>/pki: every secret external-secrets pushes (the internal CA root) is named under it, and nothing else in the store is writable to it."
+  value       = local.pushed_name_prefix
+}

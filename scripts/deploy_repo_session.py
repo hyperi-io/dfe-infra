@@ -29,7 +29,7 @@ import os
 import socket
 import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -86,12 +86,20 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _stop(process: subprocess.Popen) -> None:
+    process.terminate()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=5)
+
+
 @dataclass
 class Session:
     """An open route to the deploy repo: the remote URL and the environment git needs."""
 
     url: str
     git_env: dict[str, str] = field(repr=False)
+    # Opens the route again on the same URL, for a caller that may have replaced the Forgejo pod.
+    reconnect: Callable[[], None] = field(default=lambda: None, repr=False)
 
 
 @dataclass
@@ -118,7 +126,30 @@ class BundledRepo:
             return
         user, password = read_admin(self.kubeconfig, self.namespace, self.secret)
         port = free_port()
-        forward = subprocess.Popen(
+        forward = self._forward(port)
+
+        def reconnect() -> None:
+            # kubectl ties a forward to the pod it first picked, so a replaced pod drops every request.
+            nonlocal forward
+            _stop(forward)
+            forward = self._forward(port)
+            self._wait_ready(port, forward)
+
+        try:
+            self._wait_ready(port, forward)
+            session = Session(
+                f"http://127.0.0.1:{port}/{self.owner or user}/{self.repo}.git",
+                git_auth_env(user, password),
+                reconnect,
+            )
+            self._attach(checkout, session)
+            yield session
+        finally:
+            _stop(forward)
+
+    def _forward(self, port: int) -> subprocess.Popen:
+        """Start `kubectl port-forward` from `port` to Forgejo."""
+        return subprocess.Popen(
             _kubectl(
                 self.kubeconfig,
                 "-n",
@@ -133,18 +164,6 @@ class BundledRepo:
             encoding="utf-8",
             errors="replace",
         )
-        try:
-            self._wait_ready(port, forward)
-            session = Session(
-                f"http://127.0.0.1:{port}/{self.owner or user}/{self.repo}.git",
-                git_auth_env(user, password),
-            )
-            self._attach(checkout, session)
-            yield session
-        finally:
-            forward.terminate()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                forward.wait(timeout=5)
 
     def _wait_ready(self, port: int, forward: subprocess.Popen) -> None:
         deadline = time.monotonic() + self.ready_timeout
