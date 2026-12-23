@@ -23,7 +23,7 @@ extras:
     dfe-transform-vrl: "v1.1.53"
     dfe-transform-vector: "v1.0.70"
     dfe-transform-elastic: "v1.1.37"
-    culvert: "v2.1.34"
+    culvert: "v2.1.36"
     dfe-hyperdx: "v0.3.29"
 
   # Each component's defaults. A layer that sets a key wins, false and empty included.

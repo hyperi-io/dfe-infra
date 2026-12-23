@@ -20882,7 +20882,7 @@ stacks:
       dfe-transform-elastic: "v1.1.37"
       # dfe-transform-wasm: "2.2.0"
       # dfe-transform-splack: "2.2.0"
-      culvert: "v2.1.34"
+      culvert: "v2.1.36"            # 2026-12-24, several WireGuard pods, and WireGuard starts under Ubuntu 26.04 AppArmor.
 
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
@@ -20897,7 +20897,7 @@ stacks:
       dfe-transform-vector: "sha256:0f0521128f70331f42421e3de9ef92d28d931f9b1a157406ca4e62174dd08db0"
       dfe-transform-elastic: "sha256:55982ef1cea972cce473fedf52c5cf0224c0353233bcc27971687014b3b4b9d8"
       dfe-hyperdx: "sha256:bddc02a3cee7942b91e74b73ec646defa3ff9108af8e6a6a561cb7e0fbda88a1"
-      culvert: "sha256:175076ccc8c6f1cd510fd69acdf26552b1c493d44e0bc2f786c82207952d3514"
+      culvert: "sha256:828f4da30c665a114c95358289147aeb30bc8f91daa57a309be4c29d1b702d08"
       dfe-toolbox-base: "sha256:827bf0b9735588a3ec064eb60652f6e1614289c874332092507a754e42873adc"
 
     # Each component's thin chart, assembled from its deployment contract, by manifest digest and
@@ -20906,7 +20906,7 @@ stacks:
     # not published yet. The chart version is the app tag without its v, so it has no key here.
     # dfe-stack cut and bump-app read each digest from the registry at that version.
     chart-digests:
-      culvert: "sha256:02d94558b674101c9c209b36421e645e573839f6fcf4d8b5524b6dfc6d737ff8"
+      culvert: "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"  # 2.1.36
       dfe-archiver: "sha256:f1e4f885cd85624a21e172d648a07df241eac9ab3a3963878d6d08598b30101d"
       dfe-engine: "sha256:a0a4b37cacf4d7fac1d2407ee01482317ffc204a84dc06c189ba8595b883a434"
       dfe-fetcher: "sha256:52fb97c149698fa498d9ec5e636aada41fd8758d5a8eceb0df263f4e2708d732"
