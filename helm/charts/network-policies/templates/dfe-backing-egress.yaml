@@ -39,14 +39,13 @@ spec:
         - { port: 9000, protocol: TCP }
         - { port: 8443, protocol: TCP }
         - { port: 9440, protocol: TCP }
-    # Kafka -- Strimzi brokers (plaintext 9092 + TLS 9093 listeners)
+    # Kafka: the TLS listener, or plaintext 9092 where kafka.tls names none.
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: strimzi
       ports:
-        - { port: 9092, protocol: TCP }
-        - { port: 9093, protocol: TCP }
+        - { port: {{ ternary 9093 9092 (ne (dig "tls" "bootstrapServers" "" ($.Values.kafka | default dict)) "") }}, protocol: TCP }
     # Bundled Forgejo deploy repo (dfe-engine gitops writes here)
     - to:
         - namespaceSelector:

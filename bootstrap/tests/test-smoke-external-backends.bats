@@ -230,6 +230,8 @@ case "$*" in
         echo "dfe-kafka-broker-0 Running"; exit 0 ;;
     "-n strimzi get pods "*) exit 0 ;;
     "-n strimzi get secret dfe-kafka-user "*) printf 'YnJva2VyLXB3'; exit 0 ;;
+    *" get secret dfe-kafka-ca "*) [[ -f "${STUB_DIR}/kafka-tls" ]] && printf 'VEVTVC1DQQ=='; exit 0 ;;
+    "-n strimzi get service dfe-kafka-kafka-bootstrap") exit 0 ;;
     "-n strimzi exec dfe-kafka-broker-0 -- sh -c command -v rpk") [[ -f "${STUB_DIR}/redpanda" ]]; exit $? ;;
     "-n strimzi exec dfe-kafka-broker-0 -- rpk "*)
         printf '%s\n' "${args[*]:6}" >> "${STUB_DIR}/rpk.log"
@@ -677,7 +679,19 @@ rpk_loader_committed() {
     [ "$(cat "${STUB_DIR}/python.log")" = "- dfe-loader main_land" ]
 }
 
-@test "an in-cluster broker is still reached in ns/strimzi over SASL_PLAINTEXT" {
+@test "an in-cluster broker with a CA is reached by its Service name over SASL_SSL" {
+    touch "${STUB_DIR}/strimzi" "${STUB_DIR}/kafka-tls"
+    export DFE_PROFILE=scale
+    run bash "${SMOKE}"
+    [[ "${output}" == *"[PASS] topic main_land exists (created)"* ]]
+    [[ "$(cat "${STUB_DIR}/props.log")" == *"security.protocol=SASL_SSL"* ]]
+    [[ "$(cat "${STUB_DIR}/props.log")" == *"ssl.truststore.location="*".pem"* ]]
+    [[ "$(cat "${STUB_DIR}/props.log")" != *"SASL_PLAINTEXT"* ]]
+    [[ "$(cat "${STUB_DIR}/kafka.log")" == *"--bootstrap-server dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093"* ]]
+    [[ "$(cat "${STUB_DIR}/kafka.log")" != *"9092"* ]]
+}
+
+@test "an in-cluster broker with no CA is reached over SASL_PLAINTEXT" {
     touch "${STUB_DIR}/strimzi"
     export DFE_PROFILE=scale
     run bash "${SMOKE}"

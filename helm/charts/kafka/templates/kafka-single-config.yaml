@@ -2,6 +2,7 @@
 {{- $name := .Values.kafka.name }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name .Release.Namespace }}
 {{- $tls := include "dfe-kafka.ownTls" . }}
+{{- $listener := include "dfe-kafka.singleListener" . | fromJson }}
 # Apache Kafka KRaft standalone: the broker Strimzi manages, run without the operator, as one combined broker and controller. The entrypoint formats storage and adds the SCRAM user (--add-scram).
 apiVersion: v1
 kind: ConfigMap
@@ -15,18 +16,20 @@ data:
     node.id=1
     controller.quorum.voters=1@localhost:9094
     # The controller listener is PLAINTEXT with no authorizer, so it binds loopback: the broker in this pod is the only quorum voter.
-    listeners=SASL_PLAINTEXT://:9092,CONTROLLER://127.0.0.1:9094{{ if $tls }},SASL_SSL://:9093{{ end }}
-    advertised.listeners=SASL_PLAINTEXT://{{ $fqdn }}:9092{{ if $tls }},SASL_SSL://{{ $fqdn }}:9093{{ end }}
+    listeners={{ $listener.protocol }}://:{{ $listener.port }},CONTROLLER://127.0.0.1:9094
+    advertised.listeners={{ $listener.protocol }}://{{ $fqdn }}:{{ $listener.port }}
     listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
     controller.listener.names=CONTROLLER
-    inter.broker.listener.name=SASL_PLAINTEXT
+    inter.broker.listener.name={{ $listener.protocol }}
     sasl.enabled.mechanisms=SCRAM-SHA-512
     sasl.mechanism.inter.broker.protocol=SCRAM-SHA-512
-    listener.name.sasl_plaintext.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
+    listener.name.{{ lower $listener.protocol }}.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
     {{- if $tls }}
-    listener.name.sasl_ssl.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="__USER__" password="__PASSWORD__";
     listener.name.sasl_ssl.ssl.keystore.type=PEM
     listener.name.sasl_ssl.ssl.keystore.location=/tmp/kafka-tls/keystore.pem
+    # The broker dials itself on this listener too, so it needs the CA that signed it.
+    listener.name.sasl_ssl.ssl.truststore.type=PEM
+    listener.name.sasl_ssl.ssl.truststore.location=/mnt/tls/ca.crt
     {{- end }}
     log.dirs=/var/lib/kafka/data
     offsets.topic.replication.factor=1

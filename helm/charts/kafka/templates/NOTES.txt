@@ -8,3 +8,9 @@ Autoscaling is armed but idle until the engine publishes a landing source, or a
 PromQL endpoint is wired up -- see docs/deployment/kafka/autoscaling.md.
 {{- end }}
 {{- end }}
+{{- if and (has .Values.kafka.mode (list "single" "cluster")) (not (include "dfe-kafka.ownTls" .)) }}
+
+WARNING: Kafka serves clients in plaintext on 9092, because kafka.tls.bootstrapServers names no TLS listener.
+SCRAM still authenticates them, and every record crosses the pod network unencrypted. Set kafka.tls as
+argocd/values/profile-single.yaml does.
+{{- end }}
