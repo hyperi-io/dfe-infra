@@ -272,6 +272,7 @@ data:
         <default>
           <async_insert>{{ .Values.clickhouse.userProfile.asyncInsert }}</async_insert>
           <wait_for_async_insert>{{ .Values.clickhouse.userProfile.waitForAsyncInsert }}</wait_for_async_insert>
+          <date_time_input_format>{{ .Values.clickhouse.userProfile.dateTimeInputFormat }}</date_time_input_format>
         </default>
       </profiles>
     </clickhouse>
