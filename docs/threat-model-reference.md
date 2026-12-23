@@ -241,3 +241,22 @@ The images carry no signature, the charts deploy by pinned digest so what runs i
 Package: the collector's OTLP receiver. Component: every DFE app and the OTel collector. Decision: accepted.
 
 The OTLP hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+
+### Design: connections and signatures below CNSA 2.0
+
+Package: TLS key exchange, certificates and engine tokens. Component: each row below. Decision: accepted.
+
+Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid, so nothing recorded today is at risk from it. [Recorded exceptions](cnsa-standard.md#recorded-exceptions) has the cause of each gap.
+
+| Gap | What it exposes | Rating | Review by |
+|---|---|---|---|
+| Strimzi's 9093 is classical P-384 | Every record on the bus, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
+| Redpanda picks its own key-exchange groups | The same, when its build offers no ML-KEM group | Low | 2027-03-31 |
+| Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
+| Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
+| Senders on a named TLS 1.2 exception | The same. No exception is on by default | Medium | 2027-06-30 |
+| WireGuard clients on the VPN are classical Curve25519, with no pre-shared key | What they send through the tunnel, to anyone on the path | Medium | 2027-06-30 |
+| S3, Azure Blob, managed brokers and identity providers choose their own groups | What DFE sends them, to someone who can capture traffic on the provider's network | Low | 2027-06-30 |
+| Certificates and engine tokens are ECDSA P-384 | Nothing recorded today. Leaf certificates and tokens are short-lived, and the internal CA is the long-lived key | Low | 2027-06-30 |
+
+For a Medium row, use a sender that offers ML-KEM or send through the VPN's OpenVPN listener ([edge-vpn.md](deployment/edge-vpn.md)), which offers ML-KEM hybrids first. Revisit a row before its date when the project behind it ships the missing group or signature.
