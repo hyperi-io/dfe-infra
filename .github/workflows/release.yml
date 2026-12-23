@@ -140,6 +140,7 @@ jobs:
             cp "constraints/${TAG}.yaml" "dfe-constraints-${TAG}.yaml"
             FILES="$FILES dfe-constraints-${TAG}.yaml"
           fi
+          # shellcheck disable=SC2086  # FILES is a list, split into one argument a file.
           sha256sum $FILES > SHA256SUMS
           echo "FILES=$FILES" >> "$GITHUB_ENV"
 
@@ -159,6 +160,7 @@ jobs:
           NOTES=()
           if [ "$TITLE" != "DFE $TAG" ]; then NOTES=(--notes "This is ${TITLE}."); fi
           gh release create "$TAG" --verify-tag --title "$TITLE" "${NOTES[@]}" --generate-notes "${KIND[@]}" || true
+          # shellcheck disable=SC2086  # FILES is a list, split into one argument a file.
           gh release upload "$TAG" --clobber $FILES SHA256SUMS
 
       - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
@@ -174,6 +176,7 @@ jobs:
           REF="ghcr.io/${{ github.repository_owner }}/dfe-stack-manifest:${TAG}"
           ARGS="dfe-manifest-${TAG}.yaml:application/yaml dfe-env-${TAG}.txt:text/plain dfe-images-${TAG}.txt:text/plain dfe-upgrade-graph.json:application/json"
           if [ -f "dfe-constraints-${TAG}.yaml" ]; then ARGS="$ARGS dfe-constraints-${TAG}.yaml:application/yaml"; fi
+          # shellcheck disable=SC2086  # ARGS is a list, split into one argument a file.
           DIGEST=$(oras push "$REF" \
             --artifact-type application/vnd.hyperi.dfe.stack-manifest.v1+yaml \
             $ARGS \
