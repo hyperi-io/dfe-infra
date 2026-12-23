@@ -421,19 +421,59 @@ def test_the_real_journeys_file_places_every_member_that_publishes() -> None:
         name for name in members if policy.internal_to(name) == frozenset({"docs/"})
     }
     assert whole == {
-        "scalo-rs",
-        "scalo-py",
         "factbook-rs",
-        "grippo-rs",
         "logreducer",
         "vector-vrl",
         "dfe-clickhouse-rs",
     }
+    assert policy.latest == {"grippo-rs", "scalo-rs", "scalo-py"}
     assert set(members) - whole <= set(journeys.placement)
     assert aggregate.ROOT_PAGES in journeys.placement
     grouped = {name for _, names in policy.groups for name in names}
     published = set(members) - whole - set(policy.mounts)
     assert published <= grouped, "every published top-level member sits in a group"
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        (["v2.14.9", "v2.14.83", "v2.2.0"], "v2.14.83"),
+        (["v0.5.7", "v0.5.10-rc.1", "v0.5.9"], "v0.5.9"),
+        (["1.2.3", "v1.2.4"], "v1.2.4"),
+        (["v1.0.0-rc.1", "latest", "docs/2.2.2"], None),
+        ([], None),
+    ],
+    ids=["numeric-not-lexical", "rc-ruled-out", "bare-and-v", "none-release", "empty"],
+)
+def test_newest_release_tag_takes_the_highest_release(
+    tags: list[str], expected: str | None
+) -> None:
+    assert aggregate.newest_release_tag(tags) == expected
+
+
+def test_a_newest_tag_fills_a_listed_build_and_never_beats_a_stack_pin() -> None:
+    listed = aggregate.Build("2.2.5", "/v/2.2.5/", True, {"culvert": "v2.1.33"})
+    preview = aggregate.Build("next", "/next/", False, {"scalo-rs": "HEAD"})
+    latest = {"scalo-rs": "v2.14.83", "culvert": "v9.9.9"}
+    got = aggregate.with_latest([listed, preview], latest)
+    assert got[0].refs == {"scalo-rs": "v2.14.83", "culvert": "v2.1.33"}
+    assert got[1] == preview
+
+
+@pytest.mark.parametrize(
+    ("tree", "expected"),
+    [
+        ({"latest_release": {"a": ""}}, aggregate.Policy(latest=frozenset({"a"}))),
+        ({"latest_release": {"z": ""}}, "latest_release z: not a member"),
+        ({"latest_release": "a"}, "`latest_release` is not a map"),
+    ],
+)
+def test_load_policy_reads_latest_release(tree: dict, expected: object) -> None:
+    if isinstance(expected, str):
+        with pytest.raises(SystemExit, match=expected):
+            aggregate.load_policy(tree, ["a", "b"])
+        return
+    assert aggregate.load_policy(tree, ["a", "b"]) == expected
 
 
 def test_grouped_members_follow_their_group_and_the_rest_keep_lane_order() -> None:
@@ -930,7 +970,8 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
     write_tree(
         docs,
         {
-            "README.md": "# M\n\n[main](../src/main.py)\n",
+            "README.md": "# M\n\n[main](../src/main.py)\n"
+            '<a name="run"></a>Run it, not `<a name="code">`.\n',
             "img/flow.png": "png",
             "plans/wip.md": "# wip\n",
             ".private/x.md": "# x\n",
@@ -948,6 +989,10 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
         "(https://github.com/o/m/blob/v2/src/main.py)"
         in (dest / "README.md").read_text()
     )
+    assert (
+        '<a id="run"></a>Run it, not `<a name="code">`.'
+        in (dest / "README.md").read_text()
+    )
     assert findings == []
 
 
@@ -956,7 +1001,11 @@ def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> No
     write_tree(
         docs,
         {
-            "README.md": "# M\n\n[cycle](testing-cycle.md) [old](archive/x.md)\n",
+            "README.md": "# M\n\n[cycle](testing-cycle.md) [old](archive/x.md)\n"
+            "[bare](moves/) [move](moves/1.md) [read](kafka/) [index](tls/)\n",
+            "moves/1.md": "# 1\n",
+            "kafka/README.md": "# K\n",
+            "tls/index.md": "# T\n",
             "testing-cycle.md": "# cycle\n",
             "archive/x.md": "# x\n",
             "archive/flow.png": "png",
@@ -967,10 +1016,19 @@ def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> No
     internal = frozenset({"docs/testing-cycle.md", "docs/archive/"})
     member = Member("m", "o/m", "consumers", 10)
     aggregate.copy_docs(docs, dest, member=member, ref="v2", internal=internal)
-    assert checkout_files(dest) == ["README.md", "archived.md"]
+    assert checkout_files(dest) == [
+        "README.md",
+        "archived.md",
+        "kafka/README.md",
+        "moves/1.md",
+        "tls/index.md",
+    ]
     text = (dest / "README.md").read_text()
     assert "(https://github.com/o/m/blob/v2/docs/testing-cycle.md)" in text
     assert "(https://github.com/o/m/blob/v2/docs/archive/x.md)" in text
+    # A directory with no landing page has nothing on the site to open.
+    assert "[bare](https://github.com/o/m/tree/v2/docs/moves)" in text
+    assert "[move](moves/1.md) [read](kafka/) [index](tls/)" in text
 
 
 @pytest.mark.parametrize(
@@ -1578,11 +1636,12 @@ def test_the_manifest_names_the_newest_listed_build() -> None:
         [BuildResult(Build("next", "/next/", False, {}))]
     )
     assert preview_only["newest"] is None
-    assert manifest["dropped"] == []
-    assert aggregate.site_manifest(results, {"2.1.0", "1.9.0"})["dropped"] == [
-        "1.9.0",
-        "2.1.0",
-    ]
+    assert (manifest["dropped"], manifest["own_search"]) == ([], [])
+    full = aggregate.site_manifest(
+        results, {"2.1.0", "1.9.0"}, own_search={"scalo-rs", "grippo-rs"}
+    )
+    assert full["dropped"] == ["1.9.0", "2.1.0"]
+    assert full["own_search"] == ["grippo-rs", "scalo-rs"]
 
 
 @pytest.mark.parametrize(

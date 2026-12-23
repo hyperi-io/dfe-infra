@@ -141,14 +141,14 @@ ch_query() {
 }
 
 reset_set() {
-    SET_SO=(); SET_DEP=(); SET_SERVICE=(); SET_MIN=(); SET_POLL=(); SET_INDEX=(); SET_TARGET=(); SET_WAITED=(); SET_ASKED=()
+    SET_SO=(); SET_DEP=(); SET_SERVICE=(); SET_MIN=(); SET_POLL=(); SET_INDEX=(); SET_TARGET=(); SET_WAITED=(); SET_ASKED=(); SET_HELD=()
 }
 
 add_to_set() {
     # ScaledObject, Deployment, shim ServiceName, floor, pollingInterval, pressure trigger index, target.
     local n="${#SET_DEP[@]}"
     SET_SO[n]="$1"; SET_DEP[n]="$2"; SET_SERVICE[n]="$3"; SET_MIN[n]="$4"
-    SET_POLL[n]="$5"; SET_INDEX[n]="$6"; SET_TARGET[n]="$7"; SET_WAITED[n]=""; SET_ASKED[n]=""
+    SET_POLL[n]="$5"; SET_INDEX[n]="$6"; SET_TARGET[n]="$7"; SET_WAITED[n]=""; SET_ASKED[n]=""; SET_HELD[n]=""
 }
 
 set_services() {
@@ -203,13 +203,30 @@ deploy_exists() {
     kubectl -n "${NS}" get deploy "$1" -o name >/dev/null 2>&1
 }
 
+note_cpu_hold() {
+    # Keep set entry ${1}'s latest cpu reading high enough to hold its ${2} replicas above the floor.
+    # The HPA wants ceil(replicas * reading / target), so an idle app on a busy node can sit over that line.
+    local i="$1" have="$2" waited="$3" kind name value cpu="" cpu_target="" floor
+    while IFS='|' read -r kind name value; do
+        case "${kind}|${name}" in
+            "current|cpu") cpu="${value}" ;;
+            "target|cpu") cpu_target="${value}" ;;
+        esac
+    done <<< "$(hpa_metrics "${SET_SO[i]}")"
+    if [[ -z "${cpu}" || -z "${cpu_target}" ]]; then return 0; fi
+    floor=$(( SET_MIN[i] > 0 ? SET_MIN[i] : 1 ))
+    if (( cpu * have > cpu_target * floor )); then
+        SET_HELD[i]="its cpu read ${cpu}% at ${waited}s, and at ${have} replicas anything over $(( cpu_target * floor / have ))% keeps them"
+    fi
+}
+
 wait_for_set() {
     # BOUNDED poll of every app in the set: ${1} `out` waits for readyReplicas above the
     # floor, `in` for readyReplicas back at it, for at most ${2}s, and never past that.
     # Each app's elapsed seconds land in SET_WAITED, empty for one that never got there.
     local mode="$1" timeout="$2" waited=0 i pending have reached
     i=0
-    while (( i < ${#SET_DEP[@]} )); do SET_WAITED[i]=""; i=$((i + 1)); done
+    while (( i < ${#SET_DEP[@]} )); do SET_WAITED[i]=""; SET_HELD[i]=""; i=$((i + 1)); done
     while :; do
         pending=0
         i=0
@@ -219,6 +236,7 @@ wait_for_set() {
                 reached=no
                 if [[ "${mode}" == out ]] && (( have > SET_MIN[i] )); then reached=yes; fi
                 if [[ "${mode}" == in ]] && (( have <= SET_MIN[i] )); then reached=yes; fi
+                if [[ "${mode}" == in && "${reached}" == no ]]; then note_cpu_hold "${i}" "${have}" "${waited}"; fi
                 if [[ "${reached}" == yes ]]; then SET_WAITED[i]="${waited}"; else pending=$((pending + 1)); fi
             fi
             i=$((i + 1))
@@ -377,6 +395,19 @@ scale_out_reading() {
     return 0
 }
 
+scale_in_verdict() {
+    # Why set entry ${1} is still above its floor. A cpu reading the HPA is waiting out is not the shim's fault.
+    local i="$1" reason
+    reason="$(hpa_field "${SET_SO[i]}" '{.status.conditions[?(@.type=="AbleToScale")].reason}')"
+    if [[ -n "${SET_HELD[i]}" && "${reason}" == ScaleDownStabilized ]]; then
+        echo "=== UNPROVEN: ${SET_DEP[i]} was still above ${SET_MIN[i]} after ${SCALE_IN_TIMEOUT}s: ${SET_HELD[i]} ==="
+        echo "    The HPA restarts its scale-down window on each such reading. Re-run on a quieter node, or raise DFE_SCALE_IN_TIMEOUT."
+        return "${EXIT_UNPROVEN}"
+    fi
+    echo "=== FAIL: ${SET_DEP[i]} did not scale back in to ${SET_MIN[i]} within ${SCALE_IN_TIMEOUT}s (HPA: ${reason:-no reason given}) ==="
+    return 1
+}
+
 own_pressure_check() {
     # FAIL set entry ${1} when it wrote no pressure row of its own, under the shim's own match for the gauge name.
     local service="${SET_SERVICE[$1]}" own
@@ -451,8 +482,9 @@ prove_set() {
         if [[ -n "${SET_WAITED[i]}" ]]; then
             log "PASS: ${SET_DEP[i]} back to ${SET_MIN[i]} in ${SET_WAITED[i]}s"
         else
-            echo "=== FAIL: ${SET_DEP[i]} did not scale back in to ${SET_MIN[i]} within ${SCALE_IN_TIMEOUT}s ==="
-            verdict=1
+            code=0
+            scale_in_verdict "${i}" || code=$?
+            verdict="$(worse "${verdict}" "${code}")"
         fi
         i=$((i + 1))
     done

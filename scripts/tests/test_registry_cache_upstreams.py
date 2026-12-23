@@ -190,7 +190,7 @@ def test_the_inventory_reaches_every_chart_render_and_both_client_pods() -> None
     """A render or reader that stopped contributing would leave the checks above passing on less."""
     rendered = _rendered_repositories()
     assert "otel/opentelemetry-collector-contrib" in rendered
-    assert "apache/kafka" in rendered
+    assert "quay.io/strimzi/kafka" in rendered
     assert not [repository for repository in rendered if repository.startswith("dfe-")]
     assert _client_pod_repositories() == [
         "quay.io/strimzi/kafka",
