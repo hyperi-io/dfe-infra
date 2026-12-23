@@ -42,8 +42,8 @@ keda:
 initContainers:
   # BEGIN fragment wait-for-engine -- rendered by `python3 scripts/composition.py --write-fragments`
   - name: wait-for-engine
-    image: '{{ include "scalo-service.image" . }}'
-    imagePullPolicy: '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
+    image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ .digest }}{{ end }}'
+    imagePullPolicy: '{{ .Values.waitForEngine.image.pullPolicy }}'
     securityContext:
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: true
@@ -65,7 +65,7 @@ initContainers:
         URL="http://{{ .Values.waitForEngine.service }}.{{ .Values.waitForEngine.namespace | default .Release.Namespace }}.svc.cluster.local:{{ .Values.waitForEngine.port }}/readyz"
         DEADLINE=$(( $(date +%s) + {{ .Values.waitForEngine.timeoutSeconds }} ))
         echo "waiting for ${URL}"
-        until curl -fsS -o /dev/null --max-time 5 "$URL"; do
+        until wget -q -O /dev/null -T 5 "$URL"; do
           if [ "$(date +%s)" -ge "$DEADLINE" ]; then
             echo "dfe-engine did not report ready at ${URL} within {{ .Values.waitForEngine.timeoutSeconds }}s -- GET /api/v1/system/schema on the engine says why" >&2
             exit 1

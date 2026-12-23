@@ -42,6 +42,7 @@ from _weave import render_app
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHARTS = REPO_ROOT / "helm" / "charts"
 EXTRAS = CHARTS / "dfe-extras"
+COMMON = REPO_ROOT / "argocd" / "values" / "common.yaml"
 ENGINE_EXTRAS = "chartName=dfe-engine"
 CELLS = [(p, k) for p in PROFILES for k in CLOUDS]
 
@@ -51,7 +52,7 @@ MINTERS = re.compile(r"\brand(AlphaNum|Alpha|Numeric|Ascii|Bytes)\b")
 
 
 def render(chart: Path, *sets: str) -> str:
-    cmd = ["helm", "template", chart.name, str(chart)]
+    cmd = ["helm", "template", chart.name, str(chart), "-f", str(COMMON)]
     for s in sets:
         cmd += ["--set", s]
     out = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -151,7 +152,7 @@ def test_creation_can_be_handed_to_the_deployment() -> None:
 
 def render_fails(chart: Path, *sets: str) -> str:
     """The stderr of a render expected to be refused, or "" when it succeeded."""
-    cmd = ["helm", "template", chart.name, str(chart)]
+    cmd = ["helm", "template", chart.name, str(chart), "-f", str(COMMON)]
     for s in sets:
         cmd += ["--set", s]
     out = subprocess.run(cmd, capture_output=True, text=True, check=False)

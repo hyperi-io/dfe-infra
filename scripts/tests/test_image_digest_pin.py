@@ -61,7 +61,7 @@ CONTENT_REGISTRY = "ghcr.io/hyperi-io"
 # Containers in a DFE chart running an upstream image: their pin is a
 # services-digests key, not the chart's own app digest, so the app-wide
 # assertions skip them and each is checked against its own key instead.
-THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init"})
+THIRD_PARTY_SIDECARS = frozenset({"git-sync", "git-sync-init", "wait-for-engine"})
 
 # Containers running ANOTHER app's pinned image -- the engine's content init
 # containers and the hyperdx dashboards init container -- which the app-wide sweep
