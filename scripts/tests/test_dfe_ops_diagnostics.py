@@ -394,6 +394,23 @@ def test_the_push_webhooks_two_ends_are_logged() -> None:
     assert not dg.logged("argocd-repo-server")
 
 
+def test_argos_controller_is_logged_so_a_missed_refresh_can_be_proved() -> None:
+    pod = {
+        "metadata": {
+            "name": "argocd-application-controller-0",
+            "namespace": "argocd",
+            "ownerReferences": [
+                {
+                    "kind": "StatefulSet",
+                    "name": "argocd-application-controller",
+                    "controller": True,
+                }
+            ],
+        }
+    }
+    assert dg.logged(dg.owning_workload(pod))
+
+
 def test_the_fetchers_are_logged_the_per_source_ones_included() -> None:
     assert dg.logged("dfe-fetcher")
     assert dg.logged("dfe-fetcher-flowfetch")
