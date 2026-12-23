@@ -84,7 +84,7 @@ waitForEngine:
   port: 9090  # the engine's /readyz on its observability port, plain HTTP when the API serves TLS
   timeoutSeconds: 600
   intervalSeconds: 5
-  # The collector image has no shell, so the wait runs on busybox's wget.
+  # argocd/values/common.yaml sets the same image for every wait, over this default.
   image:
     repository: public.ecr.aws/docker/library/busybox
     tag: "1.38.0"  # == versions.yaml services.busybox (drift-checked).

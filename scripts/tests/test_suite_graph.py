@@ -425,9 +425,9 @@ def test_validate_negative_cases() -> None:
             "`token` is empty",
         ),
         (
-            "a token with no cited line is named",
+            "a token on a whole-file citation is sound",
             {"token": "Config"},
-            "needs a cited line",
+            "",
         ),
     ):
         problems = [
