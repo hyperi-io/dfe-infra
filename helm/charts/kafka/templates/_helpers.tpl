@@ -120,6 +120,19 @@ true
 {{- end -}}
 {{- end }}
 
+{{/* The cnsa2 key-exchange groups this image's Java has. Java leaves SecP384r1MLKEM1024 off until it is named. */}}
+{{- define "dfe-kafka.tlsGroups" -}}
+SecP384r1MLKEM1024,secp384r1
+{{- end }}
+
+{{/* The groups on every listener of a Strimzi node pool. */}}
+{{- define "dfe-kafka.jvmOptions" -}}
+jvmOptions:
+  javaSystemProperties:
+    - name: jdk.tls.namedGroups
+      value: {{ include "dfe-kafka.tlsGroups" . }}
+{{- end }}
+
 {{/* "true" for Strimzi's cluster mode, whose operator names its Services and broker pods. */}}
 {{- define "dfe-kafka.strimziCluster" -}}
 {{- if and (eq .Values.kafka.mode "cluster") (eq .Values.kafka.provider "strimzi") -}}true{{- end -}}
