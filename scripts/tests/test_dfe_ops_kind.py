@@ -540,6 +540,45 @@ def test_up_defaults() -> None:
     assert args.track is False
 
 
+HERE = {"id": "aaa", "name": "laptop"}
+ELSEWHERE = {"id": "bbb", "name": "build-host"}
+
+
+@pytest.mark.parametrize(
+    ("state", "refused"),
+    [
+        ({"name": "dfe-kind", "docker": ELSEWHERE}, True),
+        ({"name": "dfe-kind", "docker": {"id": "bbb", "name": "laptop"}}, True),
+        ({"name": "dfe-kind", "docker": HERE}, False),
+        ({"name": "dfe-kind"}, False),
+        ({}, False),
+    ],
+)
+def test_a_cluster_on_another_docker_daemon_is_out_of_reach(
+    state: dict, refused: bool
+) -> None:
+    assert bool(kind.other_daemon(state, HERE)) is refused
+
+
+@pytest.mark.parametrize("action", ["status", "down"])
+def test_another_daemon_leaves_the_state_in_place(
+    action: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The state directory is the only record of the volumes and network to remove."""
+    monkeypatch.setattr(kind, "state_dir", lambda name: tmp_path / name)
+    monkeypatch.setattr(kind, "_docker_daemon", lambda: HERE)
+    kind._write_state("dfe-kind", {"name": "dfe-kind", "docker": ELSEWHERE})
+
+    args = dfeops.build_parser().parse_args(["kind", action, "--name", "dfe-kind"])
+
+    assert args.func(args) != 0
+    assert "build-host" in capsys.readouterr().err
+    assert (tmp_path / "dfe-kind" / "state.json").is_file()
+
+
 def test_status_and_down_are_registered() -> None:
     parser = dfeops.build_parser()
     assert parser.parse_args(["kind", "status"]).func is kind.cmd_kind_status

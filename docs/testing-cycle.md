@@ -178,7 +178,7 @@ A throwaway cluster on the machine you run it from comes from `dfe-ops kind up -
 
 `DFE_*` comes from the env files alone. DNS, an external deploy repo and CA persistence are forced off. single and slim need no env file at all, because the published images pull anonymously and nothing those tiers deploy reads a secrets store. Pass one for a private chart repo, scale's store, or a private mirror.
 
-On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health, and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone.
+On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health, and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone. Both stop when docker points at a different daemon from the one `kind up` used.
 
 ## What the stages run
 
