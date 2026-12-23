@@ -67,9 +67,6 @@ data:
       {{- end }}
 
     processors:
-      batch:
-        timeout: 5s
-        send_batch_size: 1024
       memory_limiter:
         check_interval: 5s
         limit_mib: {{ include "otel-collector.limitMib" (include "otel-collector.providerLogsMemory" .) }}
@@ -111,9 +108,7 @@ data:
         endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
         tls:
           insecure: true
-        sending_queue:
-          enabled: true
-          queue_size: {{ include "otel-collector.queueSize" (include "otel-collector.providerLogsMemory" .) }}
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.providerLogsMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
         # A gateway refusing data or gone drops after this, rather than the queue filling the container.
         retry_on_failure:
           enabled: true
@@ -126,19 +121,19 @@ data:
         {{- if $pl.aws.eksAuditLogGroup }}
         logs/eks_audit:
           receivers: [aws_cloudwatch/eks_audit]
-          processors: [memory_limiter, resource/eks_audit, batch]
+          processors: [memory_limiter, resource/eks_audit]
           exporters: [otlp/gateway]
         {{- end }}
         {{- if $pl.aws.cloudTrailLogGroup }}
         logs/cloudtrail:
           receivers: [aws_cloudwatch/cloudtrail]
-          processors: [memory_limiter, resource/cloudtrail, batch]
+          processors: [memory_limiter, resource/cloudtrail]
           exporters: [otlp/gateway]
         {{- end }}
         {{- else }}
         logs/provider_logs:
           receivers: [{{ if eq $pl.flavour "azure" }}azure_event_hub{{ else if eq $pl.flavour "gcp" }}googlecloudpubsub{{ else }}filelog/kube_apiserver_audit{{ end }}]
-          processors: [memory_limiter, resource/provider_logs, batch]
+          processors: [memory_limiter, resource/provider_logs]
           exporters: [otlp/gateway]
         {{- end }}
 {{- end }}

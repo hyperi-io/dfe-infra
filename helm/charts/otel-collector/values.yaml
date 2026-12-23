@@ -20,9 +20,16 @@ podSecurityContext:
 # Served by both collector configs and probed by their workloads.
 healthCheckPort: 13133
 
+# When an exporter sends a batch: at minimum records, or flushTimeout after the first. An OTLP
+# batch stays small because a gRPC message is capped at 4 MiB. ClickHouse writes a part an insert.
+batching:
+  flushTimeout: 5s
+  otlpMinRecords: 1024
+  clickhouseMinRecords: 8192
+
 gateway:
   replicas: 1
-  # Adds the debug exporter, which prints a line per batch.
+  # Adds the debug exporter, which prints a line per request.
   debugExporter: false
   # Renders only when replicas >= 2.
   pdb:

@@ -86,13 +86,12 @@ def only(docs: tuple[dict, ...], kind: str) -> dict:
     return doc
 
 
-def test_the_k8s_cluster_pipeline_enriches_before_it_batches() -> None:
+def test_the_k8s_cluster_pipeline_enriches_after_the_memory_limiter() -> None:
     processors = gateway(default_render())["service"]["pipelines"][PIPELINE][
         "processors"
     ]
     assert processors[0] == "memory_limiter", processors
     assert PROCESSOR in processors, processors
-    assert processors.index(PROCESSOR) < processors.index("batch"), processors
 
 
 def test_it_joins_on_the_pod_uid_alone() -> None:
