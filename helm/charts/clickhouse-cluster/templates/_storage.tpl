@@ -77,7 +77,7 @@ dfe-clickhouse.cacheVolume -- pvc, or instance-store (cluster mode only). Single
 {{- end }}
 
 {{/*
-dfe-clickhouse.instanceStoreCacheMount -- the emptyDir's mount path, outside the data PVC because a nested mount leaves root-owned parents (docs/deployment/storage.md, Extra mounts stay outside the data volume).
+dfe-clickhouse.instanceStoreCacheMount -- the emptyDir's mount path, outside the data PVC because a nested mount leaves root-owned parents (docs/deployment/clickhouse-object-store.md#the-cache-on-instance-store).
 */}}
 {{- define "dfe-clickhouse.instanceStoreCacheMount" -}}
 /var/lib/clickhouse-cache
@@ -167,7 +167,7 @@ dfe-clickhouse.storageConfiguration -- the server config that places MergeTree p
 
 The object store carries no credentials here: use_environment_credentials reads them from the pod's environment (objectStoreEnv below, or Pod Identity).
 
-Disk and volume names are order-bearing: the operator serialises extraConfig with sorted keys, so a cache disk must sort after the disk it wraps (s3_object, then s3_object_cache) and a cold volume after `default`. Renaming one on a live deployment is a rebuild. docs/deployment/storage.md, Runtime identity.
+Disk and volume names are order-bearing: the operator serialises extraConfig with sorted keys, so a cache disk must sort after the disk it wraps (s3_object, then s3_object_cache) and a cold volume after `default`. Renaming one on a live deployment is a rebuild. docs/deployment/clickhouse-object-store.md#what-cached-object-renders.
 */}}
 {{- define "dfe-clickhouse.storageConfiguration" -}}
 {{- $bulk := include "dfe-clickhouse.storageBulk" . -}}
