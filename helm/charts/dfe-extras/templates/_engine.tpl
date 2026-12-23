@@ -491,17 +491,21 @@ reaches the file DFE_ENGINE_CLICKHOUSE_CA_CERT names.
 
 {{/*
 dfe-engine.tlsExceptions -- common.yaml engineTls.exceptions as the JSON the engine
-reads, or empty when there are none. A peer the engine does not name, or an entry
-with no name or reason, fails the render; the engine checks the rest at startup.
+reads, or empty when there are none. A null entry clears a default. A peer the
+engine does not name, or an entry with no name or reason, fails the render; the
+engine checks the rest at startup.
 */}}
 {{- define "dfe-engine.tlsExceptions" -}}
 {{- $peers := list "oidc" "kubernetes" "forge" "hyperdx" "registry" "synthetic-stream" "admin-links" "storage" "kafka" -}}
-{{- $exceptions := (.Values.engineTls | default dict).exceptions | default dict -}}
-{{- range $peer, $entry := $exceptions -}}
+{{- $exceptions := dict -}}
+{{- range $peer, $entry := (.Values.engineTls | default dict).exceptions | default dict -}}
 {{- if not (has $peer $peers) -}}
 {{- fail (printf "engineTls.exceptions.%s -- the engine takes exceptions for %s only" $peer (join ", " $peers)) -}}
 {{- end -}}
+{{- if not (kindIs "invalid" $entry) -}}
 {{- include "dfe-engine.tlsException" (dict "key" (printf "engineTls.exceptions.%s" $peer) "entry" $entry) -}}
+{{- $_ := set $exceptions $peer $entry -}}
+{{- end -}}
 {{- end -}}
 {{- if $exceptions -}}
 {{ toJson $exceptions }}

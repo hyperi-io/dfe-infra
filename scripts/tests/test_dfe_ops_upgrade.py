@@ -709,7 +709,8 @@ def test_every_dfe_component_the_current_stack_pins_moves_with_a_step() -> None:
     assert [
         s.key
         for s in steps
-        if s.image and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
+        if s.image.startswith("digests.")
+        and s.key.split(".", 1)[1] != s.image.split(".", 1)[1]
     ] == []
 
 
@@ -4707,9 +4708,11 @@ ARGOCD_UPGRADE = (
     "--set-string 'configs.params.controller\\.self\\.heal\\.timeout\\.seconds=30' "
     "--set-string 'configs.params.controller\\.repo\\.server\\.timeout\\.seconds=60' "
     "--set-string 'configs.params.controller\\.diff\\.server\\.side=true' "
+    f"--values {shlex.quote(str(BOOTSTRAP_DIR / 'argocd-notifications.yaml'))} "
     "--values - --wait --timeout 10m"
 )
 ARGO_STEP = u.Step(stage="10-bootstrap", order="30", key="bootstrap.argocd")
+ARGO_IMAGE = "v3.6.7@sha256:" + "a" * 64
 # The user-supplied values bootstrap.sh's step [6/7] installs Argo with.
 BOOTSTRAP_ARGO_VALUES = {
     "redis": {"enabled": False},
@@ -5146,6 +5149,7 @@ def _bootstrap_values(release: u.helm_releases.HelmRelease) -> list[str]:
     )
     env = {
         **os.environ,
+        "ARGOCD_IMAGE": ARGO_IMAGE,
         "SCRIPT_DIR": str(BOOTSTRAP_DIR),
         "DFE_DOMAIN": DOMAIN,
         "VALKEY_SVC": "valkey",
@@ -5187,7 +5191,7 @@ def test_the_printed_upgrade_sets_exactly_what_bootstrap_sh_installs_with(
     assert SPLICE in install
     assert call.split()[1] == release.release
 
-    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc")
+    printed = u.bootstrap_upgrade_command(release, "9.9.9", "kc", image=ARGO_IMAGE)
     assert _printed_values(printed) == _bootstrap_values(release)
     assert "--reset-then-reuse-values" not in printed
     assert "--reuse-values" not in printed
@@ -5219,6 +5223,23 @@ def test_the_argo_upgrade_pipes_in_the_login_bootstrap_sh_feeds_its_install(
         in script
     )
     assert re.search(r'--wait --timeout 10m <<<"\$\{ARGOCD_LOGIN_VALUES\}"', script)
+
+
+def test_the_argo_upgrade_runs_the_image_the_target_stack_pins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(u, "argocd_installed_by_bootstrap", lambda _kc: (True, "ours"))
+    monkeypatch.setattr(u, "read_bootstrap_chart", lambda *_a: ("10.20.6", ""))
+    old = {"bootstrap": {"argocd": "10.20.6"}}
+    new = {
+        "bootstrap": {"argocd": "10.20.12"},
+        "toolbox": {"argocd-cli-image": ARGO_IMAGE, "kubectl": "v1.35.12"},
+    }
+
+    (move,) = u.plan_moves(u.load_steps(), u.flatten_stack(old), u.flatten_stack(new))
+    _state, detail = u.check_bootstrap_move(None, move)
+
+    assert f"--set-string global.image.tag={ARGO_IMAGE} " in detail
 
 
 def test_the_argo_upgrade_follows_a_renamed_cache_service(
@@ -5302,7 +5323,9 @@ def test_the_printed_argo_upgrade_runs_and_hands_helm_what_bootstrap_sh_installs
     monkeypatch.delenv("DFE_VALKEY_SERVICE", raising=False)
     release = u.BOOTSTRAP_RELEASES["bootstrap.argocd"]
     out, helm = _run_printed(
-        tmp_path, u.bootstrap_upgrade_command(release, "10.10.0", None), DOMAIN
+        tmp_path,
+        u.bootstrap_upgrade_command(release, "10.10.0", None, image=ARGO_IMAGE),
+        DOMAIN,
     )
 
     assert out.returncode == 0, out.stderr
@@ -7710,6 +7733,119 @@ def test_apply_refuses_a_closed_web_plane_and_moves_nothing(
     assert "[FAIL] web plane (exposure.groups console and api)" in captured.out
     assert "REFUSED -- 1 preflight check(s) failed" in captured.err
     assert (deploy / "pins.yaml").read_text(encoding="utf-8") == pins
+
+
+# The edge block `dfe-ops init` wrote on 2.2.5.
+DIAL_225 = """edge:
+  enabled: true
+  flavour: onprem
+  product:
+    public: true
+    domain: "example.com"
+    tls:
+      min_version: "1.2"
+      hsts: true
+"""
+FLOOR_LINE = "to 1.2, and the gateway chart's default is 1.3"
+
+
+@pytest.mark.parametrize(
+    ("common", "gateway", "dial", "expected"),
+    [
+        pytest.param("", "", None, [], id="nothing-set"),
+        pytest.param(
+            "",
+            "",
+            DIAL_225,
+            [f"deployment.yaml sets edge.product.tls.min_version {FLOOR_LINE}"],
+            id="225-dial",
+        ),
+        pytest.param("", "", DIAL_225.replace("1.2", "1.3"), [], id="dial-raised"),
+        pytest.param(
+            "",
+            "",
+            "ui:\n  tls:\n    min_version: '1.2'\n",
+            [f"deployment.yaml sets ui.tls.min_version {FLOOR_LINE}"],
+            id="dial-by-chart-name",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "1.2"\n',
+            "",
+            None,
+            [f"infra/common.yaml sets ui.tls.min_version {FLOOR_LINE}"],
+            id="common-public",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "1.2"\n',
+            'ui:\n  tls:\n    min_version: "1.3"\n',
+            None,
+            [],
+            id="gateway-overlay-wins",
+        ),
+        pytest.param(
+            "",
+            'tls:\n  edge:\n    minVersion: "1.2"\n',
+            None,
+            [f"infra/envoy-gateway-config.yaml sets tls.edge.minVersion {FLOOR_LINE}"],
+            id="gateway-admin",
+        ),
+        pytest.param(
+            'ui:\n  tls:\n    min_version: "Auto"\n',
+            "",
+            None,
+            [
+                "infra/common.yaml sets ui.tls.min_version to Auto, and the gateway chart's default is 1.3"
+            ],
+            id="not-a-version",
+        ),
+    ],
+)
+def test_low_tls_floors_names_each_minimum_below_the_chart(
+    tmp_path: Path,
+    deploy: Path,
+    common: str,
+    gateway: str,
+    dial: str | None,
+    expected: list[str],
+) -> None:
+    _write_common(deploy, common)
+    if gateway:
+        (deploy / "infra").mkdir(exist_ok=True)
+        (deploy / u.GATEWAY_OVERLAY).write_text(gateway, encoding="utf-8")
+    dial_path = None
+    if dial is not None:
+        dial_path = tmp_path / "deployment.yaml"
+        dial_path.write_text(dial, encoding="utf-8")
+
+    found = u.low_tls_floors(deploy, None if dial_path is None else str(dial_path))
+
+    assert found == expected
+
+
+def test_a_225_dial_is_reported_by_each_verb_and_never_blocks_or_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    deploy: Path,
+    order_path: Path,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    _web_upgrade(monkeypatch, tmp_path, deploy, order_path, INGEST_AND_WEB)
+    dial = tmp_path / "deployment.yaml"
+    dial.write_text(DIAL_225, encoding="utf-8")
+    line = f"deployment.yaml sets edge.product.tls.min_version {FLOOR_LINE}"
+    target = {"deploy": str(deploy), "to": "2.2.1-rc.8", "cloud": "aws"}
+
+    assert u.cmd_upgrade_plan(_plan_args(dial=str(dial), **target)) == u.EXIT_OK
+    assert f"## edge TLS minimum\n\n[WARN] {line}\n" in capsys.readouterr().out
+
+    assert u.cmd_upgrade_preflight(_apply_args(dial=str(dial), **target)) == u.EXIT_OK
+    assert f"[WARN] edge TLS minimum: {line}\n" in capsys.readouterr().out
+
+    assert u.cmd_upgrade_plan(_plan_args(**target)) == u.EXIT_OK
+    out = capsys.readouterr().out
+    assert "deployment.yaml not read: no --dial given" in out
+    assert "[WARN]" not in out
+    assert dial.read_text(encoding="utf-8") == DIAL_225
 
 
 @pytest.mark.parametrize("verb", ["plan", "preflight", "apply"])
