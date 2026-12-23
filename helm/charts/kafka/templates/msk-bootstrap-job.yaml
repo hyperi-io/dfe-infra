@@ -5,7 +5,7 @@
 {{- $jarName := printf "aws-msk-iam-auth-%s-all.jar" $iam.version }}
 {{- $jarUrl := $iam.url | default (printf "https://github.com/aws/aws-msk-iam-auth/releases/download/v%s/%s" $iam.version $jarName) }}
 {{- $topicOps := list "Read" "Write" "Create" "Describe" "Alter" "Delete" "DescribeConfigs" "AlterConfigs" }}
-# The MSK bootstrap: writes the SCRAM principal's ACLs over SASL/IAM, because nothing else can write the first ACL (docs/deployment/kafka/aws-msk-operations.md, "The bootstrap Job").
+# The MSK bootstrap: writes the SCRAM principal's ACLs over SASL/IAM, because nothing else can write the first ACL (docs/deployment/kafka/aws-msk-operations.md, "The bootstrap Job -- ACLs").
 # It creates no topic, since dfe-engine does at startup, which is why the grants include Create. The ACL set is kafka-user.yaml's, grant for grant.
 apiVersion: batch/v1
 kind: Job

@@ -116,6 +116,9 @@
 #                            node-pools.values.yaml and node-images.json
 #                            resolve_sizing.py images writes, are seeded into a
 #                            bundled deploy repo's sizing/.
+#   DFE_NOTIFICATIONS_WEBHOOK_REF  path in the secrets store of the webhook URL,
+#                            under the key url, that Argo CD posts to when an app
+#                            breaks after a deploy. Unset, nothing is sent.
 #   DFE_SECRETS_REGION       aws-sm only: the region the store reads from.
 #   DFE_SECRETS_PREFIX       aws-sm only: the path every remoteRef hangs off.
 #   DFE_ENGINE_SECRETS_PREFIX  aws only: where dfe-engine's role writes what it
@@ -463,6 +466,11 @@ if [[ "${DFE_SECRETS_BACKEND}" == "none" && "${DFE_CA_PERSIST:-}" == "true" ]]; 
   echo "ERROR: DFE_CA_PERSIST=true needs a secrets store, and DFE_SECRETS_BACKEND=none creates none" >&2
   exit 1
 fi
+if [[ "${DFE_SECRETS_BACKEND}" == "none" && -n "${DFE_NOTIFICATIONS_WEBHOOK_REF:-}" ]]; then
+  echo "ERROR: DFE_NOTIFICATIONS_WEBHOOK_REF is read from a secrets store, and DFE_SECRETS_BACKEND=none creates none" >&2
+  exit 1
+fi
+export DFE_NOTIFICATIONS_WEBHOOK_REF="${DFE_NOTIFICATIONS_WEBHOOK_REF:-}"
 # The store lives in the deployment's own region unless it is told otherwise.
 export DFE_SECRETS_REGION="${DFE_SECRETS_REGION:-${DFE_REGION:-}}"
 # The store prepends this to every remoteRef, and ESO adds no separator of its
@@ -1580,6 +1588,32 @@ fi
 
 echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
+# The triggers are in argocd-notifications.yaml. A project's annotation subscribes every app in it.
+dfe_argocd_notifications() {
+  local trigger mark="-"
+  local annotations=()
+  if [[ -n "${DFE_NOTIFICATIONS_WEBHOOK_REF}" ]]; then
+    mark="="
+    if [[ "${DFE_DRY_RUN:-false}" == "true" ]]; then
+      echo "[DRY-RUN] python3 render_env.py < argocd-notifications-webhook.yaml.tpl | kubectl apply -f -"
+    else
+      python3 "${SCRIPT_DIR}/render_env.py" < "${TEMPLATES_DIR}/argocd-notifications-webhook.yaml.tpl" | kubectl apply -f -
+    fi
+    echo "  [argocd] notices: a broken app posts to the webhook at ${DFE_NOTIFICATIONS_WEBHOOK_REF}"
+  else
+    run kubectl -n argocd delete externalsecret argocd-notifications-webhook --ignore-not-found
+    echo "  [argocd] notices: OFF, so an app that breaks after a deploy tells nobody (notifications.webhook_ref)"
+  fi
+  for trigger in on-health-degraded on-sync-failed on-comparison-error; do
+    annotations+=("notifications.argoproj.io/subscribe.${trigger}.deploy${mark}")
+  done
+  run kubectl -n argocd annotate appproject infra data dfe-apps "${annotations[@]}" --overwrite
+}
+if [[ "${argocd_apply}" == "true" ]]; then
+  dfe_argocd_notifications
+elif [[ -n "${DFE_NOTIFICATIONS_WEBHOOK_REF}" ]]; then
+  echo "  [argocd] WARNING: this Argo CD was not installed by bootstrap, so its notifications are its owner's to set and DFE_NOTIFICATIONS_WEBHOOK_REF is not used"
+fi
 # Envoy Gateway operator: anonymous OCI Helm repo cred, then the operator app.
 # The config app below needs the Gateway API CRDs, laid at [1d/7] or adopted
 # and then synced by the operator app, so wait for them to establish before

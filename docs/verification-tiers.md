@@ -24,7 +24,7 @@ ONE persistent canonical deployment we NEVER tear down: the `scale`-profile depl
 - UI work drives Playwright here against live streaming data.
 - Why `scale` and not `single`: scale has the most moving parts (a ClickHouse CLUSTER, HA Kafka) and surfaces bugs a single node hides. A test passing on single-node ClickHouse can fail against a cluster (distributed DDL, `ON CLUSTER`, keeper). We kick the tyres on the config with the most that can go wrong.
 
-`dfe-ops verify` runs every smoke suite against the standing rig, the CORE suite included. Pass the deploy's `--env-file`, because without it the suite falls back to default namespaces and fails a healthy deploy. `DFE_KEDA_SCALE_TEST=0` leaves out the KEDA scale proof, which is on by default:
+`dfe-ops verify` runs every smoke suite against the standing rig, the CORE suite included. Pass the deploy's `--env-file`, because without it the suite falls back to default namespaces and fails a healthy deploy. Where the receiver's http listener has an ingest credential, `DFE_SMOKE_INGEST_TOKEN` holds a token for it. `DFE_KEDA_SCALE_TEST=0` leaves out the KEDA scale proof, which is on by default:
 
     DFE_KEDA_SCALE_TEST=0 python3 scripts/dfe-ops verify --env-file bootstrap/.env
 
