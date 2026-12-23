@@ -57,9 +57,8 @@ deployRepo:
     configMapName: dfe-deploy-repo-sizing
     mountPath: /seed/sizing
 
-# The push hook that refreshes Argo CD, instead of waiting out its 300 s poll
-# plus 60 s jitter -- the 5 to 9 minutes an engine source write takes to reach a
-# pod without it. Registered as type `gogs`: Argo CD's handler has no gitea or
+# The push hook that refreshes Argo CD, instead of waiting up to 16 minutes for
+# its poll (docs/deploy-helpers.md). Registered as type `gogs`: Argo CD's handler has no gitea or
 # forgejo parser, and Forgejo sends the X-Gogs-* headers the gogs one reads.
 # The external git path configures the same hook on GitHub or GitLab --
 # docs/deploy-helpers.md carries that recipe.
