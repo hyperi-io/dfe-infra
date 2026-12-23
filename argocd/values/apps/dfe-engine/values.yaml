@@ -400,7 +400,7 @@ content:
       kind: emit
       role: contract
       app: dfe-loader
-      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78-rc.9@sha256:1200cebc3680a643a949206a3edcd265a4a7414540eb6cdf85c054aa1e21973b"
+      ref: "ghcr.io/hyperi-io/dfe-loader:v1.18.78@sha256:9313bf1dd58e24beee6bf9fb514779a15eb3a23d370963975426e85533d45264"
     - name: dfe-archiver-contract
       kind: emit
       role: contract
@@ -425,7 +425,7 @@ content:
       kind: emit
       role: contract
       app: dfe-transform-elastic
-      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37-rc.8@sha256:d01ca57e1e6ed7d448ee24a7d0d880da1f308144c4d164d2797d9d4c26d2c4a9"
+      ref: "ghcr.io/hyperi-io/dfe-transform-elastic:v1.1.37@sha256:55982ef1cea972cce473fedf52c5cf0224c0353233bcc27971687014b3b4b9d8"
 # The contract's config writable path mounts at /config.
 config:
   mountPath: /config
