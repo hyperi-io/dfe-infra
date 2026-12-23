@@ -1,5 +1,5 @@
 # The keys a deploy repo written for the 2.2.0 charts carries, and the thin-chart keys that replace them.
-# Rule format and readers: docs/deployment/upgrades.md (migrate-values).
+# Rule format and readers: docs/deployment/upgrade-reference.md#value-key-migration.
 # Maps and scalars only, so scripts/yaml_subset.py reads it as Helm does. A list is a comma-separated scalar.
 
 since: "2.2.1-rc.1"

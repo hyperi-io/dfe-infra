@@ -557,11 +557,10 @@ def _gather(member: str, repo: Path) -> dict:
         ) from exc
 
 
-def _counts(report: dict) -> dict[str, int]:
+def _counts(report: dict) -> dict[str, int | None]:
     """The open-signal tallies, in the order both callers print them.
 
-    The gather reports `ci_warnings` as None when it could not read CI at all.
-    That counts as 0 here because both callers report `ci.checked` on its own.
+    A tally the gather could not read is None, never 0.
     """
     summary = report["summary"]
     return {
@@ -569,8 +568,21 @@ def _counts(report: dict) -> dict[str, int]:
         "bot PRs": summary["bot_prs"],
         "dependabot": summary["dependabot"],
         "code-scanning": summary["code_scanning"],
-        "ci warnings": summary["ci_warnings"] or 0,
+        "ci warnings": summary["ci_warnings"] if report["ci"]["checked"] else None,
     }
+
+
+def _total(counts: dict[str, int | None]) -> int:
+    """The signals known to be open, leaving out any tally that was not read."""
+    return sum(n for n in counts.values() if n is not None)
+
+
+def _tallies(counts: dict[str, int | None]) -> str:
+    """Every tally on one line, an unread one said in words."""
+    return ", ".join(
+        f"{name} not checked" if n is None else f"{name} {n}"
+        for name, n in counts.items()
+    )
 
 
 def cmd_signals(args: argparse.Namespace) -> int:
@@ -579,43 +591,34 @@ def cmd_signals(args: argparse.Namespace) -> int:
     Report only. The gather is the same read-only scan /fixes runs, so the
     two never disagree about what is open; /fixes is what clears it.
 
-    Returns 1 when anything is open AND when the CI warnings or the pins could
-    not be read at all -- an unread log is not a clean one, and returning 0
-    there would pass the gate on a check that never ran.
+    Returns 1 when anything is open AND when any tally could not be read --
+    an unread log is not a clean one, and returning 0 there would pass the
+    gate on a check that never ran.
     """
     repo = _consumer_repo(args.member, args.repos)
     report = _gather(args.member, repo)
     alerts = report["alerts"]
     counts = _counts(report)
-    pin_lines, counts["pin drift"], pins_read = _pin_signals(args.member, args.repos)
-    checked = bool(report["ci"]["checked"])
-    total = sum(counts.values())
-    headline = ", ".join(
-        "ci warnings not checked"
-        if k == "ci warnings" and not checked
-        else "pins not read"
-        if k == "pin drift" and not pins_read
-        else f"{k} {v}"
-        for k, v in counts.items()
-    )
-    say(f"{args.member}: {total} open signal(s) -- {headline}")
-    for issue in report["issues"]:
+    pin_lines, counts["pin drift"] = _pin_signals(args.member, args.repos)
+    total = _total(counts)
+    say(f"{args.member}: {total} open signal(s) -- {_tallies(counts)}")
+    for issue in report["issues"] or []:
         print(f"  issue #{issue.get('number')}: {issue.get('title')}", flush=True)
-    for pr in alerts["bot_prs"]:
+    for pr in alerts["bot_prs"] or []:
         print(f"  bot PR #{pr.get('number')}: {pr.get('title')}", flush=True)
     for line in report["ci"]["warnings"]:
         print(f"  ci warning: {line}", flush=True)
-    if not checked:
+    if counts["ci warnings"] is None:
         print("  ci warnings: NOT CHECKED -- see notes", flush=True)
     for line in pin_lines:
         print(f"  pin: {line.strip()}", flush=True)
     for note in report["notes"]:
         print(f"  note: {note}", flush=True)
-    return 1 if total or not checked or not pins_read else 0
+    return 1 if total or None in counts.values() else 0
 
 
-def _pin_signals(member: str, repos: str | None) -> tuple[list[str], int, bool]:
-    """(lines to print, pin edits open, whether the pins were read) for one member.
+def _pin_signals(member: str, repos: str | None) -> tuple[list[str], int | None]:
+    """(lines to print, pin edits open or None when unread) for one member.
 
     An exempt member was read and has nothing open; a member that is not a
     suite node has no stack pins to hold it to.
@@ -623,15 +626,15 @@ def _pin_signals(member: str, repos: str | None) -> tuple[list[str], int, bool]:
     try:
         _stack, _images, reports, stale = check_member_pins.scan([member], repos=repos)
     except FleetError as exc:
-        return [f"not checked -- {exc}"], 0, True
+        return [f"not checked -- {exc}"], 0
     (report,) = reports
     if report.exempt:
-        return [f"exempt -- {report.exempt}"], 0, True
+        return [f"exempt -- {report.exempt}"], 0
     if report.unread:
-        return [f"NOT READ -- {report.unread}"], 0, False
+        return [f"NOT READ -- {report.unread}"], None
     lines = [finding.render() for finding in report.findings]
     lines += [f"{f.path} {f.image}: waiver {f.old} -- {f.new}" for f in stale]
-    return lines, len(report.edits) + len(stale), True
+    return lines, len(report.edits) + len(stale)
 
 
 def cmd_pins(args: argparse.Namespace) -> int:
@@ -726,9 +729,8 @@ def _signal_line(member: str, path: str) -> str:
     except FleetError as exc:
         return f"not gathered -- {exc}"
     counts = _counts(report)
-    tallies = ", ".join(f"{name} {count}" for name, count in counts.items())
     checked = "yes" if report["ci"]["checked"] else "no"
-    return f"{sum(counts.values())} open -- {tallies}; ci.checked {checked}"
+    return f"{_total(counts)} open -- {_tallies(counts)}; ci.checked {checked}"
 
 
 def _edge_line(edge: dict, field: str) -> str:
