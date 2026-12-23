@@ -58,6 +58,7 @@ Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `a
 - the path is verified and the deploy repo is clean
 - the ingest door (`exposure.groups.ingest`) and the web plane (`exposure.groups` console and api) are stated when the move crosses the stack that changed them
 - every old value key can be carried onto its thin-chart key, checked when the move crosses `since` in `values-migrations.yaml`
+- the cluster secret has its `dfe.hyperi.io/edge` label, `true` or `false`, because a secret without it would lose its gateway
 - the cluster answers, every Argo Application is Synced and Healthy, and no KafkaRebalance is running
 - ClickHouse carries no merge past `--clickhouse-merge-threshold` (default 300 seconds), and no `schema_lock` table's quorum names a part every replica has lost
 - all ten Strimzi CRDs store `v1` alone, checked when the plan crosses the conversion

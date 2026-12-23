@@ -1102,6 +1102,35 @@ def test_check_argo_apps_some_unhealthy(monkeypatch: pytest.MonkeyPatch) -> None
     assert "a (sync OutOfSync, health Progressing)" in detail
 
 
+@pytest.mark.parametrize("label", ["true", "false"])
+def test_an_edge_label_either_way_passes(
+    monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    calls = _mock_run(monkeypatch, _proc(0, stdout=label))
+    ok, detail = u.check_edge_label("kc", "argocd")
+    assert ok is True
+    assert detail == f"dfe.hyperi.io/edge={label}"
+    assert calls[0][-1] == "jsonpath={.metadata.labels.dfe\\.hyperi\\.io/edge}"
+
+
+@pytest.mark.parametrize(
+    ("proc", "why"),
+    [
+        (_proc(0, stdout=""), "would delete the live Gateway"),
+        (_proc(0, stdout="yes"), "dfe.hyperi.io/edge='yes', not true or false"),
+        (_proc(1, stderr="Unable to connect"), "Unable to connect"),
+    ],
+    ids=["unset", "not-a-switch", "unreadable"],
+)
+def test_expected_fail_a_cluster_secret_that_would_lose_its_gateway(
+    monkeypatch: pytest.MonkeyPatch, proc: subprocess.CompletedProcess, why: str
+) -> None:
+    _mock_run(monkeypatch, proc)
+    ok, detail = u.check_edge_label("kc", "argocd")
+    assert ok is False
+    assert why in detail
+
+
 def test_check_no_kafka_rebalance_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
@@ -5570,6 +5599,7 @@ def test_preflight_runs_the_conversion_check_with_the_operator_move(
     for name in (
         "check_deploy_clean",
         "check_cluster_reachable",
+        "check_edge_label",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
@@ -6933,6 +6963,7 @@ def _ingest_upgrade(
         "check_deploy_clean",
         "check_web_plane",
         "check_cluster_reachable",
+        "check_edge_label",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
