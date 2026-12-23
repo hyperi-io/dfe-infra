@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -228,7 +229,8 @@ def test_git_calls_carry_the_session_environment_only_while_it_is_open(
     assert seen[-1] is None
 
 
-# A forward that serves one pod: it answers until that pod's file is gone, then drops every request.
+# A forward that serves one pod. It answers 503 while that pod's file reads `starting`, and drops
+# every request once the file is gone.
 FORWARD_TO_ONE_POD = """#!/usr/bin/env python3
 import base64, http.server, json, os, sys
 from pathlib import Path
@@ -241,7 +243,15 @@ if pod is None:
     sys.exit("error: no running pod")
 class Forward(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
-        if pod.exists():
+        if not pod.exists():
+            return
+        if pod.read_text() == "starting":
+            self.send_error(503)
+        elif self.path == "/api/healthz":
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
             super().do_GET()
     def log_message(self, *_):
         pass
@@ -251,32 +261,67 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Forward).serve_forever()
 """
 
 
-def test_a_pull_survives_a_replaced_forgejo_pod(
-    bare: Path,
-    fake_kubectl: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def pods(
+    bare: Path, fake_kubectl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """The running Forgejo pods, one file each, behind a kubectl that forwards to one."""
     git(bare, "update-server-info")
     fake_kubectl.write_text(FORWARD_TO_ONE_POD, encoding="utf-8", newline="\n")
-    pods = tmp_path / "pods"
-    pods.mkdir()
-    (pods / "forgejo-old").touch()
-    monkeypatch.setenv("PODS", str(pods))
+    folder = tmp_path / "pods"
+    folder.mkdir()
+    (folder / "forgejo-old").touch()
+    monkeypatch.setenv("PODS", str(folder))
     monkeypatch.setenv("SERVED", str(bare.parent))
+    return folder
+
+
+def _route(restart_timeout: float) -> drs.BundledRepo:
+    return drs.BundledRepo(
+        owner=".", repo="deploy", ready_timeout=10, restart_timeout=restart_timeout
+    )
+
+
+@pytest.mark.parametrize("starting", [False, True], ids=["not-running", "starting"])
+def test_a_pull_waits_for_the_replaced_forgejo_pod(
+    pods: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+) -> None:
     checkout = tmp_path / "checkout"
-    repo = drs.BundledRepo(owner=".", repo="deploy", ready_timeout=10)
-    with repo.open(checkout) as session:
+    with _route(restart_timeout=20).open(checkout) as session:
         monkeypatch.setattr(u, "_session", session)
         (pods / "forgejo-old").unlink()
         dead = u._git(checkout, "ls-remote", "origin")
         assert "Empty reply from server" in dead.stderr
-        none_running = u._git(checkout, "pull")
-        assert none_running.returncode == 1
-        assert "no running pod" in u._push_failure(none_running)
-        (pods / "forgejo-new").touch()
+        new = pods / "forgejo-new"
+        if starting:
+            new.write_text("starting", encoding="utf-8")
+        up = threading.Timer(1.5, new.write_text, [""])
+        up.start()
         pulled = u._git(checkout, "pull")
+        up.join()
         assert pulled.returncode == 0, pulled.stderr
+
+
+@pytest.mark.parametrize(
+    ("starting", "why"),
+    [(False, "no running pod"), (True, "/api/healthz answered 503")],
+)
+def test_a_forgejo_that_never_answers_fails_the_push_with_the_reason(
+    pods: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    starting: bool,
+    why: str,
+) -> None:
+    checkout = tmp_path / "checkout"
+    with _route(restart_timeout=2).open(checkout) as session:
+        monkeypatch.setattr(u, "_session", session)
+        (pods / "forgejo-old").unlink()
+        if starting:
+            (pods / "forgejo-new").write_text("starting", encoding="utf-8")
+        pushed = u._git(checkout, "push")
+        assert pushed.returncode == 1
+        assert why in u._push_failure(pushed)
 
 
 def _args(**over: object) -> argparse.Namespace:

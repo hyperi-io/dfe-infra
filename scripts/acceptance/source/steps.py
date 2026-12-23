@@ -77,6 +77,9 @@ DATA_STREAM_NAMESPACE = "default"
 # Every record the suite sends carries this root object, naming its run and its role, because
 # each branch of the bundled filebeat program replaces `.tags` but keeps root fields.
 MARKER = "_e2e"
+
+#: Longer than any run, so a count never misses its own rows.
+MARKED_WITHIN_HOURS = 6
 CORPUS = "corpus"
 PROBE = "probe"
 # The DFE-wide record cap, the dfe-extras chart's dfe-receiver maxBodySize.
@@ -644,10 +647,12 @@ def marked(run: str, kind: str) -> str:
 
     By the field rather than by rows gained between two counts: a probe posted
     before a count can land after it, so a gain says nothing about whose rows
-    arrived.
+    arrived. Bounded on ``_timestamp_load``, the first sorting key, because
+    rebuilding every row's JSON in a large dfe.main outlasts the query timeout.
     """
     return (
-        f"JSONExtractString({RECORD_TEXT}, '{MARKER}', 'run') = '{run}' "
+        f"_timestamp_load >= now() - INTERVAL {MARKED_WITHIN_HOURS} HOUR "
+        f"AND JSONExtractString({RECORD_TEXT}, '{MARKER}', 'run') = '{run}' "
         f"AND JSONExtractString({RECORD_TEXT}, '{MARKER}', 'kind') = '{kind}'"
     )
 
