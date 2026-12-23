@@ -352,7 +352,8 @@ def build(
     graph = suite_graph.load(infra / "suite.yaml")
     page = PAGE_HEAD + "".join(
         f"{suite_graph.BEGIN.format(name=name)}\n{suite_graph.END.format(name=name)}\n"
-        for name in suite_graph.OVERVIEW_BLOCKS
+        f"\n*Figure {n}. L4 Detail -- Suite overview, {name.split(':')[1]}.* Up: top of page.\n\n"
+        for n, name in enumerate(suite_graph.OVERVIEW_BLOCKS, start=1)
     )
     for path, text in suite_graph.render_site(graph, page).items():
         _write(infra / path.relative_to(REPO_ROOT), text)
