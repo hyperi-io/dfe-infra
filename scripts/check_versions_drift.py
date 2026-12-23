@@ -404,6 +404,18 @@ CHECKS += [
         Path("helm/charts/kafka/values.yaml"),
         r'name: dfe-kafka\n\s*version:[^\n]*\n(?:\s*#[^\n]*\n)*\s*imageDigest:\s*"([^"]+)"',
     ),
+    Check(
+        "strimzi kafka image tag (kafka values)",
+        "services.strimzi-kafka",
+        Path("helm/charts/kafka/values.yaml"),
+        r'cliImage:\s*"quay\.io/strimzi/kafka:([^"@]+)@',
+    ),
+    Check(
+        "strimzi kafka image digest (kafka values)",
+        "services-digests.strimzi-kafka",
+        Path("helm/charts/kafka/values.yaml"),
+        r'cliImage:\s*"quay\.io/strimzi/kafka:[^"@]+@([^"]+)"',
+    ),
     # The kafka chart's own copy of the Strimzi operator version, which gates
     # kafka.storageModel=tiered-object at render time (spec.kafka.tieredStorage needs
     # >= 0.38.0). Helm cannot read the appset, so the pin is duplicated here and
@@ -1262,6 +1274,8 @@ PENDING_MIRRORS: dict[str, str] = {
     "services-digests.karpenter": "pinned starting the 2.2.1-rc.14 block; a stack that predates it deploys the chart by version",
     "services.aws-load-balancer-controller-image": "pinned starting the 2.2.1-rc.14 block; a stack that predates it runs the chart's own tag",
     "services-digests.aws-load-balancer-controller-image": "pinned starting the 2.2.1-rc.14 block; a stack that predates it runs the chart's own tag",
+    "services.strimzi-kafka": "pinned starting the 2.2.7-rc.1 block; a stack that predates it pins the image in the kafka chart alone",
+    "services-digests.strimzi-kafka": "pinned starting the 2.2.7-rc.1 block; a stack that predates it pins the image in the kafka chart alone",
     "services.gnmic": "pinned starting the 2.2.3 block; a stack that predates it runs no gnmic",
     "services-digests.gnmic": "pinned starting the 2.2.3 block; a stack that predates it runs no gnmic",
     **{

@@ -20816,6 +20816,8 @@ stacks:
       postgresql: "18"
       # image: apache/kafka rejects=apache/kafka-native
       kafka-version: "4.3.2"
+      # image: quay.io/strimzi/kafka
+      strimzi-kafka: "1.3.1-kafka-4.3.2"  # 2026-11-19, the image the Strimzi 1.3.1 operator runs for Kafka 4.3.2.
       kafka-replicas: "3"
       # image: docker.redpanda.com/redpandadata/redpanda aliases=redpandadata/redpanda
       redpanda-version: "v26.2.8"  # 2026-12-11, the default broker of Redpanda chart 26.2.8. Clears the 7-day cooldown.
@@ -20922,6 +20924,7 @@ stacks:
       clickhouse-version: "sha256:c787699094569e879f7cb8e51145b75096785f7782eaca24aa88ddba19cb1fda"
       clickhouse-keeper: "sha256:1e2c5a139a44675403cf910b4d527f5b186f8c477a6984a0c333d58680166c30"
       kafka-version: "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
+      strimzi-kafka: "sha256:bc23e15a057a5e26e19b10eaa5be4d727b2483a1fe63f9645dcbeca4116d1013"
       redpanda-version: "sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d"
       kafbat: "sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1"
       envoy-proxy: "sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
