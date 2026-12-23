@@ -306,7 +306,7 @@ HOLD_MARK = "# dfe-ops upgrade hold"
 # The deploy repo's shared values overlay, layered by every layer 2 appset.
 COMMON_OVERLAY = Path("infra") / "common.yaml"
 # Old deploy.service -> new, for each app a stack renamed. A stack whose chart-digests
-# carry the new name alone renders only it (docs/deployment/upgrades.md, "From 2.2.1").
+# carry the new name alone renders only it.
 RENAMED_SERVICES = {"hyperdx": "dfe-hyperdx"}
 # The forgejo chart's deployRepo.seedMarker: every app the deploy repo has been offered.
 SEED_MARKER = ".seeded-apps"
@@ -338,6 +338,10 @@ SELF_RANGES_ANNOTATION = "dfe.hyperi.io/edge_self_ranges"
 # The gateway's values below the deploy repo's, layered in layer2-edge.yaml's order.
 GATEWAY_CHART_VALUES = REPO_ROOT / "helm" / "edge" / "gateway" / "values.yaml"
 ARGO_VALUES = REPO_ROOT / "argocd" / "values"
+# The gateway chart's TLS minimums: the public listener's, then every other edge listener's.
+TLS_FLOOR_KEYS = (("ui", "tls", "min_version"), ("tls", "edge", "minVersion"))
+# What deployment.yaml calls the public one (render_dial.py's _EDGE_ALIASES).
+DIAL_TLS_FLOOR = ("edge", "product", "tls", "min_version")
 # The clouds layer2-edge.yaml gives argocd/values/edge-onprem.yaml.
 ONPREM_CLOUDS = ("local", "local-dfe", "rancher")
 _CLOUD_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -2207,6 +2211,64 @@ def exposure_checks(
     ]
 
 
+def low_tls_floors(deploy: Path, dial: str | None) -> list[str]:
+    """One line for each edge TLS minimum the deployment sets below the gateway chart's.
+
+    A lower minimum can be there for clients that have no TLS 1.3, so this is a
+    report and never a refusal. The gateway reads the deploy repo's overlays and
+    never deployment.yaml, which `dfe-ops init` wrote with "1.2" up to 2.2.5.
+
+    Args:
+        deploy: The deploy repo checkout.
+        dial: The deployment.yaml to read as well, or None.
+
+    Returns:
+        The lines, empty when nothing is set lower.
+    """
+    chart = GATEWAY_CHART_VALUES.read_text(encoding="utf-8")
+    overlays = _read_layers(deploy, (deploy / COMMON_OVERLAY, deploy / GATEWAY_OVERLAY))
+    public, _edge = TLS_FLOOR_KEYS
+    settings = [(key, key, *_layered(overlays, key)) for key in TLS_FLOOR_KEYS]
+    if dial is not None:
+        path = Path(dial)
+        layers = _read_layers(path.parent, (path,))
+        settings += [
+            (key, public, *_layered(layers, key)) for key in (DIAL_TLS_FLOOR, public)
+        ]
+
+    lines: list[str] = []
+    for key, chart_key, value, source in settings:
+        default = yaml_subset.value_at(chart, chart_key) or ""
+        floor = _major_minor(default)
+        found = _major_minor(value)
+        if not value or floor is None or (found is not None and found >= floor):
+            continue
+        lines.append(
+            f"{source} sets {'.'.join(key)} to {value}, and the gateway chart's default is {default}"
+        )
+    return lines
+
+
+def render_tls_floors(deploy: Path, dial: str | None) -> str:
+    """The plan's section on edge TLS minimums, with what to do about a low one."""
+    heading = "## edge TLS minimum\n\n"
+    unread = "" if dial else "deployment.yaml not read: no --dial given\n"
+    low = low_tls_floors(deploy, dial)
+    if not low:
+        return f"{heading}nothing sets one below the gateway chart's default\n{unread}"
+    lines = "\n".join(f"[WARN] {line}" for line in low)
+    return (
+        f"{heading}{lines}\n{unread}\n"
+        "The upgrade changes none of these. Raise each one, or keep it for clients "
+        "that have no TLS 1.3.\n"
+    )
+
+
+def _print_tls_floors(deploy: Path, dial: str | None) -> None:
+    for line in low_tls_floors(deploy, dial):
+        print(f"[WARN] edge TLS minimum: {line}")
+
+
 # --- the 2.2.0 values migration (scripts/values_migration.py) ------------------
 
 
@@ -3955,6 +4017,7 @@ def cmd_upgrade_plan(args: argparse.Namespace) -> int:
     sections.append(f"## exposure checks\n\n{lines}\n")
     if not all(ok for _name, ok, _detail in exposure):
         blocked = True
+    sections.append(render_tls_floors(deploy, args.dial))
 
     values_section, values_blocked = render_values_section(deploy, from_name, to_name)
     sections.append(values_section)
@@ -4071,6 +4134,7 @@ def cmd_upgrade_preflight(args: argparse.Namespace) -> int:
         clickhouse_external=clickhouse_external,
     )
     failed = _print_checks(checks)
+    _print_tls_floors(deploy, args.dial)
     print()
     if failed:
         print(
@@ -4456,6 +4520,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             clickhouse_external=clickhouse_external,
         )
         failed = _print_checks(checks)
+        _print_tls_floors(deploy, args.dial)
         if failed:
             print(
                 f"dfe-ops upgrade apply: REFUSED -- {failed} preflight check(s) failed",

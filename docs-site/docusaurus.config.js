@@ -421,6 +421,10 @@ module.exports = async function createConfig() {
         language: ['en'],
         // /next/ is noindex for crawlers, and its own search still needs its pages.
         forceIgnoreNoIndex: true,
+        // One index over every page passes the Workers 25 MiB file limit, so each library is searched from its own pages.
+        searchContextByPaths: build.members
+          .filter((member) => site.own_search.includes(member.name))
+          .map((member) => ({label: member.name, path: member.path})),
       },
     ],
   ],
