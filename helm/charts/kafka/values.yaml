@@ -41,7 +41,7 @@ kafka:
       repository: docker.redpanda.com/redpandadata/redpanda
       # == versions.yaml services.redpanda-version
       tag: "v26.2.7"
-      # Single mode only, because the operator's chart refuses a tag that is not bare semver. == versions.yaml services-digests.redpanda-version
+      # Set per container in cluster mode, because the operator's chart refuses a digest in its image.tag. == versions.yaml services-digests.redpanda-version
       digest: "sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649"
     auth:
       # The bootstrap superuser the operator creates and manages, and whose password Secret it generates.
