@@ -26,7 +26,7 @@
 {{- /*
 dfe-hunt-runner -- the pull-based hunt executor, its own pod on the engine image (`dfe-hunt-runner run`). Its
 labels differ (app.kubernetes.io/name: dfe-hunt-runner) so the engine Service never routes to it. One pod by
-default, and autoscaling (docs/autoscaling.md) is beta and opt-in.
+default, and autoscaling (docs/autoscaling.md) is opt-in.
 
 No probes: the runner is a polling loop that opens no listener, so there is no endpoint to probe, and a probe on a
 healthy pod would only kill it.

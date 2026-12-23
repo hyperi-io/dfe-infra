@@ -41,7 +41,7 @@ LIBRARY_HARNESS = REPO_ROOT / "helm" / "library" / "dfe-common" / "tests" / "lin
 FSGROUP_ONLY = {
     "helm/charts/clickhouse-cluster/templates/clickhouse-single.yaml",  # clickhouse uid 101
     "helm/charts/forgejo/templates/deployment.yaml",  # forgejo uid 1000, chown init
-    # apache/kafka uid 1000, redpanda uid 101: each reads its 0440 keypair by group.
+    # Redpanda uid 101 reads its 0440 keypair by group. The Kafka broker states uid 1000 itself.
     "helm/charts/kafka/templates/kafka-single.yaml",
 }
 

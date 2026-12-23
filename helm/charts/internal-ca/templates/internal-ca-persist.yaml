@@ -61,8 +61,8 @@ spec:
   # reach the path wins it, and no later rebuild overwrites a stored root with
   # the one it just minted.
   updatePolicy: IfNotExists
-  # A persistent deployment's root must outlive its teardown. A tagged test run's
-  # entries carry its tags, so its own sweep deletes them.
+  # A persistent deployment's root must outlive its teardown. On an ephemeral AWS
+  # deployment dfe-ops teardown force-deletes it (the root's pushed_secrets_prefix).
   deletionPolicy: None
   secretStoreRefs:
     - name: {{ $p.secretStoreName }}
