@@ -149,9 +149,15 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def _helm(
-    chart: Path, *sets: str, values: tuple[Path, ...], show: str = ""
+    chart: Path,
+    *sets: str,
+    values: tuple[Path, ...],
+    show: str = "",
+    namespace: str = "",
 ) -> subprocess.CompletedProcess[str]:
     cmd = ["helm", "template", chart.name, str(chart)]
+    if namespace:
+        cmd += ["--namespace", namespace]
     for path in values:
         cmd += ["-f", str(path)]
     if show:
@@ -162,10 +168,14 @@ def _helm(
 
 
 def render(
-    chart: Path, *sets: str, values: tuple[Path, ...] = (), show: str = ""
+    chart: Path,
+    *sets: str,
+    values: tuple[Path, ...] = (),
+    show: str = "",
+    namespace: str = "",
 ) -> list[dict]:
     """Rendered docs. Raises with helm's own message when the chart refuses."""
-    out = _helm(chart, *sets, values=values, show=show)
+    out = _helm(chart, *sets, values=values, show=show, namespace=namespace)
     if out.returncode != 0:
         raise SystemExit(f"helm template failed for {chart.name} {sets}:\n{out.stderr}")
     return [d for d in yaml.safe_load_all(out.stdout) if d]
@@ -427,6 +437,41 @@ def test_the_single_tier_still_carries_the_same_shape() -> None:
             f"and every key the single tier's apps read [{cloud}]",
             bool(read) and read <= written,
             f"read {sorted(read)}",
+        )
+
+
+def test_the_single_credential_is_never_copied_into_the_brokers_namespace() -> None:
+    """The chart's own ExternalSecret has that name there, so the copy never turns Ready."""
+    cases: tuple[tuple[str, tuple[str, ...], set[str]], ...] = (
+        ("apps", (), {"apps"}),
+        ("broker", (), set()),
+        ("broker", ("otel",), {"otel"}),
+        ("apps", ("broker", "otel"), {"apps", "otel"}),
+    )
+    for app_namespace, extra, copied_to in cases:
+        docs = render(
+            KAFKA,
+            "kafka.mode=single",
+            f"appNamespace={app_namespace}",
+            *(
+                f"user.password.extraAppNamespaces[{i}]={n}"
+                for i, n in enumerate(extra)
+            ),
+            namespace="broker",
+        )
+        case = f"broker in 'broker', apps in {app_namespace!r}, extra {extra}"
+        copies = [namespaces(d) for d in docs if d["kind"] == "ClusterExternalSecret"]
+        stores = [
+            set(d["spec"]["conditions"][0]["namespaces"])
+            for d in docs
+            if d["kind"] == "ClusterSecretStore"
+        ]
+        want = [copied_to] if copied_to else []
+        expect(f"{case}: the copy lands", copies == want, f"got {copies}")
+        expect(f"{case}: the store serves", stores == want, f"got {stores}")
+        own = {d["metadata"]["name"] for d in docs if d["kind"] == "ExternalSecret"}
+        expect(
+            f"{case}: the broker keeps its own", "dfe-kafka-user" in own, f"got {own}"
         )
 
 

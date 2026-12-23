@@ -249,8 +249,7 @@ def _mode_flag(cell: Cell) -> list[str]:
     # credential is projected for the apps to read. In a live cluster the appset
     # supplies it from the target's dfe.hyperi.io/dfe_namespace annotation; the
     # matrix deploys the chart standalone, so the credential belongs in the cell's
-    # OWN namespace. Setting it here fixes both the render (dry-run) and the apply
-    # path, and is harmless on the kafka cells that never enter that branch.
+    # OWN namespace. The single tier makes no copy there.
     if cell.chart == "kafka":
         flags += ["--set", f"appNamespace={cell.namespace}"]
     return flags
