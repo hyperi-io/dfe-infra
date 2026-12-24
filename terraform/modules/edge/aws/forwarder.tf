@@ -124,7 +124,7 @@ resource "aws_vpc_security_group_egress_rule" "forwarder_nodes" {
   from_port   = each.value.node_port
   to_port     = each.value.node_port
 
-  description = "DNAT to the ${each.key} nodePort on this deployment's nodes"
+  description = "DNAT to the ${each.key} nodePort on the nodes of this deployment"
 }
 
 // The one rule this module puts on a group it does not own, and the hop the
