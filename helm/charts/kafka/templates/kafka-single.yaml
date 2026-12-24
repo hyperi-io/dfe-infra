@@ -2,8 +2,9 @@
 {{- $name := .Values.kafka.name }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name .Release.Namespace }}
 {{- $tls := include "dfe-kafka.ownTls" . }}
+{{- $listener := include "dfe-kafka.singleListener" . | fromJson }}
 # The single tier: a plain StatefulSet with no operator, and the same SASL/SCRAM-SHA-512 user as the cluster tier (kafka-single-user.yaml).
-# With kafka.tls set it also serves SASL_SSL on 9093 from the keypair kafka-tls.yaml issues.
+# With kafka.tls set it serves SASL_SSL on 9093 alone, from the keypair kafka-tls.yaml issues.
 apiVersion: v1
 kind: Service
 metadata:
@@ -15,14 +16,9 @@ spec:
   selector:
     {{- include "dfe-common.selectorLabels" . | nindent 4 }}
   ports:
-    - name: sasl
-      port: 9092
-      targetPort: 9092
-    {{- if $tls }}
-    - name: sasl-ssl
-      port: 9093
-      targetPort: 9093
-    {{- end }}
+    - name: {{ $listener.name }}
+      port: {{ $listener.port }}
+      targetPort: {{ $listener.port }}
 {{- if eq .Values.kafka.provider "redpanda" }}
 {{- if not .Values.kafka.redpanda.acceptLicense }}
 {{- fail "Redpanda is source-available under the Business Source License 1.1: set kafka.redpanda.acceptLicense=true once you have read it. See docs/deployment/kafka/redpanda-limitations.md." }}
@@ -71,8 +67,8 @@ spec:
               kafka_max_message_size_upper_limit_bytes: {{ include "dfe-kafka.messageMaxBytes" . }}
               CFG
               # Each listener names sasl itself: one from --kafka-addr has none and offers the client no mechanism.
-              rpk redpanda config set redpanda.kafka_api '[{"name":"SASL_PLAINTEXT","address":"0.0.0.0","port":9092,"authentication_method":"sasl"}{{ if $tls }},{"name":"SASL_SSL","address":"0.0.0.0","port":9093,"authentication_method":"sasl"}{{ end }}]' --format json
-              rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"SASL_PLAINTEXT","address":"{{ $fqdn }}","port":9092}{{ if $tls }},{"name":"SASL_SSL","address":"{{ $fqdn }}","port":9093}{{ end }}]' --format json
+              rpk redpanda config set redpanda.kafka_api '[{"name":"{{ $listener.protocol }}","address":"0.0.0.0","port":{{ $listener.port }},"authentication_method":"sasl"}]' --format json
+              rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"{{ $listener.protocol }}","address":"{{ $fqdn }}","port":{{ $listener.port }}}]' --format json
               # The admin API takes no credential, and rpk in this container reaches it on loopback.
               rpk redpanda config set redpanda.admin '[{"address":"127.0.0.1","port":9644}]' --format json
               {{- if $tls }}
@@ -105,6 +101,8 @@ spec:
                 *) echo "ERROR: Redpanda Enterprise features in use: ${licence}" >&2; kill "${RP_PID}"; exit 1 ;;
               esac
               {{- end }}
+              # An rpk run in this pod dials the client listener, which takes a login and, with TLS, only its Service name.
+              rpk redpanda config set rpk.kafka_api "{\"brokers\":[\"{{ $fqdn }}:{{ $listener.port }}\"]{{ if $tls }},\"tls\":{\"truststore_file\":\"/mnt/tls/ca.crt\"}{{ end }},\"sasl\":{\"user\":\"${KAFKA_USER}\",\"password\":\"${KAFKA_PASSWORD}\",\"type\":\"SCRAM-SHA-512\"}}" --format json
               wait $RP_PID
           env:
             {{- with .Values.kafka.redpanda.enterprise.licenseSecretRef }}
@@ -121,14 +119,11 @@ spec:
               valueFrom:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: password }
           ports:
-            - containerPort: 9092
-            {{- if $tls }}
-            - containerPort: 9093
-            {{- end }}
+            - containerPort: {{ $listener.port }}
           # Without a probe the headless Service publishes the pod IP before the listener binds.
           readinessProbe:
             tcpSocket:
-              port: 9092
+              port: {{ $listener.port }}
             periodSeconds: 5
           volumeMounts:
             - name: data
@@ -205,16 +200,12 @@ spec:
               valueFrom:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: password }
           ports:
-            - containerPort: 9092
-              name: sasl
-            {{- if $tls }}
-            - containerPort: 9093
-              name: sasl-ssl
-            {{- end }}
+            - containerPort: {{ $listener.port }}
+              name: {{ $listener.name }}
           # Without a probe the headless Service publishes the pod IP before KRaft is listening.
           readinessProbe:
             tcpSocket:
-              port: 9092
+              port: {{ $listener.port }}
             periodSeconds: 5
           {{- if $tls }}
           # Kafka never reloads a PEM keystore, so a renewed certificate restarts the broker.

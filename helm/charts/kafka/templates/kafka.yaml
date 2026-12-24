@@ -25,12 +25,14 @@ spec:
     authorization:
       type: simple
     listeners:
+      {{- if not (include "dfe-kafka.ownTls" .) }}
       - name: plain
         port: 9092
         type: internal
         tls: false
         authentication:
           type: scram-sha-512
+      {{- end }}
       - name: tls
         port: 9093
         type: internal

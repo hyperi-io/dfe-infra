@@ -62,7 +62,8 @@ def findings(pods: dict[str, dict[str, bool]]) -> tuple[list[str], str]:
     return broken, f"dfe-engine reaches the Kubernetes API for {', '.join(working)}"
 
 
-def _kubectl(kube: list[str], *argv: str) -> tuple[int, str, str]:
+def kubectl(kube: list[str], *argv: str) -> tuple[int, str, str]:
+    """Run kubectl and return (exit code, stdout, stderr), a timeout reading as exit 1."""
     try:
         done = subprocess.run(
             [*kube, *argv],
@@ -87,7 +88,7 @@ def cmd_engine_kube_api(args: argparse.Namespace) -> int:
         kube += ["--context", args.context]
     kube += ["-n", args.namespace]
     selector = ("-l", ENGINE_SELECTOR, "--field-selector=status.phase=Running")
-    rc, out, err = _kubectl(kube, "get", "pods", *selector, "-o", "json")
+    rc, out, err = kubectl(kube, "get", "pods", *selector, "-o", "json")
     if rc != 0:
         print(f"  [FAIL] cannot list dfe-engine's pods in {args.namespace}: {err}")
         return 1
@@ -101,7 +102,7 @@ def cmd_engine_kube_api(args: argparse.Namespace) -> int:
         return 0
     pods = {}
     for name in names:
-        rc, out, err = _kubectl(kube, "exec", name, "--", "python3", "-c", READ_METRICS)
+        rc, out, err = kubectl(kube, "exec", name, "--", "python3", "-c", READ_METRICS)
         if rc != 0:
             print(f"  [FAIL] cannot read {name}'s metrics on port 9090: {err}")
             return 1

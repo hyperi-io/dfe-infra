@@ -200,6 +200,8 @@ def _acceptance(
 
     class Done:
         returncode = 0
+        stdout = '{"items": []}'
+        stderr = ""
 
     def fake_run(cmd, *, env=None, **_kwargs):
         # The source suite's runner, or the engine's pytest the flows suite runs.

@@ -116,7 +116,7 @@ alertDestinations:
 # The single tier's broker Service. profile-scale.yaml overrides it for the cluster tier.
 kafka:
   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9092"
-  # SCRAM over a plain listener. See docs/deployment/values-shared.md#kafka-and-clickhouse-endpoints.
+  # Dialled only where kafka.tls names no listener, which no profile leaves unset. See docs/deployment/values-shared.md#kafka-and-clickhouse-endpoints.
   securityProtocol: SASL_PLAINTEXT
 
 # Pool balancer for the direct transport, on in the mesh profile. See docs/deployment/values-shared.md#mesh-pool-balancer.

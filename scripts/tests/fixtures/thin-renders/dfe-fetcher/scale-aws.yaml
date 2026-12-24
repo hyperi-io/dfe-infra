@@ -36,6 +36,30 @@ metadata:
   namespace: dfe
 ---
 apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: dfe-fetcher
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-fetcher>
+    dfe.hyperi.io/app: dfe-fetcher
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+    helm.sh/chart: dfe-fetcher-<pin:chart-version.dfe-fetcher>
+  name: dfe-fetcher-cursor
+  namespace: dfe
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
 kind: Service
 metadata:
   labels:
@@ -84,10 +108,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: dfe-fetcher
   strategy:
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
-    type: RollingUpdate
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -254,8 +275,9 @@ spec:
       - configMap:
           name: dfe-fetcher-config
         name: config
-      - emptyDir: {}
-        name: writable-cursor
+      - name: writable-cursor
+        persistentVolumeClaim:
+          claimName: dfe-fetcher-cursor
       - emptyDir: {}
         name: writable-dlq
       - emptyDir: {}

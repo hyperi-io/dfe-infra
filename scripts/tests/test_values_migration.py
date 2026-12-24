@@ -259,7 +259,7 @@ def test_without_the_migration_the_thin_chart_renames_the_instance_and_drops_its
     assert workload(new, service) is not None
     if service == "dfe-fetcher":
         assert claims(old) == {"dfe-fetcher-pypiwatch-cursor"}
-        assert claims(new) == set()
+        assert claims(new) == {"dfe-fetcher-cursor"}
 
 
 @pytest.mark.parametrize("service", ["dfe-transform-vrl", "dfe-transform-vector"])

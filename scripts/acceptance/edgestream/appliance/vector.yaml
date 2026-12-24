@@ -1,0 +1,13 @@
+# The Hub's `vector` destination: its events, one JSON object a line, over Vector's own gRPC.
+sources:
+  events:
+    type: stdin
+    decoding:
+      codec: json
+sinks:
+  receiver:
+    type: vector
+    inputs: [events]
+    address: "http://${RECEIVER}"
+    healthcheck:
+      enabled: false

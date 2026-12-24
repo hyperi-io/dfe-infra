@@ -22,6 +22,7 @@ calls reach it on loopback, so the script binds it there.
 Needs `helm` on PATH.
 """
 
+import json
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -120,6 +121,50 @@ def test_only_sasl_listeners_bind_beyond_loopback(sets: tuple[str, ...]) -> None
     assert all(protocol.startswith("SASL_") for protocol in reachable.values()), (
         reachable
     )
+
+
+@pytest.mark.parametrize("provider", ["strimzi", "redpanda"])
+@pytest.mark.parametrize(
+    ("sets", "port", "protocol"),
+    [
+        pytest.param((), 9092, "SASL_PLAINTEXT", id="plain"),
+        pytest.param(TLS, 9093, "SASL_SSL", id="tls"),
+    ],
+)
+def test_the_broker_serves_clients_on_one_port(
+    provider: str, sets: tuple[str, ...], port: int, protocol: str
+) -> None:
+    """With kafka.tls set, nothing answers in plaintext beside the TLS listener."""
+    docs = single(provider, sets)
+    (service,) = [d for d in docs if d["kind"] == "Service"]
+    assert [p["port"] for p in service["spec"]["ports"]] == [port]
+    (statefulset,) = [d for d in docs if d["kind"] == "StatefulSet"]
+    (container,) = statefulset["spec"]["template"]["spec"]["containers"]
+    assert [p["containerPort"] for p in container["ports"]] == [port]
+    assert container["readinessProbe"]["tcpSocket"]["port"] == port
+    if provider == "redpanda":
+        apis = [
+            json.loads(line.split("'")[1])
+            for line in container["args"][0].splitlines()
+            if "kafka_api '" in line
+        ]
+        named = [[(one["name"], one["port"]) for one in api] for api in apis]
+        assert named == [[(protocol, port)], [(protocol, port)]]
+    else:
+        properties = kafka_properties(sets)
+        assert set(listeners(properties)) == {protocol, "CONTROLLER"}
+        assert properties["inter.broker.listener.name"] == protocol
+
+
+@pytest.mark.parametrize(
+    ("sets", "names"), [((), ["plain", "tls"]), (TLS, ["tls"])], ids=["plain", "tls"]
+)
+def test_strimzi_drops_its_plain_listener_with_a_ca(
+    sets: tuple[str, ...], names: list[str]
+) -> None:
+    docs = single("strimzi", ("kafka.mode=cluster", *sets))
+    (kafka,) = [d for d in docs if d["kind"] == "Kafka"]
+    assert [one["name"] for one in kafka["spec"]["kafka"]["listeners"]] == names
 
 
 @pytest.mark.parametrize("sets", BROKER_TLS)
