@@ -134,6 +134,9 @@ class FakeGuard:
             )
         return [key for key in self.records if key.startswith(f"{prefix}/")]
 
+    def run_record(self, bucket: str, region: str, key: str) -> dict:
+        return json.loads(self.records[key])
+
     def put_record(self, bucket: str, region: str, key: str, body: str) -> None:
         self.records[key] = body
 
@@ -938,6 +941,73 @@ def test_refusal_d_a_run_record_refuses_even_with_no_resource_left(root: Path) -
         "run record dfe-e2e-runs/r-prev/run.json"
         in _check(report, "(d) unfinished runs").detail
     )
+
+
+def _record_of(run_id: str, **tfvars: object) -> dict[str, str]:
+    """A live run's record as this guard writes it, by its key."""
+    expires_at = int(NOW) + 3600
+    state = {
+        "bucket": TFVARS["state"]["bucket"],
+        "region": TFVARS["state"]["region"],
+        "key": cloud_run.state_key(cloud_run.DEFAULT_STATE_PREFIX, run_id),
+    }
+    record = cloud_run.build_record(
+        run_id=run_id,
+        expires_at=expires_at,
+        keys=cloud_run.RunTagKeys(),
+        tf_root="terraform/environments/aws",
+        state=state,
+        tfvars={
+            **TFVARS,
+            "run": cloud_run.run_tfvar(run_id, expires_at),
+            "state": state,
+            **tfvars,
+        },
+    )
+    key = cloud_run.record_key(cloud_run.DEFAULT_STATE_PREFIX, run_id)
+    return {key: json.dumps(record)}
+
+
+APART = {"name": "dfe-example-r2", "secrets": {"ref": "dfe/dev/r2"}}
+
+
+@pytest.mark.parametrize(
+    ("other", "shared"),
+    [
+        ({}, "deployment name dfe-example"),
+        ({"name": "dfe-example-r2"}, "secrets path dfe/"),
+        (
+            {**APART, "registry_cache": {"namespace": "dfe-example"}},
+            "registry cache namespace dfe-example",
+        ),
+        (APART, None),
+    ],
+    ids=["same-dial", "same-secrets", "same-cache", "names-of-its-own"],
+)
+def test_a_live_run_refuses_this_one_only_where_they_share_a_name(
+    root: Path, other: dict, shared: str | None
+) -> None:
+    guard = FakeGuard()
+    guard.records = _record_of("r-prev", **other)
+    guard.leftovers = [_run_resource("i-2", int(NOW) + 3600)]
+    check = _check(_preflight(root, guard), "(d) unfinished runs")
+    assert check.ok is (shared is None)
+    if shared:
+        assert shared in check.detail
+        assert "ec2-instance i-2" in check.detail
+    else:
+        assert check.detail == "up under other names: r-prev"
+
+
+def test_a_run_with_no_record_still_refuses_beside_one_that_shares_no_name(
+    root: Path,
+) -> None:
+    guard = FakeGuard()
+    guard.records = _record_of("r-prev", **APART)
+    guard.leftovers = [_run_resource("i-3", int(NOW) + 3600, run_id="r-lost")]
+    check = _check(_preflight(root, guard), "(d) unfinished runs")
+    assert not check.ok
+    assert "ec2-instance i-3" in check.detail
 
 
 def test_an_untagged_resource_and_a_record_under_another_prefix_refuse_nothing(

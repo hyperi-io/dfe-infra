@@ -64,8 +64,6 @@ spec:
             - name: redpanda
               image: {{ $pinned }}
           initContainers:
-            - name: tuning
-              image: {{ $pinned }}
             - name: redpanda-configurator
               image: {{ $pinned }}
           {{- with $selector }}
@@ -76,6 +74,9 @@ spec:
           tolerations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+    # Its tuning container is privileged, which the namespace's baseline level refuses. The node owns fs.aio-max-nr instead.
+    tuning:
+      tune_aio_events: false
     # Bare semver, all the operator's chart accepts here. podTemplate above carries the digest.
     image:
       repository: {{ .Values.kafka.redpanda.image.repository }}

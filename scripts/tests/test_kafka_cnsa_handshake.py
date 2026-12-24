@@ -170,8 +170,43 @@ def test_an_rsa_leaf_fails_the_cnsa2_handshake() -> None:
     )
 
 
+def _java_options(profile: str) -> dict[str, dict[str, str]]:
+    """Each Kafka JVM's system properties, by the object that sets them."""
+    pools = {"kafka": {"controllerPool": {"enabled": True}}}
+    with tempfile.TemporaryDirectory() as deploy:
+        docs = render_data("kafka", profile, "aws", Path(deploy), extra_values=pools)
+    found = {}
+    for doc in docs:
+        name = f"{doc['kind']}/{doc['metadata']['name']}"
+        if doc["kind"] == "KafkaNodePool":
+            options = doc["spec"].get("jvmOptions", {}).get("javaSystemProperties", [])
+            found[name] = {o["name"]: o["value"] for o in options}
+        elif doc["kind"] == "StatefulSet":
+            (broker,) = doc["spec"]["template"]["spec"]["containers"]
+            env = {e["name"]: e.get("value", "") for e in broker["env"]}
+            options = env.get("KAFKA_OPTS", "").split()
+            found[name] = dict(o.removeprefix("-D").split("=", 1) for o in options)
+    return found
+
+
+@pytest.mark.parametrize(("profile", "jvms"), [("scale", 2), ("single", 1)])
+def test_every_kafka_jvm_names_the_hybrid_group_first(profile: str, jvms: int) -> None:
+    """Java 25 leaves SecP384r1MLKEM1024 off by default, and has no MLKEM1024 for TLS."""
+    found = _java_options(profile)
+    java_has = [g for g in CNSA2_GROUPS.split(":") if g != "MLKEM1024"]
+    expect(f"{profile}: {jvms} Kafka JVMs render", len(found) == jvms, sorted(found))
+    for name, properties in found.items():
+        expect(
+            f"{profile}: {name} offers the cnsa2 groups Java has, in order",
+            properties.get("jdk.tls.namedGroups") == ",".join(java_has),
+            properties,
+        )
+
+
 def main() -> int:
     with standalone():
+        test_every_kafka_jvm_names_the_hybrid_group_first("scale", 2)
+        test_every_kafka_jvm_names_the_hybrid_group_first("single", 1)
         for profile in sorted(CELLS):
             test_a_cnsa2_client_handshakes_with_the_rendered_certificate(profile)
         test_an_rsa_leaf_fails_the_cnsa2_handshake()
