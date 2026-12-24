@@ -154,10 +154,7 @@ spec:
             # Its account mounts no token, so scalo's logs take the namespace from here.
             {{- include "dfe-common.podNamespaceEnv" . | nindent 12 }}
             # No DFE_ENGINE_SCHEMAS_DIR: nothing seeds a schemas volume here, so ensure_schema() reads the engine image's tree.
-            {{- with (include "dfe-extras.otelEndpoint" .) }}
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT   # self-monitoring; telemetry.mode-resolved
-              value: {{ . | quote }}
-            {{- end }}
+            {{- include "dfe-engine.otlpEnv" . | nindent 12 }}
             - name: OTEL_SERVICE_NAME
               value: dfe-hunt-runner
           volumeMounts:

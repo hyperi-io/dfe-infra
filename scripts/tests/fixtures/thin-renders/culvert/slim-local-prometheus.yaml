@@ -160,7 +160,7 @@ spec:
         - name: CULVERT_OTEL_ENDPOINT
           value: ''
         - name: CULVERT_OTEL_PROTOCOL
-          value: grpc
+          value: http/protobuf
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: ''
         - name: POD_NAMESPACE
