@@ -3,7 +3,8 @@
 # loader.transport has no flat-env key, and without brokers the receiver rejects its kafka default.
 config:
   loader:
-    grpc_endpoint: "http://dfe-loader-mesh.envoy-gateway-system.svc.cluster.local:6000"
+    # The scheme follows inClusterTls.grpc, through dfe-extras' dfe-receiver-env.
+    address: "dfe-loader-mesh.envoy-gateway-system.svc.cluster.local:6000"
   destinations:
     default: loader
 

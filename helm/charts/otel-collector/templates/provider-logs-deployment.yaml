@@ -60,6 +60,9 @@ spec:
           resources:
             {{- toYaml $pl.deployment.resources | nindent 12 }}
           volumeMounts:
+            {{- with include "otel-collector.gatewayCaMount" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: config
               mountPath: /etc/otel
             - name: tmp
@@ -69,6 +72,9 @@ spec:
               mountPath: /var/lib/otelcol/storage
             {{- end }}
       volumes:
+        {{- with include "otel-collector.gatewayCaVolume" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "dfe-common.fullname" . }}-provider-logs-config

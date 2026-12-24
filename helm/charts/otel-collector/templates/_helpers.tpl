@@ -265,3 +265,56 @@ that names a source it cannot read fails the render.
 {{- fail "gnmic.enabled is true and gnmic.targets is empty -- gnmic exits with no device to subscribe to, so name at least one" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS: inClusterTls.enabled, inClusterTls.otlp, and
+a CA to sign with (inClusterTls.issuerRef, or the internal CA). dfe-extras applies the same rule.
+*/}}
+{{- define "otel-collector.otlpTls" -}}
+{{- $tls := .Values.inClusterTls | default dict -}}
+{{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false (.Values.clickhouse | default dict))) "true") -}}
+{{- if and $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.otlpTlsDir -- where the gateway mounts its certificate, and each agent the CA it verifies it with.
+*/}}
+{{- define "otel-collector.otlpTlsDir" -}}
+/etc/otel-tls
+{{- end }}
+
+{{/*
+otel-collector.gatewayClientTls -- the tls block of an exporter that dials the gateway on 4317.
+*/}}
+{{- define "otel-collector.gatewayClientTls" -}}
+tls:
+  {{- if include "otel-collector.otlpTls" . }}
+  ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
+  min_version: "1.3"
+  {{- else }}
+  insecure: true
+  {{- end }}
+{{- end }}
+
+{{/*
+otel-collector.gatewayCaVolume, otel-collector.gatewayCaMount -- the CA alone, for an agent that dials the gateway.
+Required, so the pod waits for cert-manager.
+*/}}
+{{- define "otel-collector.gatewayCaVolume" -}}
+{{- if include "otel-collector.otlpTls" . -}}
+- name: gateway-ca
+  secret:
+    secretName: {{ include "dfe-common.fullname" . }}-gateway-tls
+    defaultMode: 0440
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+{{- end }}
+{{- define "otel-collector.gatewayCaMount" -}}
+{{- if include "otel-collector.otlpTls" . -}}
+- name: gateway-ca
+  mountPath: {{ include "otel-collector.otlpTlsDir" . }}
+  readOnly: true
+{{- end -}}
+{{- end }}

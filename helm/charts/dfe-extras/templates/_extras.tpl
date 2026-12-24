@@ -102,6 +102,20 @@ apps/_common.yaml's telemetry.otlpEndpointTemplate on 4318. Empty means export n
 {{- end -}}
 
 {{/*
+dfe-extras.otlpTlsEnv -- the in-cluster CA for a scalo-rs app's metric and span exporters, as a YAML map, empty where
+the collector's gRPC port is plain. scalo rejects a tls section beside an http:// endpoint.
+*/}}
+{{- define "dfe-extras.otlpTlsEnv" -}}
+{{- if tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- $prefix := .Chart.Name | upper | replace "-" "_" -}}
+{{- range list "METRICS__OTEL" "OTEL_TRACING" }}
+{{ $prefix }}_{{ . }}__TLS__TRUST: bundle
+{{ $prefix }}_{{ . }}__TLS__CA_PATHS: {{ include "dfe-extras.tlsMountPath" $ }}/ca.crt
+{{- end }}
+{{- end -}}
+{{- end }}
+
+{{/*
 dfe-engine.otlpEnv -- the OTLP env of the hunt runner and keda shim.
 */}}
 {{- define "dfe-engine.otlpEnv" -}}

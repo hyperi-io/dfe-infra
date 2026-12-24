@@ -172,8 +172,9 @@ def test_the_managed_overlay_renders_the_msk_bootstrap_job() -> None:
 
 
 def kafka_tls(env: dict) -> list[str]:
-    """The env names that set Kafka TLS: the loader's ClickHouse TLS has its own."""
-    return sorted(k for k in env if "__TLS__" in k and "CLICKHOUSE" not in k)
+    """The env names that set Kafka TLS: ClickHouse and telemetry have their own."""
+    others = ("CLICKHOUSE", "OTEL")
+    return sorted(k for k in env if "__TLS__" in k and not any(o in k for o in others))
 
 
 def test_the_managed_overlay_points_the_apps_at_the_broker() -> None:

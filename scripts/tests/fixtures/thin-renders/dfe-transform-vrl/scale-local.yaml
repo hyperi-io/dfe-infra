@@ -118,7 +118,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-transform-vrl-kafka-tls
+    configmap.reloader.stakater.com/reload: dfe-transform-vrl-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
@@ -192,7 +192,7 @@ spec:
         - name: DFE_TRANSFORM_VRL_TRANSFORMS_DIR
           value: ''
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -230,8 +230,7 @@ spec:
               name: dfe-kafka-user
         envFrom:
         - configMapRef:
-            name: dfe-transform-vrl-kafka-tls
-            optional: true
+            name: dfe-transform-vrl-env
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -423,6 +422,10 @@ spec:
 ---
 apiVersion: v1
 data:
+  DFE_TRANSFORM_VRL_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VRL_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_TRANSFORM_VRL_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VRL_OTEL_TRACING__TLS__TRUST: bundle
   DFE_TRANSFORM_VRL_SINK__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
   DFE_TRANSFORM_VRL_SINK__TLS__TRUST: bundle
   DFE_TRANSFORM_VRL_SOURCE__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
@@ -437,4 +440,40 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-transform-vrl-kafka-tls
+  name: dfe-transform-vrl-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vrl
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vrl-tls
+spec:
+  commonName: dfe-transform-vrl
+  dnsNames:
+  - dfe-transform-vrl
+  - dfe-transform-vrl.dfe
+  - dfe-transform-vrl.dfe.svc
+  - dfe-transform-vrl.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-transform-vrl-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

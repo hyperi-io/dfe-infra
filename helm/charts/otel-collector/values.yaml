@@ -239,6 +239,14 @@ operatorNamespaces:
   strimzi: strimzi
   cnpg: cnpg-system
 
+# Read-only here, owned by argocd/values/common.yaml: whether 4317 serves TLS, and the CA that signs for it.
+inClusterTls:
+  enabled: false
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+  otlp: false
+
 clickhouse:
   host: dfe-clickhouse.clickhouse.svc.cluster.local
   nativePort: 9000
