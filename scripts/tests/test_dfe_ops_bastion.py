@@ -308,6 +308,8 @@ class FakeCulvert:
         self.handshakes = {APPLIANCE_KEY: handshake, ADMIN_KEY: handshake}
         self.pod_ip = pod_ip
         self.wg_network = wg_network
+        # Pods sharing one WireGuard key: the last handshake each has per peer.
+        self.shared: dict[str, dict[str, str]] = {}
         self.revoke_sticks = True
         # The range culvert is RUNNING with, and whether an annotation reaches
         # it -- a chart that never re-renders is the failure `up` has to report.
@@ -324,6 +326,7 @@ class FakeCulvert:
             bastion.WG_NETWORK_ENV: self.wg_network,
             bastion.ADMIN_CIDR_ENV: self.admin_cidr,
             "CULVERT_UDP_NETWORK": "100.64.0.0" if self.openvpn else "",
+            bastion.SHARED_PEERS_ENV: "/wg-peers.conf" if self.shared else "",
         }.get(name, "")
         if value:
             return _text(f"{value}\n")
@@ -368,7 +371,14 @@ class FakeCulvert:
         if "allowed-ips" in args:
             return _text(self._table(self.allowed))
         if "latest-handshakes" in args:
-            return _text(self._table(self.handshakes))
+            pod = args[args.index("--") - 1]
+            return _text(self._table(self.shared.get(pod, self.handshakes)))
+        if bastion.CULVERT_SHARED_PEERS in args:
+            return _text(
+                "# The fleet's appliances\n\n# hub-appliance-1\n[Peer]\n"
+                f"PublicKey = {APPLIANCE_KEY}\nAllowedIPs = 100.64.2.2/32\n\n"
+                f"[Peer]\nPublicKey = {ADMIN_KEY}\nAllowedIPs = 100.64.2.5/32\n"
+            )
         if bastion.CULVERT_ALLOCATIONS in args:
             return _text(json.dumps(self.allocations))
         if "generate-client" in args:
@@ -649,6 +659,33 @@ def test_hub_routes_one_openvpn_client_at_the_pod_that_holds_it(
     sent = " ".join(" ".join(call) for call in aws_calls)
     assert "ip route replace 100.64.0.4/32 via 10.20.30.41" in sent
     assert "node node-1's network interface" in capsys.readouterr().err
+
+
+def test_hub_routes_one_wireguard_client_at_the_newest_handshake(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Pods on one key each list every peer, and an old holder keeps its handshake."""
+    hub = FakeCulvert()
+    hub.pods = ["dfe-culvert-a", "dfe-culvert-b", "dfe-culvert-c"]
+    hub.shared = {
+        "dfe-culvert-a": {APPLIANCE_KEY: "1789000000", ADMIN_KEY: "0"},
+        "dfe-culvert-b": {APPLIANCE_KEY: "1789000100", ADMIN_KEY: "0"},
+        "dfe-culvert-c": {APPLIANCE_KEY: "0", ADMIN_KEY: "0"},
+    }
+    _mock_kubectl(monkeypatch, hub)
+    _mock_outputs(monkeypatch)
+    aws_calls = _mock_aws(monkeypatch, *_ssm(""))
+    monkeypatch.setattr(bastion, "_run_interactive", lambda cmd: 0)
+
+    assert bastion.cmd_bastion_hub(_args(peer="hub-appliance-1", port=22)) == 0
+    sent = " ".join(" ".join(call) for call in aws_calls)
+    assert "ip route replace 100.64.2.2/32 via 10.20.30.41" in sent
+    capsys.readouterr()
+
+    assert bastion.cmd_bastion_peers(_args()) == 0
+    listed = capsys.readouterr().err
+    assert listed.count("100.64.2.2 ") == 1
+    assert "(unallocated)" in listed
 
 
 def test_an_admin_range_the_pod_cannot_answer_for_is_not_reported_gone(
