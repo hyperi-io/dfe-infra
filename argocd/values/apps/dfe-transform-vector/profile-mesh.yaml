@@ -25,12 +25,3 @@ keda:
         url: 'http://{{ .Values.keda.pressure.shimAddress | default (printf "dfe-keda-shim.%s.svc.cluster.local:8080" .Release.Namespace) }}/keda/pressure?service={{ .Values.keda.pressure.service | default (.Values.fullnameOverride | default .Chart.Name) }}'
         valueLocation: value
     # END fragment pressure-trigger
-
-# dfe-extras' <fullname>-push-env: the Push listener's TLS, and the CA for the loader it pushes to, following inClusterTls.grpc.
-extraEnvFrom:
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-push-env'
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
-reload:
-  configmaps:
-    - dfe-transform-vector-push-env

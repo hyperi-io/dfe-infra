@@ -13,12 +13,3 @@ config:
 secrets:
   kafka:
     enabled: false
-
-# dfe-extras' <fullname>-push-env: the Push listener's TLS, and the CA for the loader it pushes to, following inClusterTls.grpc.
-extraEnvFrom:
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-push-env'
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
-reload:
-  configmaps:
-    - dfe-transform-vector-push-env

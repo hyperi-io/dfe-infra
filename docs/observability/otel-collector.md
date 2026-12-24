@@ -4,7 +4,7 @@
 
 ## Workloads
 
-- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC) and 4318 (HTTP), runs the cluster, ClickHouse, Kafka and Prometheus scrapes, and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
+- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC over TLS) and 4318 (HTTP, plaintext), runs the cluster, ClickHouse, Kafka and Prometheus scrapes, and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
 - `<project>-otel-collector-daemonset` DaemonSet, one pod per node. It reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway.
 - `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service under its own ServiceAccount, and a failed receiver restarts only this pod.
 - `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).

@@ -101,7 +101,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-transform-vector-push-env
+    configmap.reloader.stakater.com/reload: dfe-transform-vector-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
@@ -165,7 +165,7 @@ spec:
         - name: DFE_TRANSFORM_VECTOR_VECTOR_DATA_DIR
           value: /var/lib/vector
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -176,7 +176,7 @@ spec:
           value: 'false'
         envFrom:
         - configMapRef:
-            name: dfe-transform-vector-push-env
+            name: dfe-transform-vector-env
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -374,6 +374,10 @@ spec:
 ---
 apiVersion: v1
 data:
+  DFE_TRANSFORM_VECTOR_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VECTOR_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_TRANSFORM_VECTOR_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VECTOR_OTEL_TRACING__TLS__TRUST: bundle
   DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
   DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__TRUST: bundle
   DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
@@ -389,7 +393,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-transform-vector-push-env
+  name: dfe-transform-vector-env
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

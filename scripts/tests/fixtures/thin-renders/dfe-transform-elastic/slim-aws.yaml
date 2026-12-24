@@ -69,7 +69,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-transform-elastic-push-env
+    configmap.reloader.stakater.com/reload: dfe-transform-elastic-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
@@ -128,7 +128,7 @@ spec:
         - name: APP_ENV
           value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -143,7 +143,7 @@ spec:
           value: /tmp/scalo-openssl.cnf
         envFrom:
         - configMapRef:
-            name: dfe-transform-elastic-push-env
+            name: dfe-transform-elastic-env
         image: registry.example.com/dfe/dfe-transform-elastic:<pin:apps.dfe-transform-elastic>@<pin:digests.dfe-transform-elastic>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -319,6 +319,10 @@ spec:
 ---
 apiVersion: v1
 data:
+  DFE_TRANSFORM_ELASTIC_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_ELASTIC_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_TRANSFORM_ELASTIC_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_ELASTIC_OTEL_TRACING__TLS__TRUST: bundle
   DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
   DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__TRUST: bundle
   DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
@@ -334,7 +338,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-transform-elastic>
     dfe.hyperi.io/cloud: aws
     dfe.hyperi.io/env: dev
-  name: dfe-transform-elastic-push-env
+  name: dfe-transform-elastic-env
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

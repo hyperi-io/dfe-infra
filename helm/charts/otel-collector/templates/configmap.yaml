@@ -21,6 +21,14 @@ data:
         protocols:
           grpc:
             endpoint: 0.0.0.0:4317
+            {{- if include "otel-collector.otlpTls" . }}
+            tls:
+              cert_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.crt
+              key_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.key
+              min_version: "1.3"
+              # A renewed certificate is served without a restart.
+              reload_interval: 5m
+            {{- end }}
           http:
             endpoint: 0.0.0.0:4318
       {{- if .Values.otel.ingress.enabled }}
@@ -753,8 +761,7 @@ data:
     exporters:
       otlp/gateway:
         endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
-        tls:
-          insecure: true
+        {{- include "otel-collector.gatewayClientTls" . | nindent 8 }}
         # Bounded against this container's own memory limit.
         {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.daemonsetMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
         # A gateway refusing data (its own memory_limiter) or gone drops after

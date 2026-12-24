@@ -1403,7 +1403,7 @@ def test_helm_lint_strict_is_clean(name: str) -> None:
     assert out.returncode == 0, out.stdout + out.stderr
 
 
-@pytest.mark.parametrize("name", ["", "dfe-fetcher", "a-component-with-no-extras"])
+@pytest.mark.parametrize("name", ["", "a-component-with-no-extras"])
 def test_a_component_with_no_dfe_only_objects_renders_nothing(name: str) -> None:
     out = subprocess.run(
         [helm(), "template", "x", str(EXTRAS), "--set", f"chartName={name}"],

@@ -91,7 +91,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-archiver-push-env
+    configmap.reloader.stakater.com/reload: dfe-archiver-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-archiver-default-in-cluster
@@ -166,7 +166,7 @@ spec:
         - name: DFE_ARCHIVER_TRANSPORT
           value: grpc
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -193,7 +193,7 @@ spec:
               optional: true
         envFrom:
         - configMapRef:
-            name: dfe-archiver-push-env
+            name: dfe-archiver-env
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -382,6 +382,10 @@ data:
   DFE_ARCHIVER_GRPC__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
   DFE_ARCHIVER_GRPC__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
   DFE_ARCHIVER_GRPC__LISTEN_TLS__PROFILE: cnsa2
+  DFE_ARCHIVER_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_ARCHIVER_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_ARCHIVER_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_ARCHIVER_OTEL_TRACING__TLS__TRUST: bundle
 kind: ConfigMap
 metadata:
   labels:
@@ -392,7 +396,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-archiver>
     dfe.hyperi.io/cloud: aws
     dfe.hyperi.io/env: dev
-  name: dfe-archiver-push-env
+  name: dfe-archiver-env
 ---
 apiVersion: v1
 kind: Service

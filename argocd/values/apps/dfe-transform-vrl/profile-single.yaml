@@ -9,16 +9,6 @@ extraEnv:
   # A protocol naming SSL turns TLS on for source and sink.
   DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.securityProtocol }}{{ else }}{{ .Values.kafka.securityProtocol }}{{ end }}'
 
-# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
-extraEnvFrom:
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
-      optional: true
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
-reload:
-  configmaps:
-    - dfe-transform-vrl-kafka-tls
-
 configOverrides:
   source:
     transport: bus

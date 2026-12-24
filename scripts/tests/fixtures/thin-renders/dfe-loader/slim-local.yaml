@@ -128,7 +128,7 @@ spec:
         - name: APP_ENV
           value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -345,6 +345,10 @@ data:
   DFE_LOADER_GRPC__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
   DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
   DFE_LOADER_GRPC__LISTEN_TLS__PROFILE: cnsa2
+  DFE_LOADER_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_LOADER_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_LOADER_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_LOADER_OTEL_TRACING__TLS__TRUST: bundle
   DFE_LOADER_TRANSPORT: grpc
 kind: ConfigMap
 metadata:

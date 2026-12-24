@@ -108,7 +108,9 @@ The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trus
 
 ### Apps and DaemonSet to OTel collector
 
-OTLP, plaintext, until scalo-rs adds `metrics.otel.tls` and `otel_tracing.tls`.
+gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts the port back on plaintext, and an endpoint a deployment names itself keeps its own scheme.
+
+HTTP on 4318 is plaintext. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA send there.
 
 ### OTel collector to the kubelet
 
@@ -248,11 +250,11 @@ Package: the DFE container images. Component: every DFE image. Decision: mitigat
 
 The images carry no signature, the charts deploy by pinned digest so what runs is what we pinned, and we will sign them once a release workflow calls hyperi-ci's `sign-image`.
 
-### Design: plaintext OTLP from the apps to the collector
+### Design: plaintext OTLP/HTTP to the collector
 
-Package: the collector's OTLP receiver. Component: every DFE app and the OTel collector. Decision: accepted.
+Package: the collector's OTLP/HTTP receiver on 4318. Component: dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA and the OTel collector. Decision: accepted.
 
-The OTLP hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+The HTTP port is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
 
 ### Design: connections and signatures below CNSA 2.0
 
