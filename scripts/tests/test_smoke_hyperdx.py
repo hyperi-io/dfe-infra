@@ -192,10 +192,14 @@ def over_tls(frontend: ThreadingHTTPServer, tmp: Path) -> tuple[str, Path]:
         check=True,
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(cert, key)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
     server.cfg, server.seen = frontend.cfg, frontend.seen
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    server.socket = context.wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return str(server.server_address[1]), cert
 

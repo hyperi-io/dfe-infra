@@ -66,7 +66,10 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(chain, key)
     server = http.server.ThreadingHTTPServer(("localhost", 0), _Answers)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    server.socket = context.wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_port, ca[0]
     server.shutdown()
