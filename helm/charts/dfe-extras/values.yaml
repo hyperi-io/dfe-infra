@@ -148,9 +148,8 @@ extras:
             isolation: true
           admin:
             enabled: false
-            # Where an admin reaches appliances from, on the pod's ethernet side.
+            # For a service that reaches many appliances from its own network. One operator needs none of it: dfe-ops bastion hub.
             adminCIDRs: []
-            peerCIDR: ""
             reach:
               - 22
               - 443
@@ -193,6 +192,8 @@ extras:
         mode: local
         existingSecret: ""
         mountPath: /etc/vpn/pki-external
+        # Read the WireGuard server key and peer list from the Secret (wg.key, wg-peers.conf), so several pods can serve it.
+        sharedWireguard: false
       exposure:
         serviceType: LoadBalancer
         loadBalancerSourceRanges: []

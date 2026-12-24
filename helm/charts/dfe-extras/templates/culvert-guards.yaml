@@ -1,7 +1,8 @@
 {{/*
 dfe-extras.culvertGuards -- culvert's render-time refusals, as the culvert chart
 made them: several pods where only one can work, OIDC with no callback listener or no Secret, the
-retired top-level OIDC fields, external PKI with no Secret, the admin peer beside
+retired top-level OIDC fields, external PKI with no Secret, a shared WireGuard key
+without external PKI, the admin peer beside
 appliance isolation switched off or with nothing to reach, an admin range that
 names a peer source or the whole internet, no exposed listener, and an allow-list
 on a Service type that does not filter. This file emits no object.
@@ -10,8 +11,8 @@ on a Service type that does not filter. This file emits no object.
 {{- $keda := .Values.keda | default dict }}
 {{- $scaled := or $keda.enabled (.Values.autoscaling | default dict).enabled (gt (int (.Values.replicaCount | default 1)) 1) }}
 {{- if $scaled }}
-{{- if fromYaml (include "dfe-extras.culvert.listener" (dict "ctx" . "name" "wireguard")) }}
-{{- fail "culvert: several pods with a wireguard listener. Each pod mints its own WireGuard server key, so a client config works against one pod only. Leave wireguard out of listeners, or run one pod." }}
+{{- if and (fromYaml (include "dfe-extras.culvert.listener" (dict "ctx" . "name" "wireguard"))) (not .Values.pki.sharedWireguard) }}
+{{- fail "culvert: several pods with a wireguard listener. Each pod mints its own WireGuard server key, so a client config works against one pod only. Set pki.sharedWireguard: true with wg.key and wg-peers.conf in the PKI Secret, leave wireguard out of listeners, or run one pod." }}
 {{- end }}
 {{- if ne .Values.pki.mode "external" }}
 {{- fail (printf "culvert: several pods with pki.mode %q. Each pod would mint its own CA. Set pki.mode: external and name the Secret in pki.existingSecret, or run one pod." .Values.pki.mode) }}
@@ -37,22 +38,15 @@ on a Service type that does not filter. This file emits no object.
 {{- if and (eq .Values.pki.mode "external") (not .Values.pki.existingSecret) }}
 {{- fail "culvert: pki.mode is external with no pki.existingSecret. Name the Secret carrying ca.crt, server.crt and server.key, or set pki.mode: local." }}
 {{- end }}
+{{- if and .Values.pki.sharedWireguard (ne .Values.pki.mode "external") }}
+{{- fail (printf "culvert: pki.sharedWireguard with pki.mode %q. The shared key and peers come from the external PKI Secret. Set pki.mode: external, or turn pki.sharedWireguard off." .Values.pki.mode) }}
+{{- end }}
 {{- $admin := .Values.peers.classes.admin }}
 {{- if and $admin.enabled (not .Values.peers.classes.appliance.isolation) }}
 {{- fail "culvert: peers.classes.admin.enabled is true with peers.classes.appliance.isolation false. That reaches an appliance by opening every appliance to every other one -- keep isolation true, or turn the admin class off." }}
 {{- end }}
 {{- if and $admin.enabled (not $admin.reach) }}
-{{- fail "culvert: peers.classes.admin.enabled is true with an empty peers.classes.admin.reach. Name the appliance ports the admin peer may initiate to (22 and 443 by default), or turn the admin class off." }}
-{{- end }}
-{{- if $admin.peerCIDR }}
-{{- $adminParts := splitList "/" $admin.peerCIDR }}
-{{- $adminOctets := splitList "." (index $adminParts 0) }}
-{{- if or (ne (len $adminParts) 2) (ne (len $adminOctets) 4) }}
-{{- fail (printf "culvert: peers.classes.admin.peerCIDR %q is not an IPv4 CIDR." $admin.peerCIDR) }}
-{{- end }}
-{{- if ne (printf "%s.%s" (index $adminOctets 0) (index $adminOctets 1)) (include "dfe-extras.culvert.clientPrefix" .) }}
-{{- fail (printf "culvert: peers.classes.admin.peerCIDR %q sits outside vpn.clientCIDR %q, so no peer is ever issued an address in it." $admin.peerCIDR .Values.vpn.clientCIDR) }}
-{{- end }}
+{{- fail "culvert: peers.classes.admin.enabled is true with an empty peers.classes.admin.reach. Name the appliance ports an admin may initiate to (22 and 443 by default), or turn the admin class off." }}
 {{- end }}
 {{- range $cidr := $admin.adminCIDRs }}
 {{- $parts := splitList "/" $cidr }}

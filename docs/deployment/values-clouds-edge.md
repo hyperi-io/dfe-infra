@@ -28,7 +28,7 @@ The cloud files are one deploy's sample values, and the charts and appsets hardc
 ## Edge on-prem, GCP and Azure
 
 - On-prem, the tunnel takes a real LoadBalancer addressed by MetalLB. There is no per-byte charge to dodge and the node's NIC is the limit. `loadBalancerSourceRanges` empty is `0.0.0.0/0` by design, because a fleet dialling from anywhere is the normal case.
-- On GCP and Azure the tunnel keeps culvert's LoadBalancer, so it bills the cloud's per-GB rate on the tunnel's bytes until the AWS NodePort override is built. The admin-peer reach-back is missing there. It needs ranges from a toolbox module that has no root, and `peers.classes.admin.enabled: true` with no `adminCIDRs` is a switch that reports nothing either way.
+- On GCP and Azure the tunnel keeps culvert's LoadBalancer, so it bills the cloud's per-GB rate on the tunnel's bytes until the AWS NodePort override is built.
 
 ## AWS edge
 
@@ -43,8 +43,6 @@ The gateway Service annotations are for the AWS Load Balancer Controller.
 The tunnel is a NodePort with `externalTrafficPolicy: Cluster`. A LoadBalancer would put the tunnel's bytes through a per-GB-processed NLB on top of the receiver's door, and a NodePort carries no per-byte charge. The deployer reaches it through an address they bring, such as an Elastic IP on a small forwarder in the receiver's AZ. A NodePort makes `loadBalancerSourceRanges` inert, so the allow list belongs on the node security group, and the chart rejects the pair.
 
 The tunnel uses `Cluster` and not the chart's `Local` default, because a forwarder that does not track pod placement needs every node's NodePort to answer. The cost is the client's source IP, which `Cluster` SNATs to a node, so culvert's PKI and OIDC identity are the sole attribution a connection carries.
-
-`peers.classes.admin.enabled: true` is the reach-back an operator administers one appliance through (`dfe-ops bastion hub`). An admin that dials in as a peer waits on hyperi-io/culvert#40.
 
 The receiver's NLB (`apps/dfe-receiver/aws.yaml`) uses the same annotations. Its security group is the frontend group the allow list fills, so dfe-extras rejects a named `aws-load-balancer-security-groups`. On GKE and AKS the receiver's load balancer targets nodes with `externalTrafficPolicy: Local`, because `Cluster` would SNAT each sender to a node address before the rate limit and `ip_filter` see it.
 

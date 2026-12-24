@@ -12,10 +12,17 @@ Each reads what kubectl, an appliance or the datastore answered, so the tests
 make them with recorded answers.
 """
 
+import contextlib
 import ipaddress
+import re
+import ssl
+import subprocess
+import sys
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from acceptance.clients import Datastore, table_ref
 from acceptance.edge.steps import kubectl, kubectl_json
@@ -33,6 +40,14 @@ TUNNEL_ADDRESS = "dfe.hyperi.io/tunnel_address"
 CLIENTS = "/etc/vpn/clients"
 # The Hub's own web console, which the appliance image listens on.
 CONSOLE_PORT = 443
+CONSOLE_CERTIFICATE = "/etc/ssl/private/console.crt"
+SSH_PORT = 22
+SSH_HOST_KEY = "/etc/ssh/ssh_host_ecdsa_key.pub"
+DFE_OPS = Path(__file__).resolve().parents[2] / "dfe-ops"
+# What `dfe-ops bastion hub` prints once it is listening.
+LISTENING = re.compile(r"127\.0\.0\.1:(\d+) reaches ")
+HUB_DEADLINE = 60.0
+HANDSHAKE_SECONDS = 15
 # The landing table, and the one the engine's edgestream-hub preset routes to.
 TABLES = ("main", "edgestream-hub-syslog")
 DIAL_DEADLINE = 120.0
@@ -329,3 +344,108 @@ def revoked(
     if not still.accepted:
         return False, f"the other appliance stopped too: {still}"
     return True, f"refused within {elapsed:.0f}s, and the other appliance still sends"
+
+
+# --- the admin path -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def bastion_hub(kube: list[str], client: str, port: int) -> Iterator[int]:
+    """Run `dfe-ops bastion hub`, and yield the local port it listens on.
+
+    Raises:
+        SuiteError: It never listened. The message is the last thing it said.
+    """
+    argv = [sys.executable, str(DFE_OPS), "bastion", "hub", client]
+    argv += ["--port", str(port), *kube[1:]]
+    with subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ) as relay:
+        overdue = threading.Timer(HUB_DEADLINE, relay.kill)
+        overdue.start()
+        try:
+            said = ""
+            for line in relay.stderr or ():
+                if listening := LISTENING.search(line):
+                    break
+                said = line.strip() or said
+            else:
+                raise SuiteError(said or "dfe-ops bastion hub said nothing")
+            yield int(listening[1])
+        finally:
+            overdue.cancel()
+            relay.terminate()
+
+
+def served_certificate(port: int) -> str:
+    """Return the certificate a TLS server on this machine's *port* shows."""
+    return ssl.get_server_certificate(("127.0.0.1", port), timeout=HANDSHAKE_SECONDS)
+
+
+def served_host_key(port: int) -> str:
+    """Return the ssh host key on this machine's *port*, as `type key`.
+
+    Raises:
+        SuiteError: No key came back, or ssh-keyscan isn't installed.
+    """
+    argv = ["ssh-keyscan", "-T", str(HANDSHAKE_SECONDS), "-t", "ecdsa"]
+    try:
+        done = subprocess.run(
+            [*argv, "-p", str(port), "127.0.0.1"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=2 * HANDSHAKE_SECONDS,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        raise SuiteError(f"ssh-keyscan: {exc}") from exc
+    fields = done.stdout.split()
+    if len(fields) < 3:
+        raise SuiteError(f"no ssh host key: {hub.last_line(done.stderr)}")
+    return " ".join(fields[1:3])
+
+
+def administered(kube: list[str], appliance: hub.Appliance) -> tuple[bool, str]:
+    """Whether `dfe-ops bastion hub` reaches this appliance's own ssh and web console."""
+    try:
+        with bastion_hub(kube, appliance.name, SSH_PORT) as port:
+            key = served_host_key(port)
+        with bastion_hub(kube, appliance.name, CONSOLE_PORT) as port:
+            certificate = served_certificate(port)
+    except (SuiteError, OSError) as exc:
+        return False, f"{appliance.name}: {exc}"
+    if key.split() != appliance.read(SSH_HOST_KEY).split()[:2]:
+        return False, f"ssh showed a host key that isn't {appliance.name}'s"
+    if certificate.split() != appliance.read(CONSOLE_CERTIFICATE).split():
+        return False, f"the console showed a certificate that isn't {appliance.name}'s"
+    return True, f"ssh and the web console showed {appliance.name}'s own keys"
+
+
+def cut_off(
+    kube: list[str], gone: hub.Appliance, kept: hub.Appliance
+) -> tuple[bool, str]:
+    """Whether `dfe-ops bastion hub` can't reach a revoked appliance, and reaches another."""
+    said = ""
+
+    def check() -> str:
+        nonlocal said
+        try:
+            with bastion_hub(kube, gone.name, SSH_PORT):
+                return f"dfe-ops bastion hub still reaches {gone.name}"
+        except SuiteError as exc:
+            said = str(exc)
+            return ""
+
+    problem = wait_until(check, REVOKED_DEADLINE)
+    if problem:
+        return False, f"{problem} after {REVOKED_DEADLINE:.0f}s"
+    held, detail = administered(kube, kept)
+    return held, f"{said}. {detail}"

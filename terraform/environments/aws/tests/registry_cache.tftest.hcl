@@ -164,7 +164,7 @@ variables {
 
   storage_class = "gp3"
 
-  edge       = { enabled = false, tunnel = { admin_peer = { enabled = false } } }
+  edge       = { enabled = false }
   cloudtrail = { enabled = false }
 
   kafka = { provider = "strimzi" }

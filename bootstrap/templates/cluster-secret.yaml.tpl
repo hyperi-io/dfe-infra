@@ -192,11 +192,6 @@ metadata:
     # karpenter facts above.
     ${DFE_TUNNEL_ADDRESS_ANNOTATION}
     ${DFE_TUNNEL_ZONE_ANNOTATION}
-    # The toolbox instance's own /32, which layer2-edge.yaml turns into
-    # culvert's peers.classes.admin.adminCIDRs -- the range an operator reaches
-    # one appliance from, on the pod's ethernet side. Blank while no instance
-    # is running, and rewritten by `dfe-ops bastion up`.
-    ${DFE_TOOLBOX_ADMIN_CIDR_ANNOTATION}
     # The addresses the deployment reaches its own gateway from and any CDN
     # ranges in front of it, which layer2-edge.yaml turns into the gateway
     # chart's exposure.selfRanges and ui.trusted_proxy_cidrs; neither is an allow

@@ -759,7 +759,6 @@ def _pre_sweep_record(run_id: str = PRE_SWEEP_RUN, **tfvars_overrides: object) -
                 "openvpn": True,
                 "source_ranges": [],
                 "node_ports": {"wireguard": 31820, "openvpn": 31194},
-                "admin_peer": {"enabled": True, "reach": [22, 443]},
             },
             "receiver": {"eips": True},
         },
@@ -839,7 +838,6 @@ def test_a_record_older_than_the_root_gets_every_variable_the_root_now_requires(
     assert isinstance(overlay["network"]["subnet_newbits"], int)
     assert isinstance(overlay["telemetry"]["forced_retention_days"], int)
     assert overlay["kafka"]["redpanda_tier"] == "serverless"
-    assert overlay["edge"]["tunnel"]["client_cidr"]
     assert overlay["toolbox"]["session_log_retention_days"] == 90
 
 
