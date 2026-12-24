@@ -60,7 +60,11 @@ SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal C
 
 On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (9644) and internal RPC (33145) are on loopback.
 
-A Redpanda cluster's brokers serve all four to other pods. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator alone reaches 9644 and the other brokers alone reach 33145. No pod outside the brokers reaches 8081 or 8082.
+
+A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
 
 The admin API and RPC are plaintext ([recorded exceptions](cnsa-standard.md#recorded-exceptions)).
 
