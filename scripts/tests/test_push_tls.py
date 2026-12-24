@@ -31,7 +31,7 @@ SENDERS = {
     "dfe-transform-vrl": "DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__",
 }
 PLAIN = {"inClusterTls": {"grpc": False}}
-ALL_PLAIN = {"inClusterTls": {"grpc": False, "otlp": False, "engine": False}}
+ALL_PLAIN = {"inClusterTls": {"grpc": False, "otlp": False, "engine": False, "hyperdx": False}}
 
 
 def _of(docs: list[dict], kind: str) -> list[dict]:
