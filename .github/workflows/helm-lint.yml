@@ -218,6 +218,8 @@ jobs:
           uv venv "${RUNNER_TEMP}/lint"
           uv pip install --python "${RUNNER_TEMP}/lint" --require-hashes -r scripts/tests/requirements-lint.txt
           "${RUNNER_TEMP}/lint/bin/hyperi-ci" lint-iac .
+          # For scripts/tests/test_release_title.py.
+          echo "HYPERI_CI=${RUNNER_TEMP}/lint/bin/hyperi-ci" >> "${GITHUB_ENV}"
 
       # Without `--strict` rule violations are advisory, and release.yml runs it strict. No `|| true`, which would also
       # swallow the structural exits.
