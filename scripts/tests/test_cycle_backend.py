@@ -224,6 +224,7 @@ def test_the_backends_a_run_may_name_are_default_and_every_committed_overlay() -
         "default",
         "clickhouse-cloud",
         "confluent-cloud",
+        "edgestream",
         "msk",
         "redpanda-cloud",
     )
@@ -294,6 +295,17 @@ def test_clickhouse_cloud_is_the_standing_service_beside_the_dials_broker(
     assert variables["endpoints"]["clickhouse_host"] == "ch.example.com"
     assert variables["seeds"]["clickhouse/external"] == {"password": ""}
     assert variables["kafka"] == {"provider": "strimzi"}
+
+
+def test_edgestream_builds_the_tunnel_an_address_and_changes_nothing_else(
+    tmp_path: Path,
+) -> None:
+    dialled = render_with(tmp_path, "default")
+    variables = render_with(tmp_path, "edgestream")
+
+    assert dialled["edge"]["tunnel"]["address"]["mode"] == "byo"
+    dialled["edge"]["tunnel"]["address"]["mode"] = "forwarder"
+    assert variables == dialled
 
 
 @pytest.mark.parametrize("backend", ["confluent-cloud", "redpanda-cloud"])
