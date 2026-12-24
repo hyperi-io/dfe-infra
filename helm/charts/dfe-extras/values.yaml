@@ -283,6 +283,7 @@ extras:
         securityProtocol: ""
         provider: ""
         messageMaxBytes: ""
+        topicPartitions: ""
         topicReplicationFactor: ""
         topicRetentionMs: ""
       # The refs the engine's content init containers pull belong to the thin
