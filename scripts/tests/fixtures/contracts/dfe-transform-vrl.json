@@ -260,7 +260,7 @@
         "default": []
       },
       "dlq": {
-        "description": "Where a record the sink refuses for good goes: one over the sink's\nsize ceiling, or matched by an outbound `dlq` filter. scalo's type\nverbatim. The default writes NDJSON files under `/var/spool/scalo/dlq`,\nwhich the deployment contract declares writable. With `enabled: false`\nsuch a record is dropped and counted on\n`pipeline_dead_letters_dropped_total`.",
+        "description": "Where a record goes that no retry can deliver: one that is not JSON,\nthat the program fails on or that cannot be serialised, and one over the\nsink's size ceiling or matched by an outbound `dlq` filter. scalo's type\nverbatim. The default writes NDJSON files under `/var/spool/scalo/dlq`,\nwhich the deployment contract declares writable. With `enabled: false`\nsuch a record is dropped and counted on\n`pipeline_dead_letters_dropped_total`.",
         "$ref": "#/$defs/DlqConfig",
         "default": {
           "enabled": true,

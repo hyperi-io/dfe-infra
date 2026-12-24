@@ -157,17 +157,13 @@
     "clickhouse"
   ],
   "keda": null,
-  "base_image": "python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e",
+  "base_image": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
   "builder_image": "",
   "python_version": "3.15",
   "native_deps": {
     "apt_repos": [],
-    "apt_packages": [
-      "libre2-11",
-      "libabsl20240722"
-    ],
-    "distro": "trixie",
-    "distro_codename": "trixie"
+    "apt_packages": [],
+    "distro_codename": "resolute"
   },
   "image_profile": "production",
   "emit_healthcheck": true,
