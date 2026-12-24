@@ -21159,7 +21159,7 @@ stacks:
       dfe-transform-vrl: "sha256:ceffe2aedf42ef04374601cf02fe25db49ccfb4489935b7b73a798436f44a49b"
       dfe-transform-vector: "sha256:25a24b6e4fa27f20aedd08fd32386adfabe04d5920c3d5dbf00e9d49529f5417"
       dfe-transform-elastic: "sha256:769cbd0340a37d59dfda65204f373d69627a1898c3b75ae7704eb92d4a06e6b0"
-      dfe-hyperdx: "sha256:04d14f78dcd98a5e66a787d8675c27e7494ee0fc2c66a6772e9e0aeda3bf7921"
+      dfe-hyperdx: "sha256:1eba94c45822c19d9d23661e33700a72d288645669385db6288d51fbe406866d"
       culvert: "sha256:0b7af0a5cdade679baa58e73377a0df2645065b3d469000aded56d551fc9dc8a"
       dfe-toolbox-base: "sha256:1c0f7949e73eb4dc674f040363ef78711f2f5d826e527b9e483dd27c5b5cbddd"
 
@@ -21173,7 +21173,7 @@ stacks:
       dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
       dfe-engine: "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"  # 1.22.97-rc.2
       dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
-      dfe-hyperdx: "sha256:aa0d20b5760d90681da6e9fa769d5a4695c465db8c940fe4283746511ad95111"
+      dfe-hyperdx: "sha256:cc90d89639b2dd6ecead45787c07292ef701f544bf3f2f9c5c9e314d50ec0032"
       dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"
       dfe-receiver: "sha256:ad8dfe4977108df43ae17bd5d68b99cfdd13aa6e411440c8327acd228b2b5d3d"
       dfe-transform-elastic: "sha256:85b5dc9d175b501a3eaa50015c607b18f8aace0357fddc65872b9666b5d648c8"
@@ -21218,7 +21218,7 @@ stacks:
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
       dfe-deploy: "v1.0.69"
       dfe-docker: "v1.0.18"
-      dfe-hyperdx: "v0.3.30-rc.2"  # 2026-12-24, serves TLS on both ports. Our own release, so no cooldown.
+      dfe-hyperdx: "v0.3.30-rc.3"  # 2026-12-25, matches whole values and reads a pasted list of thousands of them. Our own release, so no cooldown.
 
     # The dfe-toolbox operator shell images (docker/dfe-toolbox/), not part of the deployed stack.
     # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.

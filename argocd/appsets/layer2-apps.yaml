@@ -47,7 +47,7 @@ spec:
                 "dfe-archiver" "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
                 "dfe-engine" "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"
                 "dfe-fetcher" "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
-                "dfe-hyperdx" "sha256:aa0d20b5760d90681da6e9fa769d5a4695c465db8c940fe4283746511ad95111"
+                "dfe-hyperdx" "sha256:cc90d89639b2dd6ecead45787c07292ef701f544bf3f2f9c5c9e314d50ec0032"
                 "dfe-loader" "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"
                 "dfe-receiver" "sha256:ad8dfe4977108df43ae17bd5d68b99cfdd13aa6e411440c8327acd228b2b5d3d"
                 "dfe-transform-elastic" "sha256:85b5dc9d175b501a3eaa50015c607b18f8aace0357fddc65872b9666b5d648c8"
