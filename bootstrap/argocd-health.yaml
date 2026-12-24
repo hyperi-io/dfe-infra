@@ -1,0 +1,30 @@
+# Helm values for Argo CD's health of the kinds it ships no check for, passed by bootstrap/helm_releases.py on every install.
+# Without one Argo CD counts the resource Healthy as soon as it exists. Argo CD waits on health only between sync waves, so a check
+# never stops a git fix from syncing into a chart with one wave.
+configs:
+  cm:
+    # Ready stays True once the brokers have been up, so a broker lost later shows in the operator's Healthy alone.
+    resource.customizations.health.cluster.redpanda.com_Redpanda: |
+      local hs = {status = "Progressing", message = "Waiting for the Redpanda operator"}
+      local met = 0
+      if obj.status ~= nil and obj.status.conditions ~= nil then
+        for _, c in ipairs(obj.status.conditions) do
+          if c.type == "Ready" or c.type == "Healthy" then
+            if c.status == "True" then met = met + 1 else hs.message = c.message end
+          end
+        end
+      end
+      if met == 2 then hs = {status = "Healthy", message = "Every broker answers"} end
+      return hs
+    # Synced is False until the brokers hold the login the apps use.
+    resource.customizations.health.cluster.redpanda.com_User: |
+      local hs = {status = "Progressing", message = "Waiting for the Redpanda operator"}
+      if obj.status ~= nil and obj.status.conditions ~= nil then
+        for _, c in ipairs(obj.status.conditions) do
+          if c.type == "Synced" then
+            hs.message = c.message
+            if c.status == "True" then hs.status = "Healthy" end
+          end
+        end
+      end
+      return hs

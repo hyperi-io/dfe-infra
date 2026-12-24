@@ -77,7 +77,7 @@ On `scale` with Redpanda, `kafka` can't sync from 2.2.6 or earlier until its `Us
 kubectl -n strimzi delete users.cluster.redpanda.com dfe-kafka-user
 ```
 
-Brokers that never started on 2.2.6 need one more step. Once `kafka` is Synced, delete their empty StatefulSet and the operator makes it again:
+Brokers that never started on 2.2.6 need two more things. Every app that waits on Kafka is unhealthy, so name each one Argo doesn't show as Healthy with `--accept-unhealthy`, `kafka` and the collector included, or `apply` stops before it moves anything. Then once `kafka` is Synced, delete the empty StatefulSet and the operator makes it again:
 
 ```bash
 kubectl -n strimzi delete statefulset dfe-kafka
@@ -85,9 +85,9 @@ kubectl -n strimzi delete statefulset dfe-kafka
 
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 
-`--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It passes only when this upgrade moves the app's own chart, and the PASS line names the app, its state and the two versions. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
+`--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It takes the DFE apps when this upgrade moves their own chart, and Kafka on Redpanda, Kafbat and the collector, whose charts move with every release. The PASS line names the app, its state and what replaces it. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
 
-The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that when the broken Application isn't one of the DFE apps, because ClickHouse, Kafka and the other services have to be Healthy before they move.
+The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that when the broken Application is any other, because ClickHouse, Kafka on Strimzi and the other services have to be Healthy before they move.
 
 ## What apply does
 
