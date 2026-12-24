@@ -125,6 +125,7 @@ extraVolumes:
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
+      defaultMode: 288  # 0440, it holds the private key
 
 extraVolumeMounts:
   - name: dashboards

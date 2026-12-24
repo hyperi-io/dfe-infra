@@ -274,6 +274,7 @@ spec:
                 path: namespace
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-transform-elastic-tls
       - emptyDir:

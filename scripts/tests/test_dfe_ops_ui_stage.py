@@ -82,6 +82,9 @@ def _stub_cluster(monkeypatch, minted: str) -> dict[str, object]:
         return "admin", minted
 
     monkeypatch.setattr(dfeops, "_forward", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        dfeops, "_engine_api", lambda *a: (f"http://localhost:{a[3]}", "")
+    )
     monkeypatch.setattr(dfeops, "_forward_ready", lambda *_a, **_k: True)
     monkeypatch.setattr(dfeops, "_resolves", lambda *_a, **_k: True)
     monkeypatch.setattr(dfeops, "e2e_routes_mounted", lambda *_a, **_k: True)

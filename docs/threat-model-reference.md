@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA only when switched on. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA where they're on, which by default is the engine API alone. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
@@ -94,17 +94,17 @@ The senders are the loader, archiver, transforms and the receiver's `pushgrpc`. 
 
 `inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. It's off by default: dfe-engine compiles every sender's endpoint as `http://`.
 
-### Edge gateway to engine, dfe-ui, dfe-hyperdx, Argo CD and receiver
+### Edge gateway, dfe-ui and dfe-hyperdx to engine API
 
-Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`.
+HTTPS on 8000, on `cnsa2`, verified against the internal CA. `inClusterTls.engine: false` puts it back on HTTP.
 
-The engine routes follow `inClusterTls.engine` and hyperdx `inClusterTls.hyperdx`. No backend serves TLS on its routed port by default.
+### Edge gateway to dfe-ui, dfe-hyperdx, Argo CD and receiver
 
-### dfe-ui to engine API, dfe-hyperdx to engine JWKS, engine to dfe-hyperdx API
+Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The hyperdx route follows `inClusterTls.hyperdx`.
 
-Plain HTTP. `https://` sits under `inClusterTls.engine` and `inClusterTls.hyperdx`, each off until that listener serves TLS.
+### dfe-engine to dfe-hyperdx API
 
-The engine hop serves the API from the engine's in-cluster cert, and dfe-ui trusts the CA beside its own.
+Plain HTTP. `inClusterTls.hyperdx` stays off until dfe-hyperdx's API serves TLS.
 
 ### Apps and DaemonSet to OTel collector
 
