@@ -142,7 +142,7 @@ Change the deploy repo, never the live object. Argo CD puts a hand edit back.
 - Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file, so a `config:` entry for one does nothing. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
 - An engine setting goes under `extraEnv:` in the engine's values file.
 
-The commands are in [Change a setting](../dfe-infra/deployment/day-to-day.md), and the full order of the values files in [deployment](../dfe-infra/deployment/README.md).
+The full order of the values files is in [deployment](../dfe-infra/deployment/README.md).
 
 ### On Docker Compose
 
