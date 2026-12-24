@@ -106,9 +106,10 @@
       "NET_ADMIN",
       "SETPCAP",
       "SETGID",
-      "SETUID"
+      "SETUID",
+      "KILL"
     ]
   },
-  "singleton": true,
+  "singleton": false,
   "openssl_conf": ""
 }

@@ -192,6 +192,10 @@ spec:
             # Root owns /opt/kafka in this image, so the default logs directory cannot be created.
             - name: LOG_DIR
               value: /tmp/kafka-logs
+            {{- if $tls }}
+            - name: KAFKA_OPTS
+              value: -Djdk.tls.namedGroups={{ include "dfe-kafka.tlsGroups" . }}
+            {{- end }}
             - name: KAFKA_USER
               valueFrom:
                 secretKeyRef: { name: {{ .Values.user.name }}, key: username }

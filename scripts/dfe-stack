@@ -712,6 +712,7 @@ def vector_finding(v: dict, registry: str) -> tuple[str, str, str] | None:
 _DOCKER_THIRDPARTY = [
     ("clickhouse-version", "CLICKHOUSE_VERSION", "clickhouse/clickhouse-server"),
     ("kafka-version", "APACHE_KAFKA_VERSION", "apache/kafka"),
+    ("strimzi-kafka", "STRIMZI_KAFKA_VERSION", "quay.io/strimzi/kafka"),
     (
         "redpanda-version",
         "REDPANDA_VERSION",

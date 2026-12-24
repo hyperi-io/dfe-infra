@@ -50,7 +50,7 @@ TLS 2281, verified against the server certificate's CA. Keeper's raft port 9234 
 
 ### Clients to Strimzi Kafka, scale tier
 
-SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), P-384 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
+SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), SecP384r1MLKEM1024 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
 
 ### Clients to the single-tier broker
 
@@ -60,7 +60,11 @@ SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal C
 
 On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (9644) and internal RPC (33145) are on loopback.
 
-A Redpanda cluster's brokers serve all four to other pods. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator alone reaches 9644 and the other brokers alone reach 33145. No pod outside the brokers reaches 8081 or 8082.
+
+A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
 
 The admin API and RPC are plaintext ([recorded exceptions](cnsa-standard.md#recorded-exceptions)).
 
@@ -210,7 +214,7 @@ In DFE mode webhooks, the `/alerts` route, MCP and the external API are engine-o
 
 ### Design: operator Keeper policy trusts a label anywhere
 
-Package: `clickhouse-operator 0.0.8`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
+Package: `clickhouse-operator`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
 
 The operator's managed Keeper NetworkPolicy (`networkpolicy.go` in its controller package) matches its label in any namespace. The policy the `KeeperCluster` turns on admits any pod labelled `clickhouse.com/role: operator`, from any namespace, to 2181, 2281 and 9123. So whoever can create a pod in any namespace can send Keeper four-letter words and create znodes at its root.
 
@@ -258,8 +262,7 @@ Someone who records a connection made on a classical key exchange can decrypt it
 
 | Gap | What it exposes | Rating | Review by |
 |---|---|---|---|
-| Strimzi's 9093 is classical P-384 | Every record on the bus, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
-| Redpanda picks its own key-exchange groups | The same, when its build offers no ML-KEM group | Low | 2027-03-31 |
+| Redpanda picks its own key-exchange groups | Every record on the bus, to someone who can capture traffic inside the cluster, when its build offers no ML-KEM group | Low | 2027-03-31 |
 | Redpanda's RPC (33145) and admin API (9644) are plaintext, scale tier | Every record on the bus and the bootstrap superuser's login, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
 | Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
 | Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
