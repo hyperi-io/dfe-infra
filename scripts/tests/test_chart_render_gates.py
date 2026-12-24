@@ -276,9 +276,8 @@ def test_the_redpanda_user_finds_its_cluster_by_name() -> None:
     cluster = next(d for d in docs if d["kind"] == "Redpanda")
     name = cluster["metadata"]["name"]
     assert user["spec"]["cluster"] == {"clusterRef": {"name": name}}
-    # The operator rejects a change to it, so an upgrade has to replace the user.
-    options = user["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
-    assert set(options.split(",")) == {"Force=true", "Replace=true"}
+    # Force and Replace would drop the apps' login on every sync of the chart.
+    assert "annotations" not in user["metadata"]
 
 
 def test_the_redpanda_cluster_asks_for_no_privileged_container() -> None:
