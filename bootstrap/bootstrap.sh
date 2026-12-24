@@ -1377,6 +1377,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
   sizing_seed_args=()
   if [[ ! -f "${DFE_SIZING_BASE_FILE}" ]]; then
     sizing_seed_args+=(--from-literal="${DFE_SIZING_BASE_FILE##*/}={}")
+    echo "  No resolved sizing: Kafka and ClickHouse run on the chart defaults until a bootstrap finds ${DFE_SIZING_BASE_FILE}" >&2
   fi
   for seed_file in "${DFE_SIZING_BASE_FILE}" "${DFE_NODE_POOLS_VALUES_FILE}" "${DFE_NODE_IMAGES_FILE}"; do
     if [[ -f "${seed_file}" ]]; then

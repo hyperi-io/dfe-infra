@@ -52,7 +52,7 @@ deployRepo:
   seedMarker: .seeded-apps
   # The resolver's sizing, which bootstrap.sh writes into this ConfigMap and the
   # setup Job seeds under sizing/ in the repo's first commit. Each key is a file
-  # name, and a file the repo already holds is left as it is.
+  # name, and a file the repo already holds stays, unless it is an empty `{}`.
   sizingSeed:
     configMapName: dfe-deploy-repo-sizing
     mountPath: /seed/sizing

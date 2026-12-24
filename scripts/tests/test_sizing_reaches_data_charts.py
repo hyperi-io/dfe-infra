@@ -268,6 +268,24 @@ def test_a_deploy_repos_own_sizing_is_left_as_it_is(
     assert (job.repo / "sizing" / BASE).read_text(encoding="utf-8") == own
 
 
+def test_a_resolved_sizing_replaces_the_empty_one_an_earlier_run_seeded(
+    tmp_path: Path, resolved: Path
+) -> None:
+    job = run_job(
+        tmp_path, repo_files={f"sizing/{BASE}": "{}\n"}, sizing=_seed(resolved)
+    )
+    assert job.returncode == 0, job.output
+    assert [w for w in job.writes if w["path"].startswith("sizing/")] == [
+        {"method": "PUT", "path": f"sizing/{BASE}", "content": _seed(resolved)[BASE]}
+    ]
+
+
+def test_an_empty_sizing_is_not_seeded_over_an_empty_one(tmp_path: Path) -> None:
+    job = run_job(tmp_path, repo_files={f"sizing/{BASE}": "{}"}, sizing={BASE: "{}"})
+    assert job.returncode == 0, job.output
+    assert not [w for w in job.writes if w["path"].startswith("sizing/")]
+
+
 def test_a_failed_sizing_write_stops_before_the_repo_gets_a_branch(
     tmp_path: Path, resolved: Path
 ) -> None:
