@@ -26,6 +26,7 @@ sidebar:
     The deploy repo: ""
   Operate:
     Start here: ""
+    Configuration: ""
     Sources: ""
     Transforms: ""
     Detections and hunts: ""
@@ -67,6 +68,7 @@ placement:
     quickstart/kubernetes.md: "Deploy / Kubernetes on-prem"
     quickstart/aws.md: "Deploy / AWS"
     operate/README.md: "Operate / Start here"
+    operate/configuration.md: "Operate / Configuration"
     operate/sources.md: "Operate / Sources"
     operate/transforms.md: "Operate / Transforms"
     operate/splunk-transforms.mdx: "Operate / Transforms"
