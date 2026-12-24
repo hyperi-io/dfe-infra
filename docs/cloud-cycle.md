@@ -74,6 +74,7 @@ That moves the deployment's name, its state key, its secrets path, the zones it 
 | `confluent-cloud` | a Confluent Cloud Basic cluster per run | `DFE_CYCLE_CONFLUENT_ENVIRONMENT_ID` |
 | `redpanda-cloud` | a Redpanda Cloud Serverless cluster per run | `DFE_CYCLE_REDPANDA_RESOURCE_GROUP_ID` |
 | `clickhouse-cloud` | the standing ClickHouse Cloud service | `DFE_CYCLE_CH_HOST`, `DFE_CYCLE_CH_USER` |
+| `edgestream` | the dial's own broker and datastore, with the [tunnel forwarder](deployment/edge-vpn.md) the [EdgeStream suite](edgestream-suite.md) dials on AWS | - |
 
 The Confluent Cloud and Redpanda Cloud clusters use a public endpoint, in a standing environment and a standing resource group. Confluent Cloud topics are capped at 8388608 bytes. `clickhouse-cloud` runs beside the broker the dial names.
 
