@@ -199,24 +199,6 @@ def load_config(env: Mapping[str, str]) -> ReaperConfig | None:
 # --- per-run state ---------------------------------------------------------------
 
 
-def read_record(config: ReaperConfig, key: str) -> dict:
-    with tempfile.TemporaryDirectory(prefix="dfe-reaper-") as scratch:
-        out = Path(scratch) / "run.json"
-        cloud_sweep.run_aws(
-            [
-                "s3api",
-                "get-object",
-                "--bucket",
-                config.state_bucket,
-                "--key",
-                key,
-                str(out),
-            ],
-            config.state_region,
-        )
-        return json.loads(out.read_text(encoding="utf-8"))
-
-
 def state_exists(config: ReaperConfig, key: str) -> bool:
     try:
         cloud_sweep.run_aws(
@@ -632,7 +614,9 @@ def load_record(config: ReaperConfig, key: str) -> dict:
         RunRecordError: The record is unreadable, or `record_problems` refuses it.
     """
     try:
-        record = read_record(config, key)
+        record = cloud_sweep.read_run_record(
+            config.state_bucket, config.state_region, key
+        )
     except (cloud_sweep.CloudSweepError, json.JSONDecodeError) as exc:
         raise RunRecordError(f"{key}: unreadable run record: {exc}") from exc
     refused = cloud_run.record_problems(

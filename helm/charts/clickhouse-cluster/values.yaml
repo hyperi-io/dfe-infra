@@ -13,9 +13,9 @@ clickhouse:
   # cluster, single or external. The profile sets the default and a deployer overrides it. docs/deployment/clickhouse.md
   mode: cluster
   name: dfe-clickhouse
-  version: "26.3.77.6"
+  version: "26.8.66.20"
   # Digest of the version above. versions.yaml services-digests.clickhouse-version.
-  imageDigest: "sha256:87196df3ffd59b4dc2652951cca8f7e4ba11440e5a261964603bac49d6ddccdf"
+  imageDigest: "sha256:c787699094569e879f7cb8e51145b75096785f7782eaca24aa88ddba19cb1fda"
   # Cluster mode only.
   replicas: 3
   shardsCount: 1
@@ -38,9 +38,9 @@ clickhouse:
     replicas: 3
     image:
       repository: docker.io/clickhouse/clickhouse-keeper
-      tag: "26.3.77.6"   # versions.yaml services.clickhouse-keeper
+      tag: "26.8.66.20"   # versions.yaml services.clickhouse-keeper
       # versions.yaml services-digests.clickhouse-keeper.
-      digest: "sha256:9332e7a3b10626f9f30b6155258682cba0428e6369c9f797ce3cc3c658fbd2d9"
+      digest: "sha256:1e2c5a139a44675403cf910b4d527f5b186f8c477a6984a0c333d58680166c30"
     storage:
       size: 10Gi
       storageClass: ""
@@ -182,6 +182,8 @@ clickhouse:
     asyncInsert: 1
     # 0 is refused at render: the loader would commit a Kafka offset on an unflushed insert.
     waitForAsyncInsert: 1
+    # basic keeps an RFC 3339 string in a JSON column as text. ClickHouse defaults to best_effort since 26.5, which stores a DateTime64.
+    dateTimeInputFormat: basic
   # Both modes. docs/deployment/clickhouse.md#server-settings.
   serverLog:
     level: information

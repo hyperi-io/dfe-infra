@@ -269,6 +269,30 @@ def test_the_redpanda_cluster_turns_off_both_enterprise_balancers() -> None:
         )
 
 
+def test_the_redpanda_user_finds_its_cluster_by_name() -> None:
+    """Given addresses instead, a user made before the brokers waits out the operator's backoff."""
+    docs = render(KAFKA, *REDPANDA_CLUSTER)
+    user = next(d for d in docs if d["kind"] == "User")
+    cluster = next(d for d in docs if d["kind"] == "Redpanda")
+    name = cluster["metadata"]["name"]
+    assert user["spec"]["cluster"] == {"clusterRef": {"name": name}}
+    # Force and Replace would drop the apps' login on every sync of the chart.
+    assert "annotations" not in user["metadata"]
+
+
+def test_the_redpanda_cluster_asks_for_no_privileged_container() -> None:
+    """The namespace enforces baseline, which refuses the whole broker pod for one."""
+    docs = render(KAFKA, *REDPANDA_CLUSTER)
+    spec = next(d for d in docs if d.get("kind") == "Redpanda")["spec"]["clusterSpec"]
+    pod = spec["statefulset"]["podTemplate"]["spec"]
+    named = [c["name"] for c in pod["initContainers"]]
+    expect(
+        "the tuning container is off, and the pod template doesn't bring it back",
+        spec["tuning"] == {"tune_aio_events": False} and "tuning" not in named,
+        f"got {spec.get('tuning')!r} and {named}",
+    )
+
+
 def test_continuous_partition_balancing_is_refused() -> None:
     err = render_error(
         KAFKA,
@@ -385,6 +409,7 @@ def main() -> int:
         test_single_mode_still_refuses_without_the_licence()
         test_accepting_the_licence_renders_the_redpanda_cluster()
         test_the_redpanda_cluster_turns_off_both_enterprise_balancers()
+        test_the_redpanda_cluster_asks_for_no_privileged_container()
         test_continuous_partition_balancing_is_refused()
         test_single_redpanda_turns_both_off_on_every_start_and_checks()
         test_a_licensed_cluster_keeps_redpandas_enterprise_defaults()

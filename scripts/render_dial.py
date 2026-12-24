@@ -1573,14 +1573,14 @@ def _toolbox(dial: dict[str, object]) -> dict[str, object]:
 
 # Rule prefix -> (the URL ECR's CreatePullThroughCacheRule takes, the image host), for the
 # upstreams ECR caches with no credential.
-_REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
     "quay": ("quay.io", "quay.io"),
     "k8s": ("registry.k8s.io", "registry.k8s.io"),
     "ecr-public": ("public.ecr.aws", "public.ecr.aws"),
 }
 
 # The same, for the upstreams ECR caches only through a Secrets Manager credential the dial names.
-_REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
     "docker-hub": ("registry-1.docker.io", "docker.io"),
     "ghcr": ("ghcr.io", "ghcr.io"),
 }
@@ -1597,12 +1597,12 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
     pull straight from the upstream.
     """
     credentials = _node(dial, ("registry_cache", "credentials"))
-    unknown = sorted(set(credentials) - set(_REGISTRY_CACHE_CREDENTIALED))
+    unknown = sorted(set(credentials) - set(REGISTRY_CACHE_CREDENTIALED))
     if unknown:
         raise DialError(
             f"registry_cache.credentials names {', '.join(unknown)}, which the cache takes no "
             f"credential for -- the upstreams that take one are "
-            f"{', '.join(_REGISTRY_CACHE_CREDENTIALED)}"
+            f"{', '.join(REGISTRY_CACHE_CREDENTIALED)}"
         )
     upstreams: dict[str, dict[str, object]] = {
         prefix: {
@@ -1611,9 +1611,9 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
             "requires_credential": False,
             "credential_arn": "",
         }
-        for prefix, (url, host) in _REGISTRY_CACHE_UPSTREAMS.items()
+        for prefix, (url, host) in REGISTRY_CACHE_UPSTREAMS.items()
     }
-    for prefix, (url, host) in _REGISTRY_CACHE_CREDENTIALED.items():
+    for prefix, (url, host) in REGISTRY_CACHE_CREDENTIALED.items():
         credential_arn = _text(dial, ("registry_cache", "credentials", prefix))
         if credential_arn:
             upstreams[prefix] = {
