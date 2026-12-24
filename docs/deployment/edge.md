@@ -53,7 +53,6 @@ One row per mechanism.
 | Receiver over the tunnel and the internet | d | 2 | off | `edge.groups.ingest.door: [tunnel, loadbalancer]` |
 | Tunnel on a NodePort, once the tunnel is on | d | 1 | off | the engine's instance values file |
 | Elastic IP forwarder, not tested in this release | d | 2 | `byo` | `edge.ingest.tunnel.address.mode` |
-| Admin reach-back, not tested in this release | d | 1 | on | `edge.ingest.tunnel.admin_peer` |
 | OTLP ingress on `otel.<domain>`, bearer token alone | d | 2 | off | `edge.ingest.otel.enabled` |
 | A CDN or managed WAF in front | a | 2 | `none` | `edge.product.waf.mode` |
 | Shield Advanced, Global Accelerator | a | 3 | absent | - |
@@ -71,7 +70,6 @@ Some mechanisms cost money, in the buckets above:
 | Receiver on its own load balancer | L, per GB processed |
 | Elastic IPs for the receiver's NLB | XS hourly, closed or open |
 | Elastic IP forwarder in front of the tunnel | XS hourly |
-| Admin reach-back to one appliance | XS hourly |
 | A CDN or managed WAF in front | S, per GB and per request |
 
 Public web access is default-deny on every cloud flavour ([edge-auth-cloud.md](../edge-auth-cloud.md#internet-facing-defaults)). The filter runs at Envoy for the web routes and at the load balancer for the union of every group.
@@ -122,9 +120,6 @@ On-prem, every row holds except these. With no cloud bill, a tier-2 line here is
 |---|---|---:|---|---|
 | Gateway and tunnel on MetalLB | a b c d | 1 | on | `envoyGateway.service`, `exposure.serviceType` |
 | Receiver routed through the gateway | d | 1 | `gateway` | `exposure.groups.ingest.door` |
-| Admin reach-back | d | 3 | absent | - |
-
-The reach-back is for clouds alone, since an on-prem operator is on the LAN.
 
 ## OTLP ingress
 
@@ -148,7 +143,7 @@ On with `remoteKey` empty is refused by `render_dial.py`, the gateway chart and 
 
 Appliances DIAL IN and hold the tunnel open, so nothing on an appliance's network is exposed. `exposure.loadBalancerSourceRanges` starts empty, which means every source address on earth. That's the normal case for a fleet. Per-client PKI, WireGuard peer keys and tls-crypt-v2 authenticate a client, and `peers.classes.appliance.isolation` stops one compromised appliance reaching the fleet through the hub.
 
-culvert's client-to-client verdict drops an admin that dials in, so you reach one appliance with a route. `dfe-ops bastion hub <peer>` programs the tunnel's client range at the culvert pod and opens the logged Session Manager shell. With several pods it finds the one holding that appliance and routes its address alone there. `down` removes the range. The appliance must accept ssh on 22 and https on 443 on its tunnel interface. Run the isolation regression on every change to the class policy, because one appliance peer must still not reach another. `dfe-ops bastion join` waits on https://github.com/hyperi-io/culvert/issues/40 and is not available in this release, so `hub` is the way to reach an appliance. The VPC routing and what bounds it are in [reaching an appliance from the bastion](edge-vpn.md#reaching-an-appliance-from-the-bastion).
+`dfe-ops bastion hub <peer>` reaches one appliance through the culvert pod holding its tunnel ([edge-vpn.md](edge-vpn.md#reaching-an-appliance-from-the-bastion)). Run the isolation regression on every change to the class policy, because one appliance peer must still not reach another.
 
 ## Proving it
 
@@ -178,13 +173,13 @@ On-prem alone:
 - Edge OIDC login and group check work (`dfe-ops idp` and the onboarding suite).
 - A client reaches the receiver only through the tunnel: dial in, post, then post direct and fail.
 - One appliance peer can't reach another (the isolation regression).
+- `dfe-ops bastion hub` reaches an appliance's ssh and web console, and fails once its client is revoked ([edgestream-suite.md](../edgestream-suite.md)).
 
 On AWS alone:
 
 - The CIDR filter bites at the load balancer (`dfe-ops edge-probe` from an address off the list).
 - `preserve_client_ip` and the frontend security group are set (describe the load balancer).
 - The public certificate is issued by DNS-01 (a chain assert on the public name).
-- The reach-back reaches an appliance (`dfe-ops bastion hub`, then ssh).
 
 Related:
 
@@ -192,4 +187,4 @@ Related:
 - [aws.md](aws.md) - the AWS deployment, and the cost vocabulary
 - [edge-vpn.md](edge-vpn.md) - the tunnel itself
 - [gateway-oidc.md](gateway-oidc.md) - edge OIDC, and its limits
-- [toolbox.md](toolbox.md) - the bastion behind the reach-back
+- [toolbox.md](toolbox.md) - the bastion, and `dfe-ops bastion`

@@ -254,20 +254,6 @@ spec:
                   persistence:
                     enabled: {{ not $scaled }}
               {{- end }}
-              {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
-              {{- if $adminCIDR }}
-              # The toolbox instance's own /32, written on the cluster secret by
-              # `dfe-ops bastion up` and taken off by `down`. It is the one shape
-              # culvert's admin hole matches today -- a source off the pod's
-              # ethernet side, never a peer -- so an operator reaches one
-              # appliance by routing the client range at this pod rather than by
-              # dialling in.
-              peers:
-                classes:
-                  admin:
-                    adminCIDRs:
-                      - {{ $adminCIDR | quote }}
-              {{- end }}
         # The DFE-only objects beside the thin chart, plus chartName.
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
@@ -324,14 +310,6 @@ spec:
                 pki:
                   persistence:
                     enabled: {{ not $scaled }}
-              {{- end }}
-              {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
-              {{- if $adminCIDR }}
-              peers:
-                classes:
-                  admin:
-                    adminCIDRs:
-                      - {{ $adminCIDR | quote }}
               {{- end }}
         # This repo again at dfe-extras' revision: Argo reads one revision per repo URL.
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'

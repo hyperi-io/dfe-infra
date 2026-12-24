@@ -178,11 +178,6 @@ output "DFE_TUNNEL_ZONE" {
   value       = join("", module.edge[*].tunnel_zone)
 }
 
-output "DFE_TOOLBOX_ADMIN_CIDR" {
-  description = "The toolbox instance's OWN address as a /32, which is the range culvert's admin exception is asked to admit -- the one shape it matches is a source arriving off the pod's ethernet side, never a peer. Bootstrap reads it into the Argo cluster secret's dfe.hyperi.io/toolbox_admin_cidr annotation and layer2-edge.yaml turns that into peers.classes.admin.adminCIDRs, while `dfe-ops bastion up` rewrites the same annotation each cycle because the instance is rebuilt and its address moves. Empty whenever no instance exists or the dial did not ask for the reach-back: an empty value drops the annotation, and culvert then renders neither the env key nor the NetworkPolicy ingress rule. It reads the toolbox module rather than the cluster's subnet list, which is also what puts it inside a `-target=module.toolbox` apply's own dependency set."
-  value       = var.edge.enabled && var.edge.tunnel.admin_peer.enabled ? module.toolbox.admin_cidr : ""
-}
-
 output "DFE_EDGE_SELF_RANGES" {
   description = "The addresses this deployment reaches its own public gateway from, comma-separated: the NAT gateways' addresses, because a pod calling the gateway's public hostname leaves by NAT, plus edge_self_ranges. Bootstrap reads it into the Argo cluster secret's dfe.hyperi.io/edge_self_ranges annotation, which layer2-edge.yaml turns into the gateway chart's exposure.selfRanges. A fact, not an allow list. Empty when the edge module is off."
   value       = join("", module.edge[*].self_ranges)

@@ -173,6 +173,11 @@ class Appliance:
         lines = out.strip().splitlines()
         return lines[0].strip() if lines else last_line(err)
 
+    def read(self, path: str) -> str:
+        """Return a file's text, empty where there is none."""
+        code, out, _ = self.run("cat", path)
+        return out if code == 0 else ""
+
     def log(self) -> str:
         """Return the last thing the appliance said about its tunnel."""
         _, out, err = docker("logs", "--tail", "5", self.name)

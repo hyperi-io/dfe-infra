@@ -172,11 +172,6 @@ edge:
       pki_mode: local
       address:
         mode: byo
-      admin_peer:
-        enabled: false
-        ttl_minutes: 60
-        peer_cidr: ""
-        reach: [22, 443]
     otel:
       enabled: false
       port: 4319
