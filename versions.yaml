@@ -20871,7 +20871,7 @@ stacks:
     # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
-      dfe-engine: "v1.22.96"
+      dfe-engine: "v1.22.97-rc.1"
       dfe-ui: "v1.7.50-rc.1"
       dfe-receiver: "v1.15.75-rc.1"
       dfe-loader: "v1.18.79-rc.1"
@@ -20887,7 +20887,7 @@ stacks:
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
     digests:
-      dfe-engine: "sha256:62ed495aa414a2dfd96097403cc0670ab08c148bea3e3d0b6c40e7926d5fc78b"
+      dfe-engine: "sha256:8ed32a8d49c4d3727971152c58da344b1b448d0783863745831f176ea7352ed5"
       dfe-ui: "sha256:1abc878a0ae6a2fece6d4012a990a7465b0bd5744be4ca2ebb7c0d9226cc6455"
       dfe-receiver: "sha256:35358d7ec037ab723d9c7e57eb596633bde0b6a7f6268efb045a6813ececfc76"
       dfe-loader: "sha256:8bc63477b55c698095cd0b54d90ecc9375ad968cf87a5950dc06c91e079642bb"
@@ -20908,7 +20908,7 @@ stacks:
     chart-digests:
       culvert: "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"  # 2.1.36
       dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"  # 1.7.57-rc.1
-      dfe-engine: "sha256:a0a4b37cacf4d7fac1d2407ee01482317ffc204a84dc06c189ba8595b883a434"
+      dfe-engine: "sha256:33a55f608b1c1c0d750efdee44f543e9b3f01da2443f3b56741e2f537dbb148c"  # 1.22.97-rc.1
       dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"  # 1.4.64-rc.1
       dfe-hyperdx: "sha256:5223fbd7b466e67fa88c0e4f2092838a1e89c7f0e109947f470f199afd846827"
       dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"  # 1.18.79-rc.1
