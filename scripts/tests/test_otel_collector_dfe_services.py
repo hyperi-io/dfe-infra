@@ -32,8 +32,8 @@ CHART_LABEL = "__meta_kubernetes_pod_label_helm_sh_chart"
 PART_OF_LABEL = "__meta_kubernetes_pod_label_app_kubernetes_io_part_of"
 
 
-def dfe_services_relabels(*sets: str) -> list[dict]:
-    """The dfe-services job's relabel_configs from the gateway config, rendered with `sets`."""
+def dfe_services(*sets: str) -> dict:
+    """The dfe-services job from the gateway config, rendered with `sets`."""
     cmd = [
         "helm",
         "template",
@@ -57,7 +57,11 @@ def dfe_services_relabels(*sets: str) -> list[dict]:
     config = yaml.safe_load(configmap["data"]["gateway-config.yaml"])
     jobs = config["receivers"]["prometheus"]["config"]["scrape_configs"]
     (job,) = [j for j in jobs if j["job_name"] == "dfe-services"]
-    return job["relabel_configs"]
+    return job
+
+
+def dfe_services_relabels(*sets: str) -> list[dict]:
+    return dfe_services(*sets)["relabel_configs"]
 
 
 def chart_drops(relabels: list[dict]) -> list[dict]:

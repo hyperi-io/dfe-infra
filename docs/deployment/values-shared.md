@@ -51,7 +51,7 @@ Every service boots with an opt-out release check, described under [version pins
 - `required: true` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback, and a deployment with no CA stays on them.
 - There is no `verify` key. Every client verifies the server certificate, and dfe-engine, dfe-loader and the otel collector fail to render with `clickhouse.tls.verify` set (dfe-engine also with `clickhouse.verify`).
 - `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME can't. Empty signs with the internal CA.
-- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.
+- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP. A deployment that sets it `false` with no `inClusterTls.issuerRef` also sets `httpGet.scheme: HTTP` on dfe-hyperdx's three probes, or the render fails and names them.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
 
 ## Engine TLS exceptions

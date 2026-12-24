@@ -86,7 +86,7 @@ spec:
               mountPath: /etc/otel
             - name: tmp
               mountPath: /tmp
-            {{- if include "otel-collector.otlpTls" . }}
+            {{- if include "otel-collector.gatewayTls" . }}
             - name: otlp-tls
               mountPath: {{ include "otel-collector.otlpTlsDir" . }}
               readOnly: true
@@ -112,7 +112,7 @@ spec:
             name: {{ include "dfe-common.fullname" . }}-config
         - name: tmp
           emptyDir: {}
-        {{- if include "otel-collector.otlpTls" . }}
+        {{- if include "otel-collector.gatewayTls" . }}
         # Required, so the pod waits for cert-manager.
         - name: otlp-tls
           secret:
