@@ -305,7 +305,7 @@ def test_the_pods_reach_the_receiver_and_nothing_else() -> None:
             open_ports = {p["port"] for rule in egress for p in rule.get("ports") or []}
             expect(
                 f"{where}: nothing beyond the receiver, DNS and telemetry",
-                open_ports == INGEST_PORTS | {53, 4317},
+                open_ports == INGEST_PORTS | {53, 4318},
                 f"got {open_ports}",
             )
 
