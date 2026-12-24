@@ -77,6 +77,11 @@ def _deploy(tmp_path: Path, env_file: str | None, **env: str) -> tuple[int, list
         # The shipped env example leaves it empty, which leaves the root to resolve it.
         ('DFE_SECRETS_BACKEND=""\n', {}, "<unset>"),
         (None, {}, "<unset>"),
+        # A variable already set wins over the file, and an empty one is unset.
+        ('DFE_SECRETS_BACKEND="none"\n', {"DFE_SECRETS_BACKEND": "openbao"}, "openbao"),
+        ('DFE_SECRETS_BACKEND="none"\n', {"DFE_SECRETS_BACKEND": ""}, "none"),
+        # The file is read, never run.
+        ("DFE_SECRETS_BACKEND=$(echo none)\n", {}, "$(echo none)"),
     ],
 )
 def test_the_store_choice_reaches_the_root(
@@ -86,3 +91,9 @@ def test_the_store_choice_reaches_the_root(
     assert calls == [f"init {expected}", f"plan {expected}"], calls
     # The stub's failed `output` stops bridge.py, so deploy.sh exits non-zero.
     assert rc == 1, calls
+
+
+def test_an_env_file_that_names_no_variable_stops_before_tofu(tmp_path: Path) -> None:
+    rc, calls = _deploy(tmp_path, "DFE SECRETS=none\n")
+    assert rc != 0
+    assert calls == []

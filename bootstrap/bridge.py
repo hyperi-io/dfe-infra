@@ -168,6 +168,11 @@ def get_tf_outputs(tf_dir: str) -> dict[str, tuple[str, bool]]:
     }
 
 
+def summary_value(key: str, value: str, sensitive_keys: set[str]) -> str:
+    """``value`` as the summary prints it: nothing of a sensitive output."""
+    return "[CREDENTIAL_FIELD_REDACTED]" if key in sensitive_keys else value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Bridge OpenTofu outputs to bootstrap.sh"
@@ -232,11 +237,7 @@ def main() -> None:
         # Masked by tofu's own `sensitive` flag, not by matching the key's
         # name against TOKEN/SECRET/ROLE_ID -- a sensitive output named
         # anything else would otherwise print in the clear here.
-        if k in sensitive_keys:
-            display = v[:4] + "***" if len(v) > 4 else "***"
-        else:
-            display = v
-        print(f"    {k}={display}")
+        print(f"    {k}={summary_value(k, v, sensitive_keys)}")
 
     # Merge with current env
     full_env = {**os.environ, **env_vars}

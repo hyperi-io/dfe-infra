@@ -154,6 +154,14 @@ def test_the_cli_reports_an_unreadable_root_and_exits_1() -> None:
     )
 
 
+def test_the_summary_prints_nothing_of_a_sensitive_output() -> None:
+    sensitive = {"DFE_VAULT_ROLE_ID"}
+    shown = bridge.summary_value("DFE_VAULT_ROLE_ID", "abc-123456", sensitive)
+    expect("redacted whole", shown == "[CREDENTIAL_FIELD_REDACTED]", shown)
+    plain = bridge.summary_value("DFE_ENV", "local", sensitive)
+    expect("a plain output is shown", plain == "local", plain)
+
+
 def test_json_output_reads_sensitive_flag_with_no_second_call() -> None:
     """`-json` carries the real value AND the sensitive flag together -- a
     second `-raw` fetch per sensitive key would only re-fetch what this

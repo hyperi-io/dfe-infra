@@ -64,13 +64,12 @@ if [[ ! -d "${TF_DIR}" ]]; then
     exit 1
 fi
 
-# An operator .env in the OpenTofu environment dir sets any DFE_* input
-# bootstrap.sh reads. Sourced before OpenTofu, which takes DFE_SECRETS_BACKEND too.
+# An operator .env in the OpenTofu environment dir supplies any DFE_* input
+# bootstrap.sh reads that is not already set. Parsed, never run, and read before
+# OpenTofu, which takes DFE_SECRETS_BACKEND too.
 if [[ -f "${TF_DIR}/.env" ]]; then
-  set -a
-  # shellcheck source=/dev/null # the operator's own file, absent from the repo
-  source "${TF_DIR}/.env"
-  set +a
+  env_defaults="$(python3 "${REPO_ROOT}/scripts/envfile.py" "${TF_DIR}/.env")"
+  eval "${env_defaults}"
 fi
 
 # One store choice for the root and bootstrap. A root that declares no
