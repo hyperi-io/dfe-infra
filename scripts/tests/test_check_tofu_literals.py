@@ -3,7 +3,8 @@
 #  File:         test_check_tofu_literals.py
 #  Purpose:      Prove the OpenTofu tree carries no sizing, type, retention,
 #                placement or version literal outside the allowed contract
-#                constants, and that the check refuses one reintroduced.
+#                constants, that the check refuses one reintroduced, and
+#                that EC2 takes every security group description.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -13,6 +14,7 @@
 python3 -m pytest scripts/tests/test_check_tofu_literals.py -q
 """
 
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -54,6 +56,53 @@ def test_every_allowance_still_matches_a_literal() -> None:
 def test_every_allowance_states_its_reason() -> None:
     for key, reason in check.ALLOWED.items():
         assert reason.strip().endswith("."), key
+
+
+# EC2 answers any other character, or 256 of them, with a 400 at apply. Plan passes both.
+EC2_DESCRIPTION = re.compile(r"[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{0,255}")
+SECURITY_GROUP_RESOURCE = re.compile(r"aws_(vpc_)?security_group(_\w+)?")
+
+
+def refused_descriptions(text: str) -> list[str]:
+    """The security group descriptions in one .tf file that EC2 would refuse."""
+    return [
+        token.text
+        for resource in check.parse(text)
+        if resource.kind == "resource"
+        and SECURITY_GROUP_RESOURCE.fullmatch(resource.labels[0])
+        for block in (resource, *resource.blocks)
+        for attribute in block.attributes
+        if attribute.name == "description"
+        for token in attribute.tokens
+        if token.kind == "string"
+        and not EC2_DESCRIPTION.fullmatch(re.sub(r"\$\{[^}]*\}", "x", token.text))
+    ]
+
+
+def test_ec2_takes_every_security_group_description() -> None:
+    found = {
+        str(path.relative_to(REPO_ROOT)): refused
+        for path in sorted((REPO_ROOT / "terraform").rglob("*.tf"))
+        if ".terraform" not in path.parts
+        and (refused := refused_descriptions(path.read_text(encoding="utf-8")))
+    }
+    assert found == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ('description = "Kafka clients on ${each.value.port}"', 0),
+        ('description = "${replace(var.name, "\'", "")} brokers"', 0),
+        ('description = "this deployment\'s nodes"', 1),
+        ('ingress {\n    description = "80 > 443"\n  }', 1),
+        (f'description = "{"a" * 255}"', 0),
+        (f'description = "{"a" * 256}"', 1),
+    ],
+)
+def test_a_description_ec2_refuses_is_found(text: str, refused: int) -> None:
+    source = f'resource "aws_security_group" "x" {{\n  {text}\n}}\n'
+    assert len(refused_descriptions(source)) == refused
 
 
 def test_the_check_passes_on_the_tree(capsys: pytest.CaptureFixture[str]) -> None:
