@@ -1373,7 +1373,11 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
 
   # The sizing and node images the setup Job seeds into the repo's first commit.
   # Applied empty where the resolve wrote none, so an earlier resolve's file cannot seed.
+  # The data-chart sizing always seeds, because a profile can require the file.
   sizing_seed_args=()
+  if [[ ! -f "${DFE_SIZING_BASE_FILE}" ]]; then
+    sizing_seed_args+=(--from-literal="${DFE_SIZING_BASE_FILE##*/}={}")
+  fi
   for seed_file in "${DFE_SIZING_BASE_FILE}" "${DFE_NODE_POOLS_VALUES_FILE}" "${DFE_NODE_IMAGES_FILE}"; do
     if [[ -f "${seed_file}" ]]; then
       sizing_seed_args+=(--from-file="${seed_file##*/}=${seed_file}")
@@ -1446,9 +1450,14 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
     echo "  WARNING: external deploy repo with no DFE_CONFIG_REPO_TOKEN -- the engine CANNOT push (gitcrud) over SSH; it needs an HTTPS token. Set DFE_CONFIG_REPO_TOKEN for engine writes."
   fi
   # Nothing here writes an external repo, so its copy of the sizing is the deployer's commit.
+  echo "  NOTE: layer2-data sizes Kafka and ClickHouse from sizing/${DFE_SIZING_BASE_FILE##*/} in ${DFE_CONFIG_REPO_URL}."
   if [[ -f "${DFE_SIZING_BASE_FILE}" ]]; then
-    echo "  NOTE: layer2-data sizes Kafka and ClickHouse from sizing/${DFE_SIZING_BASE_FILE##*/} in ${DFE_CONFIG_REPO_URL}."
-    echo "        Commit ${DFE_SIZING_DIR}/sizing/ there, or the data charts run at their chart defaults."
+    echo "        Commit ${DFE_SIZING_DIR}/sizing/ there."
+  else
+    echo "        Nothing resolved it. Write it with scripts/resolve_sizing.py, or commit {} to run at the chart defaults."
+  fi
+  if [[ "${DFE_PROFILE}" == "scale" ]]; then
+    echo "        The data charts don't sync until it's there."
   fi
   if [[ -f "${DFE_NODE_POOLS_VALUES_FILE}" ]]; then
     echo "  NOTE: Karpenter takes its gated node image from sizing/${DFE_NODE_POOLS_VALUES_FILE##*/} in ${DFE_CONFIG_REPO_URL}."

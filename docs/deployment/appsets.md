@@ -58,6 +58,15 @@ The resolver's sizing comes from the deploy repo's `sizing/`, under the `infra/`
 
 `appNamespace` is the annotation `layer2-apps.yaml` places the apps with, so the two can't disagree. kafka and documentdb project a credential into it. The KEDA `ignoreDifferences` is in [Kafka autoscaling](kafka/autoscaling.md).
 
+## Required values
+
+`ignoreMissingValueFiles` lets a chart run on its defaults, so a deploy repo file that never arrives looks the same as one nobody wrote. Every Application in `layer2-apps.yaml`, `layer2-data.yaml`, `layer2-edge.yaml` and `layer2-platform.yaml` therefore has one more source, `helm/charts/required-values`, without that setting. It renders no object. When something it needs is missing, Argo CD fails the sync and names it.
+
+- A file: each `argocd/values/profile-<profile>.yaml` lists the deploy repo files it can't run without under `requiredFiles`. Scale needs `sizing/scale.data-charts.values.yaml`, and the others need none. `layer2-data.yaml` repeats the path, because an appset can't read a values file.
+- A cluster fact: a blank annotation in the chart's `requiredFacts`, such as `dfe.hyperi.io/domain`, fails the render.
+
+`resolve_sizing.py` writes the sizing file even when Kafka and ClickHouse are both external. Bootstrap seeds a bundled deploy repo with an empty one when nothing was resolved, and a later resolve doesn't replace it, so commit the resolved file yourself. In an external repo, commit the resolver's file, or `{}` to keep the chart defaults.
+
 ## Scale operators
 
 `layer-scale.yaml` holds three ApplicationSets.

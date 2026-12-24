@@ -360,12 +360,12 @@ def test_bootstrap_carries_the_resolve_into_the_configmap(resolved: Path) -> Non
     assert configmap["data"] == _seed(resolved)
 
 
-def test_bootstrap_empties_the_configmap_when_nothing_was_resolved(
+def test_bootstrap_seeds_an_empty_sizing_when_nothing_was_resolved(
     tmp_path: Path,
 ) -> None:
-    """An earlier resolve's file would otherwise seed a deploy repo created later."""
+    """An earlier resolve's file can't seed, and the scale profile requires the file."""
     configmap = _run_configmap_block(tmp_path / "sizing" / BASE)
-    assert "data" not in configmap
+    assert configmap["data"] == {BASE: "{}"}
 
 
 def _images_resolved(out: Path) -> Path:

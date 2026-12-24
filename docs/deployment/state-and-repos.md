@@ -33,7 +33,7 @@ Mutability has three levels:
 
 One environment deploys from one repository, a copy of the [dfe-deploy](https://github.com/hyperi-io/dfe-deploy) template. It references dfe-infra by pin and never copies it in.
 
-The engine commits into the deploy repo. Argo CD reads `values/`, `infra/` and `sizing/` from it, at the revision in the cluster secret's `dfe.hyperi.io/target_revision` annotation. `dfe-ops upgrade` and `dfe-stack` read `pins.yaml`.
+The engine commits into the deploy repo. Argo CD reads `values/`, `infra/` and `sizing/` from it, at the revision in the cluster secret's `dfe.hyperi.io/target_revision` annotation. The scale profile [requires one of those files](appsets.md#required-values). `dfe-ops upgrade` and `dfe-stack` read `pins.yaml`.
 
 ```mermaid
 ---

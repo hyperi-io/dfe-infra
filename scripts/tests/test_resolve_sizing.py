@@ -1770,6 +1770,21 @@ def test_the_pool_classes_are_written_where_bootstrap_can_read_them(
     assert "'" not in body, "a single quote would break the annotation's own quoting"
 
 
+def test_the_data_chart_sizing_is_written_when_there_is_nothing_to_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scale profile requires the file, so an external Kafka and ClickHouse still write it."""
+    path = tmp_path / "sizing" / "scale.data-charts.values.yaml"
+    _run(_dial(tmp_path), tmp_path)
+    assert set(yaml.safe_load(path.read_text(encoding="utf-8"))) == {
+        "clickhouse",
+        "kafka",
+    }
+    monkeypatch.setattr(resolve_sizing, "data_chart_values", lambda _values: {})
+    _run(_dial(tmp_path), tmp_path)
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == {}
+
+
 def test_the_report_cites_a_source_and_a_confidence_for_every_ratio(
     tmp_path: Path,
 ) -> None:
