@@ -1,5 +1,5 @@
 # Waves 5 and 7: one Application per deploy-repo values/<svc>-<inst>-values.yaml.
-# See docs/deployment/appsets.md#layer-2-apps for the four sources.
+# See docs/deployment/appsets.md#layer-2-apps for the five sources.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -520,6 +520,8 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
+            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
               - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'

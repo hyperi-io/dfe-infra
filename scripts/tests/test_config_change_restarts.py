@@ -28,6 +28,8 @@ CHARTS = sorted(
     path.parent.name
     for path in (REPO_ROOT / "helm" / "charts").glob("*/Chart.yaml")
     if yaml.safe_load(path.read_text(encoding="utf-8")).get("type") != "library"
+    # Emits no object, and refuses to render without a cluster secret's facts
+    and path.parent.name != "required-values"
 )
 PROFILES = ("slim", "single", "scale")
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")

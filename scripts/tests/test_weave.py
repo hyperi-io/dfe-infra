@@ -453,7 +453,7 @@ def test_the_dfe_extras_source_reads_the_chart_sources_layers_with_its_chart_nam
     app = w.application(
         REPO_ROOT, appset(), _target(service="dfe-hyperdx"), None, helm()
     )
-    chart, extras = (s for s in app["spec"]["sources"] if "helm" in s)
+    chart, extras = app["spec"]["sources"][:2]
     params = {p["name"]: p["value"] for p in extras["helm"]["parameters"]}
     assert (extras["repoURL"], extras["path"]) == (w.INFRA_REPO_URL, w.EXTRAS_PATH)
     assert (params["chartName"], params["profile"]) == ("dfe-hyperdx", "scale")

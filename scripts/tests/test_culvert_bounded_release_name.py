@@ -88,7 +88,7 @@ def unbounded(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """layer2-edge with every releaseName line dropped: the appset before the cap was handled."""
     source = appset(APPSETS[CULVERT])
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if not line.lstrip().startswith("releaseName:")]
+    kept = [line for line in lines if not line.lstrip().startswith("releaseName: '{{")]
     assert len(lines) - len(kept) == 2, (
         "expected one releaseName per culvert helm source"
     )

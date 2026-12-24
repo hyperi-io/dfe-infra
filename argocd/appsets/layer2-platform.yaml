@@ -221,6 +221,8 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
+            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
               - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'

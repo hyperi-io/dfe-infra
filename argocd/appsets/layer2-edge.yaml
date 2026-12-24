@@ -117,6 +117,8 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
+            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
               - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
@@ -179,7 +181,7 @@ spec:
         argocd.argoproj.io/sync-wave: "7"
     spec:
       project: dfe-apps
-      # The four sources layer2-apps.yaml gives every component, in the same order.
+      # The five sources layer2-apps.yaml gives every component, in the same order.
       sources:
         - repoURL: 'oci://{{ $r := index .metadata.annotations "dfe.hyperi.io/registry" }}{{ if not $r }}{{ fail "the cluster secret carries no dfe.hyperi.io/registry -- re-run dfe-ops stack-deploy from this revision to write it" }}{{ end }}{{ $r }}/charts/{{ .deploy.service }}'
           path: "."
@@ -335,6 +337,8 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
+            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
               - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
