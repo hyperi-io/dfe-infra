@@ -111,6 +111,15 @@ true
 {{- if and (has .Values.kafka.mode (list "single" "cluster")) (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
 {{- end }}
 
+{{/* The single broker's one client listener: SASL_SSL on 9093, or SASL_PLAINTEXT on 9092 where kafka.tls names no TLS listener. */}}
+{{- define "dfe-kafka.singleListener" -}}
+{{- if include "dfe-kafka.ownTls" . -}}
+{{- dict "protocol" "SASL_SSL" "port" 9093 "name" "sasl-ssl" | toJson -}}
+{{- else -}}
+{{- dict "protocol" "SASL_PLAINTEXT" "port" 9092 "name" "sasl" | toJson -}}
+{{- end -}}
+{{- end }}
+
 {{/* "true" for Strimzi's cluster mode, whose operator names its Services and broker pods. */}}
 {{- define "dfe-kafka.strimziCluster" -}}
 {{- if and (eq .Values.kafka.mode "cluster") (eq .Values.kafka.provider "strimzi") -}}true{{- end -}}
@@ -119,11 +128,6 @@ true
 {{/* The Secret holding only the CA that signs the TLS listener, which kafka-tls.yaml writes. */}}
 {{- define "dfe-kafka.caSource" -}}
 {{- printf "%s-tls-ca" .Values.kafka.name -}}
-{{- end }}
-
-{{/* Strimzi's in-namespace bootstrap Service for the plain SASL/SCRAM listener, port 9092. */}}
-{{- define "dfe-kafka.bootstrapServers" -}}
-{{- printf "%s-kafka-bootstrap:9092" .Values.kafka.name -}}
 {{- end }}
 
 {{/* Fails the render on an autoscaling config KEDA cannot run. A no-op outside strimzi cluster mode. */}}

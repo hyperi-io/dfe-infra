@@ -11,7 +11,7 @@ Copyright: HyperI / DFE contributors
 
 # Kafka providers
 
-DFE talks to Kafka through one provider abstraction (scalo `transport/kafka/providers.rs`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 and serve two listeners: `SASL_SSL` on 9093, signed by the internal CA and dialled by the apps through `kafka.tls`, and a TLS-off `SASL_PLAINTEXT` on 9092. Every managed broker is SASL over TLS: SCRAM-SHA-512 on MSK Provisioned and Redpanda Cloud, and PLAIN on Confluent Cloud, which offers no SCRAM.
+DFE talks to Kafka through one provider abstraction (scalo `transport/kafka/providers.rs`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 and serve clients on one listener: `SASL_SSL` on 9093, signed by the internal CA and dialled through `kafka.tls`. A deployment that clears `kafka.tls` gets `SASL_PLAINTEXT` on 9092 in its place. Every managed broker is SASL over TLS: SCRAM-SHA-512 on MSK Provisioned and Redpanda Cloud, and PLAIN on Confluent Cloud, which offers no SCRAM.
 
 The charts take `security.protocol` and `sasl.mechanism` from one table, `helm/library/dfe-common/templates/_kafka.tpl`. Nobody sets a mechanism by hand. Every key matches scalo's canonical table, including `strimzi-no-tls` and `redpanda-no-tls` for a DFE-owned broker on the TLS-off listener.
 
