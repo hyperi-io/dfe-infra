@@ -88,7 +88,7 @@ Closed. The single and scale tiers serve clients on 9093 alone, and the single b
 
 The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate and rereads it every 30 seconds, so a renewal needs no restart. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext.
 
 ### Vector agent or EdgeStream Hub to dfe-receiver
 
