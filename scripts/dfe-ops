@@ -4926,6 +4926,31 @@ def _storage_class_verdict(
     )
 
 
+def _redpanda_nodes_verdict(brokers: int, nodes: list[dict]) -> tuple[str, str]:
+    """Preflight's verdict on a node for each Redpanda broker, as ("ok" | "warn", message).
+
+    The operator's chart keeps two brokers off one node. A warning, because the
+    deploy repo may set fewer brokers and an autoscaler may add nodes.
+    """
+    free = [
+        node
+        for node in nodes
+        if not (node.get("spec") or {}).get("unschedulable")
+        and not any(
+            taint.get("effect") in ("NoSchedule", "NoExecute")
+            and taint.get("value") != "kafka-broker"
+            for taint in (node.get("spec") or {}).get("taints") or []
+        )
+    ]
+    if len(free) >= brokers:
+        return "ok", f"redpanda: {len(free)} node(s) for {brokers} broker(s)"
+    return "warn", (
+        f"redpanda: {len(free)} node(s) can take a broker and scale runs {brokers}, "
+        "each on a node of its own, so the rest stay Pending. Add nodes, or set "
+        "kafka.replicas in the deploy repo's infra/kafka.yaml"
+    )
+
+
 def _strimzi_stored_versions(crds: list[dict], base: list[str]) -> tuple[bool, str]:
     """Whether the Strimzi CRDs already on the cluster let the 1.x operator chart install.
 
@@ -5190,6 +5215,13 @@ def cmd_preflight(args: argparse.Namespace) -> int:
                 f"{cap} is under the {args.mode} guidance floor "
                 f"({min_cpu:.0f} CPU / {min_mem / 1024**3:.0f}Gi / {min_nodes} node(s)) -- expect scheduling pressure"
             )
+    if args.mode == "scale" and file_env.get("DFE_KAFKA_PROVIDER") == "redpanda":
+        profile = REPO_ROOT / profiles.PROFILES["scale"].argocd_values
+        brokers = yaml_subset.value_at(
+            profile.read_text(encoding="utf-8"), ("kafka", "replicas")
+        )
+        level, msg = _redpanda_nodes_verdict(int(brokers or 0), ready_nodes)
+        {"ok": ok, "warn": warn}[level](msg)
     for pair in args.require_label:
         if "=" not in pair:
             fail(f"--require-label {pair!r} is not KEY=VALUE")
