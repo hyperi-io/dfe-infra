@@ -181,8 +181,7 @@ variables {
   edge = {
     enabled = true
     tunnel = {
-      address     = { mode = "forwarder", shape_ref = "toolbox" }
-      client_cidr = "100.64.0.0/10"
+      address = { mode = "forwarder", shape_ref = "toolbox" }
     }
   }
   cloudtrail = { enabled = false }
@@ -237,7 +236,7 @@ run "the_toolbox_and_the_forwarder_launch_on_the_resolved_shape" {
   command = plan
 
   assert {
-    condition     = length(module.edge[0].tunnel_listener_ports) > 0
+    condition     = module.edge[0].tunnel_zone != ""
     error_message = "address.mode forwarder must build the forwarder from the resolved shape"
   }
 }
@@ -263,7 +262,7 @@ run "the_forwarder_launches_without_the_toolbox_ami" {
   }
 
   assert {
-    condition     = length(module.edge[0].tunnel_listener_ports) > 0
+    condition     = module.edge[0].tunnel_zone != ""
     error_message = "the forwarder must plan on forwarder_ami_id alone, with the toolbox off and its AMI unresolved"
   }
 }
@@ -339,8 +338,7 @@ run "a_forwarder_refuses_a_shape_the_resolver_did_not_write" {
     edge = {
       enabled = true
       tunnel = {
-        address     = { mode = "forwarder", shape_ref = "no-such-shape" }
-        client_cidr = "100.64.0.0/10"
+        address = { mode = "forwarder", shape_ref = "no-such-shape" }
       }
     }
   }
@@ -366,16 +364,6 @@ run "a_toolbox_refuses_a_shape_with_no_root_volume" {
   }
 
   expect_failures = [var.toolbox, var.edge]
-}
-
-run "the_reach_back_refuses_a_missing_client_range" {
-  command = plan
-
-  variables {
-    edge = { enabled = false }
-  }
-
-  expect_failures = [var.edge]
 }
 
 run "a_confluent_broker_refuses_a_missing_tier" {

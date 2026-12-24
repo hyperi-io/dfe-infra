@@ -148,9 +148,8 @@ extras:
             isolation: true
           admin:
             enabled: false
-            # Where an admin reaches appliances from, on the pod's ethernet side.
+            # For a service that reaches many appliances from its own network. One operator needs none of it: dfe-ops bastion hub.
             adminCIDRs: []
-            peerCIDR: ""
             reach:
               - 22
               - 443
@@ -285,6 +284,7 @@ extras:
         securityProtocol: ""
         provider: ""
         messageMaxBytes: ""
+        topicPartitions: ""
         topicReplicationFactor: ""
         topicRetentionMs: ""
       # The refs the engine's content init containers pull belong to the thin

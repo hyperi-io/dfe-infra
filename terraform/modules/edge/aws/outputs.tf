@@ -23,11 +23,6 @@ output "tunnel_address" {
   value       = try(aws_eip.forwarder[0].public_ip, "")
 }
 
-output "tunnel_listener_ports" {
-  description = "The UDP ports clients dial, following the culvert chart's own listeners list. What the toolbox opens egress to when it joins the hub as an admin peer, so the ports are named once here rather than restated by every caller. Empty on address.mode byo, travelling with tunnel_address: a port with no address to aim it at renders an egress rule to `/32`."
-  value       = local.forwarder_enabled ? [for p in local.tunnel_ports : p.port] : []
-}
-
 output "tunnel_zone" {
   description = "The availability zone the forwarder is pinned to, so the deployment can give culvert a matching nodeSelector -- a hop to a node in another zone crosses a boundary billed per GB. Empty on address.mode byo."
   value       = local.forwarder_enabled ? local.forwarder_zone : ""
