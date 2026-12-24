@@ -2,7 +2,8 @@
 #  Project:      dfe-infra
 #  File:         scripts/cycle_backend.py
 #  Purpose:      Apply a managed-backend overlay to a cloud-cycle dial, so one
-#                run picks its brokers and datastore without editing the dial.
+#                run picks its brokers, datastore and names without editing
+#                the dial.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -20,23 +21,39 @@ written `env:<NAME>` is read from the environment, because an account-specific
 value -- a host, a cluster id -- is an e2e-runner secret and this repository's
 logs are public; an unset one refuses the run by name before anything renders.
 
+`--run-name <name>` gives the run names of its own, so it can be up beside another:
+
+    python3 scripts/cycle_backend.py --dial "$RUNNER_TEMP/deployment.yaml" --run-name r2
+
 The dial is rewritten in place at mode 0600, since it can now hold those values.
 What is printed is the dotted path of every key that changed, never a value.
 """
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+import cloud_run
 import private_file
-from yaml_subset import YamlSubsetError
+from yaml_subset import YamlSubsetError, at
 from yaml_subset import parse as parse_yaml_subset
 
 OVERLAYS = Path(__file__).resolve().parent / "cycle-backends"
 DEFAULT = "default"
 ENV_PREFIX = "env:"
+
+# One DNS label, short enough to leave <name>-<run> inside the registry cache's 19 characters.
+RUN_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,10}[a-z0-9])?$")
+# The zones a deployment publishes in. dns.private_zone stays, because it answers in the run's own VPC alone.
+ZONES = (
+    ("dns", "public_zone"),
+    ("k8s", "domain"),
+    ("edge", "product", "domain"),
+    ("edge", "aws", "public_zone"),
+)
 
 type Tree = dict[str, object]
 
@@ -100,12 +117,52 @@ def resolve(tree: Tree, env: Mapping[str, str]) -> Tree:
     return resolved
 
 
+def name_overlay(dial: Tree, run: str) -> Tree:
+    """The overlay that gives `dial` names no other run of it holds.
+
+    Raises:
+        BackendError: `run` is not a short DNS label, or the dial names no deployment.
+    """
+    if not RUN_NAME.match(run):
+        raise BackendError(
+            f"run name {run!r} must be 1 to 12 lower-case letters, digits or '-', "
+            "starting and ending with a letter or digit"
+        )
+
+    def text(*path: str) -> str:
+        value = at(dial, path)
+        return value.strip() if isinstance(value, str) else ""
+
+    name = text("metadata", "name")
+    if not name:
+        raise BackendError("the dial sets no metadata.name")
+    secrets = text("secrets", "ref") or (
+        f"{cloud_run.SECRETS_PROJECT}/{text('k8s', 'env')}"
+    )
+    folder, _, state = text("state", "key").rpartition("/")
+    moved = {
+        ("metadata", "name"): f"{name}-{run}",
+        ("secrets", "ref"): f"{secrets}/{run}",
+        ("state", "key"): "/".join(part for part in (folder, run, state) if part),
+        **{zone: f"{run}.{text(*zone)}" for zone in ZONES if text(*zone)},
+    }
+    if namespace := text("registry_cache", "namespace"):
+        moved["registry_cache", "namespace"] = f"{namespace}-{run}"
+    overlay: Tree = {}
+    for path, value in moved.items():
+        node = overlay
+        for key in path[:-1]:
+            node = node.setdefault(key, {})
+        node[path[-1]] = value
+    return overlay
+
+
 def _is_empty_map(value: object) -> bool:
     """The subset writes an empty map as `{}` or leaves it blank."""
     return value == {} or (isinstance(value, str) and value.strip() in ("", "{}"))
 
 
-def merge(dial: Tree, overlay: Tree, at: tuple[str, ...] = ()) -> list[str]:
+def merge(dial: Tree, overlay: Tree, under: tuple[str, ...] = ()) -> list[str]:
     """Merge `overlay` into `dial` in place; return the dotted path of each key changed.
 
     Raises:
@@ -114,7 +171,7 @@ def merge(dial: Tree, overlay: Tree, at: tuple[str, ...] = ()) -> list[str]:
     """
     changed: list[str] = []
     for key, value in overlay.items():
-        here = (*at, key)
+        here = (*under, key)
         label = ".".join(here)
         current = dial.get(key)
         if isinstance(value, dict):
@@ -154,12 +211,12 @@ def _quoted(value: str, label: str) -> str:
     )
 
 
-def dump(tree: Tree, at: tuple[str, ...] = (), indent: int = 0) -> str:
+def dump(tree: Tree, under: tuple[str, ...] = (), indent: int = 0) -> str:
     """`tree` in the dial's YAML subset, every scalar quoted."""
     lines: list[str] = []
     pad = "  " * indent
     for key, value in tree.items():
-        here = (*at, key)
+        here = (*under, key)
         if isinstance(value, dict):
             if value:
                 lines.append(f"{pad}{key}:")
@@ -171,10 +228,12 @@ def dump(tree: Tree, at: tuple[str, ...] = (), indent: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
-def apply(dial_path: Path, backend: str, env: Mapping[str, str]) -> list[str]:
-    """Rewrite the dial at `dial_path` with `backend`'s overlay; return the keys changed."""
+def apply(
+    dial_path: Path, backend: str, env: Mapping[str, str], run_name: str = ""
+) -> list[str]:
+    """Rewrite the dial at `dial_path` for `backend` and `run_name`; return the keys changed."""
     overlay = resolve(load_overlay(backend), env)
-    if not overlay:
+    if not overlay and not run_name:
         return []
     try:
         dial = parse_yaml_subset(
@@ -183,6 +242,8 @@ def apply(dial_path: Path, backend: str, env: Mapping[str, str]) -> list[str]:
     except YamlSubsetError as error:
         raise BackendError(str(error)) from error
     changed = merge(dial, overlay)
+    if run_name:
+        changed += merge(dial, name_overlay(dial, run_name))
     private_file.write_private(dial_path, dump(dial))
     return changed
 
@@ -197,6 +258,11 @@ def main() -> int:
         "--backend", default=DEFAULT, help=f"one of {', '.join(available())}"
     )
     parser.add_argument(
+        "--run-name",
+        default="",
+        help="give this run names of its own, so it can be up beside another",
+    )
+    parser.add_argument(
         "--list", action="store_true", help="print every backend and stop"
     )
     args = parser.parse_args()
@@ -207,18 +273,19 @@ def main() -> int:
     if args.dial is None:
         parser.error("--dial is required unless --list is given")
     try:
-        changed = apply(args.dial, args.backend, os.environ)
+        changed = apply(args.dial, args.backend, os.environ, args.run_name)
     except (BackendError, OSError) as error:
         print(f"cycle_backend: {error}. Nothing was created.", file=sys.stderr)
         return 1
-    if args.backend == DEFAULT:
+    if args.backend == DEFAULT and not args.run_name:
         print(
             "cycle_backend: default -- the dial runs as the e2e-runner environment wrote it",
             file=sys.stderr,
         )
     else:
         print(
-            f"cycle_backend: {args.backend} set {len(changed)} dial key(s): "
+            f"cycle_backend: {args.backend} {args.run_name}".rstrip()
+            + f" set {len(changed)} dial key(s): "
             + (", ".join(changed) or "none, the dial already matched"),
             file=sys.stderr,
         )
