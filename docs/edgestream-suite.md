@@ -110,7 +110,7 @@ Then an appliance with no tunnel sends to the internet door over HTTP, while the
 
 ## Running it
 
-It needs docker and `/dev/net/tun` where it runs, the edge module on, and an address for the tunnel (`DFE_TUNNEL_ADDRESS` on-prem). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.
+It needs docker and `/dev/net/tun` where it runs, the edge module on, and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle sets with the `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.
 
 ```bash
 env DFE_RUN_INGEST_ALLOW_CIDRS=203.0.113.7/32 \
