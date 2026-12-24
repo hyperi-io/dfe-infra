@@ -62,7 +62,7 @@ A second run needs names of its own, and a checkout of its own because each writ
 python3 scripts/cycle_backend.py --dial "$RUNNER_TEMP/deployment.yaml" --run-name r2
 ```
 
-That moves the deployment's name, its state key, its secrets path, the zones it publishes in and a named registry cache. The preflight compares those with every live run's record and rejects a run that shares one. A public zone moves to `r2.<zone>`, so with no `dns.parent_zone_id` you delegate it yourself.
+That moves the deployment's name, its state key, its secrets path, the zones it publishes in and a named registry cache. The preflight compares those with every live run's record and rejects a run that shares one. `dfe.example.com` becomes `r2-dfe.example.com`, so with no `dns.parent_zone_id` you delegate it yourself. `engine`, `pki` and a name that makes the registry cache's longer than ECR takes are rejected.
 
 ## Choosing the backend for one run
 

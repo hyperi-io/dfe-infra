@@ -137,8 +137,8 @@ def _hosts(table: dict[str, tuple[str, str]]) -> set[str]:
 
 def test_every_stack_image_host_is_cached_cacheable_or_named_uncacheable() -> None:
     known = (
-        _hosts(render_dial._REGISTRY_CACHE_UPSTREAMS)
-        | _hosts(render_dial._REGISTRY_CACHE_CREDENTIALED)
+        _hosts(render_dial.REGISTRY_CACHE_UPSTREAMS)
+        | _hosts(render_dial.REGISTRY_CACHE_CREDENTIALED)
         | set(UNCACHEABLE)
     )
     missing = _stack_hosts() - known
@@ -149,17 +149,17 @@ def test_every_stack_image_host_is_cached_cacheable_or_named_uncacheable() -> No
 
 def test_every_cached_host_is_one_the_stack_pulls_from() -> None:
     """An upstream nothing pulls from is a rule, and maybe a credential, for no image."""
-    cached = _hosts(render_dial._REGISTRY_CACHE_UPSTREAMS) | _hosts(
-        render_dial._REGISTRY_CACHE_CREDENTIALED
+    cached = _hosts(render_dial.REGISTRY_CACHE_UPSTREAMS) | _hosts(
+        render_dial.REGISTRY_CACHE_CREDENTIALED
     )
     assert cached - _stack_hosts() == set()
 
 
 def test_the_default_cache_takes_no_upstream_that_needs_a_credential() -> None:
     """ECR refuses a docker.io or ghcr.io rule without a Secrets Manager credential."""
-    default = _hosts(render_dial._REGISTRY_CACHE_UPSTREAMS)
+    default = _hosts(render_dial.REGISTRY_CACHE_UPSTREAMS)
     assert default == {"quay.io", "registry.k8s.io", "public.ecr.aws"}
-    assert default.isdisjoint(_hosts(render_dial._REGISTRY_CACHE_CREDENTIALED))
+    assert default.isdisjoint(_hosts(render_dial.REGISTRY_CACHE_CREDENTIALED))
 
 
 def test_no_stack_image_is_a_docker_official_image_on_docker_hub() -> None:
@@ -200,7 +200,7 @@ def test_the_inventory_reaches_every_chart_render_and_both_client_pods() -> None
 
 def test_the_kafka_cli_pulls_through_the_default_cache() -> None:
     """A deploy that names no registry credential still caches the Kafka CLI image."""
-    default = _hosts(render_dial._REGISTRY_CACHE_UPSTREAMS)
+    default = _hosts(render_dial.REGISTRY_CACHE_UPSTREAMS)
     hosts = {_host(repository) for repository in _client_pod_repositories()}
     assert hosts <= default, (
         f"Kafka CLI images from {sorted(hosts - default)} need a credential to cache"

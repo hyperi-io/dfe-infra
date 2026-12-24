@@ -38,6 +38,7 @@ from pathlib import Path
 
 import cloud_run
 import private_file
+import render_dial
 from yaml_subset import YamlSubsetError, at
 from yaml_subset import parse as parse_yaml_subset
 
@@ -45,8 +46,18 @@ OVERLAYS = Path(__file__).resolve().parent / "cycle-backends"
 DEFAULT = "default"
 ENV_PREFIX = "env:"
 
-# One DNS label, short enough to leave <name>-<run> inside the registry cache's 19 characters.
+# One DNS label.
 RUN_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,10}[a-z0-9])?$")
+# Folders under the secrets path that dfe-engine writes and external-secrets pushes to. A teardown deletes all of each.
+SECRET_FOLDERS = ("engine", "pki")
+# ECR takes 30 characters of <namespace>/<upstream>.
+REGISTRY_NAMESPACE_MAX = 29 - max(
+    len(upstream)
+    for upstream in (
+        *render_dial.REGISTRY_CACHE_UPSTREAMS,
+        *render_dial.REGISTRY_CACHE_CREDENTIALED,
+    )
+)
 # The zones a deployment publishes in. dns.private_zone stays, because it answers in the run's own VPC alone.
 ZONES = (
     ("dns", "public_zone"),
@@ -117,16 +128,39 @@ def resolve(tree: Tree, env: Mapping[str, str]) -> Tree:
     return resolved
 
 
+def _run_zones(zones: set[str], run: str) -> dict[str, str]:
+    """Each of a dial's zones to the run's own, which sits beside it and never under it.
+
+    A resolver holding the dial's zone would ask its name servers for a name under it. A zone
+    inside another of the dial's moves with that one.
+    """
+    moved: dict[str, str] = {}
+    for zone in sorted(zones, key=len):
+        parent = next((held for held in moved if zone.endswith(f".{held}")), None)
+        if parent:
+            moved[zone] = zone.removesuffix(parent) + moved[parent]
+        else:
+            moved[zone] = f"{run}-{zone}"
+    return moved
+
+
 def name_overlay(dial: Tree, run: str) -> Tree:
     """The overlay that gives `dial` names no other run of it holds.
 
     Raises:
-        BackendError: `run` is not a short DNS label, or the dial names no deployment.
+        BackendError: `run` is not a short DNS label, names a folder every deployment keeps
+            secrets in, or makes a registry cache name ECR rejects, or the dial names no
+            deployment.
     """
     if not RUN_NAME.match(run):
         raise BackendError(
             f"run name {run!r} must be 1 to 12 lower-case letters, digits or '-', "
             "starting and ending with a letter or digit"
+        )
+
+    if run in SECRET_FOLDERS:
+        raise BackendError(
+            f"run name {run!r} is a folder every deployment keeps secrets in -- choose another"
         )
 
     def text(*path: str) -> str:
@@ -140,14 +174,23 @@ def name_overlay(dial: Tree, run: str) -> Tree:
         f"{cloud_run.SECRETS_PROJECT}/{text('k8s', 'env')}"
     )
     folder, _, state = text("state", "key").rpartition("/")
+    cache = f"{text('registry_cache', 'namespace') or name}-{run}"
+    caches = text("registry_cache", "enabled") != "false"
+    if caches and len(cache) > REGISTRY_NAMESPACE_MAX:
+        raise BackendError(
+            f"run name {run!r} makes the registry cache {cache!r}, {len(cache)} characters, and "
+            f"ECR takes {REGISTRY_NAMESPACE_MAX} -- choose a shorter run name or a shorter "
+            "registry_cache.namespace"
+        )
+    zones = _run_zones({text(*zone) for zone in ZONES if text(*zone)}, run)
     moved = {
         ("metadata", "name"): f"{name}-{run}",
         ("secrets", "ref"): f"{secrets}/{run}",
         ("state", "key"): "/".join(part for part in (folder, run, state) if part),
-        **{zone: f"{run}.{text(*zone)}" for zone in ZONES if text(*zone)},
+        **{zone: zones[text(*zone)] for zone in ZONES if text(*zone)},
     }
-    if namespace := text("registry_cache", "namespace"):
-        moved["registry_cache", "namespace"] = f"{namespace}-{run}"
+    if text("registry_cache", "namespace"):
+        moved["registry_cache", "namespace"] = cache
     overlay: Tree = {}
     for path, value in moved.items():
         node = overlay
