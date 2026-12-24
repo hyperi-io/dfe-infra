@@ -67,10 +67,7 @@ spec:
               value: {{ .Values.kedaShim.port | quote }}
             # Its account mounts no token, so scalo's logs take the namespace from here.
             {{- include "dfe-common.podNamespaceEnv" . | nindent 12 }}
-            {{- with (include "dfe-extras.otelEndpoint" .) }}
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT   # self-monitoring; whole stack -> HyperDX
-              value: {{ . | quote }}
-            {{- end }}
+            {{- include "dfe-engine.otlpEnv" . | nindent 12 }}
             - name: OTEL_SERVICE_NAME
               value: dfe-keda-shim
           volumeMounts:
