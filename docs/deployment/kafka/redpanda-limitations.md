@@ -44,7 +44,9 @@ The `single` profile then runs one Redpanda broker as a plain StatefulSet, with 
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
 
-The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace refuses it. The container's one job is to raise `fs.aio-max-nr`, so set it to 1048576 on each broker node yourself (`cat /proc/sys/fs/aio-max-nr` shows it).
+On `scale` each broker runs on a node of its own, so three brokers need three nodes they can schedule on.
+
+The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace doesn't admit it. Its one job is to raise the node's `fs.aio-max-nr`. A broker starts on the kernel default of 65536 and has full network capacity on up to 5 cores, and the chart gives it 2. With more cores, or on a node that runs other things using async I/O, set it to 1048576 on the node. The broker logs `not have enough AIO capacity` when it runs short.
 
 ## How it differs from Strimzi
 
