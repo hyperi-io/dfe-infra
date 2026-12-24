@@ -24,4 +24,8 @@ data:
         resource-attributes:
           service.name: gnmic
         strip-leading-underscore: true
+        {{- if include "otel-collector.otlpTls" . }}
+        tls:
+          ca-file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
+        {{- end }}
 {{- end }}

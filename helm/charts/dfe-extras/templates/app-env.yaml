@@ -1,0 +1,56 @@
+{{- /* The settings an app's thin-chart extraEnv cannot leave unset, each only while its hop runs TLS: <fullname>-env, read
+       through extraEnvFrom. The loader's and the receiver's are in loader-env.yaml and receiver-env.yaml. */}}
+{{- define "dfe-extras.appEnv" -}}
+{{- $prefix := .Chart.Name | upper | replace "-" "_" -}}
+{{- $transform := hasPrefix "dfe-transform-" .Chart.Name -}}
+{{- $env := include "dfe-extras.otlpTlsEnv" . | fromYaml -}}
+{{- $listener := include "dfe-extras.kafkaListener" . | fromJson -}}
+{{- $tls := (.Values.kafka | default dict).tls | default dict -}}
+{{- if and (include "dfe-common.transportIsBus" .) $tls.bootstrapServers (eq $listener.bootstrapServers $tls.bootstrapServers) -}}
+{{- /* The broker's CA (kafka.tls.caSecretName), on its TLS listener alone. */ -}}
+{{- $ca := "/etc/dfe-kafka-ca/ca.crt" -}}
+{{- if eq .Chart.Name "dfe-archiver" -}}
+{{- /* This name sets trust bundle with it, as KAFKA_SSL_CA_LOCATION does through scalo's KafkaConfig::from_env. */ -}}
+{{- $_ := set $env "DFE_ARCHIVER_KAFKA_TLS_CA_PATHS" $ca -}}
+{{- else if eq .Chart.Name "dfe-transform-elastic" -}}
+{{- $_ := set $env "KAFKA_SSL_CA_LOCATION" $ca -}}
+{{- else -}}
+{{- range $side := ternary (list "SOURCE" "SINK") (list "KAFKA") $transform -}}
+{{- $_ := set $env (printf "%s_%s__TLS__TRUST" $prefix $side) "bundle" -}}
+{{- $_ := set $env (printf "%s_%s__TLS__CA_PATHS" $prefix $side) $ca -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq (include "dfe-common.transport" .) "direct") (ne .Chart.Name "dfe-fetcher") -}}
+{{- /* The Push listener's TLS, and a transform's CA for the loader it pushes to. */ -}}
+{{- $push := printf "%s_%s" $prefix (ternary "SOURCE" "GRPC" $transform) -}}
+{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") -}}
+{{- $mount := include "dfe-extras.tlsMountPath" . -}}
+{{- $_ := set $env (printf "%s__LISTEN_TLS__PROFILE" $push) (include "dfe-extras.tlsProfile" .) -}}
+{{- $_ := set $env (printf "%s__LISTEN_TLS__CERT_FILE" $push) (printf "%s/tls.crt" $mount) -}}
+{{- $_ := set $env (printf "%s__LISTEN_TLS__KEY_FILE" $push) (printf "%s/tls.key" $mount) -}}
+{{- if $transform -}}
+{{- $_ := set $env (printf "%s_SINK__ENDPOINT_TLS__TRUST" $prefix) "bundle" -}}
+{{- $_ := set $env (printf "%s_SINK__ENDPOINT_TLS__CA_PATHS" $prefix) (printf "%s/ca.crt" $mount) -}}
+{{- end -}}
+{{- else -}}
+{{- /* Production refuses a plaintext listener without this. */ -}}
+{{- $_ := set $env (printf "%s__ALLOW_INSECURE_TRANSPORT" $push) "true" -}}
+{{- end -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dfe-common.fullname" . }}-env
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+data:
+  {{- toYaml $env | nindent 2 }}
+{{- end -}}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.appEnv" "charts" (list
+  "dfe-archiver"
+  "dfe-fetcher"
+  "dfe-transform-elastic"
+  "dfe-transform-vector"
+  "dfe-transform-vrl"
+)) }}

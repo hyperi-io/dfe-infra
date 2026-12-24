@@ -61,11 +61,17 @@ spec:
           resources:
             {{- toYaml .Values.gnmic.resources | nindent 12 }}
           volumeMounts:
+            {{- with include "otel-collector.gatewayCaMount" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             - name: config
               mountPath: /etc/gnmic
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- with include "otel-collector.gatewayCaVolume" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "dfe-common.fullname" . }}-gnmic-config

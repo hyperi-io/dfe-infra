@@ -95,6 +95,10 @@ ClickHouse TLS setup the loader cannot dial.
               value: "/etc/dfe-kafka-ca/ca.crt"
             {{- end }}
 {{- end }}
+            {{- range $name, $value := include "dfe-extras.otlpTlsEnv" . | fromYaml }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
             # host:port in one string; hosts and protocol move together, and `__` nests protocol in the figment cascade.
             - name: DFE_LOADER_CLICKHOUSE_HOSTS
               value: {{ include "dfe-loader.clickhouseHosts" . | quote }}

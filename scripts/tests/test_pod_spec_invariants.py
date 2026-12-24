@@ -102,12 +102,11 @@ def extras_components() -> list[str]:
 
 def integration_values(component: str) -> tuple[Path, ...]:
     """The per-app layers layer2-apps.yaml adds for a component on the local cloud."""
-    service = "hyperdx" if component == "dfe-hyperdx" else component
     apps = VALUES / "apps"
     return (
         apps / "_common.yaml",
-        apps / service / "values.yaml",
-        apps / service / "local.yaml",
+        apps / component / "values.yaml",
+        apps / component / "local.yaml",
     )
 
 

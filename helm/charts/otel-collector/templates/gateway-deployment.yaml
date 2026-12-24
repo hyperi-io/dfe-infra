@@ -86,6 +86,11 @@ spec:
               mountPath: /etc/otel
             - name: tmp
               mountPath: /tmp
+            {{- if include "otel-collector.gatewayTls" . }}
+            - name: otlp-tls
+              mountPath: {{ include "otel-collector.otlpTlsDir" . }}
+              readOnly: true
+            {{- end }}
             {{- if include "otel-collector.clickhouseCAKind" . }}
             - name: clickhouse-ca
               mountPath: {{ include "otel-collector.clickhouseCADir" . }}
@@ -107,6 +112,13 @@ spec:
             name: {{ include "dfe-common.fullname" . }}-config
         - name: tmp
           emptyDir: {}
+        {{- if include "otel-collector.gatewayTls" . }}
+        # Required, so the pod waits for cert-manager.
+        - name: otlp-tls
+          secret:
+            secretName: {{ include "dfe-common.fullname" . }}-gateway-tls
+            defaultMode: 0440
+        {{- end }}
         {{- if eq (include "otel-collector.clickhouseCAKind" .) "secret" }}
         # Required, so the pod waits for the CA and does not crashloop on a certificate error.
         - name: clickhouse-ca

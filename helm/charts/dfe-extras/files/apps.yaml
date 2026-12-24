@@ -336,6 +336,8 @@ apps:
       config.kafka.sasl.password: DFE_RECEIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl.mechanism: DFE_RECEIVER_KAFKA_SASL_MECHANISM
       config.loader.transport: configOverrides.loader.transport
+      config.loader.grpc_tls.trust: DFE_RECEIVER_LOADER__GRPC_TLS__TRUST
+      config.loader.grpc_tls.ca_paths: DFE_RECEIVER_LOADER__GRPC_TLS__CA_PATHS
       # The push listener also opens the contract's grpc port, and the spool
       # switch also mounts its spool writable path.
       config.grpc.enabled: configOverrides.grpc.enabled
@@ -390,6 +392,9 @@ apps:
     # outrank the config file.
     deployment_owned:
       config.grpc.allow_insecure_transport: DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT
+      config.grpc.listen_tls.profile: DFE_LOADER_GRPC__LISTEN_TLS__PROFILE
+      config.grpc.listen_tls.cert_file: DFE_LOADER_GRPC__LISTEN_TLS__CERT_FILE
+      config.grpc.listen_tls.key_file: DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE
       config.transport: DFE_LOADER_TRANSPORT
       config.grpc.listen: DFE_LOADER_GRPC__LISTEN
       config.kafka.brokers: DFE_LOADER_KAFKA_BROKERS
@@ -453,11 +458,16 @@ apps:
     # DFE_ARCHIVER_*, this app's flat-env contract (core config.rs). Pre-prefix
     # names still work through a startup shim that warns.
     deployment_owned:
-      config.grpc.allow_insecure_transport: DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT
+      config.grpc.allow_insecure_transport: DFE_ARCHIVER_GRPC__ALLOW_INSECURE_TRANSPORT
+      config.grpc.listen_tls.profile: DFE_ARCHIVER_GRPC__LISTEN_TLS__PROFILE
+      config.grpc.listen_tls.cert_file: DFE_ARCHIVER_GRPC__LISTEN_TLS__CERT_FILE
+      config.grpc.listen_tls.key_file: DFE_ARCHIVER_GRPC__LISTEN_TLS__KEY_FILE
       config.transport: DFE_ARCHIVER_TRANSPORT
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
       config.kafka.security_protocol: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
+      # Sets kafka.tls.trust to bundle as well.
+      config.kafka.tls.ca_paths: DFE_ARCHIVER_KAFKA_TLS_CA_PATHS
       config.kafka.sasl_username: DFE_ARCHIVER_KAFKA_SASL_USER
       config.kafka.sasl_password: DFE_ARCHIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl_mechanism: DFE_ARCHIVER_KAFKA_SASL_MECHANISM
@@ -563,6 +573,8 @@ apps:
     # is not here: its variable renders empty once the overlay names one.
     deployment_owned:
       config.kafka.tls.enabled: DFE_FETCHER_KAFKA_SECURITY_PROTOCOL
+      config.kafka.tls.trust: DFE_FETCHER_KAFKA__TLS__TRUST
+      config.kafka.tls.ca_paths: DFE_FETCHER_KAFKA__TLS__CA_PATHS
       config.kafka.sasl.username: DFE_FETCHER_KAFKA_SASL_USER
       config.kafka.sasl.password: DFE_FETCHER_KAFKA_SASL_PASSWORD
       config.kafka.sasl.mechanism: DFE_FETCHER_KAFKA_SASL_MECHANISM
@@ -638,6 +650,11 @@ apps:
     # outranks the config file.
     deployment_owned:
       config.source.allow_insecure_transport: DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT
+      config.source.listen_tls.profile: DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__PROFILE
+      config.source.listen_tls.cert_file: DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__CERT_FILE
+      config.source.listen_tls.key_file: DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__KEY_FILE
+      config.sink.endpoint_tls.trust: DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__TRUST
+      config.sink.endpoint_tls.ca_paths: DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__CA_PATHS
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
@@ -654,6 +671,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VRL_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VRL_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VRL_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VRL_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
@@ -716,6 +737,11 @@ apps:
     # outranks the config file.
     deployment_owned:
       config.source.allow_insecure_transport: DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT
+      config.source.listen_tls.profile: DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__PROFILE
+      config.source.listen_tls.cert_file: DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__CERT_FILE
+      config.source.listen_tls.key_file: DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__KEY_FILE
+      config.sink.endpoint_tls.trust: DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__TRUST
+      config.sink.endpoint_tls.ca_paths: DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__CA_PATHS
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
@@ -733,6 +759,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VECTOR_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VECTOR_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VECTOR_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VECTOR_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM
@@ -789,7 +819,12 @@ apps:
     # The source's broker list, applied after the file is read. The bare KAFKA_*
     # the bus profiles set reach scalo's KafkaConfig rather than the config file.
     deployment_owned:
-      config.source.allow_insecure_transport: DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT
+      config.source.allow_insecure_transport: DFE_TRANSFORM_ELASTIC_SOURCE__ALLOW_INSECURE_TRANSPORT
+      config.source.listen_tls.profile: DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__PROFILE
+      config.source.listen_tls.cert_file: DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__CERT_FILE
+      config.source.listen_tls.key_file: DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__KEY_FILE
+      config.sink.endpoint_tls.trust: DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__TRUST
+      config.sink.endpoint_tls.ca_paths: DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__CA_PATHS
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.brokers: DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS

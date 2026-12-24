@@ -19,7 +19,7 @@ metadata:
 ---
 apiVersion: v1
 binaryData:
-  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cDovL2RmZS1sb2FkZXI6NjAwMAogIHRyYW5zcG9ydDogZGlyZWN0CnNvdXJjZToKICB0cmFuc3BvcnQ6IGRpcmVjdAo=
+  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cHM6Ly9kZmUtbG9hZGVyOjYwMDAKICB0cmFuc3BvcnQ6IGRpcmVjdApzb3VyY2U6CiAgdHJhbnNwb3J0OiBkaXJlY3QK
 kind: ConfigMap
 metadata:
   labels:
@@ -69,6 +69,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-elastic-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
@@ -94,7 +95,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c86f913175a2c7bb254a25de36f1bc604dc04edc0cb12abc320b25bd8bc69f75
+        checksum/config: 81bc3fc2bd6a003afc72f44a82bc380db73941d52cfaf1dd1d027b673fcc92ea
         prometheus.io/path: /metrics
         prometheus.io/port: '9090'
         prometheus.io/scrape: 'true'
@@ -126,8 +127,6 @@ spec:
         env:
         - name: APP_ENV
           value: dev
-        - name: DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT
-          value: 'true'
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: ''
         - name: POD_NAMESPACE
@@ -142,6 +141,9 @@ spec:
           value: /var/lib/dfe/geoip=512Mi,/var/spool/scalo/dlq=1Gi
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-elastic-env
         image: registry.example.com/dfe/dfe-transform-elastic:<pin:apps.dfe-transform-elastic>@<pin:digests.dfe-transform-elastic>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -321,3 +323,58 @@ spec:
       value: '70'
     metricType: Utilization
     type: cpu
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__TRUST: bundle
+  DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_TRANSFORM_ELASTIC_SOURCE__LISTEN_TLS__PROFILE: cnsa2
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-elastic
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-elastic>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-elastic-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-transform-elastic-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-elastic
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-elastic>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-elastic-tls
+spec:
+  commonName: dfe-transform-elastic
+  dnsNames:
+  - dfe-transform-elastic
+  - dfe-transform-elastic.dfe
+  - dfe-transform-elastic.dfe.svc
+  - dfe-transform-elastic.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-transform-elastic-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

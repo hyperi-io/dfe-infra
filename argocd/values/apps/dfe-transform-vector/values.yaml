@@ -15,6 +15,15 @@ fileSets:
     mountPath: /etc/dfe-transform-vector/data
     files: []
 
+# dfe-extras' app-env.yaml.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-env'
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-transform-vector-env
+
 extraEnv:
   # Outranks the config file. An empty value reads as unset.
   DFE_TRANSFORM_VECTOR_TRANSFORMS_DIR: '{{ with .Values.fileSets.transforms.files }}{{ $.Values.fileSets.transforms.mountPath }}{{ end }}'

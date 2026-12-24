@@ -37,7 +37,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_dfe_extras import ENV_CONFIGMAP
 
 from _gate import PROFILES
 from _weave import CONTRACTS, REPO_ROOT, render_extras
@@ -68,6 +67,7 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
             "KAFKA_SASL_MECHANISM",
             "KAFKA_SASL_USERNAME",
             "KAFKA_SASL_PASSWORD",
+            "KAFKA_SSL_CA_LOCATION",
         )
     },
 }
@@ -78,8 +78,12 @@ YIELDS_TO_THE_OVERLAY: dict[str, dict[str, str]] = {
     "dfe-fetcher": {"DFE_FETCHER_KAFKA_BROKERS": "config.kafka.brokers"},
 }
 
-# The env ConfigMaps carry some variables only on a TLS broker listener.
-INFRA_VARIANTS = (None, {"kafka": {"securityProtocol": "SASL_SSL"}})
+# The env ConfigMaps carry some variables only on a TLS broker listener, and others only off TLS.
+INFRA_VARIANTS = (
+    None,
+    {"kafka": {"securityProtocol": "SASL_SSL"}},
+    {"inClusterTls": {"enabled": False}},
+)
 CLOUDS = ("local", "aws")
 
 _MISSING = object()
@@ -180,9 +184,7 @@ def _secret_env(service: str, *, required_only: bool) -> set[str]:
 
 @functools.cache
 def _env_configmap(service: str) -> frozenset[str]:
-    """Every name the service's dfe-extras <fullname>-env ConfigMap sets, any profile."""
-    if service not in ENV_CONFIGMAP:
-        return frozenset()
+    """Every name the service's dfe-extras *-env ConfigMaps set, any profile."""
     found: set[str] = set()
     for profile in PROFILES:
         for cloud in CLOUDS:
@@ -196,7 +198,13 @@ def _env_configmap(service: str) -> frozenset[str]:
 
 
 def _not_app_config(service: str) -> dict[str, str]:
-    return {**NOT_APP_CONFIG["*"], **NOT_APP_CONFIG.get(service, {})}
+    prefix = service.upper().replace("-", "_")
+    telemetry = {
+        f"{prefix}_{section}__TLS__{leaf}": "scalo's telemetry client, which no app contract declares"
+        for section in ("METRICS__OTEL", "OTEL_TRACING")
+        for leaf in ("TRUST", "CA_PATHS")
+    }
+    return {**NOT_APP_CONFIG["*"], **telemetry, **NOT_APP_CONFIG.get(service, {})}
 
 
 # ----------------------------------------------------------- direction one

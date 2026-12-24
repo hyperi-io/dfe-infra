@@ -16,6 +16,17 @@ secrets:
   clickhouse:
     enabled: false
 
+# With inClusterTls.hyperdx off, each goes back to HTTP.
+startupProbe:
+  httpGet:
+    scheme: HTTPS
+livenessProbe:
+  httpGet:
+    scheme: HTTPS
+readinessProbe:
+  httpGet:
+    scheme: HTTPS
+
 extraEnv:
   # The collector's OTLP/HTTP port, which the image exports to with no protocol set.
   OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'

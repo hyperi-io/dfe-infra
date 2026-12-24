@@ -7,6 +7,15 @@ versionCheck:
 # An image that spools to a relative path still finds a writable one.
 workingDir: /tmp
 
+# dfe-extras' app-env.yaml.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-env'
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-archiver-env
+
 extraEnv:
   DFE_ARCHIVER_SPOOL_DIR: /var/spool/dfe/archiver
   # Env beats the config file, and an empty value reads as unset.
@@ -26,7 +35,7 @@ secrets:
 extraVolumes:
   - name: archive
     emptyDir: {}
-  # Optional: dfe-extras issues it only where the gRPC hops run TLS.
+  # Optional: dfe-extras issues it only where the Push or OTLP hop runs TLS.
   - name: dfe-tls
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'

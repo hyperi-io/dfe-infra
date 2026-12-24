@@ -136,6 +136,22 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             - name: DFE_LOCAL_AUTH_PAGES
               value: "true"
             {{- end }}
+            {{- $tls := eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true" }}
+            {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
+            {{- $scheme := dig "httpGet" "scheme" "HTTP" (get $.Values $probe | default dict) }}
+            {{- if ne $scheme (ternary "HTTPS" "HTTP" $tls) }}
+            {{- fail (printf "dfe-hyperdx: %s dials %s, and inClusterTls.hyperdx makes the port %s -- set %s.httpGet.scheme to match in the deploy repo's apps/dfe-hyperdx values" $probe $scheme (ternary "HTTPS" "HTTP" $tls) $probe) }}
+            {{- end }}
+            {{- end }}
+            {{- if $tls }}
+            # One pair serves the app's 8080 and the API's 8000. HyperDX reads it again every 30 seconds.
+            - name: HYPERDX_TLS_CERT_PATH
+              value: {{ printf "%s/tls.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+            - name: HYPERDX_TLS_KEY_PATH
+              value: {{ printf "%s/tls.key" (include "dfe-extras.tlsMountPath" .) | quote }}
+            - name: HYPERDX_TLS_PROFILE
+              value: {{ include "dfe-extras.tlsProfile" . | quote }}
+            {{- end }}
             # Post-login redirects and the session cookie anchor on this URL;
             # the image's localhost default breaks both behind the gateway.
             - name: FRONTEND_URL

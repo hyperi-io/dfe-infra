@@ -51,7 +51,7 @@ Every service boots with an opt-out release check, described under [version pins
 - `required: true` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback, and a deployment with no CA stays on them.
 - There is no `verify` key. Every client verifies the server certificate, and dfe-engine, dfe-loader and the otel collector fail to render with `clickhouse.tls.verify` set (dfe-engine also with `clickhouse.verify`).
 - `issuerRef` is an explicit issuer (estate PKI, AWS Private CA, a corporate CA), set in the deploy repo's `infra/common.yaml`. It must sign for in-cluster Service names, which public ACME can't. Empty signs with the internal CA.
-- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP.
+- `internalCA.present` is `true` here because every cluster runs the internal-ca chart. A chart rendered outside the stack defaults it to `false` and serves HTTP. A deployment that sets it `false` with no `inClusterTls.issuerRef` also sets `httpGet.scheme: HTTP` on dfe-hyperdx's three probes, or the render fails and names them.
 - `ca` is where a client reads the signing CA in the client's namespace. A corporate bundle goes in `configMapName`, and both empty trusts the image's system roots.
 
 ## Engine TLS exceptions
@@ -72,7 +72,7 @@ AWS carves out the link-local range and nothing else. Pods take VPC addresses fr
 
 `mesh.enabled` puts a Gateway API listener in front of every pool so a sender doesn't pin itself to one pod ([the mesh tier](composition.md#the-mesh-tier)). Only the mesh profile turns it on, because brokered tiers balance through the consumer group.
 
-- The mesh Gateway is a second one, because the edge Gateway terminates TLS for browsers under OIDC policies and the mesh carries cleartext HTTP/2 between pods. It has one hostname-less listener, since each pool's route has its own, and accepts GRPCRoute alone. Its proxy is ClusterIP, because the edge class's LoadBalancer would put a public address in front of the data plane, and runs `mesh.proxy.replicas` replicas because every record crosses it.
+- The mesh Gateway is a second one, because the edge Gateway terminates TLS for browsers under OIDC policies and the mesh carries gRPC between pods on certificates from the in-cluster CA. It has one hostname-less listener, since each pool's route has its own, and accepts GRPCRoute alone. Its proxy is ClusterIP, because the edge class's LoadBalancer would put a public address in front of the data plane, and runs `mesh.proxy.replicas` replicas because every record crosses it.
 - `mesh.loadBalancer.type` is round robin, because every push is one unary RPC of about one batch. `mesh.keepalive` is an HTTP/2 PING on both sides of the proxy, because one connection carries every request and a silently dead one (a conntrack expiry, a node dropping out) has to be found by PING and not the next batch.
 - `gateway.className` names the implementation. `dfe-envoy` is the in-cluster Envoy Gateway the deployment runs at its edge, and a cloud's Gateway API class swaps in where the class name is the whole difference.
 - `gateway.namespace` is where the Gateway and its proxy pods live, and the namespace half of every pool's mesh hostname, because each pool alias is a Service there that selects those pods. `proxySelector` uses Envoy Gateway's ownership labels, and another implementation supplies its equivalents.

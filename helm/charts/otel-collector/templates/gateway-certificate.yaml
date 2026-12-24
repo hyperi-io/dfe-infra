@@ -1,0 +1,33 @@
+{{- if include "otel-collector.gatewayTls" . }}
+{{- $name := printf "%s-gateway" (include "dfe-common.fullname" .) }}
+{{- $tls := .Values.inClusterTls }}
+# The gateway's OTLP/gRPC certificate, named for its Service in every in-cluster spelling. Its CA verifies dfe-hyperdx.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-tls
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # Issued before the pods that mount it start.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: {{ $name }}-tls
+  commonName: {{ $name }}
+  dnsNames:
+    - {{ $name }}
+    - {{ $name }}.{{ .Release.Namespace }}
+    - {{ $name }}.{{ .Release.Namespace }}.svc
+    - {{ $name }}.{{ .Release.Namespace }}.svc.cluster.local
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    name: {{ dig "issuerRef" "name" "" $tls | default (dig "tls" "internalCA" "issuerName" "dfe-internal-ca" (.Values.clickhouse | default dict)) }}
+    kind: {{ dig "issuerRef" "kind" "ClusterIssuer" $tls }}
+    group: cert-manager.io
+{{- end }}

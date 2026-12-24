@@ -7,6 +7,15 @@ secrets:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
 
 # Optional: dfe-extras issues it only where the gRPC hops run TLS.
+# dfe-extras' app-env.yaml.
+extraEnvFrom:
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-env'
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-transform-elastic-env
+
 extraVolumes:
   - name: dfe-tls
     secret:

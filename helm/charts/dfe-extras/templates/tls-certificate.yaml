@@ -1,11 +1,13 @@
-{{- define "dfe-extras.tls.grpc" -}}
-{{- if and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- define "dfe-extras.tls.app" -}}
+{{- $push := and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- if or $push (include "dfe-extras.otlpTlsEnv" .) -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
 {{- define "dfe-extras.tls.engine" -}}
 {{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles. */ -}}
-{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- $push := and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
+{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) $push -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
@@ -20,7 +22,8 @@
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
-{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.grpc" "charts" (list
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.app" "charts" (list
+  "dfe-fetcher"
   "dfe-receiver"
   "dfe-loader"
   "dfe-archiver"

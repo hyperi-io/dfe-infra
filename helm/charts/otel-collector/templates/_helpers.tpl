@@ -265,3 +265,80 @@ that names a source it cannot read fails the render.
 {{- fail "gnmic.enabled is true and gnmic.targets is empty -- gnmic exits with no device to subscribe to, so name at least one" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+otel-collector.inClusterTls -- "true" when hop (dict "ctx" . "hop" "otlp" | "hyperdx") runs TLS: inClusterTls.enabled,
+the hop's own switch, and a CA to sign with (inClusterTls.issuerRef, or the internal CA). dfe-extras applies the same rule.
+*/}}
+{{- define "otel-collector.inClusterTls" -}}
+{{- $values := .ctx.Values -}}
+{{- $tls := $values.inClusterTls | default dict -}}
+{{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false ($values.clickhouse | default dict))) "true") -}}
+{{- if and $ca (eq (toString $tls.enabled) "true") (eq (toString (get $tls .hop)) "true") -}}true{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS.
+*/}}
+{{- define "otel-collector.otlpTls" -}}
+{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
+{{- end }}
+
+{{/*
+otel-collector.hyperdxTls -- "true" when the dfe-services job scrapes dfe-hyperdx over HTTPS.
+*/}}
+{{- define "otel-collector.hyperdxTls" -}}
+{{- if .Values.clusterTelemetry.dfeServices.enabled -}}
+{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "hyperdx") -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve 4317, or for the CA it scrapes with.
+*/}}
+{{- define "otel-collector.gatewayTls" -}}
+{{- if or (include "otel-collector.otlpTls" .) (include "otel-collector.hyperdxTls" .) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.otlpTlsDir -- where the gateway mounts its certificate, and each agent the CA it verifies it with.
+*/}}
+{{- define "otel-collector.otlpTlsDir" -}}
+/etc/otel-tls
+{{- end }}
+
+{{/*
+otel-collector.gatewayClientTls -- the tls block of an exporter that dials the gateway on 4317.
+*/}}
+{{- define "otel-collector.gatewayClientTls" -}}
+tls:
+  {{- if include "otel-collector.otlpTls" . }}
+  ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
+  min_version: "1.3"
+  {{- else }}
+  insecure: true
+  {{- end }}
+{{- end }}
+
+{{/*
+otel-collector.gatewayCaVolume, otel-collector.gatewayCaMount -- the CA alone, for an agent that dials the gateway.
+Required, so the pod waits for cert-manager.
+*/}}
+{{- define "otel-collector.gatewayCaVolume" -}}
+{{- if include "otel-collector.otlpTls" . -}}
+- name: gateway-ca
+  secret:
+    secretName: {{ include "dfe-common.fullname" . }}-gateway-tls
+    defaultMode: 0440
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+{{- end }}
+{{- define "otel-collector.gatewayCaMount" -}}
+{{- if include "otel-collector.otlpTls" . -}}
+- name: gateway-ca
+  mountPath: {{ include "otel-collector.otlpTlsDir" . }}
+  readOnly: true
+{{- end -}}
+{{- end }}
