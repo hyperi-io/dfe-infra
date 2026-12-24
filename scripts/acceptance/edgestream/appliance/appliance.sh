@@ -13,6 +13,7 @@
 set -euo pipefail
 
 TABLE=200
+CONSOLE=/etc/ssl/private/console
 case "${PROTOCOL}" in
   wireguard) IFACE="hub" ;;
   openvpn) IFACE="tun-es-hub" ;;
@@ -60,10 +61,21 @@ down() {
   fi
 }
 
+# The Hub's own ssh and web console, on keys this appliance alone has and keeps over a reboot.
+admin_ports() {
+  if [[ ! -f "${CONSOLE}.crt" ]]; then
+    ssh-keygen -q -t ecdsa -b 384 -N "" -f /etc/ssh/ssh_host_ecdsa_key
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -noenc -days 2 \
+      -subj "/CN=$(hostname)" -keyout "${CONSOLE}.key" -out "${CONSOLE}.crt" 2>/dev/null
+  fi
+  mkdir -p /run/sshd
+  /usr/sbin/sshd -h /etc/ssh/ssh_host_ecdsa_key
+  openssl s_server -accept 443 -cert "${CONSOLE}.crt" -key "${CONSOLE}.key" -www >/dev/null 2>&1 &
+}
+
 case "${1:-}" in
   run)
-    # The Hub's own web console, which another appliance must not reach.
-    nc -lk 443 >/dev/null 2>&1 &
+    admin_ports
     [[ -z "${IFACE}" ]] || up || true
     exec sleep infinity
     ;;

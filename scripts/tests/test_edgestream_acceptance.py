@@ -11,6 +11,7 @@
 import importlib.machinery
 import importlib.util
 import io
+import re
 import sys
 import tarfile
 from pathlib import Path
@@ -82,6 +83,12 @@ class Box:
         if self._stops:
             self._address = ""
         return self._stops, "" if self._stops else "hub is not a WireGuard interface"
+
+    def read(self, path: str) -> str:
+        return {
+            steps.SSH_HOST_KEY: "ecdsa-sha2-nistp384 OWN root@box\n",
+            steps.CONSOLE_CERTIFICATE: "own certificate\n",
+        }[path]
 
     def connects(self, address: str, port: int) -> bool:
         return (address, port) in self._opens
@@ -317,6 +324,122 @@ def test_a_revocation_stops_one_appliance_and_not_the_other(
     )
     assert verdict is held
     assert said in detail
+
+
+# --- the admin path -----------------------------------------------------------------
+
+KUBE = ["kubectl", "--context", "a-context"]
+HUB = """
+import sys, time
+if "gone" in sys.argv:
+    sys.exit("dfe-ops bastion: no live tunnel for 'gone'")
+if "rolled" in sys.argv:
+    sys.exit('dfe-ops bastion: pods "dfe-culvert-0" not found')
+flags = "--context" in sys.argv and "kubectl" not in sys.argv
+print("starting", file=sys.stderr)
+print(f"127.0.0.1:{4000 + flags} reaches", *sys.argv[1:], file=sys.stderr, flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.fixture
+def a_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for `dfe-ops bastion hub`: it listens, or says why it can't."""
+    script = tmp_path / "dfe-ops"
+    script.write_text(HUB, encoding="utf-8")
+    monkeypatch.setattr(steps, "DFE_OPS", script)
+
+
+@pytest.mark.usefixtures("a_hub")
+def test_the_hub_runs_on_the_suites_cluster_and_stops_with_its_row() -> None:
+    with steps.bastion_hub(KUBE, "box", 22) as port:
+        assert port == 4001
+    with (
+        pytest.raises(steps.SuiteError, match="no live tunnel for 'gone'"),
+        steps.bastion_hub(KUBE, "gone", 22),
+    ):
+        pass
+
+
+@pytest.mark.usefixtures("a_hub")
+def test_a_hub_that_hangs_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(steps, "HUB_DEADLINE", 0.5)
+    monkeypatch.setattr(steps, "LISTENING", re.compile("never said"))
+    with (
+        pytest.raises(steps.SuiteError, match="reaches"),
+        steps.bastion_hub(KUBE, "box", 22),
+    ):
+        pass
+
+
+@pytest.mark.usefixtures("a_hub")
+@pytest.mark.parametrize(
+    ("key", "certificate", "held", "said"),
+    [
+        ("ecdsa-sha2-nistp384 OWN", "own certificate", True, "own keys"),
+        ("ecdsa-sha2-nistp384 OTHER", "own certificate", False, "host key"),
+        ("ecdsa-sha2-nistp384 OWN", "another certificate", False, "certificate"),
+    ],
+)
+def test_the_admin_path_ends_at_the_appliance_named(
+    key: str,
+    certificate: str,
+    held: bool,
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(steps, "served_host_key", lambda _port: key)
+    monkeypatch.setattr(steps, "served_certificate", lambda _port: certificate)
+    verdict, detail = steps.administered(KUBE, Box())
+    assert verdict is held
+    assert said in detail
+
+
+@pytest.mark.usefixtures("a_hub")
+@pytest.mark.parametrize(
+    ("gone", "kept", "held", "said"),
+    [
+        ("gone", "kept", True, "no live tunnel for 'gone'"),
+        ("still-there", "kept", False, "still reaches still-there"),
+        ("rolled", "kept", False, "not found"),
+        ("gone", "gone", False, "no live tunnel"),
+    ],
+    ids=["cut off", "still reached", "another failure", "nothing is reached"],
+)
+def test_a_revoked_appliance_is_out_of_the_hubs_reach(
+    gone: str, kept: str, held: bool, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        steps, "served_host_key", lambda _port: "ecdsa-sha2-nistp384 OWN"
+    )
+    monkeypatch.setattr(steps, "served_certificate", lambda _port: "own certificate")
+    boxes = Box(), Box()
+    for box, name in zip(boxes, (gone, kept), strict=True):
+        box.name = name
+    verdict, detail = steps.cut_off(KUBE, *boxes)
+    assert verdict is held
+    assert said in detail
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "127.0.0.1 ecdsa-sha2-nistp384 OWN\n",
+        "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.0p2\n127.0.0.1 ecdsa-sha2-nistp384 OWN\n",
+        "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.0p2\n",
+    ],
+    ids=["key alone", "banner first", "no key"],
+)
+def test_the_host_key_is_read_past_the_banner(
+    said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = steps.subprocess.CompletedProcess([], 0, said, "")
+    monkeypatch.setattr(steps.subprocess, "run", lambda *_args, **_kw: done)
+    if "OWN" in said:
+        assert steps.served_host_key(2222) == "ecdsa-sha2-nistp384 OWN"
+        return
+    with pytest.raises(steps.SuiteError, match="no ssh host key"):
+        steps.served_host_key(2222)
 
 
 # --- the stage ----------------------------------------------------------------------

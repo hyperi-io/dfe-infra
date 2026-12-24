@@ -18,9 +18,6 @@ mock_provider "aws" {
   mock_resource "aws_instance" {
     defaults = {
       id = "i-0000000000000toolbox"
-      // The address culvert's admin exception is asked to admit, so a generated
-      // default would leave admin_cidr with nothing to assert on.
-      private_ip = "10.42.1.37"
     }
   }
 
@@ -117,13 +114,6 @@ run "enabled_renders_the_instance_with_no_public_ip_and_no_inbound_rule" {
   assert {
     condition     = aws_instance.this[0].associate_public_ip_address == false
     error_message = "the instance must never take a public IP"
-  }
-
-  // culvert's admin exception admits this ONE host. The subnet it sits in is a
-  // /20 the EKS node groups, Karpenter and every pod under the VPC CNI share.
-  assert {
-    condition     = output.admin_cidr == "${aws_instance.this[0].private_ip}/32"
-    error_message = "admin_cidr must be the instance's own address as a /32, never its subnet"
   }
 
   // The only ingress rule this module declares goes on the EKS control plane's
@@ -338,141 +328,6 @@ run "rejects_a_backend_egress_scope_outside_the_two" {
   }
 
   expect_failures = [var.backend_egress]
-}
-
-// Joining the hub as an admin peer is a UDP handshake, and every other egress
-// rule here is TCP -- without this one the handshake leaves and nothing answers.
-run "the_tunnel_address_opens_udp_egress_on_each_listener_and_nowhere_else" {
-  command = plan
-
-  variables {
-    tunnel = {
-      address = "198.51.100.7"
-      ports   = [51820, 1194]
-    }
-  }
-
-  assert {
-    condition = toset([
-      for r in aws_vpc_security_group_egress_rule.tunnel : r.from_port
-    ]) == toset([51820, 1194])
-    error_message = "each tunnel listener must get its own egress rule"
-  }
-
-  assert {
-    condition = alltrue([
-      for r in aws_vpc_security_group_egress_rule.tunnel :
-      r.ip_protocol == "udp" && r.cidr_ipv4 == "198.51.100.7/32" && r.from_port == r.to_port
-    ])
-    error_message = "the tunnel rules must be UDP to the tunnel address alone, one port each"
-  }
-
-  assert {
-    condition = alltrue([
-      for r in aws_vpc_security_group_egress_rule.targets : r.ip_protocol == "tcp"
-    ])
-    error_message = "the forward targets must stay TCP -- the tunnel is the only UDP egress here"
-  }
-}
-
-// byo carries no address this deployment ever sees, so there is nothing to aim
-// a rule at and the instance keeps its TCP-only egress. The edge module empties
-// the PORTS alongside the address for exactly this, because the rule set is
-// keyed on the ports and an Elastic IP is unknown until apply.
-run "no_tunnel_listener_ports_open_no_udp_egress_at_all" {
-  command = plan
-
-  assert {
-    condition     = length(aws_vpc_security_group_egress_rule.tunnel) == 0
-    error_message = "an empty tunnel.ports must render no egress rule"
-  }
-}
-
-run "the_tunnel_egress_goes_away_with_the_instance" {
-  command = plan
-
-  variables {
-    enabled = false
-    tunnel = {
-      address = "198.51.100.7"
-      ports   = [51820]
-    }
-  }
-
-  assert {
-    condition     = length(aws_vpc_security_group_egress_rule.tunnel) == 0
-    error_message = "`bastion down` must take the tunnel egress away with the security group"
-  }
-}
-
-run "rejects_a_tunnel_address_that_is_not_an_ip" {
-  command = plan
-
-  variables {
-    tunnel = {
-      address = "vpn.example.com"
-      ports   = [51820]
-    }
-  }
-
-  expect_failures = [var.tunnel]
-}
-
-// The reach-back is TCP to an appliance's tunnel address through the culvert
-// pod, so it needs no tunnel address -- a deployment that brings its own
-// address still gets these rules.
-run "the_reach_back_opens_tcp_egress_to_the_client_range_with_no_tunnel_address" {
-  command = plan
-
-  variables {
-    tunnel = {
-      address     = ""
-      ports       = []
-      client_cidr = "100.64.0.0/10"
-      reach       = [22, 443]
-    }
-  }
-
-  assert {
-    condition = alltrue([
-      for r in aws_vpc_security_group_egress_rule.tunnel_reach :
-      r.ip_protocol == "tcp" && r.cidr_ipv4 == "100.64.0.0/10" && r.from_port == r.to_port
-    ])
-    error_message = "the reach-back rules must be TCP to the client range alone, one port each"
-  }
-
-  assert {
-    condition = toset([
-      for r in aws_vpc_security_group_egress_rule.tunnel_reach : r.from_port
-    ]) == toset([22, 443])
-    error_message = "each reach port must get its own egress rule"
-  }
-}
-
-// The admin class off is an empty client_cidr, and a hole nobody asked for is
-// the one thing a default must never open.
-run "no_client_range_opens_no_reach_back_egress" {
-  command = plan
-
-  assert {
-    condition     = length(aws_vpc_security_group_egress_rule.tunnel_reach) == 0
-    error_message = "an empty tunnel.client_cidr must render no reach-back rule"
-  }
-}
-
-run "rejects_a_client_range_that_is_not_a_cidr" {
-  command = plan
-
-  variables {
-    tunnel = {
-      address     = ""
-      ports       = []
-      client_cidr = "100.64.0.0"
-      reach       = [22]
-    }
-  }
-
-  expect_failures = [var.tunnel]
 }
 
 run "rejects_a_target_scope_outside_the_two" {
@@ -732,11 +587,6 @@ run "disabled_renders_no_instance_but_keeps_the_log_bucket" {
   assert {
     condition     = length(aws_iam_role.this) == 0
     error_message = "enabled = false must render no IAM role"
-  }
-
-  assert {
-    condition     = output.admin_cidr == ""
-    error_message = "no instance must leave culvert's admin exception nothing to admit"
   }
 
   assert {

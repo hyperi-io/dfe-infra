@@ -536,15 +536,6 @@ module "toolbox" {
   targets        = local.toolbox_targets
   backend_egress = local.toolbox_backend_egress
 
-  // For `dfe-ops bastion join`. Empty unless the edge module built a forwarder, which renders no egress rule.
-  // join/flatten rather than one(): a disabled edge would hand the module a null address and fail its validation.
-  tunnel = {
-    address     = join("", module.edge[*].tunnel_address)
-    ports       = flatten(module.edge[*].tunnel_listener_ports)
-    client_cidr = var.edge.tunnel.admin_peer.enabled ? var.edge.tunnel.client_cidr : ""
-    reach       = var.edge.tunnel.admin_peer.reach
-  }
-
   // The module adds one 443 ingress rule on this group and removes it on `bastion down`.
   eks_cluster_security_group_id = module.cluster.cluster_security_group_id
 

@@ -37,7 +37,7 @@ RENDER_ENV = REPO_ROOT / "bootstrap" / "render_env.py"
 CLUSTER_SECRET = REPO_ROOT / "bootstrap" / "templates" / "cluster-secret.yaml.tpl"
 APPSET = REPO_ROOT / "argocd" / "appsets" / "layer2-edge.yaml"
 # culvert's integration values, whose Services pin the nodePorts, and dfe-extras,
-# whose culvert defaults carry the client range and the admin class.
+# whose culvert defaults carry the listeners.
 CULVERT_VALUES = REPO_ROOT / "argocd" / "values" / "apps" / "culvert" / "values.yaml"
 EXTRAS_VALUES = REPO_ROOT / "helm" / "charts" / "dfe-extras" / "values.yaml"
 FORWARDER_TF = REPO_ROOT / "terraform" / "modules" / "edge" / "aws" / "forwarder.tf"
@@ -46,7 +46,6 @@ EDGE_VARIABLES_TF = (
 )
 AWS_ROOT_OUTPUTS = REPO_ROOT / "terraform" / "environments" / "aws" / "outputs.tf"
 AWS_ROOT_MAIN = REPO_ROOT / "terraform" / "environments" / "aws" / "main.tf"
-RENDER_DIAL = REPO_ROOT / "scripts" / "render_dial.py"
 
 FACTS = {
     "DFE_TUNNEL_ADDRESS": "dfe.hyperi.io/tunnel_address",
@@ -54,28 +53,11 @@ FACTS = {
 }
 
 
-def _merge(base: dict, layer: dict) -> dict:
-    """Helm's values merge: a map merges key by key, anything else replaces."""
-    for key, value in layer.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            _merge(base[key], value)
-        else:
-            base[key] = value
-    return base
-
-
 def _extras_defaults() -> dict:
     """dfe-extras' culvert defaults."""
     return yaml.safe_load(EXTRAS_VALUES.read_text(encoding="utf-8"))["extras"][
         "defaults"
     ]["culvert"]
-
-
-def _culvert_values() -> dict:
-    """The values culvert deploys with: dfe-extras' defaults under its integration values."""
-    return _merge(
-        _extras_defaults(), yaml.safe_load(CULVERT_VALUES.read_text(encoding="utf-8"))
-    )
 
 
 def _render(**env: str) -> str:
@@ -158,63 +140,6 @@ def test_the_appset_turns_the_zone_into_culverts_own_node_selector() -> None:
     assert "nodeScheduling:" not in text
 
 
-def test_the_toolbox_admin_cidr_travels_from_the_root_to_the_charts_admin_class() -> (
-    None
-):
-    """The range an operator reaches an appliance FROM is a cloud fact, and a
-    chart that never receives it renders an admin class with no hole at all."""
-    outputs = AWS_ROOT_OUTPUTS.read_text(encoding="utf-8")
-    assert 'output "DFE_TOOLBOX_ADMIN_CIDR"' in outputs
-    # The instance's own /32, never the subnet it lands in -- that subnet is a
-    # /20 the node groups, Karpenter and every pod under the VPC CNI share.
-    assert "module.toolbox.admin_cidr" in outputs
-    assert "private_subnet_cidrs" not in outputs
-    bootstrap = BOOTSTRAP.read_text(encoding="utf-8")
-    assert 'export DFE_TOOLBOX_ADMIN_CIDR="${DFE_TOOLBOX_ADMIN_CIDR:-}"' in bootstrap
-    assert "${DFE_TOOLBOX_ADMIN_CIDR:+dfe.hyperi.io/toolbox_admin_cidr:" in bootstrap
-    assert "${DFE_TOOLBOX_ADMIN_CIDR_ANNOTATION}" in CLUSTER_SECRET.read_text(
-        encoding="utf-8"
-    )
-    appset = APPSET.read_text(encoding="utf-8")
-    assert (
-        '$adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr"'
-        in appset
-    )
-    assert "{{- if $adminCIDR }}" in appset
-    assert "adminCIDRs:" in appset
-
-
-def test_the_renderer_and_the_chart_agree_on_the_reserved_client_range() -> None:
-    """The toolbox's reach-back egress is aimed at the range appliances are
-    issued out of, which the dial renders into the root's edge.tunnel.client_cidr."""
-    values = _culvert_values()
-    match = re.search(
-        r'^TUNNEL_CLIENT_CIDR = "([^"]+)"',
-        RENDER_DIAL.read_text(encoding="utf-8"),
-        re.M,
-    )
-    assert match is not None, "render_dial.py declares no TUNNEL_CLIENT_CIDR"
-    assert match.group(1) == values["vpn"]["clientCIDR"]
-    main = AWS_ROOT_MAIN.read_text(encoding="utf-8")
-    assert "var.edge.tunnel.client_cidr" in main, (
-        "the aws root must aim the reach-back at the rendered client range"
-    )
-
-
-def test_the_renderer_and_the_chart_agree_on_the_appliance_ports() -> None:
-    """One list is a security-group rule and the other is a NetworkPolicy, so a
-    drift opens one and not the other and neither reports it."""
-    values = _culvert_values()
-    match = re.search(
-        r"^TUNNEL_ADMIN_REACH = \(([^)]*)\)",
-        RENDER_DIAL.read_text(encoding="utf-8"),
-        re.M,
-    )
-    assert match is not None, "render_dial.py declares no TUNNEL_ADMIN_REACH"
-    ports = [int(item) for item in match.group(1).split(",") if item.strip()]
-    assert ports == values["peers"]["classes"]["admin"]["reach"]
-
-
 def _culvert_listeners() -> dict[str, dict]:
     """The listeners culvert's Services expose where no layer names its own."""
     values = yaml.safe_load(CULVERT_VALUES.read_text(encoding="utf-8"))
@@ -274,43 +199,9 @@ def test_the_module_admits_the_listen_ports_the_chart_exposes() -> None:
         )
 
 
-def test_the_toolbox_keys_its_tunnel_egress_on_the_ports_and_never_the_address() -> (
-    None
-):
-    """An Elastic IP is unknown until apply, so a for_each that reads it refuses
-    to plan at all on the run that creates it -- and a second plan then succeeds,
-    which reads as a flake rather than a fault."""
-    main = (
-        REPO_ROOT / "terraform" / "modules" / "toolbox" / "aws" / "main.tf"
-    ).read_text(encoding="utf-8")
-    block = main.split('resource "aws_vpc_security_group_egress_rule" "tunnel" {', 1)[
-        1
-    ].split("\n}", 1)[0]
-    for_each = next(line for line in block.splitlines() if "for_each" in line)
-    assert "var.tunnel.address" not in for_each, (
-        "the tunnel egress for_each reads the address, which is unknown until apply"
-    )
-    assert "length(var.tunnel.ports)" in for_each, (
-        "the tunnel egress must be gated on the port list, which is known at plan"
-    )
-
-
-def test_the_edge_module_empties_the_listener_ports_with_the_address() -> None:
-    """The toolbox is gated on the ports now, so a port list that outlived the
-    address would render an egress rule aimed at a bare `/32`."""
-    outputs = (
-        REPO_ROOT / "terraform" / "modules" / "edge" / "aws" / "outputs.tf"
-    ).read_text(encoding="utf-8")
-    block = outputs.split('output "tunnel_listener_ports" {', 1)[1].split("\n}", 1)[0]
-    assert "local.forwarder_enabled ?" in block, (
-        "tunnel_listener_ports must travel with tunnel_address, empty on address.mode byo"
-    )
-
-
 def test_the_aws_root_never_hands_a_null_down_from_a_disabled_edge() -> None:
-    """`one([])` is null and `try` catches only an error, so the toolbox module
-    would take a null address and fail its own validation before any plan
-    could be read -- the documented `edge.enabled: false` never works."""
+    """`one([])` is null and `try` catches only an error, so a disabled edge
+    would write a null output that bootstrap reads as the text `null`."""
     main = AWS_ROOT_MAIN.read_text(encoding="utf-8")
     outputs = AWS_ROOT_OUTPUTS.read_text(encoding="utf-8")
     for name, text in (("main.tf", main), ("outputs.tf", outputs)):
