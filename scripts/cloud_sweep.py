@@ -115,11 +115,13 @@ import functools
 import json
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import NoReturn, Protocol
 
 import aws_cli
@@ -247,6 +249,16 @@ def list_run_record_keys(bucket: str, region: str, prefix: str) -> list[str]:
         token = body.get("NextToken") or None
         if not token:
             return keys
+
+
+def read_run_record(bucket: str, region: str, key: str) -> dict[str, object]:
+    """One run record, parsed."""
+    with tempfile.TemporaryDirectory(prefix="dfe-run-record-") as scratch:
+        out = Path(scratch) / cloud_run.RECORD_OBJECT
+        run_aws(
+            ["s3api", "get-object", "--bucket", bucket, "--key", key, str(out)], region
+        )
+        return json.loads(out.read_text(encoding="utf-8"))
 
 
 def _tags_from_list(
