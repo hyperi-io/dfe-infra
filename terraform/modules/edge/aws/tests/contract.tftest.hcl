@@ -396,6 +396,12 @@ run "the_forwarder_holds_the_address_and_is_reached_only_through_ssm" {
     error_message = "the forwarder must launch the AMI the resolver wrote, never one this module looks up itself"
   }
 
+  // Bash reads a doubled dollar as its process id, so one left after rendering breaks the script.
+  assert {
+    condition     = !strcontains(aws_instance.forwarder[0].user_data, "$$")
+    error_message = "the rendered boot script must hold no doubled dollar"
+  }
+
   // The Elastic IP is its own resource, never an `instance` attribute on
   // aws_eip: the address is in every client config already issued, so
   // replacing the instance must not replace it.
@@ -823,33 +829,15 @@ run "the_user_data_carries_the_cluster_tag_and_the_port_map" {
     error_message = "the node list must be filtered to this deployment's own VPC, not the whole account"
   }
 
-  // ip_forward is on and the source/destination check is off, so the kernel's
-  // own FORWARD ACCEPT would route anything handed to this instance.
+  // scripts/tests/test_tunnel_forwarder_rules.py runs the file itself.
   assert {
-    condition     = strcontains(aws_instance.forwarder[0].user_data, "iptables -P FORWARD DROP")
-    error_message = "the forwarder must route the flows it rewrites and refuse everything else"
-  }
-
-  assert {
-    condition = strcontains(
-      aws_instance.forwarder[0].user_data,
-      "iptables -A DFE_TUNNEL_FWD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
-    )
-    error_message = "a FORWARD default of DROP needs the return half of an established flow accepted"
-  }
-
-  // A blanket MASQUERADE to the VPC would cover traffic the DNAT chain never
-  // rewrote, which is the same hole one table down.
-  assert {
-    condition = !strcontains(
-      aws_instance.forwarder[0].user_data, "POSTROUTING -d \"$VPC_CIDR\" -j MASQUERADE"
-    )
-    error_message = "the masquerade must be scoped to the rewritten UDP flows, not the whole VPC"
+    condition     = strcontains(aws_instance.forwarder[0].user_data, file("templates/forwarder-rules.sh"))
+    error_message = "the boot script must write the whole rules script"
   }
 }
 
-// A replaced instance keeps the address; a stopped and started one keeps the OLD
-// DNAT chain, because cloud-init runs this script once per instance.
+// A replaced instance keeps the address. A stopped and started one keeps the OLD
+// port map, because cloud-init runs this script once per instance.
 run "a_changed_port_map_rebuilds_the_instance_rather_than_restarting_it" {
   command = plan
 
