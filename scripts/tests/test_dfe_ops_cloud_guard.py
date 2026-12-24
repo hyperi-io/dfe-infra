@@ -3066,7 +3066,7 @@ def test_the_acceptance_stage_flag_passes_the_cycles_own_parser(
     assert guard_mod._parse_cycle(argv).acceptance_suite == "source"
 
 
-# --- the edge suite needs the address it sends from before anything is created -----------------
+# --- the edge and edgestream suites need what they dial before anything is created -------------
 
 # The one-network spelling, which the cloud workflow still sets.
 INGEST_ALLOW_VAR = "DFE_RUN_INGEST_ALLOW_CIDR"
@@ -3093,10 +3093,12 @@ def _ingest_allow(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
         ("not-an-address", "is not a network"),
     ],
 )
+@pytest.mark.parametrize("suite", ["edge", "edgestream"])
 def test_expected_fail_an_edge_cycle_without_a_usable_send_address_creates_nothing(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
+    suite: str,
     value: str | None,
     why: str,
 ) -> None:
@@ -3109,13 +3111,13 @@ def test_expected_fail_an_edge_cycle_without_a_usable_send_address_creates_nothi
             monkeypatch,
             guard,
             runner,
-            cycle_args=["--", "--acceptance-suite", "edge"],
+            cycle_args=["--", "--acceptance-suite", suite],
         )
         == 2
     )
     printed = capsys.readouterr().err
     assert printed.startswith(
-        "cloud-cycle refused: the edge acceptance stage cannot run: "
+        f"cloud-cycle refused: the {suite} acceptance stage cannot run: "
     )
     assert INGEST_ALLOW_VAR in printed
     assert why in printed
@@ -3141,6 +3143,44 @@ def test_an_edge_cycle_with_a_send_address_in_the_environment_runs(
         == 0
     )
     assert runner.words() == ["init", "apply", "cycle", "destroy"]
+
+
+@pytest.mark.parametrize(
+    ("edge", "why"),
+    [
+        (None, "address.mode is byo"),
+        ({"enabled": True, "tunnel": {}}, "address.mode is byo"),
+        ({"tunnel": {"address": {"mode": "byo"}}}, "address.mode is byo"),
+        (
+            {"enabled": False, "tunnel": {"address": {"mode": "forwarder"}}},
+            "edge.enabled is false",
+        ),
+        ({"tunnel": {"address": {"mode": "forwarder"}}}, ""),
+    ],
+)
+def test_an_edgestream_cycle_needs_a_dial_that_gives_the_tunnel_an_address(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    edge: dict[str, object] | None,
+    why: str,
+) -> None:
+    """Its appliances dial the VPN from outside, and the apply builds no address on byo."""
+    _ingest_allow(monkeypatch, INGEST_SENDER)
+    dial = {**TFVARS, "edge": edge} if edge is not None else TFVARS
+    (root / "dial.auto.tfvars.json").write_text(json.dumps(dial), encoding="utf-8")
+    runner = FakeRunner()
+    given = ["--", "--acceptance-suite", "edgestream"]
+    rc = _cycle(root, monkeypatch, FakeGuard(), runner, cycle_args=given)
+    if why:
+        assert rc == 2
+        printed = capsys.readouterr().err
+        assert "the edgestream acceptance stage cannot run" in printed
+        assert why in printed
+        assert runner.commands == []
+    else:
+        assert rc == 0
+        assert runner.words() == ["init", "apply", "cycle", "destroy"]
 
 
 def test_an_edge_cycle_reads_the_send_address_from_the_env_file_it_passes(

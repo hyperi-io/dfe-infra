@@ -104,10 +104,12 @@ and TF_VAR_clickhouse_external_password are set. After its apply the run adds it
 egress (DFE_EGRESS_CIDRS) and the endpoint CIDR to the ClickHouse Cloud service's
 IP access list, and the teardown removes them first (scripts/clickhouse_cloud_access.py).
 
-cloud-cycle also refuses, before the preflight and the apply, a cycle that runs the edge
-suite (--acceptance-suite edge) when DFE_RUN_INGEST_ALLOW_CIDRS (or the one-network
+cloud-cycle also refuses, before the preflight and the apply, a cycle that runs the edge or
+edgestream suite when DFE_RUN_INGEST_ALLOW_CIDRS (or the one-network
 DFE_RUN_INGEST_ALLOW_CIDR) is unset or an entry admits every address. It is read from the environment and the cycle's --env-file files, as dfe-ops
 cycle reads it, which would otherwise refuse only after the apply had built the cluster.
+The edgestream suite also needs a dial that builds the tunnel an address
+(edge.ingest.tunnel.address.mode: forwarder), because its appliances dial in from outside.
 
 Every value is a flag or an environment variable: DFE_GUARD_ROLE,
 DFE_GUARD_SWEEPER, DFE_GUARD_BUDGET_ACTION (`<budget-name>:<action-id>`),
@@ -1977,23 +1979,48 @@ def cycle_command(
     return command
 
 
-def require_edge_inputs(cycle_argv: list[str]) -> None:
-    """Refuse a cycle running the edge suite without the address it sends from.
+def _tfvar(tfvars: Mapping[str, object], *path: str) -> object:
+    """One nested variable, or None where the dial leaves it out."""
+    node: object = tfvars
+    for key in path:
+        node = node.get(key) if isinstance(node, Mapping) else None
+    return node
 
-    The cycle refuses the same, but only after the apply has built the cluster.
+
+def tunnel_address_problem(tfvars: Mapping[str, object]) -> str:
+    """Why the run would build a tunnel no outside client can dial, or empty when it builds an address."""
+    if _tfvar(tfvars, "edge", "enabled") is False:
+        return "the dial's edge.enabled is false, so the run has no tunnel"
+    mode = _tfvar(tfvars, "edge", "tunnel", "address", "mode") or "byo"
+    if mode == "forwarder":
+        return ""
+    return (
+        f"the dial's edge.ingest.tunnel.address.mode is {mode}, so the tunnel gets no address. "
+        "Set it to forwarder"
+    )
+
+
+def require_edge_inputs(cycle_argv: list[str], tfvars: Mapping[str, object]) -> None:
+    """Refuse a cycle running the edge or edgestream suite without what that suite dials.
+
+    The cycle finds the same, but only after the apply has built the cluster.
 
     Raises:
-        GuardError: The cycle asks for the edge suite and dfe-ops finds its ingest
-            allow address unset, not one network or admitting every address,
-            in the environment or the env files the cycle passes.
+        GuardError: The cycle asks for one of the two suites and dfe-ops finds its
+            ingest allow address unset, not one network or admitting every address,
+            in the environment or the env files the cycle passes. Or it asks for
+            the edgestream suite and the dial gives the tunnel no address.
     """
     dfe_ops = _dfe_ops()
     parsed = _parse_cycle(cycle_argv)
-    if parsed.acceptance_suite != dfe_ops.EDGE_SUITE:
+    suite = parsed.acceptance_suite
+    if suite not in dfe_ops.DOOR_SUITES:
         return
     problem = dfe_ops.edge_inputs_problem(parsed.env_file, os.environ)
+    if not problem and suite == dfe_ops.EDGESTREAM_SUITE:
+        problem = tunnel_address_problem(tfvars)
     if problem:
-        raise GuardError(f"the edge acceptance stage cannot run: {problem}")
+        raise GuardError(f"the {suite} acceptance stage cannot run: {problem}")
 
 
 def _make_guard(config: GuardConfig):
@@ -2037,7 +2064,7 @@ def cmd_cloud_cycle(args: argparse.Namespace) -> int:
         profile = str(config.tfvars.get("profile") or "")
         cycle_argv = cycle_command(args.cycle_args, profile, config.tf_dir, kubeconfig)
         require_clickhouse_access(config.tfvars, os.environ)
-        require_edge_inputs(cycle_argv)
+        require_edge_inputs(cycle_argv, config.tfvars)
         guard = _make_guard(config)
         report = run_preflight(config, guard, now=now, env=os.environ)
     except (GuardError, NotImplementedError, cloud_run.RunTagError) as exc:
