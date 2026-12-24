@@ -16,6 +16,10 @@ secrets:
   clickhouse:
     enabled: false
 
+image:
+  tag: "v0.3.30-rc.1-tls"
+  digest: ""
+
 # With inClusterTls.hyperdx off, each goes back to HTTP.
 startupProbe:
   httpGet:
