@@ -334,4 +334,4 @@ Four kinds of edit don't last:
 | The engine's rendered file on Compose | Rewritten by the engine |
 | `env/*.custom.env` on Compose | Rewritten by the engine |
 
-Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits, and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.
+Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits, and [state and repositories](https://github.com/hyperi-io/dfe-infra/blob/main/docs/deployment/state-and-repos.md) says who writes what.
