@@ -185,8 +185,9 @@ class _Control:
     def or_(self, _other):
         return self
 
-    def wait_for(self, **_):
-        pass
+    def wait_for(self, state="visible", **_):
+        if state == "hidden":
+            self._page.hidden(self._label)
 
     def fill(self, value):
         self._page.filled[self._label] = value
@@ -210,6 +211,7 @@ class _Page:
         self.offered, self.checked = set(offered), []
         self.review_url = review_url
         self.created = None
+        self.changing = False
         if review_url:
             self.offered.add(onboarding_run.REVIEW_LINK)
 
@@ -236,10 +238,17 @@ class _Page:
                 f"{self.ui}{self.landings.get(self.filled['Password'], '/login')}"
             )
         elif label == "Set password":
-            self.url = f"{self.ui}{self.after_change}"
+            # The button is a spinner until the change lands, and its name goes at once.
+            self.changing = True
         elif label == "Continue":
             # Continuing past the review ends the session.
             self.url = f"{self.ui}/login"
+
+    def hidden(self, label):
+        """The form's fields go once the change has landed."""
+        if self.changing and label == "Current Password":
+            self.changing = False
+            self.url = f"{self.ui}{self.after_change}"
 
     def wait_for_url(self, predicate, **_):
         if not predicate(self.url):
