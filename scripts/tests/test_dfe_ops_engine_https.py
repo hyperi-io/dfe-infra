@@ -22,6 +22,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -134,6 +135,30 @@ def test_the_suites_keep_the_public_roots(tmp_path: Path) -> None:
     handed = dfeops._trusting(str(ca), {"SSL_CERT_FILE": str(roots)})
     bundle = Path(handed["SSL_CERT_FILE"]).read_text(encoding="utf-8")
     assert bundle.split("\n") == ["public roots", "in-cluster CA"]
+
+
+@pytest.mark.parametrize("by_env", [True, False])
+def test_the_public_roots_come_from_a_directory_where_there_is_no_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_env: bool
+) -> None:
+    """A uv-managed Python's OpenSSL names a certificate directory and no file."""
+    (tmp_path / "0a1b2c3d.0").write_text("root one", encoding="utf-8")
+    (tmp_path / "4e5f6071.0").write_text("root two", encoding="utf-8")
+    (tmp_path / "ca-certificates.crt").write_text("the same roots", encoding="utf-8")
+    capath = None if by_env else str(tmp_path)
+    found = types.SimpleNamespace(cafile=None, capath=capath)
+    monkeypatch.setattr(dfeops.ssl, "get_default_verify_paths", lambda: found)
+    env = {"SSL_CERT_DIR": str(tmp_path)} if by_env else {}
+    assert dfeops._public_roots(env) == "root one\nroot two"
+
+
+def test_expected_fail_a_host_with_no_public_roots_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = types.SimpleNamespace(cafile=None, capath=str(tmp_path))
+    monkeypatch.setattr(dfeops.ssl, "get_default_verify_paths", lambda: found)
+    with pytest.raises(SystemExit, match="set SSL_CERT_FILE"):
+        dfeops._public_roots({})
 
 
 def test_expected_fail_an_unreadable_ca_says_so_and_leaves_https_on(

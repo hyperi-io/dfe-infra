@@ -3287,13 +3287,32 @@ def _engine_api(
     return url, _ca_file(pem, "engine")
 
 
+def _public_roots(env: Mapping[str, str]) -> str:
+    """The public CA certificates OpenSSL trusts here, as one PEM bundle.
+
+    Raises:
+        SystemExit: The host has no public roots where this Python's OpenSSL looks.
+    """
+    paths = ssl.get_default_verify_paths()
+    bundle = env.get("SSL_CERT_FILE") or paths.cafile
+    if bundle:
+        return Path(bundle).read_text(encoding="utf-8")
+    # A uv-managed Python finds a directory of hash-named certificates and no bundle file.
+    directory = env.get("SSL_CERT_DIR") or paths.capath
+    hashed = sorted(Path(directory).glob("????????.[0-9]*")) if directory else []
+    if not hashed:
+        raise SystemExit(
+            "ERROR: no public CA certificates found -- set SSL_CERT_FILE to a PEM bundle"
+        )
+    return "\n".join(path.read_text(encoding="utf-8") for path in hashed)
+
+
 def _trusting(ca_file: str, env: Mapping[str, str]) -> dict[str, str]:
     """The variables that add a CA to what a child's Python and Node clients trust, none for an empty path."""
     if not ca_file:
         return {}
     # SSL_CERT_FILE replaces the public roots where NODE_EXTRA_CA_CERTS adds to them.
-    roots = env.get("SSL_CERT_FILE") or ssl.get_default_verify_paths().cafile
-    public = Path(roots).read_text(encoding="utf-8") if roots else ""
+    public = _public_roots(env)
     ca = Path(ca_file).read_text(encoding="utf-8")
     return {
         "SSL_CERT_FILE": _ca_file(f"{public}\n{ca}", "trust"),
