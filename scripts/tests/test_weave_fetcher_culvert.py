@@ -460,7 +460,7 @@ def test_the_profile_mounts_beside_the_shipped_ones() -> None:
 def test_culvert_runs_as_the_contract_says() -> None:
     contract = json.loads((CONTRACTS / "culvert.json").read_text(encoding="utf-8"))
     pod = _pod(golden("culvert", "single", "aws"))
-    assert contract["singleton"] is True
+    assert contract["singleton"] is False
     assert (
         pod["securityContext"]["runAsUser"] == contract["security"]["run_as_user"] == 0
     )

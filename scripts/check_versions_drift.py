@@ -397,6 +397,18 @@ CHECKS += [
         Path("helm/charts/kafka/values.yaml"),
         r"name: dfe-kafka\n\s*version:\s*\"([^\"]+)\"",
     ),
+    Check(
+        "strimzi kafka image tag (kafka values)",
+        "services.strimzi-kafka",
+        Path("helm/charts/kafka/values.yaml"),
+        r'cliImage:\s*"quay\.io/strimzi/kafka:([^"@]+)@',
+    ),
+    Check(
+        "strimzi kafka image digest (kafka values)",
+        "services-digests.strimzi-kafka",
+        Path("helm/charts/kafka/values.yaml"),
+        r'cliImage:\s*"quay\.io/strimzi/kafka:[^"@]+@([^"]+)"',
+    ),
     # The kafka chart's own copy of the Strimzi operator version, which gates
     # kafka.storageModel=tiered-object at render time (spec.kafka.tieredStorage needs
     # >= 0.38.0). Helm cannot read the appset, so the pin is duplicated here and
@@ -1149,6 +1161,7 @@ UNCONSUMED: dict[str, str] = {
     "platform.rke2": "bootstrap/check_platform.py reads it at runtime; no hardcoded copy",
     "platform.rancher": "DECLARED, not checked: nothing in a cluster reports the Rancher managing it, so there is no second copy to drift against",
     "platform.eks": "render_dial.py reads it at runtime as the floor for an aws dial's kubernetes_version; no hardcoded copy",
+    "platform.amd64-cpu": "DECLARED, not checked: the Kubernetes API reports a node's architecture and no CPU flags, so docs/deployment/on-prem.md gives the command",
     "bootstrap.cert-manager": "bootstrap.sh reads it at runtime (read_versions.py); no hardcoded copy",
     "bootstrap.external-secrets": "bootstrap.sh reads it at runtime; no hardcoded copy",
     "bootstrap.argocd": "bootstrap.sh reads it at runtime; no hardcoded copy",
@@ -1266,6 +1279,8 @@ PENDING_MIRRORS: dict[str, str] = {
     "services-digests.karpenter": "pinned starting the 2.2.1-rc.14 block; a stack that predates it deploys the chart by version",
     "services.aws-load-balancer-controller-image": "pinned starting the 2.2.1-rc.14 block; a stack that predates it runs the chart's own tag",
     "services-digests.aws-load-balancer-controller-image": "pinned starting the 2.2.1-rc.14 block; a stack that predates it runs the chart's own tag",
+    "services.strimzi-kafka": "pinned starting the 2.2.7-rc.1 block; a stack that predates it pins the image in the kafka chart alone",
+    "services-digests.strimzi-kafka": "pinned starting the 2.2.7-rc.1 block; a stack that predates it pins the image in the kafka chart alone",
     "services.gnmic": "pinned starting the 2.2.3 block; a stack that predates it runs no gnmic",
     "services-digests.gnmic": "pinned starting the 2.2.3 block; a stack that predates it runs no gnmic",
     **{

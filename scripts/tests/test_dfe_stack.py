@@ -3721,6 +3721,12 @@ def _committed_rule(rule_id: str) -> str:
     )
 
 
+def _committed_pin(key: str) -> str:
+    """The current stack's value for one flattened pin key."""
+    _, pins = stack.stack_pins(stack.load_root(), None)
+    return stack.flatten_pins(pins)[key]
+
+
 def _gateway_pins(gateway: str, proxy: str) -> str:
     return (
         f'    operators:\n      envoy-gateway: "{gateway}"\n'
@@ -3742,7 +3748,9 @@ def test_a_gateway_bump_without_its_proxy_fails_strict() -> None:
 def test_a_proxy_bump_without_its_gateway_fails_strict() -> None:
     rule = _committed_rule("envoy-gateway-proxy-pairing")
     rc, out = _compat_check_over(
-        rule, _gateway_pins("v1.9.4", "distroless-v1.39.3"), strict=True
+        rule,
+        _gateway_pins(_committed_pin("operators.envoy-gateway"), "distroless-v1.39.3"),
+        strict=True,
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect(
@@ -3773,7 +3781,9 @@ def test_a_cert_manager_bump_rechecks_the_gateway_api_crds_it_starts_on() -> Non
 def test_a_gateway_bump_rechecks_the_crds_cert_manager_starts_on() -> None:
     rule = _committed_rule("cert-manager-gateway-api-pairing")
     rc, out = _compat_check_over(
-        rule, _cert_manager_pins("v1.21.3", "v1.10.0"), strict=True
+        rule,
+        _cert_manager_pins(_committed_pin("bootstrap.cert-manager"), "v1.10.0"),
+        strict=True,
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect("naming the gateway pin it rejects", "FAIL" in out and "v1.10.0" in out, out)
@@ -3811,7 +3821,9 @@ def test_a_clickhouse_bump_without_its_keeper_fails_strict() -> None:
 def test_a_keeper_bump_without_its_server_fails_strict() -> None:
     rule = _committed_rule("clickhouse-keeper-server-pairing")
     rc, out = _compat_check_over(
-        rule, _clickhouse_pins("26.3.77.6", "26.3.43.1"), strict=True
+        rule,
+        _clickhouse_pins(_committed_pin("services.clickhouse-version"), "26.3.43.1"),
+        strict=True,
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect(
