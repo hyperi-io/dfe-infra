@@ -40,7 +40,7 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup isn't proven on a live cluster, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). The end-to-end test runs records through that cluster on kind with three workers. It's had no load test, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
 
