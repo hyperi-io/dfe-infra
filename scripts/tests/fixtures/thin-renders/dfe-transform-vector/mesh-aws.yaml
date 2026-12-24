@@ -41,7 +41,7 @@ metadata:
 ---
 apiVersion: v1
 binaryData:
-  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cDovL2RmZS1sb2FkZXItbWVzaC5lbnZveS1nYXRld2F5LXN5c3RlbS5zdmMuY2x1c3Rlci5sb2NhbDo2MDAwCiAgdHJhbnNwb3J0OiBkaXJlY3QKc291cmNlOgogIGxpc3RlbjogMC4wLjAuMDo2MDAwCiAgdHJhbnNwb3J0OiBkaXJlY3QK
+  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cHM6Ly9kZmUtbG9hZGVyLW1lc2guZW52b3ktZ2F0ZXdheS1zeXN0ZW0uc3ZjLmNsdXN0ZXIubG9jYWw6NjAwMAogIHRyYW5zcG9ydDogZGlyZWN0CnNvdXJjZToKICBsaXN0ZW46IDAuMC4wLjA6NjAwMAogIHRyYW5zcG9ydDogZGlyZWN0Cg==
 kind: ConfigMap
 metadata:
   labels:
@@ -123,6 +123,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vector-push-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
@@ -148,7 +149,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 5e8434166ed7f7059ad68b6588ed75bb9389a2de3cc9ded8f822602fdb7cee81
+        checksum/config: 6e118502db8b641c253fd99f95318595a11ce60890a1d4207684df3975e05e46
         checksum/files: 07ad129f7028fa32c6043202bde7acd48adb53956b905259efbd0d59066a61e3
         prometheus.io/path: /metrics
         prometheus.io/port: '9090'
@@ -181,8 +182,6 @@ spec:
         env:
         - name: APP_ENV
           value: dev
-        - name: DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT
-          value: 'true'
         - name: DFE_TRANSFORM_VECTOR_TRANSFORMS_DIR
           value: ''
         - name: DFE_TRANSFORM_VECTOR_VECTOR_DATA_DIR
@@ -197,6 +196,9 @@ spec:
           value: dfe-transform-vector
         - name: DFE_TRANSFORM_VECTOR_VERSION_CHECK__ENABLED
           value: 'false'
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-vector-push-env
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -392,6 +394,25 @@ spec:
     type: metrics-api
 ---
 apiVersion: v1
+data:
+  DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__TRUST: bundle
+  DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_TRANSFORM_VECTOR_SOURCE__LISTEN_TLS__PROFILE: cnsa2
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vector
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vector-push-env
+---
+apiVersion: v1
 kind: Service
 metadata:
   labels:
@@ -414,6 +435,30 @@ spec:
     gateway.envoyproxy.io/owning-gateway-name: dfe-mesh
     gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
   type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vector
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vector-mesh
+spec:
+  targetRefs:
+  - group: ''
+    kind: Service
+    name: dfe-transform-vector
+  validation:
+    caCertificateRefs:
+    - group: ''
+      kind: Secret
+      name: dfe-transform-vector-tls
+    hostname: dfe-transform-vector.dfe.svc.cluster.local
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
@@ -452,6 +497,42 @@ spec:
   timeout:
     http:
       requestTimeout: 30s
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vector
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vector-tls
+spec:
+  commonName: dfe-transform-vector
+  dnsNames:
+  - dfe-transform-vector
+  - dfe-transform-vector.dfe
+  - dfe-transform-vector.dfe.svc
+  - dfe-transform-vector.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-transform-vector-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GRPCRoute

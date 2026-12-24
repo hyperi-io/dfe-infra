@@ -57,7 +57,7 @@ The remaining components are outbound only or not exposed:
 
 - dfe-fetcher reaches external APIs, but it initiates every connection. Its ingest port is off by default.
 - dfe-loader, dfe-archiver and dfe-transform-* consume from the broker and write to a datastore.
-  - On the direct transport, dfe-loader, dfe-archiver, dfe-transform-vrl, dfe-transform-vector and dfe-transform-elastic each bind a plaintext, unauthenticated gRPC Push listener on a ClusterIP Service, port 6000 (the `push` port of the app's thin-chart Service).
+  - On the direct transport, dfe-loader, dfe-archiver, dfe-transform-vrl, dfe-transform-vector and dfe-transform-elastic each bind a gRPC Push listener on a ClusterIP Service, port 6000 (the `push` port of the app's thin-chart Service). It serves TLS and takes no credential.
   - The namespace baseline NetworkPolicy (`dfe-ingress-policy`, `helm/charts/network-policies`) admits the gateway namespace and every DFE and otel namespace, so the listener is reachable from pods in those namespaces alone, never from outside the cluster.
 - ClickHouse, Kafka and the collector are cluster-internal. On Kubernetes the apps reach ClickHouse over verified TLS ([in-cluster transport](#in-cluster-transport)). dfe-docker's `docs/operating.md` covers the Compose bindings. <!-- doc-paths: ignore -->
 - The DocumentDB store is dfe-hyperdx's state, in `cnpg`. Only dfe-hyperdx reaches its gateway on 10260. Its other access rules are in [the reference](threat-model-reference.md#the-documentdb-store).
@@ -84,7 +84,7 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API's too, through the `inClusterTls` switch that is on by default. The other two (Push gRPC, hyperdx) are off. The gateway's other backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API and the Push gRPC hop as well, and the hyperdx hop when it's switched on. The gateway's other backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -106,12 +106,13 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Kafbat -> in-cluster Kafka | SASL_SSL 9093, verified |
 | Kafka clients -> a Redpanda cluster, scale tier | SASL_SSL 9093, verified |
 | Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset, and no tier leaves it unset |
+| Sender -> Push listener, direct transport | gRPC over TLS 6000, verified |
 
 These hops stay plain:
 
 | Hop | Transport |
 |---|---|
-| Sender -> Push listener, direct transport | Plaintext gRPC |
+| Vector agent or EdgeStream Hub -> receiver, in the cluster or the edge tunnel | Plaintext gRPC 6000 |
 | Edge gateway -> UIs, Argo CD, receiver | Plain HTTP |
 | dfe-engine -> dfe-hyperdx API | Plain HTTP |
 | Apps and DaemonSet -> OTel collector | OTLP, plaintext |
@@ -159,7 +160,7 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | zod v3 array walk | dfe-hyperdx | Mitigated, not fixed |
 | Webhook URL guard | dfe-hyperdx | Not reachable in DFE |
 | Operator Keeper policy trusts a label anywhere | ClickHouse Keeper | Accepted |
-| Plaintext Push gRPC on the direct transport | dfe-receiver, dfe-loader, dfe-archiver, dfe-transform-* | Accepted |
+| Plaintext gRPC on the receiver's Vector listener | dfe-receiver | Accepted |
 | Engine and dfe-hyperdx APIs plain inside the cluster | dfe-engine, dfe-ui, dfe-hyperdx, the gateway | Accepted |
 | Receiver ingest in plaintext on the load balancer door | dfe-receiver | Accepted, narrowed |
 | Unsigned container images | every DFE image | Mitigated, not fixed |

@@ -326,6 +326,9 @@ spec:
       - name: dfe-tls
         secret:
           defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
           optional: true
           secretName: dfe-receiver-tls
       - name: dfe-kafka-ca

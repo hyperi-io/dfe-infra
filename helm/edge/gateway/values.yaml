@@ -90,7 +90,7 @@ tls:
     hsts: ""
 
   # Key exchange groups the edge and mesh proxies offer when they dial a backend
-  # over TLS. Envoy's default (X25519, P-256) shares nothing with a cnsa2 backend.
+  # over TLS, and the mesh listener offers its senders. Envoy's default (X25519, P-256) shares nothing with a cnsa2 peer.
   backend:
     ecdhCurves:
       - MLKEM1024

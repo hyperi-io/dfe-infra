@@ -38,6 +38,13 @@ while its condition holds.
             # The DLQ's kafka backend goes with the broker; the receiver's DLQ modes have no "disabled".
             - name: DFE_RECEIVER_DLQ_ENABLED
               value: "false"
+{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+            # The in-cluster CA, trusted alone. Set, loader.address is dialled over https.
+            - name: DFE_RECEIVER_LOADER__GRPC_TLS__TRUST
+              value: "bundle"
+            - name: DFE_RECEIVER_LOADER__GRPC_TLS__CA_PATHS
+              value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+{{- end }}
 {{- else }}
             # The per-app topic dfe-engine creates from the dfe-schemas topic set.
             - name: DFE_RECEIVER_DLQ_TOPIC
