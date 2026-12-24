@@ -1,0 +1,14 @@
+## Project:   dfe-infra
+## File:      scripts/cycle-backends/edgestream.yaml
+## Purpose:   The cloud-cycle overlay that gives the edge-fleet VPN an address on AWS
+## Language:  YAML
+##
+## License:   BUSL-1.1
+## Copyright: (c) 2026 HYPERI PTY LIMITED
+
+## For `--acceptance-suite edgestream`, whose appliances dial the VPN from outside the VPC.
+edge:
+  ingest:
+    tunnel:
+      address:
+        mode: forwarder
