@@ -300,7 +300,10 @@ def sign_in_as_admin(
         driver.textbox(label).fill(new_password)
     driver.button("Set password").click(timeout=STEP_TIMEOUT_MS)
     # The form goes when the console moves on, or when it shows the review a reviewed deployment opened.
-    driver.button("Set password").wait_for(state="hidden", timeout=STEP_TIMEOUT_MS * 2)
+    # Its button is no sign of that: the spinner it shows meanwhile changes its name.
+    driver.textbox("Current Password").wait_for(
+        state="hidden", timeout=STEP_TIMEOUT_MS * 2
+    )
     if CHANGE_PASSWORD_PATH in driver.page.url:
         pass_account_review(driver, user)
     driver.record("change-password", "done", f"'{user}' replaced its issued password")

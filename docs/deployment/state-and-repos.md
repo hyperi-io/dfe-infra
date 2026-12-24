@@ -136,9 +136,9 @@ The engine writes the deploy repo alone, by commit, and never the base. Path-sco
 
 `dfe-deploy` is a template and no environment runs from it directly. Each one copies it once and owns the copy, in one of three ways:
 
-- With no `DFE_CONFIG_REPO_URL`, bootstrap stands up the bundled Forgejo and seeds the deploy repo there, so nothing outside the cluster is needed.
-- A forge template copy (GitHub "Use this template", GitLab "new project from template").
-- A clone at the release tag with `origin` removed and your remote added.
+- With no `DFE_CONFIG_REPO_URL`, bootstrap stands up the bundled Forgejo and creates the deploy repo there, so nothing outside the cluster is needed. That repo holds `sizing/` and a values file per app, and none of the template's other files.
+- GitHub's "Use this template" button.
+- A clone at the release tag with `origin` removed and your remote added. This is the route for GitLab and any other forge.
 
 Never fork it. A fork of a public repository can't be made private, and the deploy repo holds your environment's configuration. A fork invites merging template history, when base updates arrive by bumping `pins.yaml`. After instantiation the one coupling to HyperI is the pin ([stack versioning](stack-versioning.md)).
 
