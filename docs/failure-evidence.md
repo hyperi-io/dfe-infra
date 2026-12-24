@@ -16,7 +16,7 @@ Last, after the credential check and the [APP_ENV check](#the-readiness-gates-ap
 
 A failing UI is re-probed for `READINESS_ADMIN_UI_WAIT` seconds (default 120) before it fails the gate.
 
-When the gate times out it runs `dfe-ops readiness-report` once, because a ready count can't tell a pod with nowhere to schedule from one that can't pull its image. For every pod not Ready in a judged namespace or kube-system, the report prints the scheduler's verdict and each container's wait. Then it prints the newest Warning events, every node's placement labels, taints and requested-against-allocatable CPU and memory, Karpenter's NodePools, NodeClaims, EC2NodeClasses and controller errors, unbound volume claims, and Argo Applications not Synced and Healthy. It reads and never writes, and it never changes the gate's exit code.
+When the gate times out it runs `dfe-ops readiness-report` once, because a ready count can't tell a pod with nowhere to schedule from one that can't pull its image. For every pod not Ready in a judged namespace or kube-system, the report prints the scheduler's verdict and each container's wait. Then it prints the newest Warning events, every node's placement labels, taints and requested-against-allocatable CPU and memory, Karpenter's NodePools, NodeClaims, EC2NodeClasses and controller errors, unbound volume claims, and Argo Applications not Synced and Healthy. It reads and never writes, and it never changes the gate's exit code. `bootstrap/destroy.sh` prints the Karpenter sections alone (`--karpenter-only`) when Karpenter won't release its pools, with the finalizers that hold each object.
 
 `dfe-ops creds` prints where each minted credential is fetched from, reading both Secret names off the live engine Deployment.
 
@@ -26,7 +26,7 @@ After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV
 
 ## The readiness gate's engine Kubernetes API check
 
-`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with no such series passes: it has made no call yet, or its release has no such metric.
+`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with `DFE_ENGINE_INGEST_BEARER_SECRET` set writes that Secret at startup, so no `bearer_token_mirror` series FAILS too. On a Secrets Manager store it is unset. The engine then makes no call until someone reads an app's status or changes a config, and that passes. The onboarding suite reads dfe-receiver's status and FAILS when the engine can't say what Argo CD reports for it. `dfe-ops acceptance` then runs the check again.
 
 ## The readiness gate's ConfigMap size check
 

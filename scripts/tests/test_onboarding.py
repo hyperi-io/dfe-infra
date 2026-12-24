@@ -1199,6 +1199,25 @@ class TestAddingTheSourceThroughTheConsole:
         assert [row[:2] for row in driver.records] == [("review-merge", "failed")]
 
 
+@pytest.mark.parametrize(
+    ("status", "body", "row"),
+    [
+        (200, {"sync": {"status": "Synced"}}, ("done", "as Synced")),
+        (200, {"reporting": True, "sync": None}, ("failed", "returned 200 with no")),
+        (404, {"detail": "no such app"}, ("failed", "returned 404 with no")),
+        (502, "bad gateway", ("failed", "returned 502 with no")),
+    ],
+)
+def test_the_engine_must_say_what_argo_cd_reports(status, body, row) -> None:
+    engine = clients.Engine("https://dfe.example", "admin", "pw")
+    _scripted(engine, lambda *_: clients.Reply(status, body))
+
+    result = onboarding_run.argo_status(engine)
+
+    assert result.status == row[0]
+    assert row[1] in result.detail
+
+
 class TestTheRunsVerdict:
     def test_any_failed_step_fails_the_run(self):
         results = [

@@ -335,6 +335,15 @@ def node_lines(nodes: list[dict], pods: list[dict]) -> list[str]:
     return lines
 
 
+def _deleting(item: dict) -> list[str]:
+    """What still holds an object that was asked to go, or nothing for a live one."""
+    since = _meta(item).get("deletionTimestamp")
+    if not since:
+        return []
+    held = ", ".join(_meta(item).get("finalizers") or []) or "no finalizer"
+    return [f"  deleting since {since}, held by {held}"]
+
+
 def nodepool_lines(pools: list[dict]) -> list[str]:
     """Each NodePool's limits, what it has bought, and any condition not True."""
     lines = []
@@ -348,6 +357,7 @@ def nodepool_lines(pools: list[dict]) -> list[str]:
                 f"memory={used.get('memory', '0')} nodes={used.get('nodes', '0')}"
             )
         )
+        lines += _deleting(pool)
         lines += [f"  {line}" for line in _failing_conditions(pool)]
     return lines
 
@@ -365,6 +375,7 @@ def nodeclaim_lines(claims: list[dict]) -> list[str]:
                 f"node={status.get('nodeName') or '<none>'}"
             )
         )
+        lines += _deleting(claim)
         lines += [f"  {line}" for line in _failing_conditions(claim)]
     return lines
 
@@ -377,6 +388,7 @@ def nodeclass_lines(classes: list[dict]) -> list[str]:
         lines.append(
             f"ec2nodeclass {_meta(node_class).get('name')} {'not ready' if failing else 'ready'}"
         )
+        lines += _deleting(node_class)
         lines += [f"  {line}" for line in failing]
     return lines
 
@@ -555,6 +567,8 @@ def _karpenter(prefix: list[str]) -> list[str]:
 def report(args: argparse.Namespace) -> list[str]:
     """Every section, read from the cluster `args` names."""
     prefix = kubectl_prefix(args)
+    if args.karpenter_only:
+        return _karpenter(prefix)
     globs = args.namespaces.split()
     pods = read(prefix, ["pods", "-A"])
     events = read(prefix, ["events", "-A"])
@@ -628,5 +642,10 @@ def add_readiness_report_subparser(sub: argparse._SubParsersAction) -> None:
         "--context",
         default="",
         help="kubeconfig context to read; empty is its current one",
+    )
+    rep.add_argument(
+        "--karpenter-only",
+        action="store_true",
+        help="print the Karpenter sections alone, with the finalizers on each object being deleted",
     )
     rep.set_defaults(func=cmd_readiness_report)

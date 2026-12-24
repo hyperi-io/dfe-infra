@@ -344,6 +344,7 @@ import capacity  # noqa: E402
 import cloud_sweep  # noqa: E402
 import composition  # noqa: E402
 import dfe_ops_config_size as config_size  # noqa: E402
+import dfe_ops_engine_kube as engine_kube  # noqa: E402
 import dfe_ops_pod_logs as pod_logs  # noqa: E402
 import envfile  # noqa: E402
 import private_file  # noqa: E402
@@ -356,7 +357,6 @@ from dfe_ops_diagnostics import BUDGET as DIAGNOSTICS_BUDGET  # noqa: E402
 from dfe_ops_diagnostics import LOG_MINUTES as DIAGNOSTICS_LOG_MINUTES  # noqa: E402
 from dfe_ops_diagnostics import add_diagnostics_subparser  # noqa: E402
 from dfe_ops_edge_probe import add_admin_probe_subparser, add_edge_probe_subparser  # noqa: E402
-from dfe_ops_engine_kube import add_engine_kube_subparser  # noqa: E402
 from dfe_ops_failure_evidence import add_failure_evidence_subparser, safe_name  # noqa: E402
 from dfe_ops_init import add_init_subparser  # noqa: E402
 from dfe_ops_kind import add_kind_subparser  # noqa: E402
@@ -2749,6 +2749,10 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             for pair in resolve:
                 runner += ["--resolve", pair]
             rc = subprocess.run(runner, env=env).returncode
+            if rc == 0:
+                # The suite had the engine read Argo CD, on a Secrets Manager store
+                # its first call to the Kubernetes API.
+                rc = engine_kube.check(kube, namespace)
         elif step == SOURCE_SUITE:
             # Before the runner, not inside it: the fetcher's pod mounts the
             # Secret at start, so a source deployed without it never polls.
@@ -7499,7 +7503,7 @@ def build_parser() -> argparse.ArgumentParser:
     # toolbox instance (terraform/modules/toolbox/aws). Registered from
     # dfe_ops_bastion.
     add_bastion_subparser(sub)
-    add_engine_kube_subparser(sub)
+    engine_kube.add_engine_kube_subparser(sub)
     config_size.add_config_size_subparser(sub)
 
     # edge-probe -- what an unauthenticated caller outside the cluster reaches,

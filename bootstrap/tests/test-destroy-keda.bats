@@ -109,6 +109,12 @@ case "$*" in
         fi
         printf '%s\n' nodeclaim.karpenter.sh/general-x7k2p nodeclaim.karpenter.sh/general-q9m4d
         ;;
+    "get ec2nodeclasses.karpenter.k8s.aws -o json")
+        cat "${STUB_DIR}/nodeclasses.json" 2>/dev/null || echo '{"items": []}'
+        ;;
+    "-n kube-system logs -l app.kubernetes.io/name=karpenter "*)
+        cat "${STUB_DIR}/karpenter.log" 2>/dev/null || true
+        ;;
     "get services -A "*)
         [[ -f "${STUB_DIR}/services-unreadable" ]] && exit 1
         while IFS='|' read -r ns name finalizers; do
@@ -778,8 +784,12 @@ instances() {
     data_operators_on_karpenter 0
     echo 100000 > "${STUB_DIR}/pools-polls"
     echo application.argoproj.io/karpenter-pools-dfe-aws-test > "${STUB_DIR}/held-apps"
+    echo '{"items": [{"metadata": {"name": "general", "deletionTimestamp": "2026-12-24T10:54:18Z", "finalizers": ["karpenter.k8s.aws/termination"]}}]}' > "${STUB_DIR}/nodeclasses.json"
+    echo '{"level": "ERROR", "message": "Reconciler error", "error": "deleting launch templates"}' > "${STUB_DIR}/karpenter.log"
     run bash "${DESTROY}" --force
     [ "$status" -eq 0 ]
+    [[ "${output}" == *"deleting since 2026-12-24T10:54:18Z, held by karpenter.k8s.aws/termination"* ]]
+    [[ "${output}" == *"Reconciler error: deleting launch templates"* ]]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ karpenter-pools-dfe-aws-test\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
     [ "${BASH_REMATCH[1]}" -le 605 ]
