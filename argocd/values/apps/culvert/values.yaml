@@ -2,7 +2,7 @@
 
 fullnameOverride: dfe-culvert
 
-# One pod, whatever the profile sets. An OpenVPN instance can scale: docs/deployment/edge-vpn.md#one-pod-or-several.
+# One pod, whatever the profile sets. An instance on external PKI can scale: docs/deployment/edge-vpn.md#one-pod-or-several.
 replicaCount: 1
 keda:
   enabled: false

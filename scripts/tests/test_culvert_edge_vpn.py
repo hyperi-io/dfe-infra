@@ -717,6 +717,11 @@ def test_several_pods_are_refused_where_only_one_can_work() -> None:
         ),
         ("local PKI", {**SEVERAL_PODS, "pki": {"mode": "local"}}, "mint its own CA"),
         (
+            "a shared WireGuard key on local PKI",
+            {"pki": {"mode": "local", "sharedWireguard": True}},
+            "come from the external PKI Secret",
+        ),
+        (
             "OIDC sign-in",
             {
                 **SEVERAL_PODS,
@@ -734,6 +739,27 @@ def test_several_pods_are_refused_where_only_one_can_work() -> None:
     ):
         err = fails(overlay, contract=_scalable()[1])
         expect(f"several pods with {case} are refused", reason in err, err[-300:])
+
+
+def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
+    """The Secret carries the key and the peer list, so every pod is one server."""
+    listeners = INSTANCE["culvert"]["local"]["listeners"]
+    shared = {**SEVERAL_PODS["pki"], "sharedWireguard": True}
+    overlay = {**SEVERAL_PODS, "listeners": listeners, "pki": shared}
+    paths = ("CULVERT_SECRETS_WG_SERVER_KEY_PATH", "CULVERT_SECRETS_WG_PEERS_PATH")
+    env = env_of(render(overlay, contract=_scalable()[1]))
+    expect(
+        "the pods read wg.key and wg-peers.conf from the PKI mount",
+        [env.get(path) for path in paths]
+        == ["/etc/vpn/pki-external/wg.key", "/etc/vpn/pki-external/wg-peers.conf"],
+        f"got {[env.get(path) for path in paths]}",
+    )
+    alone = env_of(render({**overlay, "keda": {}, "pki": SEVERAL_PODS["pki"]}))
+    expect(
+        "neither path is set unless it is asked for",
+        not any(path in alone for path in paths),
+        f"got {[alone.get(path) for path in paths]}",
+    )
 
 
 def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
