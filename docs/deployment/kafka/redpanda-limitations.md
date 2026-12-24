@@ -44,6 +44,8 @@ The `single` profile then runs one Redpanda broker as a plain StatefulSet, with 
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
 
+The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace refuses it. The container's one job is to raise `fs.aio-max-nr`, so set it to 1048576 on each broker node yourself (`cat /proc/sys/fs/aio-max-nr` shows it).
+
 ## How it differs from Strimzi
 
 Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a P-384 certificate the internal CA signs, on both profiles. Both give the apps the same `dfe-kafka-user` Secret, so the apps don't know which broker they're talking to.
