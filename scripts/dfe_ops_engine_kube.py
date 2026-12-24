@@ -13,8 +13,10 @@
 The engine writes ingest tokens and alert destinations into Secrets and refreshes
 Argo CD through that API. With it broken the engine stays Ready, and a revoked
 token keeps working. ``kubernetes_api_up{use=...}`` is 1 after a call that worked
-and 0 after one that failed. An engine that has made no call yet has no series,
-and one older than the metric never has.
+and 0 after one that failed. An engine given a Secret for the receiver's bearer
+tokens writes it at startup, so it always reports that use. One on a Secrets
+Manager store has no such Secret and makes no call until someone reads an app's
+status or changes a config.
 """
 
 import argparse
@@ -25,6 +27,8 @@ import subprocess
 
 METRIC = "kubernetes_api_up"
 ENGINE_SELECTOR = "app.kubernetes.io/name=dfe-engine"
+MIRROR = "bearer_token_mirror"
+MIRROR_ENV = "DFE_ENGINE_INGEST_BEARER_SECRET"
 EXEC_TIMEOUT = 60
 READ_METRICS = (
     "import urllib.request as u;"
@@ -45,9 +49,30 @@ def readings(exposition: str) -> dict[str, bool]:
     return found
 
 
-def findings(pods: dict[str, dict[str, bool]]) -> tuple[list[str], str]:
-    """Return a line for each broken use on each pod, and the line for a pass."""
+def writes_mirror(pod: dict) -> bool:
+    """Whether the pod is given a Secret to write the receiver's bearer tokens into."""
+    return any(
+        env["name"] == MIRROR_ENV and env.get("value")
+        for container in pod["spec"]["containers"]
+        for env in container.get("env", [])
+    )
+
+
+def findings(
+    pods: dict[str, dict[str, bool]], mirroring: set[str]
+) -> tuple[list[str], str]:
+    """Return a line for each fault, and the line for a pass.
+
+    Args:
+        pods: What each pod reports, from `readings`.
+        mirroring: The pods given a bearer token Secret to write.
+    """
     broken = [
+        f"{pod}: dfe-engine reports no {METRIC} for {MIRROR}, which it writes at startup"
+        for pod in sorted(mirroring)
+        if MIRROR not in pods[pod]
+    ]
+    broken += [
         f"{pod}: dfe-engine's last Kubernetes API call for {use} failed. "
         f"GET /api/v1/system/status names the error"
         for pod, uses in sorted(pods.items())
@@ -57,7 +82,7 @@ def findings(pods: dict[str, dict[str, bool]]) -> tuple[list[str], str]:
     working = sorted({use for uses in pods.values() for use in uses})
     if not working:
         return broken, (
-            f"dfe-engine reports no {METRIC} yet: it has made no call, or its release has no such metric"
+            f"dfe-engine has made no Kubernetes API call: {MIRROR_ENV} is unset, so it mirrors no Secret"
         )
     return broken, f"dfe-engine reaches the Kubernetes API for {', '.join(working)}"
 
@@ -79,35 +104,36 @@ def kubectl(kube: list[str], *argv: str) -> tuple[int, str, str]:
     return done.returncode, done.stdout, done.stderr.strip()
 
 
-def cmd_engine_kube_api(args: argparse.Namespace) -> int:
-    """Fail when a running dfe-engine pod reports a failed Kubernetes API call."""
-    kube = ["kubectl"]
-    if args.kubeconfig:
-        kube += ["--kubeconfig", args.kubeconfig]
-    if args.context:
-        kube += ["--context", args.context]
-    kube += ["-n", args.namespace]
+def check(kube: list[str], namespace: str) -> int:
+    """Print the verdict on every running dfe-engine pod, and return the exit code.
+
+    Args:
+        kube: kubectl and the flags naming the cluster.
+        namespace: The app namespace.
+    """
+    kube = [*kube, "-n", namespace]
     selector = ("-l", ENGINE_SELECTOR, "--field-selector=status.phase=Running")
     rc, out, err = kubectl(kube, "get", "pods", *selector, "-o", "json")
     if rc != 0:
-        print(f"  [FAIL] cannot list dfe-engine's pods in {args.namespace}: {err}")
+        print(f"  [FAIL] cannot list dfe-engine's pods in {namespace}: {err}")
         return 1
-    names = [
-        item["metadata"]["name"]
+    running = {
+        item["metadata"]["name"]: item
         for item in json.loads(out)["items"]
         if "deletionTimestamp" not in item["metadata"]
-    ]
-    if not names:
-        print(f"  [skip] no dfe-engine pod runs in {args.namespace}")
+    }
+    if not running:
+        print(f"  [skip] no dfe-engine pod runs in {namespace}")
         return 0
     pods = {}
-    for name in names:
+    for name in running:
         rc, out, err = kubectl(kube, "exec", name, "--", "python3", "-c", READ_METRICS)
         if rc != 0:
             print(f"  [FAIL] cannot read {name}'s metrics on port 9090: {err}")
             return 1
         pods[name] = readings(out)
-    broken, passed = findings(pods)
+    mirroring = {name for name, pod in running.items() if writes_mirror(pod)}
+    broken, passed = findings(pods, mirroring)
     for line in broken:
         print(f"  [FAIL] {line}")
     if broken:
@@ -116,13 +142,23 @@ def cmd_engine_kube_api(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_engine_kube_api(args: argparse.Namespace) -> int:
+    """Fail when a running dfe-engine pod reports a failed call, or not the one it must make."""
+    kube = ["kubectl"]
+    if args.kubeconfig:
+        kube += ["--kubeconfig", args.kubeconfig]
+    if args.context:
+        kube += ["--context", args.context]
+    return check(kube, args.namespace)
+
+
 def add_engine_kube_subparser(sub: argparse._SubParsersAction) -> None:
     """Register `engine-kube-api` on dfe-ops."""
     parser = sub.add_parser(
         "engine-kube-api",
         help="fail when dfe-engine reports that its own Kubernetes API calls are failing",
         description=f"Reads {METRIC} from every running dfe-engine pod. The readiness "
-        "gate runs it. An engine with no such series passes.",
+        f"gate runs it. A pod with {MIRROR_ENV} set must report {MIRROR}.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

@@ -344,6 +344,7 @@ import capacity  # noqa: E402
 import cloud_sweep  # noqa: E402
 import composition  # noqa: E402
 import dfe_ops_config_size as config_size  # noqa: E402
+import dfe_ops_engine_kube as engine_kube  # noqa: E402
 import dfe_ops_pod_logs as pod_logs  # noqa: E402
 import envfile  # noqa: E402
 import private_file  # noqa: E402
@@ -356,7 +357,6 @@ from dfe_ops_diagnostics import BUDGET as DIAGNOSTICS_BUDGET  # noqa: E402
 from dfe_ops_diagnostics import LOG_MINUTES as DIAGNOSTICS_LOG_MINUTES  # noqa: E402
 from dfe_ops_diagnostics import add_diagnostics_subparser  # noqa: E402
 from dfe_ops_edge_probe import add_admin_probe_subparser, add_edge_probe_subparser  # noqa: E402
-from dfe_ops_engine_kube import add_engine_kube_subparser  # noqa: E402
 from dfe_ops_failure_evidence import add_failure_evidence_subparser, safe_name  # noqa: E402
 from dfe_ops_init import add_init_subparser  # noqa: E402
 from dfe_ops_kind import add_kind_subparser  # noqa: E402
@@ -2071,6 +2071,8 @@ EDGESTREAM_SUITE = "edgestream"
 EDGESTREAM_RUNNER = SCRIPTS / "acceptance" / "edgestream" / "run.py"
 # The suites that write the ingest door to the deploy repo.
 DOOR_SUITES = (EDGE_SUITE, EDGESTREAM_SUITE)
+# One pod, up to the most argocd/values/apps/culvert/values.yaml lets KEDA run.
+TUNNEL_PODS = range(1, 7)
 
 # `all` runs onboarding FIRST: a deployment nobody could have onboarded has
 # failed whatever the data path then does. The flow suite creates every source
@@ -2134,6 +2136,13 @@ def suite_steps(suite: str) -> tuple[str, ...]:
     if suite == "all":
         return (ONBOARDING_SUITE, "flows")
     return (suite,)
+
+
+def tunnel_pods_problem(suite: str | None, pods: int) -> str:
+    """Return why *suite* can't take *pods* tunnel pods, or empty."""
+    if pods > 1 and suite != EDGESTREAM_SUITE:
+        return f"{pods} needs the {EDGESTREAM_SUITE} suite, not {suite or 'none'}"
+    return ""
 
 
 class EdgeSuiteError(RuntimeError):
@@ -2445,6 +2454,9 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         settings.update(loaded)
         print(f"  loaded {len(loaded)} var(s) from {env_file}", file=sys.stderr)
 
+    if problem := tunnel_pods_problem(args.suite, args.tunnel_pods):
+        print(f"acceptance: --tunnel-pods {problem}", file=sys.stderr)
+        return 2
     # The edgestream suite is this repo's own and reads nothing of the engine's.
     if (
         args.suite != EDGESTREAM_SUITE
@@ -2749,6 +2761,10 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             for pair in resolve:
                 runner += ["--resolve", pair]
             rc = subprocess.run(runner, env=env).returncode
+            if rc == 0:
+                # The suite had the engine read Argo CD, on a Secrets Manager store
+                # its first call to the Kubernetes API.
+                rc = engine_kube.check(kube, namespace)
         elif step == SOURCE_SUITE:
             # Before the runner, not inside it: the fetcher's pod mounts the
             # Secret at start, so a source deployed without it never polls.
@@ -2885,6 +2901,8 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
                 shlex.join(deploy_values),
                 "--appliance-network",
                 args.appliance_network,
+                "--tunnel-pods",
+                str(args.tunnel_pods),
                 "--shots-dir",
                 args.shots_dir,
             ]
@@ -6017,6 +6035,11 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if problem := tunnel_pods_problem(
+        args.acceptance_suite, args.acceptance_tunnel_pods
+    ):
+        print(f"ERROR: --acceptance-tunnel-pods {problem}", file=sys.stderr)
+        return 2
     # Refused before anything deploys, for the same reason, and never left to skip at the end.
     if args.acceptance_suite in DOOR_SUITES:
         problem = edge_inputs_problem(args.env_file, os.environ)
@@ -6151,6 +6174,8 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             "--insecure",
             "--shots-dir",
             args.acceptance_shots_dir,
+            "--tunnel-pods",
+            str(args.acceptance_tunnel_pods),
         ]
         if args.dev:
             acceptance_cmd.append("--dev")
@@ -6680,6 +6705,13 @@ def build_parser() -> argparse.ArgumentParser:
         "refused before the deploy without it)",
     )
     cy.add_argument(
+        "--acceptance-tunnel-pods",
+        type=int,
+        default=1,
+        choices=TUNNEL_PODS,
+        help="with --acceptance-suite edgestream, run it with `acceptance --tunnel-pods`",
+    )
+    cy.add_argument(
         "--acceptance-source-case",
         action="append",
         default=None,
@@ -7119,6 +7151,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="docker network the edgestream suite's appliances sit on; a kind cluster's is kind",
     )
     ac.add_argument(
+        "--tunnel-pods",
+        type=int,
+        default=1,
+        choices=TUNNEL_PODS,
+        help="above 1, the edgestream suite also proves that many culvert pods sharing one identity",
+    )
+    ac.add_argument(
         "--engine-user",
         default="",
         help="engine login the suites authenticate as (default: the deploy's own minted admin)",
@@ -7499,7 +7538,7 @@ def build_parser() -> argparse.ArgumentParser:
     # toolbox instance (terraform/modules/toolbox/aws). Registered from
     # dfe_ops_bastion.
     add_bastion_subparser(sub)
-    add_engine_kube_subparser(sub)
+    engine_kube.add_engine_kube_subparser(sub)
     config_size.add_config_size_subparser(sub)
 
     # edge-probe -- what an unauthenticated caller outside the cluster reaches,

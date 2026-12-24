@@ -21145,7 +21145,7 @@ stacks:
       dfe-transform-elastic: "v1.1.38-rc.1"
       # dfe-transform-wasm: "2.2.0"
       # dfe-transform-splack: "2.2.0"
-      culvert: "v2.1.36"
+      culvert: "v2.1.37"  # 2026-12-24, a revoke on several pods ends that client's sessions alone (culvert#173). Our own release, so no cooldown.
 
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
@@ -21160,7 +21160,7 @@ stacks:
       dfe-transform-vector: "sha256:25a24b6e4fa27f20aedd08fd32386adfabe04d5920c3d5dbf00e9d49529f5417"
       dfe-transform-elastic: "sha256:769cbd0340a37d59dfda65204f373d69627a1898c3b75ae7704eb92d4a06e6b0"
       dfe-hyperdx: "sha256:04d14f78dcd98a5e66a787d8675c27e7494ee0fc2c66a6772e9e0aeda3bf7921"
-      culvert: "sha256:828f4da30c665a114c95358289147aeb30bc8f91daa57a309be4c29d1b702d08"
+      culvert: "sha256:0b7af0a5cdade679baa58e73377a0df2645065b3d469000aded56d551fc9dc8a"
       dfe-toolbox-base: "sha256:1c0f7949e73eb4dc674f040363ef78711f2f5d826e527b9e483dd27c5b5cbddd"
 
     # Each component's thin chart, assembled from its deployment contract, by manifest digest and
@@ -21169,7 +21169,7 @@ stacks:
     # not published yet. The chart version is the app tag without its v, so it has no key here.
     # dfe-stack cut and bump-app read each digest from the registry at that version.
     chart-digests:
-      culvert: "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"
+      culvert: "sha256:d4cc3c57609c7c47a7bba16b0f86e0c25b25472ec0dbc699ea602250af7a55da"  # 2.1.37
       dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
       dfe-engine: "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"  # 1.22.97-rc.2
       dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
