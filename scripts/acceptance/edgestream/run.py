@@ -24,7 +24,7 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
@@ -34,7 +34,7 @@ import argo_sync
 from acceptance.clients import Datastore
 from acceptance.deploy_repo import COMMON, DeployRepo, DeployRepoError, admitting
 from acceptance.edge import steps as edge
-from acceptance.edgestream import hub, overlay, steps
+from acceptance.edgestream import hub, overlay, pods, steps
 from acceptance.onboarding import wizard
 from acceptance.source import steps as source_steps
 from acceptance.source.run import report
@@ -53,6 +53,9 @@ TUNNEL_ROWS = (
     "admin-revoked",
 )
 INTERNET_ROWS = ("http", "landed", "vector", "shut")
+POD_ROWS = ("apart", "http", "admin", "revoked", "admin-revoked")
+# Of each protocol's three clients, two sit on different pods and are revoked.
+REVOKED_SLOTS, KEPT_SLOT = ("a", "b"), "c"
 type Send = Callable[[str, Sequence[dict]], hub.Reading]
 # Argo renders the change, the tunnel's image is pulled, and its CA is made.
 OPEN_DEADLINE = 900.0
@@ -270,10 +273,121 @@ class Suite:
         detail = f"the public door is gone, and a send down the VPN got {sent}"
         self.row("internet-shut", (sent.accepted, detail))
 
+    # --- several pods -------------------------------------------------------------
+
+    def share(self, names: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+        """Issue clients from the one pod, then have several pods serve its identity.
+
+        Args:
+            names: Each client's protocol, by its name.
+
+        Returns:
+            Each client's file by name, and the Secret's files once the revoked are out.
+        """
+        texts = {
+            name: steps.issue_client(self.kube, self.pod, name, protocol)
+            for name, protocol in names.items()
+        }
+        files = pods.identity(self.kube, self.pod)
+        blocks = pods.live_blocks(self.kube, self.pod)
+        going = [name for name in names if name.endswith(REVOKED_SLOTS)]
+        # The pods to come hold no CA key, so this one signs the list that revokes their clients.
+        for name in going:
+            if names[name] == hub.OPENVPN:
+                steps.in_pod(self.kube, self.pod, "revoke-client", name)
+        after = files | {
+            pods.CRL: steps.in_pod(self.kube, self.pod, "cat", pods.IDENTITY[pods.CRL]),
+            pods.PEERS: "\n".join(
+                blocks[name] for name in names if name in blocks and name not in going
+            ),
+        }
+        files[pods.PEERS] = "\n".join(blocks[name] for name in names if name in blocks)
+        pods.write_secret(self.kube, files)
+        # Their CA goes with this pod, so the run's end has nothing to revoke.
+        self.clients.clear()
+        text = overlay.tunnel(self.repo.original(overlay.TUNNEL))
+        text = overlay.shared(text, pods.SECRET, self.args.tunnel_pods)
+        self.repo.change(overlay.TUNNEL, text, "acceptance: several tunnel pods")
+        return texts, after
+
+    def over_pods(self, tunnel: steps.Tunnel) -> None:
+        """Clients on different pods of one tunnel, each reached and each revoked."""
+        hub.sweep(self.run_id)
+        names = {
+            f"{self.run_id}-{protocol}-pod-{slot}": protocol
+            for protocol in PROTOCOLS
+            for slot in (*REVOKED_SLOTS, KEPT_SLOT)
+        }
+        texts, after = self.share(names)
+        up: dict[str, int] = {}
+
+        def check() -> str:
+            nonlocal up
+            up, waiting = pods.serving(self.kube)
+            few = f"{len(up)} of {self.args.tunnel_pods} pods are up"
+            return waiting or (few if len(up) < self.args.tunnel_pods else "")
+
+        problem = self.nudged(check, OPEN_DEADLINE)
+        detail = problem or f"{len(up)} pods on one identity: {', '.join(up)}"
+        if not self.row("pods-up", (not problem, detail)):
+            self.untried(PROTOCOLS, POD_ROWS, "the pods never came up")
+            return
+        fleet: dict[str, list[hub.Appliance]] = {protocol: [] for protocol in PROTOCOLS}
+        for name, protocol in names.items():
+            slot = name.removeprefix(f"{self.run_id}-")
+            one = hub.Appliance(self.run_id, slot, protocol)
+            hosts = {tunnel.server: tunnel.address}
+            network = self.args.appliance_network
+            one.start(network, texts[name], tunnel.destination, hosts)
+            fleet[protocol].append(one)
+        placed = [p for p in PROTOCOLS if self.on_pods(tunnel, p, fleet[p])]
+        pods.write_secret(self.kube, after)
+        for protocol in placed:
+            *going, kept = fleet[protocol]
+            probe = steps.sample(self.run_id, f"pods-{protocol}-probe")
+            refused = [steps.revoked(tunnel, one, kept, probe) for one in going]
+            self.row(f"pods-{protocol}-revoked", pods.every(refused))
+            cut = [steps.cut_off(self.kube, one, kept) for one in going]
+            self.row(f"pods-{protocol}-admin-revoked", pods.every(cut))
+        still, waiting = pods.serving(self.kube)
+        detail = waiting or f"restarts by pod: {up} before the revokes, {still} after"
+        self.row("pods-stayed", (still == up, detail))
+
+    def on_pods(
+        self, tunnel: steps.Tunnel, protocol: str, fleet: Sequence[hub.Appliance]
+    ) -> bool:
+        """One protocol's clients on two pods, each sending and each reached."""
+        *going, kept = fleet
+        verdict = pods.apart(self.kube, tunnel, going)
+        if verdict[0]:
+            verdict = pods.every((verdict, pods.connected(tunnel, kept)))
+        if not self.row(f"pods-{protocol}-apart", verdict):
+            self.untried((protocol,), POD_ROWS[1:], "its clients aren't on two pods")
+            return False
+        probe = steps.sample(self.run_id, f"pods-{protocol}-http")
+        sent = [(one.name, one.post(tunnel.ingest_url, probe)) for one in going]
+        got = [(said.accepted, f"{name}: {said}") for name, said in sent]
+        self.row(f"pods-{protocol}-http", pods.every(got))
+        reached = [steps.administered(self.kube, one) for one in going]
+        self.row(f"pods-{protocol}-admin", pods.every(reached))
+        return True
+
+    def untried(self, protocols: Sequence[str], slugs: Sequence[str], why: str) -> None:
+        """Record several-pod rows that could not run as failed."""
+        for protocol in protocols:
+            for slug in slugs:
+                self.row(f"pods-{protocol}-{slug}", (False, f"not tried: {why}"))
+
     # --- the run ------------------------------------------------------------------
 
     def prove(self) -> None:
         """Every row, in order."""
+        several = self.args.tunnel_pods > 1
+        if several and self.repo.original(overlay.TUNNEL) is not None:
+            raise steps.SuiteError(
+                f"--tunnel-pods replaces the tunnel's identity, and {overlay.TUNNEL} "
+                "is this deployment's own tunnel"
+            )
         hub.build()
         tunnel, endpoint = self.open()
         tunnelled = None
@@ -284,6 +398,10 @@ class Suite:
                 continue
             tunnelled = self.over_tunnel(tunnel, protocol) or tunnelled
         self.over_internet(endpoint, tunnelled)
+        if several and tunnel is not None:
+            self.over_pods(tunnel)
+        elif several:
+            self.untried(PROTOCOLS, POD_ROWS, "no VPN")
 
     def close(self) -> None:
         """Remove what the run made, and put the deploy repo back."""
@@ -395,6 +513,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--appliance-network",
         default="bridge",
         help="the docker network the appliances sit on",
+    )
+    parser.add_argument(
+        "--tunnel-pods",
+        type=int,
+        default=1,
+        metavar="N",
+        help="above 1, also prove N culvert pods sharing one identity",
     )
     parser.add_argument(
         "--shots-dir", default=".tmp/edgestream", help="where the step table goes"

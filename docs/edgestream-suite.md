@@ -108,6 +108,24 @@ The appliance loads the client file culvert issues, unedited. Each protocol, Wir
 
 Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's port 6000 has to refuse it there: that listener is plaintext gRPC, and the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet, and either one over the VPN. Last, the run closes the internet door: a send to it has to fail, and one down the VPN has to work.
 
+### Several pods
+
+`--tunnel-pods 2` (up to 6) adds a run over [several culvert pods](deployment/edge-vpn.md#one-pod-or-several) after the rows above. Without it the suite proves one pod.
+
+One pod issues three clients a protocol. The run then copies that pod's identity into the Secret `acceptance-culvert-pki`, turns `keda.enabled` on and dials. Two of the three have to land on different pods, or the rest of that protocol's rows fail. The third is the control for the revokes.
+
+| Row | Passes when |
+|---|---|
+| `pods-up` | That many pods are Ready on the shared identity. The row names them |
+| `apart` | Two clients are on different pods, within 10 dials. The row names the pod of each |
+| `http` | Both send |
+| `admin` | `dfe-ops bastion hub` reaches both, each on its own pod |
+| `revoked` | Both stop sending once the Secret drops them, and the third carries on |
+| `admin-revoked` | `dfe-ops bastion hub` can't reach either, and still reaches the third |
+| `pods-stayed` | The same pods serve after the revokes, with no container restarted |
+
+It needs a deployment with no tunnel of its own, because it replaces the tunnel's identity. A cloud cycle takes `--acceptance-tunnel-pods 2`.
+
 ## Running it
 
 It needs docker and `/dev/net/tun` where it runs, the edge module on, and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle sets with the `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.

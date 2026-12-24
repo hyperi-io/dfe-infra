@@ -14,6 +14,7 @@ import io
 import re
 import sys
 import tarfile
+import types
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 from acceptance.deploy_repo import DeployRepoError, admitting  # noqa: E402
-from acceptance.edgestream import hub, overlay, steps  # noqa: E402
+from acceptance.edgestream import hub, overlay, pods, run, steps  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("dfeops_es", str(SCRIPTS / "dfe-ops"))
 _spec = importlib.util.spec_from_loader("dfeops_es", _loader)
@@ -440,6 +441,205 @@ def test_the_host_key_is_read_past_the_banner(
         return
     with pytest.raises(steps.SuiteError, match="no ssh host key"):
         steps.served_host_key(2222)
+
+
+# --- several pods -------------------------------------------------------------------
+
+ALLOCATIONS = '{"gone-a": "100.64.2.4/32", "kept-c": "100.64.2.6/32"}'
+ALLOWED = "KEYA=\t100.64.2.4/32\nKEYC=\t100.64.2.6/32\nOLD=\t100.64.2.9/32\n"
+PEERS = """\
+name                         tunnel address   last seen                        pod
+box-one                      100.64.0.2       connected 2026-01-02T03:04:05Z   {one}
+box-two                      100.64.0.2       connected 2026-01-02T03:04:05Z   {two}
+"""
+
+
+def _restarted(name: str, count: int) -> dict:
+    pod = _pod(name, "True")
+    pod["status"]["containerStatuses"] = [{"name": "culvert", "restartCount": count}]
+    return pod
+
+
+def test_several_pods_keep_the_tunnels_ports_and_take_the_shared_identity() -> None:
+    doc = _yaml(overlay.shared(overlay.tunnel(None), pods.SECRET, 2))
+    assert doc["keda"] == {
+        "enabled": True,
+        "minReplicaCount": 2,
+        "maxReplicaCount": 2,
+    }
+    assert doc["pki"] == {
+        "mode": "external",
+        "existingSecret": pods.SECRET,
+        "sharedWireguard": True,
+    }
+    assert {entry["port"] for entry in doc["ingest"]["ports"]} == set(overlay.SENT_TO)
+
+
+def test_the_shared_peers_are_the_clients_culvert_issued() -> None:
+    blocks = pods.peer_blocks(ALLOCATIONS, ALLOWED)
+    assert list(blocks) == ["gone-a", "kept-c"]
+    assert blocks["kept-c"].splitlines() == [
+        "# kept-c",
+        "[Peer]",
+        "PublicKey = KEYC=",
+        "AllowedIPs = 100.64.2.6/32",
+    ]
+
+
+def test_no_key_of_the_shared_identity_is_on_a_command_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+
+    def kubectl(_kube: list[str], *argv: str, stdin: str = "") -> tuple[int, str, str]:
+        calls.append((argv, stdin))
+        return 0, "", ""
+
+    monkeypatch.setattr(pods, "kubectl", kubectl)
+    pods.write_secret(KUBE, {"server.key": "PRIVATE"})
+    ((argv, stdin),) = calls
+    assert "PRIVATE" not in " ".join(argv)
+    manifest = _yaml(stdin)
+    assert manifest["stringData"] == {"server.key": "PRIVATE"}
+    # Without it Reloader restarts every pod on a revoke, and each client drops.
+    assert manifest["metadata"]["annotations"] == {
+        "reloader.stakater.com/ignore": "true"
+    }
+
+
+@pytest.mark.parametrize(
+    ("items", "own", "running", "said"),
+    [
+        ([_pod("b", "True"), _pod("a", "True")], (), {"a": 0, "b": 0}, ""),
+        ([_restarted("a", 2)], (), {"a": 2}, ""),
+        ([_pod("a", "True"), _pod("b", "False")], (), {}, "b is not Ready"),
+        (
+            [_pod("a", "True"), _pod("b", "True", deletionTimestamp="now")],
+            (),
+            {},
+            "b is not Ready, or is going",
+        ),
+        ([_pod("a", "True"), _pod("b", "True")], ("b",), {}, "b serves an identity"),
+        ([], (), {}, "no culvert pod runs"),
+    ],
+    ids=["serving", "restarted", "starting", "going", "minted it", "none"],
+)
+def test_only_pods_on_the_shared_identity_count(
+    items: list[dict],
+    own: tuple[str, ...],
+    running: dict[str, int],
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pods, "kubectl_json", lambda *_: (0, {"items": items}, ""))
+    monkeypatch.setattr(
+        pods, "kubectl", lambda _kube, *argv: (int(argv[3] in own), "", "")
+    )
+    found, waiting = pods.serving(KUBE)
+    assert found == running
+    assert said in waiting
+
+
+class Moving(Box):
+    """An appliance `dfe-ops bastion peers` lists on the next pod after each redial."""
+
+    def __init__(self, name: str, *where: str) -> None:
+        super().__init__(opens=((RECEIVER, overlay.HTTP_PORT),))
+        self.name, self.where = name, list(where)
+
+    def restart(self) -> None:
+        self.where.pop(0)
+
+
+@pytest.mark.parametrize(
+    ("where", "held", "said"),
+    [
+        (("pod-b",), True, "box-one on pod-a, box-two on pod-b, on dial 1"),
+        (("pod-a", "pod-a", "pod-b"), True, "on dial 3"),
+        (("pod-a",) * 10, False, "never on two pods in 10 dials"),
+    ],
+    ids=["at once", "after two redials", "never"],
+)
+def test_expected_fail_two_clients_on_one_pod_prove_nothing(
+    where: tuple[str, ...], held: bool, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair = Moving("box-one", "pod-a"), Moving("box-two", *where)
+
+    def holders(_kube: list[str]) -> dict[str, str]:
+        one, two = (box.where[0] for box in pair)
+        return pods.held_on(PEERS.format(one=one, two=two))
+
+    monkeypatch.setattr(pods, "holders", holders)
+    # Each pod hands out OpenVPN addresses of its own, so both hold one here.
+    assert pair[0].address() == pair[1].address()
+    verdict, detail = pods.apart(KUBE, TUNNEL, pair)
+    assert verdict is held
+    assert said in detail
+
+
+def test_the_revoked_leave_the_secret_and_the_kept_stay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    revoked: list[str] = []
+
+    def in_pod(_kube: list[str], _pod: str, *argv: str) -> str:
+        if argv[0] == "revoke-client":
+            revoked.append(argv[1])
+        if argv[:1] == ("wg",):
+            return ALLOWED
+        return {
+            pods.ALLOCATIONS: ALLOCATIONS,
+            pods.IDENTITY[pods.CRL]: f"CRL {revoked}",
+        }.get(argv[-1], "")
+
+    written, changed = [], {}
+    monkeypatch.setattr(steps, "in_pod", in_pod)
+    monkeypatch.setattr(steps, "issue_client", lambda *_: "a client file")
+    monkeypatch.setattr(
+        pods, "write_secret", lambda _kube, files: written.append(files)
+    )
+    suite = object.__new__(run.Suite)
+    suite.kube, suite.pod, suite.clients = KUBE, "dfe-culvert-0", ["wireguard-b"]
+    suite.args = types.SimpleNamespace(tunnel_pods=2)
+    suite.repo = types.SimpleNamespace(
+        original=lambda _path: None,
+        change=lambda path, text, _why: changed.update({path: text}),
+    )
+    names = {
+        "gone-a": hub.WIREGUARD,
+        "kept-c": hub.WIREGUARD,
+        "vpn-a": hub.OPENVPN,
+        "vpn-c": hub.OPENVPN,
+    }
+
+    _, after = suite.share(names)
+
+    (before,) = written
+    assert before[pods.CRL] == "CRL []"
+    assert after[pods.CRL] == "CRL ['vpn-a']"
+    assert "KEYA=" in before[pods.PEERS]
+    assert "KEYA=" not in after[pods.PEERS]
+    assert "KEYC=" in after[pods.PEERS]
+    assert suite.clients == []
+    assert _yaml(changed[overlay.TUNNEL])["keda"]["enabled"] is True
+
+
+def test_expected_fail_a_deployments_own_tunnel_keeps_its_identity() -> None:
+    suite = object.__new__(run.Suite)
+    suite.args = types.SimpleNamespace(tunnel_pods=2)
+    suite.repo = types.SimpleNamespace(original=lambda _path: "pki: {mode: external}\n")
+    with pytest.raises(steps.SuiteError, match="this deployment's own tunnel"):
+        suite.prove()
+
+
+@pytest.mark.parametrize(
+    ("suite", "count", "refused"),
+    [("edgestream", 2, False), ("all", 1, False), ("all", 2, True), (None, 2, True)],
+)
+def test_several_pods_need_the_edgestream_suite(
+    suite: str | None, count: int, refused: bool
+) -> None:
+    assert bool(dfeops.tunnel_pods_problem(suite, count)) is refused
 
 
 # --- the stage ----------------------------------------------------------------------

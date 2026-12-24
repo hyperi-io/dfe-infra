@@ -39,6 +39,20 @@ def tunnel(original: str | None) -> str:
     return edited(TUNNEL, original, change)
 
 
+def shared(text: str, secret: str, pods: int) -> str:
+    """Return the tunnel's values file for *pods* pods serving the identity in *secret*."""
+
+    def change(doc: CommentedMap) -> None:
+        doc["keda"] = CommentedMap(
+            enabled=True, minReplicaCount=pods, maxReplicaCount=pods
+        )
+        doc["pki"] = CommentedMap(
+            mode="external", existingSecret=secret, sharedWireguard=True
+        )
+
+    return edited(TUNNEL, text, change)
+
+
 def receiver(original: str | None, serving: Sequence[Mapping]) -> str:
     """Return the receiver's values file, with its Vector listener open beside HTTP.
 
