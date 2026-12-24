@@ -1280,7 +1280,7 @@ def _extras_otlp(docs: list[dict], workload: str) -> list[str]:
     [
         (
             {"telemetry": {"mode": "receiver"}},
-            r"http://dfe-receiver\.[a-z0-9-]+\.svc\.cluster\.local:4317",
+            r"http://dfe-receiver\.[a-z0-9-]+\.svc\.cluster\.local:4318",
         ),
         (
             {
@@ -1379,7 +1379,7 @@ def test_culvert_in_receiver_mode_reaches_the_receivers_otlp_port_not_the_collec
     otlp = [
         rule
         for rule in policy["spec"]["egress"]
-        if {"port": 4317, "protocol": "TCP"} in rule.get("ports", [])
+        if {"port": 4318, "protocol": "TCP"} in rule.get("ports", [])
     ]
     receiver = {
         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "dfe-receiver"}}
