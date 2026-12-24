@@ -581,14 +581,14 @@ fi
 echo "==> [1/9] Deleting ArgoCD Applications + ApplicationSets, and the DFE data CRs"
 # Orphaned, so Argo stops generating Applications while each one stays, still
 # carrying the finalizer that deletes what it deployed, until it is deleted below.
-run kubectl -n argocd delete applicationset --all --cascade=orphan 2>/dev/null || true
-# Then whatever syncs ApplicationSets, and once more for any it put back in between.
+run kubectl -n argocd delete applicationset dfe-cluster-addons --ignore-not-found --cascade=orphan 2>/dev/null || true
+# Before the rest, because deleting one of them starts a sync that puts it back.
 if [[ "${DRY_RUN}" != "true" ]]; then
     release_applicationset_owners
-    kubectl -n argocd delete applicationset --all --cascade=orphan 2>/dev/null || true
 else
-    echo "[DRY-RUN] delete every Application that syncs ApplicationSets without its finalizer, then orphan the ApplicationSets again"
+    echo "[DRY-RUN] delete every Application that syncs ApplicationSets without its finalizer"
 fi
+run kubectl -n argocd delete applicationset --all --cascade=orphan 2>/dev/null || true
 # KEDA clears its own finalizer.keda.sh, so its resources go while it still runs.
 run kubectl delete scaledobject --all -A --timeout=30s 2>/dev/null || true
 run kubectl delete scaledjob --all -A --timeout=30s 2>/dev/null || true
