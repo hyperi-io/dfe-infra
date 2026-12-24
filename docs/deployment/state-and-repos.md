@@ -20,6 +20,7 @@ Where each kind of state lives, who writes it, and whether it survives an update
 | Backing service settings | deploy repo `infra/` | operators | yes |
 | Sources, custom schemas, transforms | deploy repo `config/` | dfe-engine, analysts | yes |
 | Rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
+| Organisations, ingest credentials (hashes alone) | dfe-engine's `/config` volume, no repo. Back up its PersistentVolumeClaim | operators through dfe-engine | yes |
 | Saved searches, dashboards, preferences | dfe-hyperdx's document store, no repo | end users | yes |
 | Secrets | the secrets store, read through External Secrets | operators | yes |
 
