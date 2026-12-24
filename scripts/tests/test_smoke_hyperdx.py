@@ -60,6 +60,7 @@ CSP = "CSP frame-ancestors present"
 XFO = "X-Frame-Options NOT set"
 BEARER = "HyperDX accepts an engine-issued token"
 REFUSES = "HyperDX refuses a token it did not issue"
+REACHES = "dfe-engine reads its sources back from HyperDX's API"
 EMBED_SKIPPED = "embed headers -- could not read response headers"
 ENV_UNREAD = "read HyperDX's runtime env"
 
@@ -171,6 +172,8 @@ class Frontend(BaseHTTPRequestHandler):
                 seen["bearer"] == f"Bearer {TOKEN}" and not cfg["reject_bearer"]
             )
             self.reply(200 if ok else 401, '{"email":"smoke"}' if ok else "")
+        elif parts.path == "/api/v1/hyperdx/sources":
+            self.reply(cfg["sources_status"], '{"teams":[]}')
         else:
             self.reply(404)
 
@@ -225,6 +228,7 @@ def run_smoke(
         "x_frame_options": False,
         "head_status": 200,
         "accept_any_bearer": False,
+        "sources_status": 200,
         "reject_bearer": False,
         **(serve or {}),
     }
@@ -426,12 +430,24 @@ def test_rejected_clickhouse_credentials_fail_the_table_check() -> None:
     expect("the query was attempted", len(seen["queries"]) == 1, out.stdout)
 
 
+def test_an_engine_that_cannot_reach_hyperdx_fails_the_smoke() -> None:
+    out, _ = run_smoke(
+        serve={"sources_status": 503},
+        engine_token=TOKEN,
+        engine_ch={"DFE_ENGINE_CLICKHOUSE_SECURE": "false"},
+    )
+
+    expect("the engine's read fails", verdict(out, "FAIL", REACHES), out.stdout)
+    expect("the round trip still passes", verdict(out, "PASS", BEARER), out.stdout)
+
+
 def test_the_engine_issued_token_is_presented_as_a_bearer() -> None:
     out, seen = run_smoke(
         engine_token=TOKEN, engine_ch={"DFE_ENGINE_CLICKHOUSE_SECURE": "false"}
     )
 
     expect("the round trip passes", verdict(out, "PASS", BEARER), out.stdout)
+    expect("the engine's read passes", verdict(out, "PASS", REACHES), out.stdout)
     expect("the server saw the bearer", f"Bearer {TOKEN}" in seen["bearers"])
     expect(
         "a token the engine never signed is refused",

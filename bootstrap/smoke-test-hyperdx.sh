@@ -234,6 +234,12 @@ else
         "printf '%s' \"\$TOKEN\" | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
       check "HyperDX refuses a token it did not issue and the engine did not sign" \
         "! printf '%s' 'not.a.jwt' | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
+      # The engine logs a failed HyperDX call and carries on, so nothing else shows one.
+      if [ -n "$JWKS_URL" ]; then
+        ENGINE_ORIGIN="$(printf '%s' "$JWKS_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
+        check "${ENGINE_DEPLOY} reads its sources back from HyperDX's API" \
+          "printf '%s' \"\$TOKEN\" | hdx_probe_bearer '${ENGINE_ORIGIN}/api/v1/hyperdx/sources' | grep -q '\"teams\"'"
+      fi
     else
       echo "  [FAIL] engine-issued-token round trip -- neither the local admin nor break-glass signed in to ${ENGINE_DEPLOY}"
       FAIL=$((FAIL+1))
