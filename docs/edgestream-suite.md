@@ -56,14 +56,14 @@ config:
 ---
 flowchart LR
   accTitle: L2 Services -- EdgeStream pathway
-  accDescr: An EdgeStream Hub appliance sends its records to the receiver down its VPN tunnel, over the internet door, or both, and they land in ClickHouse. An operator on the bastion reaches the appliance through the tunnel it opened.
-  bastion("<b>Bastion</b><br/><span>AWS alone</span>")
+  accDescr: An EdgeStream Hub appliance sends its records to the receiver down its VPN tunnel, over the internet door, or both, and they land in ClickHouse. An operator reaches the appliance through the tunnel it opened.
+  operator("<b>Operator</b><br/><span>dfe-ops bastion hub</span>")
   hub("<b>EdgeStream Hub</b><br/><span>on site</span>")
   culvert("<b>culvert</b><br/><span>VPN door</span>")
   lb("<b>Load balancer</b><br/><span>internet door</span>")
   receiver("<b>dfe-receiver</b><br/><span>HTTP and gRPC</span>")
   store[("<b>ClickHouse</b>")]
-  bastion -.->|admin| culvert
+  operator -.->|admin| culvert
   hub -->|records| culvert
   hub -->|records| lb
   culvert --> receiver
@@ -71,7 +71,7 @@ flowchart LR
   receiver --> store
   class receiver ingest
   class store store
-  class bastion,hub ext
+  class operator,hub ext
   class culvert control
   class lb part
   classDef ingest fill:#FFFFFF,stroke:#0E8A7D,stroke-width:3px,color:#0F172A
@@ -87,7 +87,7 @@ flowchart LR
   classDef part fill:#FFFFFF,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
 ```
 
-*Figure 1. L2 Services -- EdgeStream pathway. The admin path isn't in this suite.* Up: [Edge-fleet VPN](deployment/edge-vpn.md).
+*Figure 1. L2 Services -- EdgeStream pathway.* Up: [Edge-fleet VPN](deployment/edge-vpn.md).
 
 ## What it proves
 
@@ -100,9 +100,11 @@ The appliance loads the client file culvert issues, unedited. Each protocol, Wir
 | `landed` | Every event of both sends is in ClickHouse. Vector exits 0 whether or not its send arrived, so this row is the proof |
 | `fenced` | The receiver answers down the tunnel, and dfe-engine and the deploy repo don't |
 | `isolated` | One appliance can't open the other's web console, which answers its own appliance |
+| `admin` | `dfe-ops bastion hub` reaches the appliance's ssh and web console, and each shows that appliance's own key |
 | `killswitch` | With the tunnel down there is no route to the receiver, and a send fails |
 | `restart` | A rebooted appliance dials back and sends |
 | `revoked` | A revoked appliance stops sending, and the other carries on |
+| `admin-revoked` | `dfe-ops bastion hub` can't reach the revoked appliance, and still reaches the other |
 
 Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's port 6000 has to refuse it there: that listener is plaintext gRPC, and the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet, and either one over the VPN. Last, the run closes the internet door: a send to it has to fail, and one down the VPN has to work.
 
@@ -128,7 +130,3 @@ It writes three files in the deploy repo and puts each back as it was, last one 
 - `values/dfe-receiver-default-values.yaml` opens the Vector listener.
 
 The clients it issues are revoked. `--keep` leaves the doors open for a look.
-
-## The admin path
-
-An operator reaches an appliance through the tunnel it opened, with `dfe-ops bastion hub` ([edge-vpn.md](deployment/edge-vpn.md)). That needs AWS and a VPC route nothing makes yet ([#1498](https://github.com/hyperi-io/dfe-infra/issues/1498)), so no suite tests it.

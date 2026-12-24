@@ -46,9 +46,11 @@ TUNNEL_ROWS = (
     "landed",
     "fenced",
     "isolated",
+    "admin",
     "killswitch",
     "restart",
     "revoked",
+    "admin-revoked",
 )
 INTERNET_ROWS = ("http", "landed", "vector", "shut")
 type Send = Callable[[str, Sequence[dict]], hub.Reading]
@@ -181,6 +183,7 @@ class Suite:
         probe = steps.sample(self.run_id, f"{protocol}-probe")
         self.row(f"{protocol}-fenced", steps.fenced(tunnel, one))
         self.row(f"{protocol}-isolated", steps.isolated(one, other))
+        self.row(f"{protocol}-admin", steps.administered(self.kube, one))
         self.row(f"{protocol}-killswitch", steps.killed(tunnel, one, probe))
         one.restart()
         back, detail = steps.dialed(tunnel, (one, other))
@@ -193,8 +196,10 @@ class Suite:
             steps.in_pod(self.kube, tunnel.pod, "revoke-client", client)
             self.clients.remove(client)
             self.row(f"{protocol}-revoked", steps.revoked(tunnel, one, other, probe))
+            self.row(f"{protocol}-admin-revoked", steps.cut_off(self.kube, one, other))
         else:
-            self.row(f"{protocol}-revoked", (False, "not tried: it never came back"))
+            for slug in ("revoked", "admin-revoked"):
+                self.row(f"{protocol}-{slug}", (False, "not tried: it never came back"))
         return other
 
     def sends(self, slug: str, ways: Sequence[tuple[str, Send, str]]) -> None:

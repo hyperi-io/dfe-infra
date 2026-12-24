@@ -23,6 +23,7 @@ import importlib.util
 import ipaddress
 import json
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -130,6 +131,28 @@ def test_serving_nodes_counts_approved_serving_csrs_only() -> None:
         ]
     }
     assert kind.serving_nodes(csrs) == {"n1"}
+
+
+@pytest.mark.parametrize("answers", [True, False], ids=["serves TLS", "doesn't"])
+def test_a_node_whose_csr_is_gone_is_asked_itself(
+    answers: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def kubectl(_kubeconfig: Path, *argv: str) -> subprocess.CompletedProcess:
+        if argv[:2] == ("get", "nodes"):
+            return subprocess.CompletedProcess(argv, 0, "n1 n2", "")
+        if argv[:2] == ("get", "csr"):
+            held = {"items": [_csr("a", "n1", SERVING, APPROVED)]}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(held), "")
+        assert argv == ("get", "--raw", "/api/v1/nodes/n2/proxy/healthz")
+        return subprocess.CompletedProcess(argv, 0 if answers else 1, "", "")
+
+    monkeypatch.setattr(kind, "_kubectl", kubectl)
+    monkeypatch.setattr(kind, "CSR_WAIT_SECONDS", 0)
+    if answers:
+        kind._approve_kubelet_serving(Path("kubeconfig"))
+        return
+    with pytest.raises(kind.KindError, match="CSR from n2 within"):
+        kind._approve_kubelet_serving(Path("kubeconfig"))
 
 
 def test_node_image_is_pinned_by_digest() -> None:

@@ -40,9 +40,13 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). That cluster setup isn't proven on a live cluster, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). A test on kind with three workers runs records through that cluster. It's had no load test, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
+
+On `scale` each broker runs on a node of its own, so three brokers need three nodes they can schedule on.
+
+The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace doesn't admit it. Its one job is to raise the node's `fs.aio-max-nr`. A broker starts on the kernel default of 65536 and has full network capacity on up to 5 cores, and the chart gives it 2. With more cores, or on a node that runs other things using async I/O, set it to 1048576 on the node. The broker logs `not have enough AIO capacity` when it runs short.
 
 ## How it differs from Strimzi
 
@@ -60,5 +64,3 @@ Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a 
 A trigger is a landing source or the Prometheus trigger, and `kubectl -n strimzi get scaledobject` shows whether Strimzi's autoscaler rendered ([autoscaling.md](autoscaling.md)).
 
 Redpanda's gaps against Apache Kafka are in [its Kafka compatibility notes](https://docs.redpanda.com/current/develop/kafka-clients/). None of them touches what DFE does: it produces, consumes and runs consumer groups, and creates its topics through the admin API.
-
-The Redpanda operator has one known issue that the chart works around. Its `User` resource finds the cluster by name, and that lookup fails when SASL is on ([redpanda-operator #1130](https://github.com/redpanda-data/redpanda-operator/issues/1130)). So the chart gives it the broker and admin addresses directly.

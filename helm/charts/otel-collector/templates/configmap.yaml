@@ -170,7 +170,7 @@ data:
           {{- range splitList "," (include "otel-collector.kafkaBrokers" .) }}
           - {{ trim . | quote }}
           {{- end }}
-        protocol_version: {{ .Values.clusterTelemetry.kafka.protocolVersion | quote }}
+        # No protocol_version: the receiver takes it as a floor too, and Redpanda's ListOffsets is older than Kafka 3.6's.
         collection_interval: {{ .Values.clusterTelemetry.kafka.collectionInterval }}
         scrapers:
           {{- toYaml .Values.clusterTelemetry.kafka.scrapers | nindent 10 }}

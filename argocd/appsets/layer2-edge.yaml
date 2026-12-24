@@ -175,7 +175,7 @@ spec:
           # The literal map layer2-apps.yaml carries, held to versions.yaml chart-digests by scripts/check_versions_drift.py.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:02d94558b674101c9c209b36421e645e573839f6fcf4d8b5524b6dfc6d737ff8"
+                "culvert" "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
             {{- if not $pin -}}
@@ -254,20 +254,6 @@ spec:
                   persistence:
                     enabled: {{ not $scaled }}
               {{- end }}
-              {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
-              {{- if $adminCIDR }}
-              # The toolbox instance's own /32, written on the cluster secret by
-              # `dfe-ops bastion up` and taken off by `down`. It is the one shape
-              # culvert's admin hole matches today -- a source off the pod's
-              # ethernet side, never a peer -- so an operator reaches one
-              # appliance by routing the client range at this pod rather than by
-              # dialling in.
-              peers:
-                classes:
-                  admin:
-                    adminCIDRs:
-                      - {{ $adminCIDR | quote }}
-              {{- end }}
         # The DFE-only objects beside the thin chart, plus chartName.
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
@@ -324,14 +310,6 @@ spec:
                 pki:
                   persistence:
                     enabled: {{ not $scaled }}
-              {{- end }}
-              {{- $adminCIDR := index .metadata.annotations "dfe.hyperi.io/toolbox_admin_cidr" }}
-              {{- if $adminCIDR }}
-              peers:
-                classes:
-                  admin:
-                    adminCIDRs:
-                      - {{ $adminCIDR | quote }}
               {{- end }}
         # This repo again at dfe-extras' revision: Argo reads one revision per repo URL.
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'

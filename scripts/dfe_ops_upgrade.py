@@ -1075,6 +1075,25 @@ def _source_revisions(app: dict) -> list[str]:
     ]
 
 
+# In-repo charts --accept-unhealthy takes. Each moves with the release, and Redpanda's brokers keep every other app here waiting.
+_RELEASE_CHARTS = frozenset({"helm/charts/kafbat", "helm/charts/otel-collector"})
+_KAFKA_CHART = "helm/charts/kafka"
+
+
+def _moves_with_release(app: dict, moves: Sequence[Move]) -> bool:
+    """Whether this upgrade replaces the Application's in-repo chart and it may move unhealthy.
+
+    Kafka counts on Redpanda alone. Strimzi's operator steps read a healthy cluster first.
+    """
+    paths = {str(src.get("path") or "") for src in _sources(app.get("spec") or {})}
+    if not moves:
+        return False
+    if _KAFKA_CHART in paths:
+        resources = (app.get("status") or {}).get("resources") or []
+        return any(res.get("kind") == "Redpanda" for res in resources)
+    return bool(paths & _RELEASE_CHARTS)
+
+
 def _replacing_move(app: dict, moves: Sequence[Move]) -> Move | None:
     """The move of this Application's own chart pin, or None when the plan has none.
 
@@ -1152,7 +1171,8 @@ def check_argo_apps(
     An Application named in `accept_unsynced` passes while Healthy whatever its sync,
     so an upgrade can replace a manifest the previous release broke. One named in
     `accept_unhealthy` passes whatever its state, but only when `moves` carries its
-    own chart pin, so an upgrade can replace the release that broke it.
+    own chart pin or the release carries its chart, so an upgrade can replace the
+    release that broke it.
 
     With `start_stalled_syncs` and `reconciled_after`, an Application auto-sync
     compared since then and left OutOfSync gets one sync started first.
@@ -1225,6 +1245,8 @@ def check_argo_apps(
             move = _replacing_move(app, moves) if named else None
             if move:
                 unhealthy.append(f"{name} ({state}, {move.old} -> {move.new})")
+            elif named and _moves_with_release(app, moves):
+                unhealthy.append(f"{name} ({state}, its chart moves with the release)")
             elif named:
                 bad.append(f"{name} ({state}, and this plan doesn't move its chart)")
             else:
@@ -5582,7 +5604,8 @@ def _add_preflight_args(parser: argparse.ArgumentParser) -> None:
         default=[],
         metavar="<app>",
         help="pass this Argo Application whatever its state when this upgrade moves its own "
-        "chart, for an app the running release broke (repeatable)",
+        "chart, for an app the running release broke. Takes the DFE apps, Kafka on Redpanda, "
+        "Kafbat and the collector (repeatable)",
     )
     parser.add_argument(
         "--clickhouse-namespace",

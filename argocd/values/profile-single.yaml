@@ -9,7 +9,7 @@ resources:
     cpu: "1"
     memory: 1Gi
 
-# The ceiling matches defaultTopic.partitions: a group assigns one consumer per partition. See docs/deployment/values-tiers-apps.md#tier-profiles.
+# The ceiling matches the engine's default of 3 partitions a topic: a group assigns one consumer per partition. See docs/deployment/values-tiers-apps.md#tier-profiles.
 keda:
   minReplicaCount: 1
   maxReplicaCount: 3

@@ -14,17 +14,17 @@ extras:
   # The version each component's objects are labelled with, and the engine image tag the hunt runner and keda shim run
   # (image.tag empty takes it). Each is versions.yaml apps.<component>, checked by scripts/check_versions_drift.py.
   appVersions:
-    dfe-engine: "v1.22.96"
-    dfe-ui: "v1.7.49"
-    dfe-receiver: "v1.15.74"
-    dfe-loader: "v1.18.78"
-    dfe-archiver: "v1.7.56"
-    dfe-fetcher: "v1.4.63"
-    dfe-transform-vrl: "v1.1.53"
-    dfe-transform-vector: "v1.0.70"
-    dfe-transform-elastic: "v1.1.37"
-    culvert: "v2.1.34"
-    dfe-hyperdx: "v0.3.29"
+    dfe-engine: "v1.22.97-rc.1"
+    dfe-ui: "v1.7.50-rc.1"
+    dfe-receiver: "v1.15.75-rc.1"
+    dfe-loader: "v1.18.79-rc.1"
+    dfe-archiver: "v1.7.57-rc.1"
+    dfe-fetcher: "v1.4.64-rc.1"
+    dfe-transform-vrl: "v1.1.54-rc.1"
+    dfe-transform-vector: "v1.0.71-rc.1"
+    dfe-transform-elastic: "v1.1.38-rc.1"
+    culvert: "v2.1.36"
+    dfe-hyperdx: "v0.3.30-rc.1"
 
   # Each component's defaults. A layer that sets a key wins, false and empty included.
   defaults:
@@ -148,9 +148,8 @@ extras:
             isolation: true
           admin:
             enabled: false
-            # Where an admin reaches appliances from, on the pod's ethernet side.
+            # For a service that reaches many appliances from its own network. One operator needs none of it: dfe-ops bastion hub.
             adminCIDRs: []
-            peerCIDR: ""
             reach:
               - 22
               - 443
@@ -193,6 +192,8 @@ extras:
         mode: local
         existingSecret: ""
         mountPath: /etc/vpn/pki-external
+        # Read the WireGuard server key and peer list from the Secret (wg.key, wg-peers.conf), so several pods can serve it.
+        sharedWireguard: false
       exposure:
         serviceType: LoadBalancer
         loadBalancerSourceRanges: []
@@ -271,11 +272,11 @@ extras:
       image:
         repository: ""
         tag: ""
-        digest: "sha256:62ed495aa414a2dfd96097403cc0670ab08c148bea3e3d0b6c40e7926d5fc78b"
+        digest: "sha256:8ed32a8d49c4d3727971152c58da344b1b448d0783863745831f176ea7352ed5"
         pullPolicy: IfNotPresent
       stackVersion: ""
       profile: ""
-      uiVersion: "v1.7.49"           # == versions.yaml apps.dfe-ui
+      uiVersion: "v1.7.50-rc.1"           # == versions.yaml apps.dfe-ui
       kafka:
         mode: ""
         bootstrapServers: ""
@@ -283,6 +284,7 @@ extras:
         securityProtocol: ""
         provider: ""
         messageMaxBytes: ""
+        topicPartitions: ""
         topicReplicationFactor: ""
         topicRetentionMs: ""
       # The refs the engine's content init containers pull belong to the thin

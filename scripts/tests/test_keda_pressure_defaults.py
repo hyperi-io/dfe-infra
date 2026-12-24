@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 from _expect import expect, standalone, summary
-from _gate import CLOUDS, PROFILES, golden
+from _gate import CLOUDS, PROFILES, effective_env, golden
 from _weave import render_app, render_extras
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -208,6 +208,17 @@ def test_the_scale_ceiling_divides_the_partition_count() -> None:
         partitions % ceiling == 0,
         f"ceiling={ceiling}, partitions={partitions}",
     )
+    # A topic short of the ceiling leaves loader replicas with no partition to read.
+    for cloud in CLOUDS:
+        env = effective_env(
+            golden("dfe-engine", "scale", cloud), "Deployment/dfe-engine"
+        )
+        got = env.get("DFE_ENGINE_KAFKA_TOPIC_PARTITIONS")
+        expect(
+            f"scale/{cloud}: the engine creates source topics at num.partitions",
+            got == str(partitions),
+            f"engine={got!r}, partitions={partitions}",
+        )
 
 
 def main() -> int:

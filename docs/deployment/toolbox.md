@@ -31,16 +31,15 @@ toolbox:
 
 ```bash
 dfe-ops bastion up [--ttl MIN]      # read the newest AL2023 AMI, apply, wait for Online
-dfe-ops bastion join [--ttl MIN]    # not available in this release
 dfe-ops bastion peers               # the hub's clients, when each was last seen and its pod
-dfe-ops bastion hub <peer>          # reach one appliance through the tunnel
+dfe-ops bastion hub <peer>          # one appliance's port, on 127.0.0.1
 dfe-ops bastion shell               # a logged interactive shell
 dfe-ops bastion forward <t> <port>  # a tunnel to a named target
-dfe-ops bastion down                # revoke anything joined, then terminate
+dfe-ops bastion down                # terminate the instance
 dfe-ops bastion status              # the toolbox's current state
 ```
 
-The tunnel verbs exist where a deployment runs the edge-fleet VPN, and nowhere else. `hub` is the way to reach an appliance, and it routes the client range at the culvert pod rather than dialling in. `join` is not available in this release, because culvert drops an admin peer before any rule naming it is reached (https://github.com/hyperi-io/culvert/issues/40), so `down` has nothing to revoke. The mechanism, and what the appliance has to accept, are in [edge.md](edge.md#the-tunnels-inbound-and-reaching-one-appliance). What bounds the route is in [edge-vpn.md](edge-vpn.md#reaching-an-appliance-from-the-bastion).
+`peers` and `hub` are for a deployment that runs the edge-fleet VPN. They need kubectl and no toolbox instance ([edge-vpn.md](edge-vpn.md#reaching-an-appliance-from-the-bastion)).
 
 ## Forward targets
 

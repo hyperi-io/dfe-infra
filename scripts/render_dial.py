@@ -519,7 +519,6 @@ _EDGE_BOOL_DEFAULTS: dict[tuple[str, ...], bool] = {
     # (argocd/values/aws.yaml), which is what a cloud deploy actually gets.
     ("edge", "admin_uis", "oidc", "enabled"): False,
     ("edge", "ingest", "tunnel", "enabled"): False,
-    ("edge", "ingest", "tunnel", "admin_peer", "enabled"): True,
     # Follows the culvert chart's own listeners list, which exposes WireGuard
     # and OpenVPN over UDP; false opens 51820 alone at every layer.
     ("edge", "ingest", "tunnel", "openvpn"): True,
@@ -562,23 +561,10 @@ ADDRESS_MODES = ("byo", "forwarder")
 # The resolved shape the forwarder launches on when the dial names none: the
 # toolbox use case, the small arm64 burstable the shape resolver keeps newest.
 TUNNEL_FORWARDER_SHAPE = "toolbox"
-# The range every appliance's tunnel address is issued out of, when the dial
-# names none: dfe-extras' culvert default vpn.clientCIDR, which
-# scripts/tests/test_tunnel_forwarder_facts.py holds this in step with.
-TUNNEL_CLIENT_CIDR = "100.64.0.0/10"
 # The nodePort argocd/values/apps/culvert/values.yaml `defaultListeners` pins for
 # each exposed listener. Pinned rather than allocated, because whatever stands in
 # front of a NodePort has to be told the number before the Service exists.
 TUNNEL_NODE_PORTS = {"wireguard": 31820, "openvpn": 31194}
-# The appliance ports an operator's reach-back initiates to, which the toolbox
-# security group opens against the tunnel's client range. Mirrors dfe-extras'
-# culvert default peers.classes.admin.reach.
-TUNNEL_ADMIN_REACH = (22, 443)
-# The upstream change the admin PEER shape waits on, and the two dial fields
-# that belong to it. Until it lands neither reaches a rendered resource, so a
-# value other than these is refused rather than accepted and dropped.
-ADMIN_PEER_ISSUE = "hyperi-io/culvert#40"
-ADMIN_PEER_TTL_MINUTES = 60
 # `edge.ingest.otel` is the `otel.ingress` block of the deploy repo's
 # infra/common.yaml verbatim, which the gateway and collector charts both read.
 OTEL_AT = ("edge", "ingest", "otel")
@@ -834,33 +820,11 @@ def _tunnel_address_mode(dial: dict[str, object]) -> str:
     return value
 
 
-def _edge_ports(
-    dial: dict[str, object], path: tuple[str, ...], default: tuple[int, ...]
-) -> list[int]:
-    """A dial list of whole numbers written inline, as `reach: [22, 443]`.
-
-    The restricted reader hands a flow list back as its own text, so the
-    brackets come off here rather than through a second YAML parser.
-    """
-    raw = _scalar(dial, path)
-    if raw is None:
-        return list(default)
-    label = ".".join(path)
-    ports: list[int] = []
-    for item in split_list(raw.strip().lstrip("[").rstrip("]")):
-        if not item.isdigit() or not 0 < int(item) < 65536:
-            raise DialError(
-                f"{label} must be whole port numbers between 1 and 65535, got {item!r}"
-            )
-        ports.append(int(item))
-    return ports
-
-
 def _edge_cidrs(dial: dict[str, object], path: tuple[str, ...]) -> list[str]:
     """A dial list of CIDRs written inline, as `loadBalancerSourceRanges: [10.0.0.0/8]`.
 
-    The brackets come off the way `_edge_ports` takes them off, and each entry is
-    parsed here: a range OpenTofu cannot read must not reach a security group,
+    The restricted reader hands a flow list back as its own text, so the brackets
+    come off here. Each entry is parsed: a range OpenTofu cannot read must not reach a security group,
     and `[]` left unstripped is one bogus entry where the operator meant none.
     A path with a deprecated spelling is read through it as well.
     """
@@ -958,37 +922,6 @@ def web_fence(cidrs: list[str], flavour: str) -> tuple[str, list[str]]:
     )
 
 
-def _admin_peer_inert(dial: dict[str, object], at: tuple[str, ...]) -> None:
-    """Refuse the two admin-peer fields that reach nothing yet.
-
-    Both describe the admin PEER -- one minted per session with a one-way
-    isolation exception -- which culvert cannot carry until its peer classes
-    land, so a dial setting either gets a value it can read back and a
-    deployment that behaves as though it had not. Refused by name for the same
-    reason the culvert chart refuses exposure.loadBalancerSourceRanges on a
-    NodePort: a field that silently does nothing is worse than one that stops.
-
-    Checked from _edge_tunnel, so the tofu render refuses it as well as the
-    summary pass.
-    """
-    ttl = _optional_number(dial, (*at, "ttl_minutes"), ADMIN_PEER_TTL_MINUTES)
-    if ttl != ADMIN_PEER_TTL_MINUTES:
-        raise DialError(
-            f"{'.'.join((*at, 'ttl_minutes'))} is {ttl}, and nothing reads it -- it bounds the"
-            f" admin PEER, which waits on {ADMIN_PEER_ISSUE} and which `dfe-ops bastion join`"
-            f" refuses until then. Leave it at {ADMIN_PEER_TTL_MINUTES} and end the session with"
-            " `dfe-ops bastion down`, which is what actually closes the reach-back today."
-        )
-    peer_cidr = _text(dial, (*at, "peer_cidr"))
-    if peer_cidr:
-        raise DialError(
-            f"{'.'.join((*at, 'peer_cidr'))} is {peer_cidr!r}, and nothing reads it -- it carves"
-            f" the range an admin PEER is issued into, which waits on {ADMIN_PEER_ISSUE}. Leave it"
-            " empty: the reach-back that works today routes the tunnel's client range at the"
-            " culvert pod and issues no peer at all."
-        )
-
-
 def _no_instance_type(
     dial: dict[str, object], at: tuple[str, ...], use_case: str
 ) -> None:
@@ -1010,18 +943,6 @@ def _no_instance_type(
         )
 
 
-def _cidr(dial: dict[str, object], path: tuple[str, ...], default: str) -> str:
-    """One CIDR from the dial, or `default` when it names none, refused by name when malformed."""
-    value = _text(dial, path, default)
-    try:
-        ipaddress.ip_network(value, strict=True)
-    except ValueError as err:
-        raise DialError(
-            f"{'.'.join(path)} must be a CIDR range, got {value!r}"
-        ) from err
-    return value
-
-
 def _edge_tunnel(dial: dict[str, object]) -> dict[str, object]:
     """The tunnel's cloud-side address, the one part of the tunnel tofu builds.
 
@@ -1029,11 +950,8 @@ def _edge_tunnel(dial: dict[str, object]) -> dict[str, object]:
     ports are the exception that has to travel: they are pinned in the culvert
     chart's own listeners list because a forwarder has to be told the number,
     and Kubernetes would otherwise allocate one nothing could know in advance.
-    The client range travels too, because the toolbox's reach-back egress is
-    aimed at it.
     """
     at = ("edge", "ingest", "tunnel")
-    _admin_peer_inert(dial, (*at, "admin_peer"))
     shape_ref = _text(dial, (*at, "address", "shape_ref"), TUNNEL_FORWARDER_SHAPE)
     _no_instance_type(dial, (*at, "address"), shape_ref)
     return {
@@ -1042,7 +960,6 @@ def _edge_tunnel(dial: dict[str, object]) -> dict[str, object]:
             "shape_ref": shape_ref,
             "zone": _text(dial, (*at, "address", "zone")),
         },
-        "client_cidr": _cidr(dial, (*at, "client_cidr"), TUNNEL_CLIENT_CIDR),
         "openvpn": _edge_bool(dial, (*at, "openvpn")),
         "source_ranges": _edge_cidrs(dial, (*at, "loadBalancerSourceRanges")),
         "node_ports": {
@@ -1051,14 +968,6 @@ def _edge_tunnel(dial: dict[str, object]) -> dict[str, object]:
             ),
             "openvpn": _optional_number(
                 dial, (*at, "node_ports", "openvpn"), TUNNEL_NODE_PORTS["openvpn"]
-            ),
-        },
-        # The reach-back is a security-group rule on the toolbox, so its two
-        # fields travel to tofu while the rest of the class stays a chart value.
-        "admin_peer": {
-            "enabled": _edge_bool(dial, (*at, "admin_peer", "enabled")),
-            "reach": _edge_ports(
-                dial, (*at, "admin_peer", "reach"), TUNNEL_ADMIN_REACH
             ),
         },
     }
@@ -1664,14 +1573,14 @@ def _toolbox(dial: dict[str, object]) -> dict[str, object]:
 
 # Rule prefix -> (the URL ECR's CreatePullThroughCacheRule takes, the image host), for the
 # upstreams ECR caches with no credential.
-_REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
     "quay": ("quay.io", "quay.io"),
     "k8s": ("registry.k8s.io", "registry.k8s.io"),
     "ecr-public": ("public.ecr.aws", "public.ecr.aws"),
 }
 
 # The same, for the upstreams ECR caches only through a Secrets Manager credential the dial names.
-_REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
     "docker-hub": ("registry-1.docker.io", "docker.io"),
     "ghcr": ("ghcr.io", "ghcr.io"),
 }
@@ -1688,12 +1597,12 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
     pull straight from the upstream.
     """
     credentials = _node(dial, ("registry_cache", "credentials"))
-    unknown = sorted(set(credentials) - set(_REGISTRY_CACHE_CREDENTIALED))
+    unknown = sorted(set(credentials) - set(REGISTRY_CACHE_CREDENTIALED))
     if unknown:
         raise DialError(
             f"registry_cache.credentials names {', '.join(unknown)}, which the cache takes no "
             f"credential for -- the upstreams that take one are "
-            f"{', '.join(_REGISTRY_CACHE_CREDENTIALED)}"
+            f"{', '.join(REGISTRY_CACHE_CREDENTIALED)}"
         )
     upstreams: dict[str, dict[str, object]] = {
         prefix: {
@@ -1702,9 +1611,9 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
             "requires_credential": False,
             "credential_arn": "",
         }
-        for prefix, (url, host) in _REGISTRY_CACHE_UPSTREAMS.items()
+        for prefix, (url, host) in REGISTRY_CACHE_UPSTREAMS.items()
     }
-    for prefix, (url, host) in _REGISTRY_CACHE_CREDENTIALED.items():
+    for prefix, (url, host) in REGISTRY_CACHE_CREDENTIALED.items():
         credential_arn = _text(dial, ("registry_cache", "credentials", prefix))
         if credential_arn:
             upstreams[prefix] = {
