@@ -4760,6 +4760,7 @@ ARGOCD_UPGRADE = (
     "--set-string 'configs.params.controller\\.self\\.heal\\.timeout\\.seconds=30' "
     "--set-string 'configs.params.controller\\.repo\\.server\\.timeout\\.seconds=60' "
     "--set-string 'configs.params.controller\\.diff\\.server\\.side=true' "
+    f"--values {shlex.quote(str(BOOTSTRAP_DIR / 'argocd-health.yaml'))} "
     f"--values {shlex.quote(str(BOOTSTRAP_DIR / 'argocd-notifications.yaml'))} "
     "--values - --wait --timeout 10m"
 )
