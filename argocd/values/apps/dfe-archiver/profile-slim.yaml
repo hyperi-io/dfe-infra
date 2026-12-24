@@ -4,14 +4,6 @@ extraEnv:
   DFE_ARCHIVER_GRPC_LISTEN: "0.0.0.0:6000"
   DFE_ARCHIVER_DLQ_ENABLED: "false"
 
-# dfe-extras' <fullname>-push-env: the Push listener's TLS, following inClusterTls.grpc.
-extraEnvFrom:
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-push-env'
-reload:
-  configmaps:
-    - dfe-archiver-push-env
-
 configOverrides:
   transport: grpc
 
