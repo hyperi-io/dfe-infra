@@ -30,8 +30,9 @@ reload:
 
 extraEnv:
   CULVERT_OTEL_ENABLED: '{{ ternary "true" "false" (not (empty ((.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpEndpointTemplate .)))) }}'
-  CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpEndpointTemplate .) }}'
-  CULVERT_OTEL_PROTOCOL: grpc
+  # The collector's HTTP port, unless otel.endpoint names another.
+  CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318") }}'
+  CULVERT_OTEL_PROTOCOL: http/protobuf
   # Serves /metrics, or the scrape gets a 404.
   CULVERT_METRICS_ENABLED: "true"
   # Kubernetes drops a stopping pod's UDP clients at once, so a drain only delays telling them to reconnect.

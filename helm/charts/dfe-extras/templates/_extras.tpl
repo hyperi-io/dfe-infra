@@ -88,17 +88,29 @@ kafka.securityProtocol, which a managed broker (kafka.mode external) always take
 {{- end }}
 
 {{/*
-dfe-extras.otelEndpoint -- the OTLP endpoint a DFE-only workload exports to, the
+dfe-extras.otelEndpoint -- the OTLP/HTTP endpoint a DFE-only workload exports to, the
 one its component's thin chart exports to: otel.endpoint as written, else
-apps/_common.yaml's telemetry.otlpEndpointTemplate. Empty means export nothing.
+apps/_common.yaml's telemetry.otlpEndpointTemplate on 4318. Empty means export nothing.
 */}}
 {{- define "dfe-extras.otelEndpoint" -}}
 {{- $override := toString (dig "endpoint" "" (.Values.otel | default dict)) -}}
 {{- if $override -}}
 {{- $override -}}
 {{- else -}}
-{{- tpl (toString (dig "otlpEndpointTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- regexReplaceAll ":4317$" (tpl (toString (dig "otlpEndpointTemplate" "" (.Values.telemetry | default dict))) .) ":4318" -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+dfe-engine.otlpEnv -- the OTLP env of the hunt runner and keda shim.
+*/}}
+{{- define "dfe-engine.otlpEnv" -}}
+{{- with include "dfe-extras.otelEndpoint" . -}}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ . | quote }}
+{{- end }}
+- name: OTEL_EXPORTER_OTLP_PROTOCOL
+  value: http/protobuf
 {{- end -}}
 
 {{/*

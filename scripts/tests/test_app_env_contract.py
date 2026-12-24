@@ -1182,6 +1182,20 @@ def test_the_ui_pushes_otlp_to_the_http_port() -> None:
         )
 
 
+def test_every_engine_workload_pushes_otlp_to_the_http_port() -> None:
+    """scalo-py's TLS exporters are HTTP alone, so the engine and the two beside it use 4318."""
+    override = "https://otlp.example.com"
+    for overlay, wanted in (
+        (None, "http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"),
+        ({"otel": {"endpoint": override}}, override),
+    ):
+        docs = render_app("dfe-engine", *DIAL_CELL, overlay=overlay)
+        for name in ("dfe-engine", "dfe-hunt-runner", "dfe-keda-shim"):
+            env = env_of(docs, name)
+            assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == wanted, name
+            assert env["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/protobuf", name
+
+
 def network_policies() -> list[dict]:
     """The network-policies chart under common.yaml, the file every appset reads first."""
     chart = chart_dir("network-policies")

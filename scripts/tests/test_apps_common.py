@@ -83,7 +83,11 @@ DIGEST = "sha256:" + "ab" * 32
 ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
 PROTOCOL = "OTEL_EXPORTER_OTLP_PROTOCOL"
 # The apps that export over OTLP/HTTP, and the protocol their integration values name.
-OTLP_HTTP: dict[str, list[str]] = {"dfe-ui": ["http/protobuf"], "dfe-hyperdx": []}
+OTLP_HTTP: dict[str, list[str]] = {
+    "dfe-engine": ["http/protobuf"],
+    "dfe-ui": ["http/protobuf"],
+    "dfe-hyperdx": [],
+}
 
 
 def _for(service: str, endpoint: str) -> str:
