@@ -66,6 +66,11 @@ thin chart's env.
             - name: DFE_ENGINE_KAFKA_TOPIC_MAX_MESSAGE_BYTES
               value: {{ int64 . | quote }}
             {{- end }}
+            {{- with (include "dfe-engine.optionalCount" (dict "key" "kafka.topicPartitions" "value" .Values.kafka.topicPartitions "min" 1)) }}
+            # Unset, the engine creates each source's topics with 3.
+            - name: DFE_ENGINE_KAFKA_TOPIC_PARTITIONS
+              value: {{ . | quote }}
+            {{- end }}
             {{- with (include "dfe-engine.optionalCount" (dict "key" "kafka.topicReplicationFactor" "value" .Values.kafka.topicReplicationFactor "min" 1)) }}
             # Unset, the engine clamps the dfe-schemas default to the brokers it finds, which a single broker needs.
             - name: DFE_ENGINE_KAFKA_TOPIC_REPLICATION_FACTOR

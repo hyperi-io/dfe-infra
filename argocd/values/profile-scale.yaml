@@ -9,7 +9,7 @@ resources:
     cpu: "2"
     memory: 2Gi
 
-# The ceiling divides defaultTopic.partitions so replicas load evenly.
+# The ceiling divides kafka.topicPartitions so replicas load evenly.
 keda:
   minReplicaCount: 2
   maxReplicaCount: 12
@@ -29,7 +29,8 @@ kafka:
   provider: strimzi
   replicas: 3
   bootstrapServers: "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092"
-  # Partitions come from kafka.sizing in the kafka chart. The engine creates topics at topicReplicationFactor, which moves with mode.
+  # What the engine creates each source's topics at. topicPartitions is the count the kafka chart works out from kafka.sizing, so change them together.
+  topicPartitions: 12
   topicReplicationFactor: 3
   # The 9093 listener, verified against the internal CA, which the kafka chart copies into the app namespace as caSecretName.
   # An app that reads this block dials it in place of bootstrapServers. See docs/threat-model.md#in-cluster-transport.
