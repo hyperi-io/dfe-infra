@@ -353,7 +353,7 @@ THIRD_PARTY_WORKLOADS = [
     ),
 ]
 
-# The MSK bootstrap Job's render. It and the single-mode broker run kafka.cliImage, a chart-values pin with no versions.yaml key.
+# The MSK bootstrap Job's render. It and the single-mode broker run kafka.cliImage, held to services.strimzi-kafka by check_versions_drift.py.
 MSK_BOOTSTRAP = (
     "appNamespace=dfe-aws",
     "kafka.mode=external",

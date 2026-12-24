@@ -48,7 +48,7 @@ ARG HELM_VERSION="v4.3.3"
 ARG ARGOCD_VERSION="v3.6.7"
 ARG TOFU_VERSION="1.13.11"
 ARG YQ_VERSION="v4.55.1"
-ARG CLICKHOUSE_VERSION="26.3.77.6"
+ARG CLICKHOUSE_VERSION="26.8.66.20"
 
 # Debian packages: everything with no upstream release cadence worth tracking
 # as its own versions.yaml pin.

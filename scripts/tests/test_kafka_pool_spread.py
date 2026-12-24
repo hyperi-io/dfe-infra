@@ -43,12 +43,12 @@ VALUES = REPO_ROOT / "argocd" / "values"
 VERSIONS = REPO_ROOT / "versions.yaml"
 
 # --- fixture: what Strimzi writes on the pods it builds -----------------------
-# Recorded from github.com/strimzi/strimzi-kafka-operator at tag 1.3.1, the
-# release behind the pinned strimzi-kafka-operator chart 1.3.1.
-STRIMZI_VERSION = "1.3.1"
+# Recorded from github.com/strimzi/strimzi-kafka-operator at tag 1.4.0, the
+# release behind the pinned strimzi-kafka-operator chart 1.4.0.
+STRIMZI_VERSION = "1.4.0"
 
 # Custom-resource labels Strimzi does NOT copy onto the pods it builds -- the
-# default of STRIMZI_LABELS_EXCLUSION_PATTERN, operator-common/.../Labels.java:105-106,
+# default of STRIMZI_LABELS_EXCLUSION_PATTERN, operator-common/.../Labels.java,
 # which the chart leaves unset (values.yaml labelsExclusionPattern: ""). Upstream
 # leaves the dots unescaped; escaping them changes nothing for a real label key.
 EXCLUDED = re.compile(
@@ -57,7 +57,7 @@ EXCLUDED = re.compile(
 
 
 def copied(cr_labels: dict[str, str]) -> dict[str, str]:
-    """The custom resource's labels that reach its pods (Labels.java:162-174)."""
+    """The custom resource's labels that reach its pods (Labels.java)."""
     return {k: v for k, v in cr_labels.items() if not EXCLUDED.fullmatch(k)}
 
 
@@ -66,9 +66,9 @@ def pool_pod_labels(
 ) -> dict[str, str]:
     """Labels on a KafkaNodePool pod.
 
-    cluster-operator/.../model/KafkaPool.java:101-114 builds the pool labels from
-    the KafkaNodePool's own; KafkaCluster.java:1269 adds the two role labels;
-    WorkloadUtils.java:267 adds the pod name and the StrimziPodSet controller.
+    cluster-operator/.../model/KafkaPool.java builds the pool labels from
+    the KafkaNodePool's own; KafkaCluster.java adds the two role labels;
+    WorkloadUtils.java adds the pod name and the StrimziPodSet controller.
     """
     component = f"{cluster}-{pool}"
     return {
@@ -95,9 +95,8 @@ def component_pod_labels(
 ) -> dict[str, str]:
     """Labels on an entity-operator or Cruise Control pod.
 
-    AbstractModel.java:113-123 calls Labels.generateDefaultLabels (Labels.java:
-    492-506) with the component names from EntityOperator.java:118 and
-    CruiseControl.java:174.
+    AbstractModel.java calls Labels.generateDefaultLabels with the component names
+    from EntityOperator.java and CruiseControl.java.
     """
     return {
         **copied(kafka_labels),
@@ -143,7 +142,7 @@ def pods_of(docs: tuple[dict, ...]) -> list[Pod]:
     """Every pod Strimzi would build from the rendered Kafka and KafkaNodePool CRs.
 
     A pool pod carries the pool's template.pod.topologySpreadConstraints verbatim
-    (WorkloadUtils.java:292); Strimzi adds none of its own.
+    (WorkloadUtils.java); Strimzi adds none of its own.
     """
     (kafka,) = of_kind(docs, "Kafka")
     cluster = kafka["metadata"]["name"]
