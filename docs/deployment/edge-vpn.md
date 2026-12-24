@@ -181,7 +181,15 @@ exposure:
   externalTrafficPolicy: Cluster    # spread clients over every pod
 ```
 
-The last setting is for a load balancer that sends an address to one node, such as MetalLB in layer 2 mode. The default there is `Local`, which puts every client on that node's pods and leaves the others idle. With `Cluster` culvert logs a node's address in place of the client's, and `exposure.loadBalancerSourceRanges` still filters on the client's own. AWS has it set.
+The last setting is for a load balancer that sends an address to one node, such as MetalLB in layer 2 mode. The default there is `Local`, which puts every client on that node's pods and leaves the others idle. AWS has `Cluster` set. A tunnel with one pod can stay on `Local`.
+
+With `Cluster`, culvert sees a node's address in place of the client's:
+
+- Its logs and OpenVPN's client list name the node, so they no longer say where a client dialled from.
+- WireGuard limits handshakes to 20 a second from one address while the server is under load. Clients that come in through one node share that limit.
+- culvert has no other limit or ban by address.
+
+`exposure.loadBalancerSourceRanges` still filters on the client's own address, because Kubernetes applies it first.
 
 `wg.key` is the WireGuard server's private key (`wg genkey`). `wg-peers.conf` lists the clients, one block each, with addresses from the tunnel's third `/24` (`100.64.2.0/24` by default) and never the server's own `.1`:
 
