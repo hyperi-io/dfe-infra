@@ -65,6 +65,31 @@ def test_hyperdx_serves_the_certificate_its_callers_verify() -> None:
     assert job["tls_config"]["server_name"] in cert["spec"]["dnsNames"]
 
 
+def _engine_env(infra: dict) -> tuple[dict, list[dict]]:
+    docs = render_app("dfe-engine", *CELL, infra=infra)
+    return effective_env(docs, "Deployment/dfe-engine"), docs
+
+
+def test_the_engine_verifies_hyperdx_against_the_internal_ca() -> None:
+    # With its own API on HTTP the engine still needs a copy of the CA.
+    env, docs = _engine_env({"inClusterTls": {"engine": False, "grpc": False}})
+    assert env["DFE_ENGINE_HYPERDX_BASE_URL"].startswith("https://")
+    assert env["DFE_ENGINE_HYPERDX_CA_CERT"] == "/etc/dfe-tls/ca.crt"
+    assert [d["metadata"]["name"] for d in docs if d["kind"] == "Certificate"] == [
+        "dfe-engine-tls"
+    ]
+
+
+@pytest.mark.parametrize(
+    "infra",
+    [OFF, {"hyperdx": {"baseUrl": "https://search.example.com"}}],
+    ids=["switch", "named-url"],
+)
+def test_the_engine_keeps_the_system_store_elsewhere(infra: dict) -> None:
+    env, _ = _engine_env(infra)
+    assert "DFE_ENGINE_HYPERDX_CA_CERT" not in env
+
+
 def test_the_switch_off_leaves_no_end_on_tls() -> None:
     docs = render_app(APP, *CELL, infra=OFF, overlay=PROBES_OFF)
     assert "HYPERDX_TLS_CERT_PATH" not in effective_env(docs, f"Deployment/{APP}")
