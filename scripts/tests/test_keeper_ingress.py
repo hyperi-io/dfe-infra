@@ -42,9 +42,9 @@ VERSIONS = REPO_ROOT / "versions.yaml"
 CLUSTER_PROFILES = ("scale", "mesh")
 CLOUDS = ("local", "aws")
 
-# The role label clickhouse-operator v0.0.8 writes on the pods it builds
+# The role label clickhouse-operator v0.0.9 writes on the pods it builds
 # (internal/controllerutil/labels.go:17 and :26-28).
-OPERATOR_VERSION = "0.0.8"
+OPERATOR_VERSION = "0.0.9"
 ROLE = "clickhouse.com/role"
 KEEPER_POD = {ROLE: "clickhouse-keeper", "app": "dfe-keeper-keeper"}
 SERVER_POD = {ROLE: "clickhouse-server", "app": "dfe-clickhouse-clickhouse"}
