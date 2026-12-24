@@ -347,6 +347,7 @@ spec:
           secretName: dfe-ingest-bearer-tokens
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-receiver-tls
       - emptyDir:

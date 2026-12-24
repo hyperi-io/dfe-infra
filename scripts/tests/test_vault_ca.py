@@ -35,12 +35,13 @@ def _openssl(*args: str) -> None:
     subprocess.run(["openssl", *args], check=True, capture_output=True, timeout=30)
 
 
-def _authority(root: Path, name: str) -> tuple[Path, Path]:
-    """A self-signed P-384 CA as (certificate, key), with no key usage extension."""
+def _authority(root: Path, name: str, *extra: str) -> tuple[Path, Path]:
+    """A self-signed P-384 CA as (certificate, key), with no key usage extension unless *extra* adds one."""
     cert, key = root / f"{name}.pem", root / f"{name}.key"
     _openssl(
         *("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384"),
         *("-sha384", "-nodes", "-days", "2", "-subj", f"/CN={name}"),
+        *extra,
         *("-keyout", str(key), "-out", str(cert)),
     )
     return cert, key

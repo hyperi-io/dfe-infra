@@ -203,8 +203,8 @@ inClusterTls:
     kind: ClusterIssuer
   # Each hop turns on once both its ends speak TLS. grpc: the engine compiles https:// Push endpoints, and the chart still has to wire all five listeners and the senders that dial them.
   grpc: false
-  # The engine API and dfe-hyperdx API listeners.
-  engine: false
+  engine: true
+  # Off until dfe-hyperdx's API serves TLS.
   hyperdx: false
 
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.

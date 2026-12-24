@@ -270,7 +270,7 @@ inClusterTls:
 # HTTPRoutes, mapping hostnames to backend services. A route's `class` (product | api | infra | ingest) picks its
 # exposure group, and the cascade deciding whether it renders is in
 # docs/edge-auth.md#route-class-and-the-switches-that-reach-it. backendTLS:
-# docs/threat-model-reference.md#edge-gateway-to-engine-dfe-ui-dfe-hyperdx-argo-cd-and-receiver.
+# docs/threat-model-reference.md#edge-gateway-to-dfe-ui-dfe-hyperdx-argo-cd-and-receiver.
 routes:
   dfeUi:
     class: product

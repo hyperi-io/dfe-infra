@@ -353,6 +353,7 @@ extraVolumes:
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
+      defaultMode: 288  # 0440, it holds the private key
   # Required on the in-cluster TLS listener (dfe-extras.kafkaListener names it), so the pod waits for the kafka chart to copy the CA.
   - name: dfe-kafka-ca
     '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secret{{ else }}emptyDir{{ end }}':

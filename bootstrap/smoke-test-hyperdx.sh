@@ -128,9 +128,12 @@ hdx_probe_bearer() {
 # never leaves it. Prints "<account>" then the token on the next line, or nothing.
 engine_signin_token() {
   kubectl -n "$NS_APP" exec "deploy/${ENGINE_DEPLOY}" -c "$ENGINE_CONTAINER" -- python3 -c '
-import json, os, sys, urllib.request
+import json, os, ssl, sys, urllib.request
 
 port = sys.argv[1]
+cert = os.environ.get("DFE_ENGINE_API_TLS_CERT_FILE")
+scheme = "https" if cert else "http"
+ctx = ssl.create_default_context(cafile=os.path.join(os.path.dirname(cert), "ca.crt")) if cert else None
 for account, user_env, pass_env, default in (
     ("admin", "DFE_ENGINE_AUTH_LOCAL_ADMIN_NAME", "DFE_ENGINE_AUTH_LOCAL_ADMIN_PASSWORD", "admin"),
     ("breakglass", "", "DFE_ENGINE_AUTH_BREAKGLASS_PASSWORD", "breakglass"),
@@ -140,10 +143,10 @@ for account, user_env, pass_env, default in (
         continue
     body = json.dumps({"username": os.environ.get(user_env, default) if user_env else default, "password": password}).encode()
     req = urllib.request.Request(
-        "http://localhost:%s/api/v1/auth/login" % port, data=body, headers={"Content-Type": "application/json"}
+        "%s://localhost:%s/api/v1/auth/login" % (scheme, port), data=body, headers={"Content-Type": "application/json"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
             reply = json.load(r)
     except Exception:
         continue
