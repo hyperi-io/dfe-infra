@@ -1373,7 +1373,6 @@ _HAS_DIGIT = re.compile(r"\d")
 # it gets written down. Paths are fnmatch patterns, where `*` spans separators;
 # a kind of `*` waives every shape in the file.
 SWEEP_WAIVERS: tuple[tuple[str, str, str], ...] = (
-    ("argocd/values/apps/dfe-engine/values.yaml", "image tag", "an unpublished image loaded into kind"),
     (
         "*/Chart.yaml",
         "chart version",
