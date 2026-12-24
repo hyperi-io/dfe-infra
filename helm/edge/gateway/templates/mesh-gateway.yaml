@@ -128,6 +128,14 @@ spec:
     - group: gateway.networking.k8s.io
       kind: Gateway
       name: {{ $gw.name }}
+  {{- if $tls }}
+  # The senders are scalo's cnsa2 clients, which share no curve with Envoy's default (X25519, P-256).
+  tls:
+    minVersion: "1.3"
+    maxVersion: "1.3"
+    ecdhCurves:
+      {{- toYaml .Values.tls.backend.ecdhCurves | nindent 6 }}
+  {{- end }}
   http2:
     connectionKeepalive:
       interval: {{ $mesh.keepalive.interval }}

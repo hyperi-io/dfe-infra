@@ -2,9 +2,10 @@
 configOverrides:
   loader:
     transport: grpc
+# The scheme follows inClusterTls.grpc, through dfe-extras' dfe-receiver-env.
 config:
   loader:
-    grpc_endpoint: "http://dfe-loader:6000"
+    address: "dfe-loader:6000"
   destinations:
     default: loader
 

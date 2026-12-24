@@ -250,8 +250,8 @@ def test_the_transform_config_names_the_transport() -> None:
     common = yaml.safe_load((VALUES / "common.yaml").read_text(encoding="utf-8"))
     gateway = common["mesh"]["gateway"]["namespace"]
     loader = {
-        "slim": "http://dfe-loader:6000",
-        "mesh": f"http://dfe-loader-mesh.{gateway}.svc.cluster.local:6000",
+        "slim": "https://dfe-loader:6000",
+        "mesh": f"https://dfe-loader-mesh.{gateway}.svc.cluster.local:6000",
     }
     for stage in ("dfe-transform-vrl", "dfe-transform-vector"):
         for profile, transport in sorted(PROFILE_TRANSPORT.items()):

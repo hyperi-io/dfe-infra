@@ -306,6 +306,7 @@ spec:
           secretName: dfe-clickhouse-ca
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-loader-tls
       - name: dfe-kafka-ca

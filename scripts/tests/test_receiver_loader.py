@@ -69,7 +69,11 @@ def receiver_config(docs: list[dict]) -> dict:
 
 
 def endpoint_of(docs: list[dict]) -> str:
-    return (receiver_config(docs).get("loader") or {}).get("grpc_endpoint") or ""
+    """The loader's URI by the receiver's own rule: grpc_endpoint, else address on grpc_tls's scheme."""
+    loader = receiver_config(docs).get("loader") or {}
+    env = effective_env(docs, "Deployment/dfe-receiver")
+    scheme = "https" if "DFE_RECEIVER_LOADER__GRPC_TLS__CA_PATHS" in env else "http"
+    return loader.get("grpc_endpoint") or f"{scheme}://{loader.get('address') or ''}"
 
 
 def service_address(endpoint: str) -> tuple[str, str, int | None]:
@@ -132,7 +136,8 @@ def test_direct_starts_without_brokers() -> None:
 
 
 def test_slim_pushes_to_the_loader_over_grpc() -> None:
-    cfg = receiver_config(receiver_docs("slim", overlay=ENGINE_OVERLAY))
+    docs = receiver_docs("slim", overlay=ENGINE_OVERLAY)
+    cfg = receiver_config(docs)
     loader = cfg.get("loader") or {}
     expect(
         "slim sets loader.transport grpc",
@@ -141,8 +146,7 @@ def test_slim_pushes_to_the_loader_over_grpc() -> None:
     )
     expect(
         "slim dials the loader's Service in this namespace",
-        service_address(loader.get("grpc_endpoint") or "")
-        == ("dfe-loader", NAMESPACE, 6000),
+        service_address(endpoint_of(docs)) == ("dfe-loader", NAMESPACE, 6000),
         f"got {loader!r}",
     )
     expect(
@@ -159,7 +163,7 @@ def test_mesh_dials_the_loader_pool_listener() -> None:
         expect(
             f"mesh/{cloud} dials the loader's alias in the gateway namespace",
             endpoint
-            == f"http://dfe-loader-mesh.{GATEWAY_NAMESPACE}.svc.cluster.local:6000",
+            == f"https://dfe-loader-mesh.{GATEWAY_NAMESPACE}.svc.cluster.local:6000",
             f"got {endpoint!r}",
         )
 
