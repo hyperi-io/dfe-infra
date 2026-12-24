@@ -38,6 +38,7 @@ spec:
     limits:
       cpu: {{ .Values.kafka.resources.limits.cpu }}
       memory: {{ .Values.kafka.resources.limits.memory }}
+  {{- include "dfe-kafka.jvmOptions" . | nindent 2 }}
   {{- if or .Values.nodeScheduling .Values.kafka.podSpread.enabled }}
   template:
     pod:

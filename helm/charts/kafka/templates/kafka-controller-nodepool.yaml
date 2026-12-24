@@ -24,6 +24,7 @@ spec:
         {{- end }}
   resources:
     {{- toYaml .Values.kafka.controllerPool.resources | nindent 4 }}
+  {{- include "dfe-kafka.jvmOptions" . | nindent 2 }}
   {{- if or .Values.nodeScheduling .Values.kafka.podSpread.enabled }}
   template:
     pod:

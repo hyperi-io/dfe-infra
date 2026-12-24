@@ -123,7 +123,7 @@ def _cluster(crds: list[dict]) -> Callable[..., tuple[int, str, str]]:
     return run_text
 
 
-def run_preflight(crds: list[dict]) -> tuple[int, str]:
+def run_preflight(crds: list[dict], *flags: str) -> tuple[int, str]:
     """(exit code, stderr) of `dfe-ops preflight` against a cluster carrying `crds`."""
     args = dfeops.build_parser().parse_args(
         [
@@ -136,6 +136,7 @@ def run_preflight(crds: list[dict]) -> tuple[int, str]:
             "1.30",
             "--registry",
             "registry.example.invalid",
+            *flags,
         ]
     )
     err = io.StringIO()
@@ -150,6 +151,15 @@ def run_preflight(crds: list[dict]) -> tuple[int, str]:
     ):
         rc = dfeops.cmd_preflight(args)
     return rc, err.getvalue()
+
+
+def test_preflight_counts_nodes_for_redpanda_alone(tmp_path: Path) -> None:
+    settings = tmp_path / "run.settings"
+    settings.write_text("DFE_KAFKA_PROVIDER=redpanda\n", encoding="utf-8")
+    rc, out = run_preflight(_strimzi_crds(), "--env-file", str(settings))
+    assert rc == 0, out
+    assert "redpanda: 3 node(s) for 3 broker(s)" in out
+    assert "redpanda:" not in run_preflight(_strimzi_crds())[1]
 
 
 def test_preflight_fails_on_a_crd_stored_at_a_removed_version() -> None:

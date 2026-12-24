@@ -108,6 +108,7 @@ spec:
         default:
           async_insert: {{ .Values.clickhouse.userProfile.asyncInsert }}
           wait_for_async_insert: {{ .Values.clickhouse.userProfile.waitForAsyncInsert }}
+          date_time_input_format: {{ .Values.clickhouse.userProfile.dateTimeInputFormat }}
     # Secret-backed: extraUsersConfig takes a password only inline, which would commit it to git.
     defaultUserPassword:
       secret:
