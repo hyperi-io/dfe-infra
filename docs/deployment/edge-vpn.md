@@ -161,21 +161,34 @@ So there's no hole at all when no bastion is up, and the one that exists names a
 
 ## One pod or several
 
-A tunnel runs one pod unless you ask for more. WireGuard needs that, because each pod mints its own server key and a client config works against one key. An upgrade then drops every client until the new pod is up.
-
-OpenVPN on external PKI can run several, so an upgrade or a lost node costs a client a few seconds. Give the tunnel's values file:
+A tunnel runs one pod unless you ask for more, and an upgrade then drops every client until the new pod is up. On external PKI it can run several. An upgrade or a lost node then costs an OpenVPN client a few seconds and a WireGuard client about 16 seconds, which is WireGuard's own handshake timer. Give the tunnel's values file:
 
 ```yaml
 keda:
   enabled: true        # two to six pods on CPU, set by minReplicaCount and maxReplicaCount
 listeners:
   - { name: openvpn-udp, port: 1194, protocol: UDP, exposed: true, nodePort: 31194 }
+  - { name: wireguard, port: 51820, protocol: UDP, exposed: true, nodePort: 31820 }
 pki:
   mode: external
   existingSecret: dfe-culvert-pki   # ca.crt, server.crt, server.key, tc.key and crl.pem
+  sharedWireguard: true             # wg.key and wg-peers.conf too
 ```
 
-The render fails where several pods can't work: a WireGuard listener, local PKI, `vpn.oidc.enabled`, or the PKI volume. To revoke a client, update `crl.pem` in the Secret. Each pod picks it up in about two minutes.
+`wg.key` is the WireGuard server's private key (`wg genkey`). `wg-peers.conf` lists the clients, one block each, with addresses from the tunnel's third `/24` (`100.64.2.0/24` by default) and never the server's own `.1`:
+
+```ini
+# appliance-1
+[Peer]
+PublicKey = <the client's public key>
+AllowedIPs = 100.64.2.10/32
+```
+
+The Secret is the only peer list, so `generate-client` and `revoke-client` don't issue or revoke WireGuard clients on this tunnel. A file with any other setting, a duplicate or an address outside the range is rejected whole, and the pods keep the last good list.
+
+To revoke an OpenVPN client, update `crl.pem` in the Secret. To revoke a WireGuard client, remove its block from `wg-peers.conf`. Each pod picks either up in about two minutes.
+
+The render fails where several pods can't work: a WireGuard listener without `pki.sharedWireguard`, local PKI, `vpn.oidc.enabled`, or the PKI volume.
 
 The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
 

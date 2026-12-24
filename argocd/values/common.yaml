@@ -25,7 +25,7 @@ waitForEngine:
     repository: public.ecr.aws/docker/library/busybox
     tag: "1.38.0"  # == versions.yaml services.busybox (drift-checked).
     # == versions.yaml services-digests.busybox (drift-checked).
-    digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+    digest: "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
     pullPolicy: IfNotPresent
 
 # OIDC groups that administer the ops surfaces. See docs/deployment/values-shared.md#shared-facts.
@@ -205,8 +205,8 @@ inClusterTls:
   grpc: true
   # The collector's OTLP/gRPC port, 4317. Its HTTP port, 4318, stays plain.
   otlp: true
-  # The engine API and dfe-hyperdx API listeners.
-  engine: false
+  engine: true
+  # Off until dfe-hyperdx's API serves TLS.
   hyperdx: false
 
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.

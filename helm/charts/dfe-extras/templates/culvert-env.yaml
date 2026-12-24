@@ -138,6 +138,10 @@ template in apps/culvert/values.yaml, so they are not here.
 {{- $_ := set $env "CULVERT_SECRETS_SERVER_KEY_PATH" (printf "%s/server.key" $mount) -}}
 {{- $_ := set $env "CULVERT_SECRETS_CRL_PATH" (printf "%s/crl.pem" $mount) -}}
 {{- $_ := set $env "CULVERT_SECRETS_TC_KEY_PATH" (printf "%s/tc.key" $mount) -}}
+{{- if and $wg .Values.pki.sharedWireguard -}}
+{{- $_ := set $env "CULVERT_SECRETS_WG_SERVER_KEY_PATH" (printf "%s/wg.key" $mount) -}}
+{{- $_ := set $env "CULVERT_SECRETS_WG_PEERS_PATH" (printf "%s/wg-peers.conf" $mount) -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.vpn.oidc.enabled -}}
 {{- $_ := set $env "CULVERT_OAUTH2_ENABLED" "true" -}}

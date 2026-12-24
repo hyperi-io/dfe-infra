@@ -279,6 +279,7 @@ import argparse
 import atexit
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import ipaddress
@@ -2620,8 +2621,14 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         )
     # The engine forward only gates the transform class, so a pod mid-roll must
     # degrade that class to a skip rather than fail the whole run.
+    engine_url, engine_ca = _engine_api(
+        kube, namespace, args.engine_target, args.engine_port
+    )
     engine_up = _forward_ready(
-        f"http://localhost:{args.engine_port}/livez", "engine", 45.0
+        f"{engine_url}/livez",
+        "engine",
+        45.0,
+        ssl.create_default_context(cafile=engine_ca) if engine_ca else None,
     )
     if not ready:
         stop.set()
@@ -2683,7 +2690,8 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
     if sink and not env.get(ALERT_SINK_VAR):
         env[ALERT_SINK_VAR] = sink
     if engine_up:
-        env["DFE_E2E_ENGINE_URL"] = f"http://localhost:{args.engine_port}"
+        env["DFE_E2E_ENGINE_URL"] = engine_url
+        env.update(_trusting(engine_ca, env))
         # Both suites authenticate as the deploy's own minted admin: the flow
         # suite writes sources, and the onboarding suite signs in as a human.
         try:
@@ -3094,7 +3102,7 @@ def _console_urls(kube: list[str], namespace: str) -> tuple[str, str]:
     if not domain:
         return (
             f"http://localhost:3000 (no domain annotation; port-forward svc/dfe-ui in {namespace})",
-            f"http://localhost:8000 (port-forward svc/dfe-engine in {namespace})",
+            f"{_engine_scheme(kube, namespace, 'svc/dfe-engine')}://localhost:8000 (port-forward svc/dfe-engine in {namespace})",
         )
     return f"https://dfe.{domain}", f"https://dfe.{domain}/api/v1"
 
@@ -3227,11 +3235,89 @@ def _clickhouse_tls_forward(kube: list[str], namespace: str) -> tuple[int, str]:
     )
     if not pem:
         return 0, ""
-    fd, path = tempfile.mkstemp(prefix="dfe-clickhouse-ca-", suffix=".crt")
+    return int(tls.get("port") or 8443), _ca_file(pem, "clickhouse")
+
+
+def _ca_file(pem: str, label: str) -> str:
+    """The path of a temporary file holding certificates, removed at exit."""
+    fd, path = tempfile.mkstemp(prefix=f"dfe-{label}-ca-", suffix=".crt")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(pem)
     atexit.register(lambda: Path(path).unlink(missing_ok=True))
-    return int(tls.get("port") or 8443), path
+    return path
+
+
+def _engine_scheme(kube: list[str], namespace: str, target: str) -> str:
+    """https where the engine's API port serves its in-cluster certificate, else http."""
+    name = target.rsplit("/", 1)[-1]
+    done = subprocess.run(
+        [
+            *kube,
+            "-n",
+            namespace,
+            "get",
+            "configmap",
+            f"{name}-env",
+            "-o",
+            "jsonpath={.data.DFE_ENGINE_API_TLS_CERT_FILE}",
+        ],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return "https" if (done.stdout or "").startswith("/") else "http"
+
+
+def _engine_api(
+    kube: list[str], namespace: str, target: str, port: int
+) -> tuple[str, str]:
+    """The forwarded engine API's base URL, and the file holding its CA or "" over plain HTTP."""
+    scheme = _engine_scheme(kube, namespace, target)
+    url = f"{scheme}://localhost:{port}"
+    if scheme == "http":
+        return url, ""
+    name = f"{target.rsplit('/', 1)[-1]}-tls"
+    pem = _secret_value(kube, namespace, name, "ca.crt")
+    if not pem:
+        print(
+            f"  engine: {namespace}/{name} has no readable ca.crt, so its HTTPS can't be verified",
+            file=sys.stderr,
+        )
+        return url, ""
+    return url, _ca_file(pem, "engine")
+
+
+def _public_roots(env: Mapping[str, str]) -> str:
+    """The public CA certificates OpenSSL trusts here, as one PEM bundle.
+
+    Raises:
+        SystemExit: The host has no public roots where this Python's OpenSSL looks.
+    """
+    paths = ssl.get_default_verify_paths()
+    bundle = env.get("SSL_CERT_FILE") or paths.cafile
+    if bundle:
+        return Path(bundle).read_text(encoding="utf-8")
+    # A uv-managed Python finds a directory of hash-named certificates and no bundle file.
+    directory = env.get("SSL_CERT_DIR") or paths.capath
+    hashed = sorted(Path(directory).glob("????????.[0-9]*")) if directory else []
+    if not hashed:
+        raise SystemExit(
+            "ERROR: no public CA certificates found -- set SSL_CERT_FILE to a PEM bundle"
+        )
+    return "\n".join(path.read_text(encoding="utf-8") for path in hashed)
+
+
+def _trusting(ca_file: str, env: Mapping[str, str]) -> dict[str, str]:
+    """The variables that add a CA to what a child's Python and Node clients trust, none for an empty path."""
+    if not ca_file:
+        return {}
+    # SSL_CERT_FILE replaces the public roots where NODE_EXTRA_CA_CERTS adds to them.
+    public = _public_roots(env)
+    ca = Path(ca_file).read_text(encoding="utf-8")
+    return {
+        "SSL_CERT_FILE": _ca_file(f"{public}\n{ca}", "trust"),
+        "NODE_EXTRA_CA_CERTS": ca_file,
+    }
 
 
 def _merge_values(base: dict, overlay: dict) -> dict:
@@ -4586,15 +4672,19 @@ def cmd_ui(args: argparse.Namespace) -> int:
         ),
         daemon=True,
     ).start()
-    engine_url = f"http://localhost:{args.engine_port}"
-    if not _forward_ready(f"{engine_url}/livez", "engine", 90.0):
+    engine_url, engine_ca = _engine_api(
+        kube, namespace, args.engine_target, args.engine_port
+    )
+    trust = ssl.create_default_context(cafile=engine_ca) if engine_ca else None
+    opener = functools.partial(urllib.request.urlopen, context=trust)
+    if not _forward_ready(f"{engine_url}/livez", "engine", 90.0, trust):
         stop.set()
         print(
             "the suite seeds through the engine, so it cannot run without it",
             file=sys.stderr,
         )
         return 1
-    if not e2e_routes_mounted(engine_url):
+    if not e2e_routes_mounted(engine_url, opener=opener):
         stop.set()
         print(
             f"the engine in {namespace} serves no /api/e2e routes, so the suite has nothing "
@@ -4641,7 +4731,7 @@ def cmd_ui(args: argparse.Namespace) -> int:
             runner.append("--insecure")
         onboarding_env = dict(os.environ)
         onboarding_env[FED_ADMIN_PASSWORD_VAR] = issued_admin_password(
-            engine_setup_status(engine_url), minted
+            engine_setup_status(engine_url, opener=opener), minted
         )
         onboarding_env[NEW_ADMIN_PASSWORD_VAR] = new_admin_password
         rc = subprocess.run(runner, env=onboarding_env).returncode
@@ -4669,6 +4759,7 @@ def cmd_ui(args: argparse.Namespace) -> int:
             "E2E_EXPECT_TIMEOUT_MS": str(args.expect_timeout_ms),
             "E2E_NAV_TIMEOUT_MS": str(args.nav_timeout_ms),
             "CI": "1",
+            **_trusting(engine_ca, env),
         }
     )
     cmd = playwright_argv(args.grep_invert, args.grep, args.playwright_args)
@@ -4923,6 +5014,31 @@ def _storage_class_verdict(
     return (
         "warn",
         "no default StorageClass -- bootstrap will install local-path-provisioner (fine on-prem; on a cloud target set DFE_STORAGE_CLASS)",
+    )
+
+
+def _redpanda_nodes_verdict(brokers: int, nodes: list[dict]) -> tuple[str, str]:
+    """Preflight's verdict on a node for each Redpanda broker, as ("ok" | "warn", message).
+
+    The operator's chart keeps two brokers off one node. A warning, because the
+    deploy repo may set fewer brokers and an autoscaler may add nodes.
+    """
+    free = [
+        node
+        for node in nodes
+        if not (node.get("spec") or {}).get("unschedulable")
+        and not any(
+            taint.get("effect") in ("NoSchedule", "NoExecute")
+            and taint.get("value") != "kafka-broker"
+            for taint in (node.get("spec") or {}).get("taints") or []
+        )
+    ]
+    if len(free) >= brokers:
+        return "ok", f"redpanda: {len(free)} node(s) for {brokers} broker(s)"
+    return "warn", (
+        f"redpanda: {len(free)} node(s) can take a broker and scale runs {brokers}, "
+        "each on a node of its own, so the rest stay Pending. Add nodes, or set "
+        "kafka.replicas in the deploy repo's infra/kafka.yaml"
     )
 
 
@@ -5190,6 +5306,13 @@ def cmd_preflight(args: argparse.Namespace) -> int:
                 f"{cap} is under the {args.mode} guidance floor "
                 f"({min_cpu:.0f} CPU / {min_mem / 1024**3:.0f}Gi / {min_nodes} node(s)) -- expect scheduling pressure"
             )
+    if args.mode == "scale" and file_env.get("DFE_KAFKA_PROVIDER") == "redpanda":
+        profile = REPO_ROOT / profiles.PROFILES["scale"].argocd_values
+        brokers = yaml_subset.value_at(
+            profile.read_text(encoding="utf-8"), ("kafka", "replicas")
+        )
+        level, msg = _redpanda_nodes_verdict(int(brokers or 0), ready_nodes)
+        {"ok": ok, "warn": warn}[level](msg)
     for pair in args.require_label:
         if "=" not in pair:
             fail(f"--require-label {pair!r} is not KEY=VALUE")

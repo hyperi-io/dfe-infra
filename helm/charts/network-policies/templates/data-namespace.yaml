@@ -10,6 +10,12 @@
 {{- $left = append $left (dict "key" .clusterLabel "values" (list .cluster)) }}
 {{- end }}
 {{- end }}
+{{- with $.Values.redpandaAccess }}
+{{- if eq $ns .namespace }}
+{{- /* Redpanda's brokers take theirs from redpanda-ingress.yaml. */}}
+{{- $left = append $left (dict "key" .brokerLabel "values" (list "true")) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

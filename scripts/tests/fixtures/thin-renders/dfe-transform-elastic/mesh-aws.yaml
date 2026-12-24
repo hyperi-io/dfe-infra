@@ -475,6 +475,7 @@ spec:
   - dfe-transform-elastic.dfe
   - dfe-transform-elastic.dfe.svc
   - dfe-transform-elastic.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

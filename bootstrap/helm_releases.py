@@ -110,6 +110,7 @@ ARGOCD = HelmRelease(
             r"configs.params.controller\.repo\.server\.timeout\.seconds=60",
         ),
         ("--set-string", r"configs.params.controller\.diff\.server\.side=true"),
+        ("--values", "{bootstrap_dir}/argocd-health.yaml"),
         ("--values", "{bootstrap_dir}/argocd-notifications.yaml"),
     ),
     login_values=True,

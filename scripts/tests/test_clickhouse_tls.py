@@ -259,7 +259,7 @@ def client_scheme(chart: str, docs: tuple[dict, ...]) -> str:
     if chart == "dfe-loader":
         hosts = str(env.get("DFE_LOADER_CLICKHOUSE_HOSTS", ""))
         return "https" if hosts.endswith(":8443") else "http"
-    return "https" if "NODE_EXTRA_CA_CERTS" in env else "http"
+    return str(env["CLICKHOUSE_HOST"]).partition("://")[0]
 
 
 # --- the cascade's own values -------------------------------------------------

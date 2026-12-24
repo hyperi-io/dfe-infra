@@ -680,7 +680,7 @@ def test_pending_mirrors_is_exactly_the_documented_set() -> None:
     expect(
         "PENDING_MIRRORS holds the eighteen rc.14 patterns, the 2.2.1 eks-addons, the lambda-runtimes, "
         "the three 2.2.1-rc.14 addon digests, the fourteen DocumentDB pins, the two 2.2.3 gnmic pins, "
-        "and no more",
+        "the two 2.2.7-rc.1 Strimzi Kafka pins, and no more",
         set(drift.PENDING_MIRRORS)
         == {
             "operators.karpenter",
@@ -722,6 +722,8 @@ def test_pending_mirrors_is_exactly_the_documented_set() -> None:
             "services-digests.documentdb-postgres",
             "services.gnmic",
             "services-digests.gnmic",
+            "services.strimzi-kafka",
+            "services-digests.strimzi-kafka",
         },
         f"{sorted(drift.PENDING_MIRRORS)}",
     )

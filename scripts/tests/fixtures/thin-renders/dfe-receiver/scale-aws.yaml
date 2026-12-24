@@ -419,6 +419,7 @@ spec:
   - dfe-receiver.dfe
   - dfe-receiver.dfe.svc
   - dfe-receiver.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer
