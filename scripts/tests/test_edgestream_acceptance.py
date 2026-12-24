@@ -418,6 +418,27 @@ def test_a_revoked_appliance_is_out_of_the_hubs_reach(
     assert said in detail
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "127.0.0.1 ecdsa-sha2-nistp384 OWN\n",
+        "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.0p2\n127.0.0.1 ecdsa-sha2-nistp384 OWN\n",
+        "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.0p2\n",
+    ],
+    ids=["key alone", "banner first", "no key"],
+)
+def test_the_host_key_is_read_past_the_banner(
+    said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = steps.subprocess.CompletedProcess([], 0, said, "")
+    monkeypatch.setattr(steps.subprocess, "run", lambda *_args, **_kw: done)
+    if "OWN" in said:
+        assert steps.served_host_key(2222) == "ecdsa-sha2-nistp384 OWN"
+        return
+    with pytest.raises(steps.SuiteError, match="no ssh host key"):
+        steps.served_host_key(2222)
+
+
 # --- the stage ----------------------------------------------------------------------
 
 

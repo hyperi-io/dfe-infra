@@ -407,7 +407,9 @@ def served_host_key(port: int) -> str:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
         raise SuiteError(f"ssh-keyscan: {exc}") from exc
-    fields = done.stdout.split()
+    # OpenSSH 9.8 and later write the server's banner to stdout as a `#` line.
+    keys = [line for line in done.stdout.splitlines() if not line.startswith("#")]
+    fields = keys[0].split() if keys else []
     if len(fields) < 3:
         raise SuiteError(f"no ssh host key: {hub.last_line(done.stderr)}")
     return " ".join(fields[1:3])
