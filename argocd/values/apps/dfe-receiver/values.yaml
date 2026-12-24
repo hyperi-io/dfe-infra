@@ -82,7 +82,7 @@ extraVolumes:
     secret:
       secretName: '{{ .Values.ingestBearer.secretName }}'
       optional: true
-  # Optional: dfe-extras issues it only where the gRPC hops run TLS.
+  # Optional: dfe-extras issues it only where the Push or OTLP hop runs TLS.
   - name: dfe-tls
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'

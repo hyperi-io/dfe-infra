@@ -466,6 +466,8 @@ apps:
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
       config.kafka.security_protocol: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
+      # Sets kafka.tls.trust to bundle as well.
+      config.kafka.tls.ca_paths: DFE_ARCHIVER_KAFKA_TLS_CA_PATHS
       config.kafka.sasl_username: DFE_ARCHIVER_KAFKA_SASL_USER
       config.kafka.sasl_password: DFE_ARCHIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl_mechanism: DFE_ARCHIVER_KAFKA_SASL_MECHANISM
@@ -571,6 +573,8 @@ apps:
     # is not here: its variable renders empty once the overlay names one.
     deployment_owned:
       config.kafka.tls.enabled: DFE_FETCHER_KAFKA_SECURITY_PROTOCOL
+      config.kafka.tls.trust: DFE_FETCHER_KAFKA__TLS__TRUST
+      config.kafka.tls.ca_paths: DFE_FETCHER_KAFKA__TLS__CA_PATHS
       config.kafka.sasl.username: DFE_FETCHER_KAFKA_SASL_USER
       config.kafka.sasl.password: DFE_FETCHER_KAFKA_SASL_PASSWORD
       config.kafka.sasl.mechanism: DFE_FETCHER_KAFKA_SASL_MECHANISM
@@ -667,6 +671,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VRL_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VRL_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VRL_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VRL_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
@@ -751,6 +759,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VECTOR_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VECTOR_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VECTOR_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VECTOR_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM

@@ -25,12 +25,28 @@ extraEnvFrom:
   - secretRef:
       name: '{{ .Values.credentials.secretName }}'
       optional: true
+  # dfe-extras' app-env.yaml.
+  - configMapRef:
+      name: '{{ include "scalo-service.fullname" . }}-env'
+# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+reload:
+  configmaps:
+    - dfe-fetcher-env
 
 secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
 
 extraVolumes:
+  # Optional: dfe-extras issues it only where the collector's gRPC port runs TLS.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
+      defaultMode: 288  # 0440
+      items:
+        - key: ca.crt
+          path: ca.crt
   # Required on the in-cluster TLS listener (dfe-extras.kafkaListener names it), so the pod waits for the kafka chart to copy the CA.
   - name: dfe-kafka-ca
     '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secret{{ else }}emptyDir{{ end }}':
@@ -41,6 +57,9 @@ extraVolumes:
       name: dfe-kafka-openssl-tls12
       optional: true
 extraVolumeMounts:
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
+    readOnly: true
   - name: dfe-kafka-ca
     mountPath: /etc/dfe-kafka-ca
     readOnly: true

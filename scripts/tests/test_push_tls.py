@@ -31,6 +31,7 @@ SENDERS = {
     "dfe-transform-vrl": "DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__",
 }
 PLAIN = {"inClusterTls": {"grpc": False, "engine": False}}
+ALL_PLAIN = {"inClusterTls": {"grpc": False, "otlp": False, "engine": False}}
 
 
 def _of(docs: list[dict], kind: str) -> list[dict]:
@@ -84,7 +85,7 @@ def test_slim_senders_dial_a_name_on_the_loader_certificate(app: str) -> None:
 
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS, "dfe-engine"}))
 def test_the_switch_off_leaves_no_end_on_tls(app: str) -> None:
-    docs = render_app(app, "mesh", "local", infra=PLAIN)
+    docs = render_app(app, "mesh", "local", infra=ALL_PLAIN)
     env = effective_env(docs, f"Deployment/{app}")
     assert not [n for n in env if "GRPC_TLS" in n or "LISTEN_TLS" in n]
     assert not [n for n in env if "ENDPOINT_TLS" in n or "DIRECT_TLS_CA" in n]

@@ -67,6 +67,7 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
             "KAFKA_SASL_MECHANISM",
             "KAFKA_SASL_USERNAME",
             "KAFKA_SASL_PASSWORD",
+            "KAFKA_SSL_CA_LOCATION",
         )
     },
 }
@@ -197,7 +198,13 @@ def _env_configmap(service: str) -> frozenset[str]:
 
 
 def _not_app_config(service: str) -> dict[str, str]:
-    return {**NOT_APP_CONFIG["*"], **NOT_APP_CONFIG.get(service, {})}
+    prefix = service.upper().replace("-", "_")
+    telemetry = {
+        f"{prefix}_{section}__TLS__{leaf}": "scalo's telemetry client, which no app contract declares"
+        for section in ("METRICS__OTEL", "OTEL_TRACING")
+        for leaf in ("TRUST", "CA_PATHS")
+    }
+    return {**NOT_APP_CONFIG["*"], **telemetry, **NOT_APP_CONFIG.get(service, {})}
 
 
 # ----------------------------------------------------------- direction one

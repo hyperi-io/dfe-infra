@@ -101,7 +101,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-transform-vrl-push-env
+    configmap.reloader.stakater.com/reload: dfe-transform-vrl-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
@@ -176,7 +176,7 @@ spec:
           value: /tmp/scalo-openssl.cnf
         envFrom:
         - configMapRef:
-            name: dfe-transform-vrl-push-env
+            name: dfe-transform-vrl-env
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -380,7 +380,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-transform-vrl-push-env
+  name: dfe-transform-vrl-env
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

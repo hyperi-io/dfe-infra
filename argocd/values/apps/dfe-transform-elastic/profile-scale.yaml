@@ -11,16 +11,6 @@ extraEnv:
         optional: true
   DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS: '{{ if and (dig "tls" "bootstrapServers" "" .Values.kafka) (ne (toString .Values.kafka.mode) "external") }}{{ .Values.kafka.tls.bootstrapServers }}{{ else }}{{ .Values.kafka.bootstrapServers }}{{ end }}'
 
-# dfe-extras' <fullname>-kafka-tls names the CA only on the TLS listener.
-extraEnvFrom:
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
-      optional: true
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
-reload:
-  configmaps:
-    - dfe-transform-elastic-kafka-tls
-
 # A named source block needs every required key before env applies. The engine's overlay replaces these idle defaults.
 config:
   source:

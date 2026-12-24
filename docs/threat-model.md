@@ -84,7 +84,7 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API and the Push gRPC hop as well, and the hyperdx hop when it's switched on. The gateway's other backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API, the Push gRPC hop and the collector's 4317 as well, and the hyperdx hop when it's switched on. The gateway's other backends and the OTel export over HTTP stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -107,6 +107,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Kafka clients -> a Redpanda cluster, scale tier | SASL_SSL 9093, verified |
 | Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset, and no tier leaves it unset |
 | Sender -> Push listener, direct transport | gRPC over TLS 6000, verified |
+| Rust apps, the collector's agents and gnmic -> OTel collector | OTLP/gRPC over TLS 4317, verified |
 
 These hops stay plain:
 
@@ -115,7 +116,7 @@ These hops stay plain:
 | Vector agent or EdgeStream Hub -> receiver, in the cluster or the edge tunnel | Plaintext gRPC 6000 |
 | Edge gateway -> UIs, Argo CD, receiver | Plain HTTP |
 | dfe-engine -> dfe-hyperdx API | Plain HTTP |
-| Apps and DaemonSet -> OTel collector | OTLP, plaintext |
+| dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
 | Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |
 
@@ -164,5 +165,5 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | Engine and dfe-hyperdx APIs plain inside the cluster | dfe-engine, dfe-ui, dfe-hyperdx, the gateway | Accepted |
 | Receiver ingest in plaintext on the load balancer door | dfe-receiver | Accepted, narrowed |
 | Unsigned container images | every DFE image | Mitigated, not fixed |
-| Plaintext OTLP from the apps to the collector | every DFE app, OTel collector | Accepted |
+| Plaintext OTLP/HTTP to the collector | dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA, OTel collector | Accepted |
 | Connections and signatures below CNSA 2.0 | Kafka, the edge, the receiver, the VPN, cert-manager, dfe-engine | Accepted |

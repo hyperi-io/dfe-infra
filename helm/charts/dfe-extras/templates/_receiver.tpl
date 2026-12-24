@@ -15,6 +15,10 @@ while its condition holds.
             # The DFE-wide record cap, decimal so a whole Kafka message fits an 8 MiB broker with its framing.
             - name: DFE_RECEIVER_MAX_BODY_SIZE
               value: {{ $door | quote }}
+            {{- range $name, $value := include "dfe-extras.otlpTlsEnv" . | fromYaml }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
 {{- if (include "dfe-common.transportIsBus" .) }}
 {{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
             # A bare KAFKA_BOOTSTRAP_SERVERS is read by nothing; DFE_RECEIVER is the app's prefix.

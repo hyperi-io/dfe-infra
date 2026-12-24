@@ -64,6 +64,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-fetcher-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
@@ -116,7 +117,7 @@ spec:
         - name: DFE_FETCHER_DLQ_ENABLED
           value: 'false'
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -131,6 +132,8 @@ spec:
         - secretRef:
             name: dfe-fetcher-credentials
             optional: true
+        - configMapRef:
+            name: dfe-fetcher-env
         image: registry.example.com/dfe/dfe-fetcher:<pin:apps.dfe-fetcher>@<pin:digests.dfe-fetcher>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -184,6 +187,9 @@ spec:
           name: writable-tmp
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: serviceaccount-files
+          readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
           readOnly: true
         - mountPath: /etc/dfe-kafka-ca
           name: dfe-kafka-ca
@@ -253,6 +259,14 @@ spec:
               - fieldRef:
                   fieldPath: metadata.namespace
                 path: namespace
+      - name: dfe-tls
+        secret:
+          defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
+          optional: true
+          secretName: dfe-fetcher-tls
       - emptyDir:
           sizeLimit: 1Mi
         name: dfe-kafka-ca
@@ -260,3 +274,57 @@ spec:
           name: dfe-kafka-openssl-tls12
           optional: true
         name: dfe-kafka-openssl
+---
+apiVersion: v1
+data:
+  DFE_FETCHER_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_FETCHER_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_FETCHER_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_FETCHER_OTEL_TRACING__TLS__TRUST: bundle
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-fetcher
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-fetcher>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-fetcher-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-fetcher-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-fetcher
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-fetcher>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-fetcher-tls
+spec:
+  commonName: dfe-fetcher
+  dnsNames:
+  - dfe-fetcher
+  - dfe-fetcher.dfe
+  - dfe-fetcher.dfe.svc
+  - dfe-fetcher.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-fetcher-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

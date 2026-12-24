@@ -69,7 +69,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-archiver-push-env
+    configmap.reloader.stakater.com/reload: dfe-archiver-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-archiver-default-in-cluster
@@ -171,7 +171,7 @@ spec:
               optional: true
         envFrom:
         - configMapRef:
-            name: dfe-archiver-push-env
+            name: dfe-archiver-env
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -371,7 +371,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-archiver>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-archiver-push-env
+  name: dfe-archiver-env
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

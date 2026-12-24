@@ -101,7 +101,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-transform-vector-push-env
+    configmap.reloader.stakater.com/reload: dfe-transform-vector-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vector-default-in-cluster
@@ -176,7 +176,7 @@ spec:
           value: 'false'
         envFrom:
         - configMapRef:
-            name: dfe-transform-vector-push-env
+            name: dfe-transform-vector-env
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -389,7 +389,7 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-transform-vector>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-transform-vector-push-env
+  name: dfe-transform-vector-env
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
