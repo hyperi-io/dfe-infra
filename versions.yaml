@@ -20872,14 +20872,14 @@ stacks:
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
       dfe-engine: "v1.22.96"
-      dfe-ui: "v1.7.49"
-      dfe-receiver: "v1.15.74"
-      dfe-loader: "v1.18.78"
-      dfe-archiver: "v1.7.56"
-      dfe-fetcher: "v1.4.63"
-      dfe-transform-vrl: "v1.1.53"
-      dfe-transform-vector: "v1.0.70"
-      dfe-transform-elastic: "v1.1.37"
+      dfe-ui: "v1.7.50-rc.1"
+      dfe-receiver: "v1.15.75-rc.1"
+      dfe-loader: "v1.18.79-rc.1"
+      dfe-archiver: "v1.7.57-rc.1"
+      dfe-fetcher: "v1.4.64-rc.1"
+      dfe-transform-vrl: "v1.1.54-rc.1"
+      dfe-transform-vector: "v1.0.71-rc.1"
+      dfe-transform-elastic: "v1.1.38-rc.1"
       # dfe-transform-wasm: "2.2.0"
       # dfe-transform-splack: "2.2.0"
       culvert: "v2.1.36"            # 2026-12-24, several WireGuard pods, and WireGuard starts under Ubuntu 26.04 AppArmor.
@@ -20888,15 +20888,15 @@ stacks:
     # An app with no digest here is unpublished and left out of rendered manifests.
     digests:
       dfe-engine: "sha256:62ed495aa414a2dfd96097403cc0670ab08c148bea3e3d0b6c40e7926d5fc78b"
-      dfe-ui: "sha256:13fc986301be2a9df2e587efa41b6aff75a3d6d1045e60081cb4cd4d7f738723"
-      dfe-receiver: "sha256:73e78d8fb0892df5bd195d82a49b460c2a87ff6fc4d5edff70fc0996586e646f"
-      dfe-loader: "sha256:9313bf1dd58e24beee6bf9fb514779a15eb3a23d370963975426e85533d45264"
-      dfe-archiver: "sha256:a7e82fb7799154baee47eb9a7570dd2f119507250906a74591e4b1fad73b0bd4"
-      dfe-fetcher: "sha256:deb485f47f4440edff52e59af92be237fa99069a194f7b6b3b75f1e047f6e721"
-      dfe-transform-vrl: "sha256:275b0da5f4591d5646e6761f86379e112ebad9e8dbebb1c6d70ef3922615aa1e"
-      dfe-transform-vector: "sha256:0f0521128f70331f42421e3de9ef92d28d931f9b1a157406ca4e62174dd08db0"
-      dfe-transform-elastic: "sha256:55982ef1cea972cce473fedf52c5cf0224c0353233bcc27971687014b3b4b9d8"
-      dfe-hyperdx: "sha256:bddc02a3cee7942b91e74b73ec646defa3ff9108af8e6a6a561cb7e0fbda88a1"
+      dfe-ui: "sha256:1abc878a0ae6a2fece6d4012a990a7465b0bd5744be4ca2ebb7c0d9226cc6455"
+      dfe-receiver: "sha256:35358d7ec037ab723d9c7e57eb596633bde0b6a7f6268efb045a6813ececfc76"
+      dfe-loader: "sha256:8bc63477b55c698095cd0b54d90ecc9375ad968cf87a5950dc06c91e079642bb"
+      dfe-archiver: "sha256:e7ae13bb75abf1b840b6dcf00d259fd7d4ee4c25a74c0d532ac984ba9a9474a7"
+      dfe-fetcher: "sha256:f6d15ac81374ab861528fc2ff342c0fd1dec11e9526dbab273034790716bbe0d"
+      dfe-transform-vrl: "sha256:ceffe2aedf42ef04374601cf02fe25db49ccfb4489935b7b73a798436f44a49b"
+      dfe-transform-vector: "sha256:25a24b6e4fa27f20aedd08fd32386adfabe04d5920c3d5dbf00e9d49529f5417"
+      dfe-transform-elastic: "sha256:769cbd0340a37d59dfda65204f373d69627a1898c3b75ae7704eb92d4a06e6b0"
+      dfe-hyperdx: "sha256:de48d73f219c46cf9a1d7315991108e915bd055f0420cfb7a528a113681d833e"
       culvert: "sha256:828f4da30c665a114c95358289147aeb30bc8f91daa57a309be4c29d1b702d08"
       dfe-toolbox-base: "sha256:827bf0b9735588a3ec064eb60652f6e1614289c874332092507a754e42873adc"
 
@@ -20907,16 +20907,16 @@ stacks:
     # dfe-stack cut and bump-app read each digest from the registry at that version.
     chart-digests:
       culvert: "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"  # 2.1.36
-      dfe-archiver: "sha256:f1e4f885cd85624a21e172d648a07df241eac9ab3a3963878d6d08598b30101d"
+      dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"  # 1.7.57-rc.1
       dfe-engine: "sha256:a0a4b37cacf4d7fac1d2407ee01482317ffc204a84dc06c189ba8595b883a434"
-      dfe-fetcher: "sha256:52fb97c149698fa498d9ec5e636aada41fd8758d5a8eceb0df263f4e2708d732"
-      dfe-hyperdx: "sha256:969ec4a3f528a0796852669ecd622c8411e3c25b18b4e9182a2c0045a20c80ee"
-      dfe-loader: "sha256:9132057901979669f0031ddea04cdb485b67afc9962e7edd93d6b2115cf5b98e"
-      dfe-receiver: "sha256:ffa4a62fdc87f21d912a7a382cac6305499c237b24d506d10914ca57d9b86346"
-      dfe-transform-elastic: "sha256:739e465f60e17a6f30d7e77fcf80e4417a6354f1d9e9b837a4ce069b9d92f8f7"
-      dfe-transform-vector: "sha256:db891eda83714969382e0fcfe0cb3f354d6c6ff5e2960c100d4865676da7999c"
-      dfe-transform-vrl: "sha256:0e09222e90cf04f4bd52f313f3b3f4bd13091a9bcbf86a3ae071a5bf08f80757"
-      dfe-ui: "sha256:89690401a18aeb602dd40296210750e28f48dc9c4a071ec0511544162f191762"
+      dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"  # 1.4.64-rc.1
+      dfe-hyperdx: "sha256:5223fbd7b466e67fa88c0e4f2092838a1e89c7f0e109947f470f199afd846827"
+      dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"  # 1.18.79-rc.1
+      dfe-receiver: "sha256:ad8dfe4977108df43ae17bd5d68b99cfdd13aa6e411440c8327acd228b2b5d3d"  # 1.15.75-rc.1
+      dfe-transform-elastic: "sha256:85b5dc9d175b501a3eaa50015c607b18f8aace0357fddc65872b9666b5d648c8"  # 1.1.38-rc.1
+      dfe-transform-vector: "sha256:da9c596f2eead0e5763d499872826765f4fdbb5441ccf70abc9897627e89299e"  # 1.0.71-rc.1
+      dfe-transform-vrl: "sha256:5f82f0ac344ce36937825cdfab5de42e39e1085d7990520cee9dea17f7f008db"  # 1.1.54-rc.1
+      dfe-ui: "sha256:4a6a9756fe02f232ca28dea528e358ef893020a4d374e63417d2b6093fba3fc0"  # 1.7.50-rc.1
 
     # Digests for the third-party images, keyed like their version under services: or bootstrap:.
     # Index digests, so multi-arch safe. On k8s Strimzi's broker deploys by tag.
@@ -20954,8 +20954,8 @@ stacks:
       dfe-schemas: "v0.2.34"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
       dfe-deploy: "v1.0.68"
-      dfe-docker: "v1.0.17"
-      dfe-hyperdx: "v0.3.29"
+      dfe-docker: "v1.0.18"
+      dfe-hyperdx: "v0.3.30-rc.1"
 
     # The dfe-toolbox operator shell images (docker/dfe-toolbox/), not part of the deployed stack.
     # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.
