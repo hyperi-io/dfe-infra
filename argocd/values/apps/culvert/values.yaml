@@ -33,6 +33,9 @@ extraEnv:
   # The collector's HTTP port, unless otel.endpoint names another.
   CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318") }}'
   CULVERT_OTEL_PROTOCOL: http/protobuf
+  # scalo reads these over culvert's own, and _common.yaml's is the gRPC port.
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   # Serves /metrics, or the scrape gets a 404.
   CULVERT_METRICS_ENABLED: "true"
   # Kubernetes drops a stopping pod's UDP clients at once, so a drain only delays telling them to reconnect.
