@@ -34,6 +34,7 @@ TOOLS = {
     "iptables-restore": 'cat >> "$LOG"',
     "conntrack": ":",
     "logger": ":",
+    "sysctl": ":",
 }
 
 
@@ -143,6 +144,7 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
         assert f"-A DFE_TUNNEL_FWD {to_node} -j ACCEPT" in lines
         assert f"-A DFE_TUNNEL_POST {to_node} -j MASQUERADE" in lines
     assert "-A DFE_TUNNEL_FWD -j DROP" in lines
+    assert "sysctl -qw net.ipv4.ip_forward=1" in lines
     for table, chain, ours in (
         ("filter", "INPUT", "DFE_TUNNEL_IN"),
         ("filter", "FORWARD", "DFE_TUNNEL_FWD"),

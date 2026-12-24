@@ -13,6 +13,8 @@ jump() { # table, built-in chain, our chain
   iptables -t "$1" -C "$2" -j "$3" 2>/dev/null || iptables -t "$1" -I "$2" 1 -j "$3"
 }
 
+sysctl -qw net.ipv4.ip_forward=1
+
 # Each iptables-restore replaces only the chains it names, in one step, so a client never meets half a rule set.
 {
   echo '*filter'
