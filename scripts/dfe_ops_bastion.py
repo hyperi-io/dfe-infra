@@ -134,6 +134,9 @@ CULVERT_NAMESPACE = "culvert"
 # culvert's own paths: the PKI directory its scripts default to, the peer
 # allocation map its WireGuard half writes there, and where it drops a config.
 CULVERT_ALLOCATIONS = "/etc/vpn/pki/wireguard/allocations.json"
+# Where culvert keeps the peer list it applied last, when several pods share one.
+CULVERT_SHARED_PEERS = "/etc/vpn/pki/wireguard/shared/peers.conf"
+SHARED_PEERS_ENV = "CULVERT_SECRETS_WG_PEERS_PATH"
 CULVERT_CLIENTS = "/etc/vpn/clients"
 # The interface culvert brings up, and the separate one the toolbox brings up.
 HUB_INTERFACE = "wg0"
@@ -415,7 +418,7 @@ def _culvert_pods(namespace: str) -> list[str]:
 
 
 def _culvert_pod(namespace: str) -> str:
-    """The culvert pod WireGuard runs in: a tunnel with WireGuard has one pod."""
+    """The culvert pod the admin peer is minted on and revoked from."""
     return _culvert_pods(namespace)[0]
 
 
@@ -698,9 +701,10 @@ def _fleet(namespace: str) -> list[dict[str, str]]:
     """Every client on every pod, with the pod holding it and its tunnel's range.
 
     A client that moved stays listed on its old pod until that pod times it out,
-    so the newest connection under an OpenVPN name wins.
+    so the newest connection under an OpenVPN name wins. Pods sharing a WireGuard
+    key each list every peer, so the newest handshake under an address wins.
     """
-    peers: list[dict[str, str]] = []
+    peers: dict[str, dict[str, str]] = {}
     clients: dict[str, dict[str, str]] = {}
     for pod in _culvert_pods(namespace):
         wireguard = _pod_setting(namespace, pod, WG_NETWORK_ENV)
@@ -709,10 +713,11 @@ def _fleet(namespace: str) -> list[dict[str, str]]:
                 "pod": pod,
                 "range": _client_range(pod, WG_NETWORK_ENV, wireguard),
             }
-            peers += [
-                {**peer, "seen": f"handshake {peer['handshake']}", **tunnel}
-                for peer in _peers(namespace, pod)
-            ]
+            for peer in _peers(namespace, pod):
+                held = peers.get(peer["address"])
+                if held is None or int(peer["since"]) > int(held["since"]):
+                    seen = f"handshake {peer['handshake']}"
+                    peers[peer["address"]] = {**peer, "seen": seen, **tunnel}
         for name, status_file in OPENVPN_LISTENERS.items():
             network = _pod_setting(namespace, pod, name)
             if not network:
@@ -723,7 +728,49 @@ def _fleet(namespace: str) -> list[dict[str, str]]:
                 held = clients.get(client["name"])
                 if held is None or int(client["since"]) > int(held["since"]):
                     clients[client["name"]] = {**client, **tunnel}
-    return sorted([*peers, *clients.values()], key=lambda peer: peer["name"])
+    return sorted([*peers.values(), *clients.values()], key=lambda peer: peer["name"])
+
+
+def _peer_names(namespace: str, pod: str) -> dict[str, str]:
+    """Tunnel address to peer name, from the list this pod applied."""
+    if _pod_setting(namespace, pod, SHARED_PEERS_ENV):
+        return _shared_peer_names(
+            _culvert(namespace, pod, ["cat", CULVERT_SHARED_PEERS])
+        )
+    # culvert's own allocations file, read as a flat name -> tunnel address map.
+    # Any other shape leaves every peer named "(unallocated)" rather than raising,
+    # because the handshake table is the half that matters here.
+    try:
+        allocations = json.loads(
+            _culvert(namespace, pod, ["cat", CULVERT_ALLOCATIONS]) or "{}"
+        )
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(allocations, dict):
+        return {}
+    return {
+        str(address): str(name)
+        for name, address in allocations.items()
+        if isinstance(address, str)
+    }
+
+
+def _shared_peer_names(text: str) -> dict[str, str]:
+    """Tunnel address to name in a shared peers file: `# name` above each [Peer]."""
+    names: dict[str, str] = {}
+    comment = name = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            comment = line[1:].strip()
+        elif line == "[Peer]":
+            name, comment = comment, ""
+        elif not line:
+            comment = ""
+        elif line.partition("=")[0].strip() == "AllowedIPs" and name:
+            address = line.partition("=")[2].strip().partition("/")[0]
+            names[address] = name
+    return names
 
 
 def _peers(namespace: str, pod: str) -> list[dict[str, str]]:
@@ -738,22 +785,7 @@ def _peers(namespace: str, pod: str) -> list[dict[str, str]]:
     handshakes = _wg_table(
         _culvert(namespace, pod, ["wg", "show", HUB_INTERFACE, "latest-handshakes"])
     )
-    # culvert's own allocations file, read as a flat name -> tunnel address map.
-    # Any other shape leaves every peer named "(unallocated)" rather than raising,
-    # because the handshake table above is the half that matters here.
-    try:
-        allocations = json.loads(
-            _culvert(namespace, pod, ["cat", CULVERT_ALLOCATIONS]) or "{}"
-        )
-    except json.JSONDecodeError:
-        allocations = {}
-    if not isinstance(allocations, dict):
-        allocations = {}
-    by_address = {
-        str(address): str(name)
-        for name, address in allocations.items()
-        if isinstance(address, str)
-    }
+    by_address = _peer_names(namespace, pod)
 
     peers: list[dict[str, str]] = []
     for pubkey, allowed_ips in allowed.items():
@@ -763,6 +795,7 @@ def _peers(namespace: str, pod: str) -> list[dict[str, str]]:
                 "name": by_address.get(address, "(unallocated)"),
                 "address": address,
                 "handshake": _handshake(handshakes.get(pubkey, "0")),
+                "since": handshakes.get(pubkey, "0"),
             }
         )
     return sorted(peers, key=lambda peer: peer["name"])

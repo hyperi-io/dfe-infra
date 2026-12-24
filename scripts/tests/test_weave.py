@@ -434,6 +434,7 @@ def test_an_extras_only_render_needs_no_thin_chart() -> None:
     assert len(rendered.chain) == 1
     ids = {(d["kind"], d["metadata"]["name"]) for d in rendered.docs}
     assert ids == {
+        ("Certificate", "dfe-ui-tls"),
         ("ConfigMap", "dfe-ui-env"),
         ("ExternalSecret", "dfe-ui-nextauth"),
         ("Password", "dfe-ui-nextauth-gen"),
@@ -693,6 +694,7 @@ def test_render_runs_from_the_command_line(
         (d["kind"], d["metadata"]["name"]) for d in w.documents(out.read_text("utf-8"))
     }
     assert alone == {
+        ("Certificate", "dfe-ui-tls"),
         ("ConfigMap", "dfe-ui-env"),
         ("ExternalSecret", "dfe-ui-nextauth"),
         ("Password", "dfe-ui-nextauth-gen"),

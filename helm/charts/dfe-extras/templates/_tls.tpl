@@ -45,7 +45,7 @@ dfe-extras.tlsSecret -- the Secret cert-manager writes this component's keypair 
 
 {{/*
 dfe-extras.tlsCertificate -- the component's server certificate: ECDSA P-384 from the in-cluster issuer, named for its
-Service in every in-cluster spelling.
+Service in every in-cluster spelling, and localhost for a port-forward and the checks run in the pod.
 */}}
 {{- define "dfe-extras.tlsCertificate" -}}
 {{- $name := include "dfe-common.fullname" . -}}
@@ -67,6 +67,7 @@ spec:
     - {{ $name }}.{{ $ns }}
     - {{ $name }}.{{ $ns }}.svc
     - {{ $name }}.{{ $ns }}.svc.cluster.local
+    - localhost
   privateKey:
     algorithm: ECDSA
     size: 384

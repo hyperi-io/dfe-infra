@@ -193,6 +193,8 @@ extras:
         mode: local
         existingSecret: ""
         mountPath: /etc/vpn/pki-external
+        # Read the WireGuard server key and peer list from the Secret (wg.key, wg-peers.conf), so several pods can serve it.
+        sharedWireguard: false
       exposure:
         serviceType: LoadBalancer
         loadBalancerSourceRanges: []
