@@ -89,6 +89,9 @@ SAVE_BUTTON = re.compile(r"^Save( and continue)?$")
 SETUP_SCREEN = re.compile(r"/setup/\w+")
 # The screens the console can open the wizard on, and the run can carry on from.
 LANDINGS = (wizard.WELCOME, wizard.ORGANISATION, wizard.SOURCE, wizard.LOGIN)
+# An app every deployment runs. Its status includes what Argo CD says about it, which the
+# engine reads through the Kubernetes API.
+STATUS_ROUTE = "/apps/dfe-receiver/default/status"
 # How long the run keeps checking that the source it made has gone.
 TEARDOWN_DEADLINE = 120.0
 
@@ -576,6 +579,29 @@ def add_source(driver: Driver, engine: Engine | None = None) -> str:
     return name
 
 
+def argo_status(engine: Engine) -> wizard.StepResult:
+    """Read an app's status, and say whether the engine could read its Argo CD Application.
+
+    Args:
+        engine: The client to read with.
+
+    Returns:
+        The row, failed when the engine returned no Argo CD state.
+    """
+    reply = engine.call("GET", STATUS_ROUTE)
+    sync = reply.body.get("sync") if isinstance(reply.body, dict) else None
+    if not sync:
+        return wizard.StepResult(
+            "argo-status",
+            "failed",
+            f"GET {STATUS_ROUTE} returned {reply.status} with no Argo CD state. "
+            "GET /system/status names the Kubernetes API error",
+        )
+    return wizard.StepResult(
+        "argo-status", "done", f"the engine reads dfe-receiver as {sync['status']}"
+    )
+
+
 def check_console(
     driver: Driver,
     user: str,
@@ -746,6 +772,7 @@ def run(args: argparse.Namespace) -> int:
                 created = check_console(
                     driver, admin_user, admin_password, new_admin_password, engine
                 )
+            driver.results.append(argo_status(engine))
         except Exception as exc:  # a Playwright timeout IS the finding
             driver.record(
                 "run", "failed", f"{type(exc).__name__}: {str(exc).splitlines()[0]}"

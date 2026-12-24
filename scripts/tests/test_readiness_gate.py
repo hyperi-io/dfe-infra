@@ -24,8 +24,6 @@ gate's own decisions are what is under test and no cluster is involved.
 No third-party deps and no test runner, matching the script it tests.
 """
 
-from __future__ import annotations
-
 import base64
 import json
 import os
@@ -772,14 +770,23 @@ def _kube_api_up(**uses: int) -> str:
 
 
 def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
-    pod = {"metadata": {"name": "dfe-engine-abc", "namespace": "dfe-local"}}
+    mirror = [{"name": "DFE_ENGINE_INGEST_BEARER_SECRET", "value": "tokens"}]
     rows = (
-        (_kube_api_up(argo_applications=1, bearer_token_mirror=0), 1, "bearer_token"),
-        (_kube_api_up(argo_applications=1, bearer_token_mirror=1), 0, "reaches the"),
-        ("process_open_fds 9", 0, "reports no kubernetes_api_up"),
-        (None, 1, "cannot read dfe-engine-abc's metrics"),
+        (mirror, _kube_api_up(bearer_token_mirror=0), 1, "bearer_token_mirror failed"),
+        (mirror, _kube_api_up(bearer_token_mirror=1), 0, "reaches the"),
+        (mirror, "process_open_fds 9", 1, "no kubernetes_api_up for bearer_token"),
+        (mirror, _kube_api_up(argo_applications=1), 1, "no kubernetes_api_up for"),
+        (mirror, None, 1, "cannot read dfe-engine-abc's metrics"),
+        # A Secrets Manager store: no mirror, so no call until a config changes.
+        ([], "process_open_fds 9", 0, "has made no Kubernetes API call"),
+        ([], _kube_api_up(argo_applications=1), 0, "reaches the"),
+        ([], _kube_api_up(argo_applications=0), 1, "argo_applications failed"),
     )
-    for metrics, wanted, said in rows:
+    for env, metrics, wanted, said in rows:
+        pod = {
+            "metadata": {"name": "dfe-engine-abc", "namespace": "dfe-local"},
+            "spec": {"containers": [{"name": "dfe-engine", "env": env}, {"name": "x"}]},
+        }
         out = run_gate(
             {
                 **HEALTHY,

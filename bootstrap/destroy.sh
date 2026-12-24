@@ -348,6 +348,8 @@ await_pools_gone() {
     done
     OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS} ${1}"
     echo "  WARN: Karpenter still holds ${held//$'\n'/ } after $((now - started))s, continuing; step 9 terminates a test run's nodes"
+    # Read while Karpenter still runs: its log goes with it, and it alone clears an EC2NodeClass's finalizer.
+    python3 "$(dirname "$0")/../scripts/dfe-ops" readiness-report --karpenter-only || true
 }
 
 # Prints resource|namespace|name|deletionTimestamp|finalizers for each Gateway,
