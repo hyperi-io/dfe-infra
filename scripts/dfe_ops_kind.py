@@ -649,8 +649,14 @@ def _ensure_storage_class(kubeconfig: Path, name: str) -> None:
     print(f"  StorageClass {name} -> {provisioner}", file=sys.stderr)
 
 
+def _kubelet_answers(kubeconfig: Path, node: str) -> bool:
+    """Whether the API server reaches this node's kubelet, which it does over TLS alone."""
+    health = f"/api/v1/nodes/{node}/proxy/healthz"
+    return _kubectl(kubeconfig, "get", "--raw", health).returncode == 0
+
+
 def _approve_kubelet_serving(kubeconfig: Path) -> None:
-    """Approve each node's kubelet-serving CSR, and wait until every node holds one.
+    """Approve each node's kubelet-serving CSR, and wait until every node serves TLS.
 
     Nothing in a cluster approves these by itself, and until one is approved the
     kubelet serves no TLS, so `kubectl logs` and metrics-server both fail.
@@ -667,7 +673,12 @@ def _approve_kubelet_serving(kubeconfig: Path) -> None:
         if done.returncode != 0:
             raise KindError(f"cannot list CSRs: {done.stderr.strip()}")
         csrs = json.loads(done.stdout)
-        missing = nodes - serving_nodes(csrs)
+        # Kubernetes deletes an approved CSR after an hour, so an older cluster has none to find.
+        missing = {
+            node
+            for node in nodes - serving_nodes(csrs)
+            if not _kubelet_answers(kubeconfig, node)
+        }
         if not missing:
             print(
                 f"  kubelet serving certificates signed for {len(nodes)} node(s)",
