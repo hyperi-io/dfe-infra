@@ -102,6 +102,23 @@ apps/_common.yaml's telemetry.otlpEndpointTemplate. Empty means export nothing.
 {{- end -}}
 
 {{/*
+dfe-engine.otlpEnv -- the OTLP env of the hunt runner and keda shim: the collector's
+HTTP port, the one dfe-engine's own values name. An otel.endpoint goes out as written.
+*/}}
+{{- define "dfe-engine.otlpEnv" -}}
+{{- $endpoint := include "dfe-extras.otelEndpoint" . -}}
+{{- if not (dig "endpoint" "" (.Values.otel | default dict)) -}}
+{{- $endpoint = regexReplaceAll ":4317$" $endpoint ":4318" -}}
+{{- end -}}
+{{- if $endpoint -}}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $endpoint | quote }}
+{{- end }}
+- name: OTEL_EXPORTER_OTLP_PROTOCOL
+  value: http/protobuf
+{{- end -}}
+
+{{/*
 dfe-extras.envConfigMap -- the <fullname>-env ConfigMap: every literal entry of
 an env list, as data. Takes (dict "ctx" <component context> "env" <env list YAML>).
 

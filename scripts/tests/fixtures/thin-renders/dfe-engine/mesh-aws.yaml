@@ -128,7 +128,9 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: http/protobuf
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -877,7 +879,9 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: http/protobuf
         - name: OTEL_SERVICE_NAME
           value: dfe-hunt-runner
         image: registry.example.com/dfe/dfe-engine:<pin:apps.dfe-engine>@<pin:digests.dfe-engine>
@@ -1107,7 +1111,9 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: http/protobuf
         - name: OTEL_SERVICE_NAME
           value: dfe-keda-shim
         image: registry.example.com/dfe/dfe-engine:<pin:apps.dfe-engine>@<pin:digests.dfe-engine>

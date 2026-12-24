@@ -31,7 +31,7 @@ The memory figure is stated and not left to the app's auto-detect, which takes 8
 ## Per-app notes
 
 - `apps/_common.yaml` is the wiring every thin chart takes, layered after the cloud and profile files and before the component's directory. A key one component sets differently goes in that component's directory. The keys are the ones the scalo-service library reads (its README, "Values").
-- dfe-ui and HyperDX export OTLP over HTTP, so they take the collector's HTTP port (4318) and not 4317.
+- dfe-engine, its hunt runner and keda shim, dfe-ui and HyperDX export OTLP over HTTP, so they take the collector's HTTP port (4318) and not 4317.
 - dfe-loader uses `protocol: http`, because the pinned ClickHouse client has no TCP row fetch and schema queries stall on 9000. The key is `protocol`, and `transport` is ignored.
 - dfe-fetcher runs one pod per fetcher config, since N replicas of one config poll the same source N times. Its cursor is on a claim, or in the pod on slim ([the fetcher's cursor](#the-fetchers-cursor)).
 - dfe-archiver writes a `file://` destination to `archive.localPath` on a read-only root filesystem, so a writable directory mounts there on every cloud. `archive` is empty in the file because the cloud file or the overlay sets `localPath`, and a default here would beat it.

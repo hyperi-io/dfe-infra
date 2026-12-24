@@ -29,7 +29,7 @@
 
 In the default mode the collector gateway writes ClickHouse's otel tables itself, so monitoring doesn't depend on the receiver or loader.
 
-An empty `hyperdxEndpoint` derives `{project}-otel-collector-gateway` in `telemetry.collectorNamespace` on 4317. An empty `receiverEndpoint` derives the receiver's OTLP/gRPC listener, which it binds while `config.otlp.enabled` is true. `apps/_common.yaml` resolves the endpoint. `otel.endpoint` overrides the resolved endpoint and needs a scheme (`https://host:4317`), because it is exported as written.
+An empty `hyperdxEndpoint` derives `{project}-otel-collector-gateway` in `telemetry.collectorNamespace` on 4317. An empty `receiverEndpoint` derives the receiver's OTLP/gRPC listener, which it binds while `config.otlp.enabled` is true. `apps/_common.yaml` resolves the endpoint. `otel.endpoint` overrides the resolved endpoint and needs a scheme (`https://host:4317`), because it is exported as written. dfe-engine, dfe-ui and dfe-hyperdx export over HTTP, so theirs names the collector's HTTP port (`https://host:4318`).
 
 `otel.ingress` is OTLP ingest from outside the cluster on `otel.{domain}`. It is off because the stack's telemetry reaches the collector on its Service, and a deployment turns it on in the deploy repo's `infra/common.yaml`. The gateway renders the route and the collector the bearer-token receiver behind it. There is no unauthenticated mode: with `auth.remoteKey` empty both charts fail to render.
 
