@@ -71,6 +71,12 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 An upgrade from 2.2.6 or earlier loses each fetcher's cursor once, on single, scale and mesh, because it moves from the pod to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
 
+On `scale` with Redpanda, brokers that never started on 2.2.6 need one more step. Once `kafka` has moved, delete their empty StatefulSet and the operator makes it again:
+
+```bash
+kubectl -n strimzi delete statefulset dfe-kafka
+```
+
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 
 `--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It passes only when this upgrade moves the app's own chart, and the PASS line names the app, its state and the two versions. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.

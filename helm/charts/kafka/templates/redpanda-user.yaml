@@ -9,35 +9,14 @@ metadata:
   name: {{ .Values.user.name }}
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # The operator won't change spec.cluster on a live User, so Argo CD deletes a changed one and makes it again.
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
 spec:
+  # By reference, so the operator syncs the user again once the brokers are up. Dialled by address, a user made before them never syncs.
   cluster:
-    # clusterRef discovery fails with SASL on (redpanda-operator #1130), so the controller is pointed at the endpoints directly, as the bootstrap superuser.
-    staticConfiguration:
-      kafka:
-        brokers:
-          - {{ .Values.kafka.name }}.{{ .Release.Namespace }}.svc.cluster.local:9093
-        {{- if include "dfe-kafka.ownTls" . }}
-        tls:
-          enabled: true
-          caCertSecretRef:
-            name: {{ .Values.kafka.name }}-tls
-            key: ca.crt
-        {{- end }}
-        sasl:
-          username: {{ .Values.kafka.redpanda.auth.superuserName }}
-          mechanism: SCRAM-SHA-512
-          passwordSecretRef:
-            name: {{ .Values.kafka.name }}-bootstrap-user
-            key: password
-      admin:
-        urls:
-          - http://{{ .Values.kafka.name }}.{{ .Release.Namespace }}.svc.cluster.local:9644
-        sasl:
-          username: {{ .Values.kafka.redpanda.auth.superuserName }}
-          mechanism: SCRAM-SHA-512
-          passwordSecretRef:
-            name: {{ .Values.kafka.name }}-bootstrap-user
-            key: password
+    clusterRef:
+      name: {{ .Values.kafka.name }}
   authentication:
     type: scram-sha-512
     password:

@@ -64,5 +64,3 @@ Both run SASL/SCRAM-SHA-512 from first boot. Both serve SASL_SSL on 9093 from a 
 A trigger is a landing source or the Prometheus trigger, and `kubectl -n strimzi get scaledobject` shows whether Strimzi's autoscaler rendered ([autoscaling.md](autoscaling.md)).
 
 Redpanda's gaps against Apache Kafka are in [its Kafka compatibility notes](https://docs.redpanda.com/current/develop/kafka-clients/). None of them touches what DFE does: it produces, consumes and runs consumer groups, and creates its topics through the admin API.
-
-The Redpanda operator has one known issue that the chart works around. Its `User` resource finds the cluster by name, and that lookup fails when SASL is on ([redpanda-operator #1130](https://github.com/redpanda-data/redpanda-operator/issues/1130)). So the chart gives it the broker and admin addresses directly.

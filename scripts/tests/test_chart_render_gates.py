@@ -269,6 +269,18 @@ def test_the_redpanda_cluster_turns_off_both_enterprise_balancers() -> None:
         )
 
 
+def test_the_redpanda_user_finds_its_cluster_by_name() -> None:
+    """Given addresses instead, a user made before the brokers are up never syncs."""
+    docs = render(KAFKA, *REDPANDA_CLUSTER)
+    user = next(d for d in docs if d["kind"] == "User")
+    cluster = next(d for d in docs if d["kind"] == "Redpanda")
+    name = cluster["metadata"]["name"]
+    assert user["spec"]["cluster"] == {"clusterRef": {"name": name}}
+    # The operator rejects a change to it, so an upgrade has to replace the user.
+    options = user["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+    assert set(options.split(",")) == {"Force=true", "Replace=true"}
+
+
 def test_the_redpanda_cluster_asks_for_no_privileged_container() -> None:
     """The namespace enforces baseline, which refuses the whole broker pod for one."""
     docs = render(KAFKA, *REDPANDA_CLUSTER)
