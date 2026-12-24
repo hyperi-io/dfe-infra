@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+#  Project:      dfe-infra
+#  File:         test_dfe_ops_engine_https.py
+#  Purpose:      Prove dfe-ops verifies the engine's HTTPS API over a forward, and
+#                hands the suites it starts the CA to verify it with.
+#  Language:     Python
+#
+#  License:      BUSL-1.1
+#  Copyright:    (c) 2026 HYPERI PTY LIMITED
+"""dfe-ops against an engine whose API port serves its in-cluster certificate.
+
+    python3 -m pytest scripts/tests/test_dfe_ops_engine_https.py -q
+
+A real HTTPS server stands in for the forwarded port, and a child Python for a suite.
+"""
+
+import http.server
+import importlib.machinery
+import importlib.util
+import os
+import ssl
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from test_vault_ca import _authority, _server
+
+from _gate import render_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_loader = importlib.machinery.SourceFileLoader(
+    "dfeops_engine_https", str(REPO_ROOT / "scripts" / "dfe-ops")
+)
+_spec = importlib.util.spec_from_loader("dfeops_engine_https", _loader)
+dfeops = importlib.util.module_from_spec(_spec)
+sys.modules["dfeops_engine_https"] = dfeops
+_loader.exec_module(dfeops)
+
+CERT_FILE = "/etc/dfe-tls/tls.crt"
+FETCH = (
+    "import sys, urllib.request as r; print(r.urlopen(sys.argv[1], timeout=5).status)"
+)
+
+
+class _Answers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_args: object) -> None:
+        """Keep the request lines out of the test output."""
+
+
+@pytest.fixture
+def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
+    """An HTTPS server on localhost, as (port, its CA's file)."""
+    usage = ("-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    ca = _authority(tmp_path, "in-cluster-ca", *usage)
+    chain, key = _server(tmp_path, ca)
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(chain, key)
+    server = http.server.ThreadingHTTPServer(("localhost", 0), _Answers)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_port, ca[0]
+    server.shutdown()
+    server.server_close()
+
+
+def _cluster(monkeypatch: pytest.MonkeyPatch, cert_file: str, ca: str) -> list[str]:
+    """Answer the engine's config with *cert_file* and its Secret with *ca*, and return the names read."""
+    read: list[str] = []
+
+    def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        read.append(cmd[cmd.index("configmap") + 1])
+        return subprocess.CompletedProcess(cmd, 0, cert_file, "")
+
+    def secret(_kube: list[str], _namespace: str, name: str, _key: str) -> str:
+        read.append(name)
+        return ca
+
+    monkeypatch.setattr(dfeops.subprocess, "run", run)
+    monkeypatch.setattr(dfeops, "_secret_value", secret)
+    return read
+
+
+def test_a_plain_engine_is_dialled_over_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = _cluster(monkeypatch, "", "")
+    api = dfeops._engine_api(["kubectl"], "dfe", "svc/dfe-engine", 18000)
+    assert api == ("http://localhost:18000", "")
+    assert read == ["dfe-engine-env"]
+    assert dfeops._trusting("", {}) == {}
+
+
+def test_an_https_engine_is_verified_here_and_by_the_suites(
+    monkeypatch: pytest.MonkeyPatch, engine: tuple[int, Path]
+) -> None:
+    port, ca = engine
+    with monkeypatch.context() as patched:
+        read = _cluster(patched, CERT_FILE, ca.read_text(encoding="utf-8"))
+        url, ca_file = dfeops._engine_api(["kubectl"], "dfe", "svc/dfe-engine", port)
+    assert read == ["dfe-engine-env", "dfe-engine-tls"]
+    assert url == f"https://localhost:{port}"
+
+    trust = ssl.create_default_context(cafile=ca_file)
+    assert dfeops._forward_ready(f"{url}/livez", "engine", 5.0, trust)
+    assert not dfeops._forward_ready(f"{url}/livez", "engine", 0.1), "unverified"
+
+    def fetch(extra: dict[str, str]) -> int:
+        env = {"PATH": os.environ["PATH"], **extra}
+        done = subprocess.run(
+            [sys.executable, "-c", FETCH, url],
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+        return done.returncode
+
+    handed = dfeops._trusting(ca_file, {})
+    assert fetch(handed) == 0
+    assert fetch({}) != 0
+    assert Path(handed["NODE_EXTRA_CA_CERTS"]).read_bytes() == ca.read_bytes()
+
+
+def test_the_suites_keep_the_public_roots(tmp_path: Path) -> None:
+    """SSL_CERT_FILE replaces a client's roots, so the bundle has to hold both."""
+    roots, ca = tmp_path / "roots.pem", tmp_path / "ca.pem"
+    roots.write_text("public roots", encoding="utf-8")
+    ca.write_text("in-cluster CA", encoding="utf-8")
+    handed = dfeops._trusting(str(ca), {"SSL_CERT_FILE": str(roots)})
+    bundle = Path(handed["SSL_CERT_FILE"]).read_text(encoding="utf-8")
+    assert bundle.split("\n") == ["public roots", "in-cluster CA"]
+
+
+def test_expected_fail_an_unreadable_ca_says_so_and_leaves_https_on(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _cluster(monkeypatch, CERT_FILE, "")
+    api = dfeops._engine_api(["kubectl"], "dfe", "svc/dfe-engine", 18000)
+    assert api == ("https://localhost:18000", "")
+    assert "dfe/dfe-engine-tls has no readable ca.crt" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("profile", ["slim", "single", "scale", "mesh"])
+def test_the_engines_certificate_names_localhost(profile: str) -> None:
+    docs = render_app("dfe-engine", profile, "local")
+    (cert,) = [d for d in docs if d["kind"] == "Certificate"]
+    assert "localhost" in cert["spec"]["dnsNames"]

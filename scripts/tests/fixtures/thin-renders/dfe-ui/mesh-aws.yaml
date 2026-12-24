@@ -289,7 +289,8 @@ spec:
 ---
 apiVersion: v1
 data:
-  INTERNAL_API_URL: http://dfe-engine.dfe.svc.cluster.local:8000
+  INTERNAL_API_URL: https://dfe-engine.dfe.svc.cluster.local:8000
+  NODE_EXTRA_CA_CERTS: /etc/dfe-tls/ca.crt
 kind: ConfigMap
 metadata:
   labels:
@@ -301,6 +302,40 @@ metadata:
     dfe.hyperi.io/cloud: aws
     dfe.hyperi.io/env: dev
   name: dfe-ui-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-ui-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-ui
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-ui>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-ui-tls
+spec:
+  commonName: dfe-ui
+  dnsNames:
+  - dfe-ui
+  - dfe-ui.dfe
+  - dfe-ui.dfe.svc
+  - dfe-ui.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-ui-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

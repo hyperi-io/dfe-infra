@@ -84,7 +84,7 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops (Push gRPC, engine, hyperdx) use the internal CA only when switched on. The gateway's backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API's too, through the `inClusterTls` switch that is on by default. The other two (Push gRPC, hyperdx) are off. The gateway's other backends and the OTel export stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -95,6 +95,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | dfe-hyperdx -> ClickHouse | HTTPS, verified |
 | dfe-hyperdx -> its DocumentDB store | TLS 10260, verified, SCRAM-SHA-256 |
 | OTel collector -> ClickHouse | Native TLS 9440, verified |
+| Edge gateway, dfe-ui and dfe-hyperdx -> engine API | HTTPS 8000, verified |
 | `dfe-ops acceptance` -> ClickHouse | HTTPS 8443, verified |
 | Smoke tests and `scripts/` in a ClickHouse pod | Loopback, or the operator's management port |
 | ClickHouse -> Keeper, cluster mode | TLS 2281, verified, raft 9234 plaintext |
@@ -111,8 +112,8 @@ These hops stay plain:
 | Hop | Transport |
 |---|---|
 | Sender -> Push listener, direct transport | Plaintext gRPC |
-| Edge gateway -> engine, UIs, Argo CD, receiver | Plain HTTP |
-| dfe-ui, dfe-hyperdx and the engine, between them | Plain HTTP |
+| Edge gateway -> UIs, Argo CD, receiver | Plain HTTP |
+| dfe-engine -> dfe-hyperdx API | Plain HTTP |
 | Apps and DaemonSet -> OTel collector | OTLP, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
 | Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |

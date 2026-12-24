@@ -287,9 +287,10 @@ data:
   DASHBOARD_PROVISIONER_REQUIRE_REFS: 'true'
   DFE_AUTH_DEFAULT_TEAM: dfe
   DFE_AUTH_MODE: oidc-proxy
-  DFE_ENGINE_JWKS_URL: http://dfe-engine.dfe.svc.cluster.local:8000/.well-known/jwks.json
+  DFE_ENGINE_JWKS_URL: https://dfe-engine.dfe.svc.cluster.local:8000/.well-known/jwks.json
   FRONTEND_URL: https://hyperdx.dfe.example.com
   NEXT_PUBLIC_DFE_UI_BASE_URL: https://dfe.dfe.example.com
+  NODE_EXTRA_CA_CERTS: /etc/dfe-tls/ca.crt
   USAGE_STATS_ENABLED: 'false'
 kind: ConfigMap
 metadata:
@@ -302,6 +303,40 @@ metadata:
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
   name: dfe-hyperdx-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-hyperdx-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-hyperdx
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:content.dfe-hyperdx>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-hyperdx-tls
+spec:
+  commonName: dfe-hyperdx
+  dnsNames:
+  - dfe-hyperdx
+  - dfe-hyperdx.dfe
+  - dfe-hyperdx.dfe.svc
+  - dfe-hyperdx.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-hyperdx-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
