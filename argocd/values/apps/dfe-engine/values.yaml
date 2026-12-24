@@ -1,5 +1,9 @@
 # dfe-engine's wiring over its thin chart. See docs/deployment/values-tiers-apps.md#per-app-notes.
 
+image:
+  tag: "v1.22.97-rc.1-main"
+  digest: ""
+
 extraEnvFrom:
   - configMapRef:
       name: '{{ include "scalo-service.fullname" . }}-env'
