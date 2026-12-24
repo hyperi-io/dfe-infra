@@ -449,6 +449,27 @@ def test_an_ec2nodeclass_names_the_condition_it_fails() -> None:
     ]
 
 
+def test_an_object_being_deleted_names_the_finalizers_that_hold_it() -> None:
+    going = {
+        "name": "general",
+        "deletionTimestamp": "2026-12-24T10:54:18Z",
+        "finalizers": ["karpenter.k8s.aws/termination", "foregroundDeletion"],
+    }
+    held = (
+        "  deleting since 2026-12-24T10:54:18Z, held by "
+        "karpenter.k8s.aws/termination, foregroundDeletion"
+    )
+    for lines in (
+        report_mod.nodepool_lines,
+        report_mod.nodeclaim_lines,
+        report_mod.nodeclass_lines,
+    ):
+        assert held in lines([{"metadata": going}])
+        assert held not in lines([{"metadata": {**going, "deletionTimestamp": None}}])
+    released = {"metadata": {**going, "finalizers": []}}
+    assert "held by no finalizer" in report_mod.nodeclass_lines([released])[1]
+
+
 def test_the_controllers_newest_distinct_errors_are_kept() -> None:
     log = "\n".join(
         [
@@ -556,7 +577,7 @@ print(json.dumps({"items": fixture.get("items", {}).get(resource, [])}))
 
 
 def _run_cli(
-    tmp_path: Path, fixture: dict, *, kubectl: bool = True
+    tmp_path: Path, fixture: dict, *flags: str, kubectl: bool = True
 ) -> subprocess.CompletedProcess:
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -579,6 +600,7 @@ def _run_cli(
             "readiness-report",
             "--namespaces",
             "dfe-*",
+            *flags,
         ],
         capture_output=True,
         text=True,
@@ -633,6 +655,15 @@ def test_the_cli_reads_every_section_and_exits_zero(tmp_path: Path) -> None:
     assert "failed launching nodeclaim: denied" in out
 
 
+def test_karpenter_only_prints_its_sections_and_no_other(tmp_path: Path) -> None:
+    done = _run_cli(tmp_path, {}, "--karpenter-only")
+    assert done.returncode == 0, done.stderr
+    assert "--- karpenter ec2nodeclasses ---" in done.stdout
+    assert "--- karpenter controller errors ---" in done.stdout
+    assert "pods not Ready" not in done.stdout
+    assert "argo applications" not in done.stdout
+
+
 def test_a_cluster_with_no_karpenter_says_so_once(tmp_path: Path) -> None:
     done = _run_cli(tmp_path, {"missing": ["nodepools.karpenter.sh"]})
     assert done.returncode == 0, done.stderr
@@ -653,7 +684,9 @@ def test_no_kubectl_is_a_named_skip_not_a_crash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    args = argparse.Namespace(namespaces="*", kubeconfig="", context="")
+    args = argparse.Namespace(
+        namespaces="*", kubeconfig="", context="", karpenter_only=False
+    )
     assert report_mod.cmd_readiness_report(args) == 0
     assert "kubectl is not on PATH" in capsys.readouterr().err
 
