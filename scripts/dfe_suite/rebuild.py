@@ -202,6 +202,23 @@ def _relock(repo: Path, package: str, version: str) -> None:
         run(["cargo", "update", "-p", conflict.group(1)], cwd=repo)
 
 
+def _relock_detached(repo: Path, package: str, version: str) -> None:
+    """Move every tracked Cargo.lock below the root, such as fuzz/'s.
+
+    Each belongs to a manifest outside the workspace, which the bump doesn't reach.
+
+    Raises:
+        FleetError: If ``package`` cannot be locked, or a lock cannot be resolved.
+    """
+    for tracked in git("ls-files", "--", "*/Cargo.lock", cwd=repo).splitlines():
+        lock = repo / tracked
+        say(f"refresh {tracked}")
+        if f'name = "{package}"\n' in lock.read_text(encoding="utf-8"):
+            _relock(lock.parent, package, version)
+        else:
+            run(["cargo", "metadata", "--format-version", "1"], cwd=lock.parent)
+
+
 def _config_schema(repo: Path, app: str) -> None:
     """Write the app's config-schema.* and capability-catalog.* into docs/.
 
@@ -715,6 +732,7 @@ def rebuild_rust(
     with gate_lock:
         say(f"bump {package} -> {version}")
         _relock(repo, package, version)
+        _relock_detached(repo, package, version)
 
         say("regenerate the Dockerfile from the deployment contract")
         _emit_dockerfile(repo, app, f"{package} {version}")
