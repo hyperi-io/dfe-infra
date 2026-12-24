@@ -39,10 +39,6 @@ from pathlib import Path
 
 from _expect import expect, standalone, summary
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import dfe_ops_engine_kube as engine_kube
-
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 GATE = REPO_ROOT / "bootstrap" / "smoke-test-readiness.sh"
 DESTROY = REPO_ROOT / "bootstrap" / "destroy.sh"
@@ -806,18 +802,6 @@ def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
             out.returncode == wanted and said in out.stdout,
             f"rc={out.returncode} {out.stdout} {out.stderr}",
         )
-
-
-def test_a_required_use_no_engine_pod_reports_is_a_fault() -> None:
-    needs = ("argo_applications",)
-    calls = {"argo_applications": True}
-    assert (
-        "for argo_applications" in engine_kube.findings({"a": {}}, set(), needs)[0][0]
-    )
-    # The pod that took the write is the one that refreshes Argo CD.
-    assert engine_kube.findings({"a": {}, "b": calls}, set(), needs)[0] == []
-    failed = {"a": {"argo_applications": False}}
-    assert len(engine_kube.findings(failed, set(), needs)[0]) == 1
 
 
 def test_a_config_map_over_half_kubernetes_limit_fails_the_gate() -> None:

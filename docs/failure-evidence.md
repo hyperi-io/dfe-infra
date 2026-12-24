@@ -26,7 +26,7 @@ After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV
 
 ## The readiness gate's engine Kubernetes API check
 
-`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with `DFE_ENGINE_INGEST_BEARER_SECRET` set writes that Secret at startup, so no `bearer_token_mirror` series FAILS too. On a Secrets Manager store it is unset. The engine then makes no call until a config changes, and that passes. `dfe-ops acceptance` runs the check again after the onboarding suite and needs an `argo_applications` series too, because adding a source refreshes Argo CD.
+`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with `DFE_ENGINE_INGEST_BEARER_SECRET` set writes that Secret at startup, so no `bearer_token_mirror` series FAILS too. On a Secrets Manager store it is unset. The engine then makes no call until someone reads an app's status or changes a config, and that passes. The onboarding suite reads dfe-receiver's status and FAILS when the engine can't say what Argo CD reports for it. `dfe-ops acceptance` then runs the check again.
 
 ## The readiness gate's ConfigMap size check
 

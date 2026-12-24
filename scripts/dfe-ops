@@ -2750,9 +2750,9 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
                 runner += ["--resolve", pair]
             rc = subprocess.run(runner, env=env).returncode
             if rc == 0:
-                # Adding a source refreshes Argo CD, on a Secrets Manager store
-                # the first call the engine makes to the Kubernetes API.
-                rc = engine_kube.check(kube, namespace, ("argo_applications",))
+                # The suite had the engine read Argo CD, on a Secrets Manager store
+                # its first call to the Kubernetes API.
+                rc = engine_kube.check(kube, namespace)
         elif step == SOURCE_SUITE:
             # Before the runner, not inside it: the fetcher's pod mounts the
             # Secret at start, so a source deployed without it never polls.
