@@ -614,25 +614,26 @@ applicationset_owner() {
         'dfe-receiver-default-dfe-aws-test  helm/charts/dfe-receiver' > "${STUB_DIR}/applications"
 }
 
-@test "the Application syncing the ApplicationSets goes without its finalizer, between two orphaning deletes" {
+@test "the Application syncing the ApplicationSets goes after the root ApplicationSet and before the rest" {
     applicationset_owner
     run bash "${DESTROY}" --force
     [ "$status" -eq 0 ]
-    local log_text first patched deleted second others
+    local log_text root patched deleted rest others
     log_text="$(log)"
-    first="$(line_of '-n argocd delete applicationset --all --cascade=orphan' "${log_text}")"
+    root="$(line_of '-n argocd delete applicationset dfe-cluster-addons --ignore-not-found --cascade=orphan' "${log_text}")"
     patched="$(line_of '-n argocd patch applications.argoproj.io dfe-addons-dfe-aws-test --type merge -p {"metadata":{"finalizers":null}}' "${log_text}")"
     deleted="$(line_of '-n argocd delete applications.argoproj.io dfe-addons-dfe-aws-test --wait=false' "${log_text}")"
-    second="$(last_line_of '-n argocd delete applicationset --all --cascade=orphan' "${log_text}")"
+    # The first delete of a synced ApplicationSet, which the owner would answer by syncing it back.
+    rest="$(line_of '-n argocd delete applicationset --all --cascade=orphan' "${log_text}")"
     others="$(line_of 'dfe-receiver-default-dfe-aws-test --wait=false' "${log_text}")"
-    [ -n "${first}" ]
+    [ -n "${root}" ]
     [ -n "${patched}" ]
     [ -n "${deleted}" ]
     [ -n "${others}" ]
-    [ "${first}" -lt "${patched}" ]
+    [ "${root}" -lt "${patched}" ]
     [ "${patched}" -lt "${deleted}" ]
-    [ "${deleted}" -lt "${second}" ]
-    [ "${second}" -lt "${others}" ]
+    [ "${deleted}" -lt "${rest}" ]
+    [ "${rest}" -lt "${others}" ]
     # The controllers and the app keep their finalizers, which delete what they deployed.
     [ "$(grep -c -- '-n argocd patch applications.argoproj.io' <<<"${log_text}")" -eq 1 ]
     [[ "${output}" == *"dfe-addons-dfe-aws-test syncs ApplicationSets: deleted it without its finalizer"* ]]
@@ -649,7 +650,7 @@ applicationset_owner() {
     [[ "${output}" == *"=== Teardown complete ==="* ]]
 }
 
-@test "the dry run names the ApplicationSet owners between the orphaning delete and KEDA" {
+@test "the dry run names the ApplicationSet owners before the orphaning delete and KEDA" {
     run env DFE_DRY_RUN=true bash "${DESTROY}"
     [ "$status" -eq 0 ]
     local appset owners scaledobject
@@ -657,8 +658,8 @@ applicationset_owner() {
     owners="$(line_of 'delete every Application that syncs ApplicationSets without its finalizer' "${output}")"
     scaledobject="$(line_of 'kubectl delete scaledobject --all -A' "${output}")"
     [ -n "${owners}" ]
-    [ "${appset}" -lt "${owners}" ]
-    [ "${owners}" -lt "${scaledobject}" ]
+    [ "${owners}" -lt "${appset}" ]
+    [ "${appset}" -lt "${scaledobject}" ]
     [ ! -s "${STUB_DIR}/kubectl.log" ]
 }
 
