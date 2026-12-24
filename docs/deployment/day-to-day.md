@@ -70,7 +70,7 @@ kubectl -n dfe rollout status deploy/dfe-loader
 
 Restart dfe-engine once and wait for it. At startup it takes a lock while it applies the ClickHouse schema. A pod killed partway through leaves that lock behind, and the next pod isn't Ready until it expires, up to 6 minutes later.
 
-A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it.
+A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it. A renewed certificate restarts dfe-engine this way, so the console and API are away until the new pod is Ready, and the data path keeps running.
 
 ## Read the logs
 
