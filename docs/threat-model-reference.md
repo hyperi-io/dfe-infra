@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA where they're on, which by default is the engine API alone. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA where they're on, which by default is every one but `hyperdx`. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
