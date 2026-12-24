@@ -67,6 +67,7 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
             "KAFKA_SASL_MECHANISM",
             "KAFKA_SASL_USERNAME",
             "KAFKA_SASL_PASSWORD",
+            "KAFKA_SSL_CA_LOCATION",
         )
     },
 }

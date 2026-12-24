@@ -326,6 +326,10 @@ apps:
     # The flat DFE_RECEIVER_* env (dfe-receiver-env and the contract's kafka
     # group) outranks the config file, and configOverrides merges over it.
     deployment_owned:
+      config.metrics.otel.tls.trust: DFE_RECEIVER_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_RECEIVER_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_RECEIVER_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_RECEIVER_OTEL_TRACING__TLS__CA_PATHS
       config.kafka.brokers: DFE_RECEIVER_KAFKA_BROKERS
       config.kafka.tls.enabled: DFE_RECEIVER_KAFKA_SECURITY_PROTOCOL
       config.kafka.tls.trust: configOverrides.kafka.tls.trust
@@ -395,6 +399,10 @@ apps:
       config.grpc.listen_tls.key_file: DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE
       config.transport: DFE_LOADER_TRANSPORT
       config.grpc.listen: DFE_LOADER_GRPC__LISTEN
+      config.metrics.otel.tls.trust: DFE_LOADER_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_LOADER_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_LOADER_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_LOADER_OTEL_TRACING__TLS__CA_PATHS
       config.kafka.brokers: DFE_LOADER_KAFKA_BROKERS
       config.kafka.tls.enabled: DFE_LOADER_KAFKA_SECURITY_PROTOCOL
       config.kafka.tls.trust: DFE_LOADER_KAFKA__TLS__TRUST
@@ -462,8 +470,14 @@ apps:
       config.grpc.listen_tls.key_file: DFE_ARCHIVER_GRPC__LISTEN_TLS__KEY_FILE
       config.transport: DFE_ARCHIVER_TRANSPORT
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
+      config.metrics.otel.tls.trust: DFE_ARCHIVER_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_ARCHIVER_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_ARCHIVER_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_ARCHIVER_OTEL_TRACING__TLS__CA_PATHS
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
       config.kafka.security_protocol: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
+      # Sets kafka.tls.trust to bundle as well.
+      config.kafka.tls.ca_paths: DFE_ARCHIVER_KAFKA_TLS_CA_PATHS
       config.kafka.sasl_username: DFE_ARCHIVER_KAFKA_SASL_USER
       config.kafka.sasl_password: DFE_ARCHIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl_mechanism: DFE_ARCHIVER_KAFKA_SASL_MECHANISM
@@ -568,7 +582,13 @@ apps:
     # The flat DFE_FETCHER_* env, which outranks the config file. The broker list
     # is not here: its variable renders empty once the overlay names one.
     deployment_owned:
+      config.metrics.otel.tls.trust: DFE_FETCHER_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_FETCHER_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_FETCHER_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_FETCHER_OTEL_TRACING__TLS__CA_PATHS
       config.kafka.tls.enabled: DFE_FETCHER_KAFKA_SECURITY_PROTOCOL
+      config.kafka.tls.trust: DFE_FETCHER_KAFKA__TLS__TRUST
+      config.kafka.tls.ca_paths: DFE_FETCHER_KAFKA__TLS__CA_PATHS
       config.kafka.sasl.username: DFE_FETCHER_KAFKA_SASL_USER
       config.kafka.sasl.password: DFE_FETCHER_KAFKA_SASL_PASSWORD
       config.kafka.sasl.mechanism: DFE_FETCHER_KAFKA_SASL_MECHANISM
@@ -652,6 +672,10 @@ apps:
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
+      config.metrics.otel.tls.trust: DFE_TRANSFORM_VRL_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_TRANSFORM_VRL_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_TRANSFORM_VRL_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_TRANSFORM_VRL_OTEL_TRACING__TLS__CA_PATHS
       config.source.brokers: DFE_TRANSFORM_VRL_SOURCE_BROKERS
       config.sink.brokers: DFE_TRANSFORM_VRL_SINK_BROKERS
       config.source.topics: DFE_TRANSFORM_VRL_SOURCE_TOPICS
@@ -665,6 +689,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VRL_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VRL_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VRL_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VRL_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VRL_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VRL_KAFKA_SASL_MECHANISM
@@ -735,6 +763,10 @@ apps:
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
       config.source.listen: configOverrides.source.listen
+      config.metrics.otel.tls.trust: DFE_TRANSFORM_VECTOR_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_TRANSFORM_VECTOR_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_TRANSFORM_VECTOR_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_TRANSFORM_VECTOR_OTEL_TRACING__TLS__CA_PATHS
       config.source.brokers: DFE_TRANSFORM_VECTOR_SOURCE_BROKERS
       config.sink.brokers: DFE_TRANSFORM_VECTOR_SINK_BROKERS
       config.source.topics: DFE_TRANSFORM_VECTOR_SOURCE_TOPICS
@@ -749,6 +781,10 @@ apps:
       # One env var sets both: a protocol naming SSL turns TLS on for both endpoints.
       config.source.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
       config.sink.tls.enabled: DFE_TRANSFORM_VECTOR_KAFKA_SECURITY_PROTOCOL
+      config.source.tls.trust: DFE_TRANSFORM_VECTOR_SOURCE__TLS__TRUST
+      config.source.tls.ca_paths: DFE_TRANSFORM_VECTOR_SOURCE__TLS__CA_PATHS
+      config.sink.tls.trust: DFE_TRANSFORM_VECTOR_SINK__TLS__TRUST
+      config.sink.tls.ca_paths: DFE_TRANSFORM_VECTOR_SINK__TLS__CA_PATHS
       # And the Kafka Secret's mechanism, mounted into one name both endpoints read.
       config.source.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM
       config.sink.sasl.mechanism: DFE_TRANSFORM_VECTOR_KAFKA_SASL_MECHANISM
@@ -813,6 +849,10 @@ apps:
       config.sink.endpoint_tls.ca_paths: DFE_TRANSFORM_ELASTIC_SINK__ENDPOINT_TLS__CA_PATHS
       config.source.transport: configOverrides.source.transport
       config.sink.transport: configOverrides.sink.transport
+      config.metrics.otel.tls.trust: DFE_TRANSFORM_ELASTIC_METRICS__OTEL__TLS__TRUST
+      config.metrics.otel.tls.ca_paths: DFE_TRANSFORM_ELASTIC_METRICS__OTEL__TLS__CA_PATHS
+      config.otel_tracing.tls.trust: DFE_TRANSFORM_ELASTIC_OTEL_TRACING__TLS__TRUST
+      config.otel_tracing.tls.ca_paths: DFE_TRANSFORM_ELASTIC_OTEL_TRACING__TLS__CA_PATHS
       config.source.brokers: DFE_TRANSFORM_ELASTIC_SOURCE_BROKERS
       # The push listener binds the port its contract opens.
       config.source.listen: contract port push
