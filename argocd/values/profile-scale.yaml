@@ -1,5 +1,8 @@
 # HA: Strimzi Kafka, ClickHouse cluster, KEDA. See docs/deployment/values-tiers-apps.md#scale-and-mesh-profiles.
 
+# The deploy repo files this tier can't run without. A missing one fails the sync, and layer2-data.yaml names each.
+requiredFiles: [sizing/scale.data-charts.values.yaml]
+
 replicaCount: 2
 resources:
   requests:

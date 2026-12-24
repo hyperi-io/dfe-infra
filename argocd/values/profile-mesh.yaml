@@ -1,5 +1,8 @@
 # HA on gRPC, no Kafka: ClickHouse cluster, KEDA. See docs/deployment/values-tiers-apps.md#scale-and-mesh-profiles.
 
+# The deploy repo files this tier can't run without. A missing one fails the sync, and layer2-data.yaml names each.
+requiredFiles: []
+
 # Replicas and KEDA floors are scale's. Memory is not: each stage holds what the next has not taken.
 replicaCount: 2
 resources:

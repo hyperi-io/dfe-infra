@@ -112,6 +112,17 @@ spec:
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_url" }}'
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_revision" }}'
           ref: values
+        # No ignoreMissingValueFiles: a missing file or cluster fact fails the sync and is named. See docs/deployment/appsets.md#required-values.
+        - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
+          targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
+          path: helm/charts/required-values
+          helm:
+            valueFiles:
+              - "../../../argocd/values/common.yaml"
+              - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
+              - '../../../argocd/values/edge-{{ $c := index .metadata.annotations "dfe.hyperi.io/cloud" }}{{ if or (eq $c "local") (eq $c "local-dfe") (eq $c "rancher") }}onprem{{ else }}{{ $c }}{{ end }}.yaml'
+              - '../../../argocd/values/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+            values: '{{ $a := .metadata.annotations }}facts: {{ dict "env" (index $a "dfe.hyperi.io/env") "cloud" (index $a "dfe.hyperi.io/cloud") "profile" (index $a "dfe.hyperi.io/profile") "domain" (index $a "dfe.hyperi.io/domain") "registry" (index $a "dfe.hyperi.io/registry") "dfe_namespace" (index $a "dfe.hyperi.io/dfe_namespace") "config_repo_url" (index $a "dfe.hyperi.io/config_repo_url") "config_repo_revision" (index $a "dfe.hyperi.io/config_repo_revision") | toJson }}'
       destination:
         server: '{{ .server }}'
         namespace: '{{ .namespace }}'
@@ -319,6 +330,17 @@ spec:
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_url" }}'
           targetRevision: '{{ $infra := index .metadata.annotations "dfe.hyperi.io/repo_url" | default "" | lower | trimSuffix "/" | trimSuffix ".git" }}{{ $deploy := index .metadata.annotations "dfe.hyperi.io/config_repo_url" | default "" | lower | trimSuffix "/" | trimSuffix ".git" }}{{ $revision := index .metadata.annotations "dfe.hyperi.io/config_repo_revision" }}{{ if and (eq $infra $deploy) (ne $revision (index .metadata.annotations "dfe.hyperi.io/target_revision")) }}{{ fail "dfe.hyperi.io/config_repo_url names the chart repo at a revision other than dfe.hyperi.io/target_revision -- Argo CD reads one revision per repo, so give the deploy repo its own repo or the same revision" }}{{ end }}{{ $revision }}'
           ref: values
+        # No ignoreMissingValueFiles: a missing file or cluster fact fails the sync and is named. See docs/deployment/appsets.md#required-values.
+        - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
+          targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
+          path: helm/charts/required-values
+          helm:
+            valueFiles:
+              - "../../../argocd/values/common.yaml"
+              - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
+              - '../../../argocd/values/edge-{{ $c := index .metadata.annotations "dfe.hyperi.io/cloud" }}{{ if or (eq $c "local") (eq $c "local-dfe") (eq $c "rancher") }}onprem{{ else }}{{ $c }}{{ end }}.yaml'
+              - '../../../argocd/values/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+            values: '{{ $a := .metadata.annotations }}facts: {{ dict "env" (index $a "dfe.hyperi.io/env") "cloud" (index $a "dfe.hyperi.io/cloud") "profile" (index $a "dfe.hyperi.io/profile") "domain" (index $a "dfe.hyperi.io/domain") "registry" (index $a "dfe.hyperi.io/registry") "dfe_namespace" (index $a "dfe.hyperi.io/dfe_namespace") "config_repo_url" (index $a "dfe.hyperi.io/config_repo_url") "config_repo_revision" (index $a "dfe.hyperi.io/config_repo_revision") | toJson }}'
       # Its own namespace, privileged: the pod holds NET_ADMIN, a hostPath tun device and a privileged init container, which baseline refuses.
       # The receiver's ingest policy names it (dfe-extras exposure.vpn.namespace).
       destination:
