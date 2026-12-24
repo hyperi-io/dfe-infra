@@ -7,8 +7,9 @@ FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98a
 # hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl iproute2 netcat-openbsd openresolv openvpn wireguard-tools \
-    && rm -rf /var/lib/apt/lists/*
+        ca-certificates curl iproute2 netcat-openbsd openresolv openssh-server openssl openvpn \
+        wireguard-tools \
+    && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
 COPY --from=vector /usr/bin/vector /usr/local/bin/vector
 COPY appliance.sh /usr/local/bin/appliance
 COPY vector.yaml /etc/vector/hub.yaml

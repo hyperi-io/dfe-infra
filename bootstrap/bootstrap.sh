@@ -731,12 +731,6 @@ export DFE_TUNNEL_ADDRESS_ANNOTATION="${DFE_TUNNEL_ADDRESS:+dfe.hyperi.io/tunnel
 export DFE_TUNNEL_POOL_ENTRY="${DFE_TUNNEL_ADDRESS:+- \"${DFE_TUNNEL_ADDRESS}/32\"}"
 export DFE_TUNNEL_ZONE="${DFE_TUNNEL_ZONE:-}"
 export DFE_TUNNEL_ZONE_ANNOTATION="${DFE_TUNNEL_ZONE:+dfe.hyperi.io/tunnel_zone: \"${DFE_TUNNEL_ZONE}\"}"
-# The toolbox instance's own /32, which is the only shape culvert's admin hole
-# matches -- a source off the pod's ethernet side, never a peer. Empty whenever
-# no instance exists, and `dfe-ops bastion up` rewrites it each cycle because
-# the instance is rebuilt and its address moves.
-export DFE_TOOLBOX_ADMIN_CIDR="${DFE_TOOLBOX_ADMIN_CIDR:-}"
-export DFE_TOOLBOX_ADMIN_CIDR_ANNOTATION="${DFE_TOOLBOX_ADMIN_CIDR:+dfe.hyperi.io/toolbox_admin_cidr: \"${DFE_TOOLBOX_ADMIN_CIDR}\"}"
 # The addresses this deployment reaches its own gateway from, and the CDN ranges
 # in front of it, comma-separated. Who else may reach each surface is the gateway
 # chart's exposure.groups, set in the deploy repo, never here.
