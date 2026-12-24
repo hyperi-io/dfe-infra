@@ -106,7 +106,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Kafka clients -> a Redpanda cluster, scale tier | SASL_SSL 9093, verified |
 | Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset, and no tier leaves it unset |
 
-Four hops stay plain:
+These hops stay plain:
 
 | Hop | Transport |
 |---|---|
@@ -114,6 +114,8 @@ Four hops stay plain:
 | Edge gateway -> engine, UIs, Argo CD, receiver | Plain HTTP |
 | dfe-ui, dfe-hyperdx and the engine, between them | Plain HTTP |
 | Apps and DaemonSet -> OTel collector | OTLP, plaintext |
+| Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
+| Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |
 
 Two collector scrapes use TLS without verifying the peer: [the kubelet scrape](threat-model-reference.md#otel-collector-to-the-kubelet) and [the data operators' metrics scrape](threat-model-reference.md#otel-collector-to-the-data-operators-metrics).
 

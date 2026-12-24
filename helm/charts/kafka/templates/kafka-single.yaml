@@ -69,8 +69,11 @@ spec:
               # Each listener names sasl itself: one from --kafka-addr has none and offers the client no mechanism.
               rpk redpanda config set redpanda.kafka_api '[{"name":"{{ $listener.protocol }}","address":"0.0.0.0","port":{{ $listener.port }},"authentication_method":"sasl"}]' --format json
               rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"{{ $listener.protocol }}","address":"{{ $fqdn }}","port":{{ $listener.port }}}]' --format json
-              # The admin API takes no credential, and rpk in this container reaches it on loopback.
+              # The admin API, HTTP Proxy, Schema Registry and a lone broker's RPC take no login. rpk in this container reaches them on loopback, and nothing else needs them.
               rpk redpanda config set redpanda.admin '[{"address":"127.0.0.1","port":9644}]' --format json
+              rpk redpanda config set pandaproxy.pandaproxy_api '[{"address":"127.0.0.1","port":8082}]' --format json
+              rpk redpanda config set schema_registry.schema_registry_api '[{"address":"127.0.0.1","port":8081}]' --format json
+              rpk redpanda config set redpanda.rpc_server '{"address":"127.0.0.1","port":33145}' --format json
               {{- if $tls }}
               rpk redpanda config set redpanda.kafka_api_tls '[{"name":"SASL_SSL","enabled":true,"cert_file":"/mnt/tls/tls.crt","key_file":"/mnt/tls/tls.key","truststore_file":"/mnt/tls/ca.crt","require_client_auth":false}]' --format json
               {{- end }}

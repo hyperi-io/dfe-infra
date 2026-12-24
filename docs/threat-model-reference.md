@@ -56,6 +56,14 @@ SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), SecP3
 
 SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA.
 
+### Redpanda's other ports
+
+On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (9644) and internal RPC (33145) are on loopback.
+
+A Redpanda cluster's brokers serve all four to other pods. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+
+The admin API and RPC are plaintext ([recorded exceptions](cnsa-standard.md#recorded-exceptions)).
+
 ### KEDA's broker autoscaler to Strimzi Kafka
 
 SASL_SSL on 9093, verified against the internal CA.
@@ -251,6 +259,7 @@ Someone who records a connection made on a classical key exchange can decrypt it
 | Gap | What it exposes | Rating | Review by |
 |---|---|---|---|
 | Redpanda picks its own key-exchange groups | Every record on the bus, to someone who can capture traffic inside the cluster, when its build offers no ML-KEM group | Low | 2027-03-31 |
+| Redpanda's RPC (33145) and admin API (9644) are plaintext, scale tier | Every record on the bus and the bootstrap superuser's login, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
 | Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
 | Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
 | Senders on a named TLS 1.2 exception | The same. No exception is on by default | Medium | 2027-06-30 |
