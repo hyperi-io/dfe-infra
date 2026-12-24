@@ -295,6 +295,8 @@ metadata:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
   labels:
     app.kubernetes.io/instance: dfe-ui-default-in-cluster
     app.kubernetes.io/managed-by: helm

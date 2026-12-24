@@ -394,6 +394,7 @@ spec:
   - dfe-archiver.dfe
   - dfe-archiver.dfe.svc
   - dfe-archiver.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

@@ -510,6 +510,7 @@ spec:
   - dfe-transform-vrl.dfe
   - dfe-transform-vrl.dfe.svc
   - dfe-transform-vrl.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer
