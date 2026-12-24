@@ -6123,6 +6123,37 @@ def test_check_argo_apps_accepts_an_unhealthy_app_only_when_the_plan_replaces_it
     assert fragment.format(health=health) in detail
 
 
+@pytest.mark.parametrize(
+    ("chart", "kind", "moves", "ok"),
+    [
+        ("kafka", "Redpanda", [LOADER_MOVE], True),
+        ("kafka", "Redpanda", [], False),
+        # Strimzi's operator steps read a healthy cluster first.
+        ("kafka", "Kafka", [LOADER_MOVE], False),
+        ("otel-collector", "Deployment", [LOADER_MOVE], True),
+        ("kafbat", "Deployment", [LOADER_MOVE], True),
+        ("clickhouse-cluster", "ClickHouseCluster", [LOADER_MOVE], False),
+        ("documentdb", "DocumentDB", [LOADER_MOVE], False),
+    ],
+)
+def test_check_argo_apps_accepts_an_unhealthy_redpanda_and_what_waits_on_it(
+    monkeypatch: pytest.MonkeyPatch,
+    chart: str,
+    kind: str,
+    moves: list[u.Move],
+    ok: bool,
+) -> None:
+    app = _reconciled_app(chart, None, "Synced", "Progressing")
+    app["spec"] = {"sources": [{**GIT_CHART, "path": f"helm/charts/{chart}"}]}
+    app["status"]["resources"] = [{"kind": kind}]
+    _mock_run(monkeypatch, _apps(app, _reconciled_app("ui", None)))
+
+    passed, detail = u.check_argo_apps("kc", accept_unhealthy=[chart], moves=moves)
+
+    assert passed is ok, detail
+    assert ("its chart moves with the release" in detail) is ok
+
+
 def test_the_rollouts_of_an_accepted_unhealthy_app_are_not_waited_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
