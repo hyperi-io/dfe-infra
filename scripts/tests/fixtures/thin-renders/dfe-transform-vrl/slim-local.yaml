@@ -19,7 +19,7 @@ metadata:
 ---
 apiVersion: v1
 binaryData:
-  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cDovL2RmZS1sb2FkZXI6NjAwMAogIHRyYW5zcG9ydDogZGlyZWN0CnNvdXJjZToKICBsaXN0ZW46IDAuMC4wLjA6NjAwMAogIHRyYW5zcG9ydDogZGlyZWN0Cg==
+  config.yaml: c2luazoKICBlbmRwb2ludDogaHR0cHM6Ly9kZmUtbG9hZGVyOjYwMDAKICB0cmFuc3BvcnQ6IGRpcmVjdApzb3VyY2U6CiAgbGlzdGVuOiAwLjAuMC4wOjYwMDAKICB0cmFuc3BvcnQ6IGRpcmVjdAo=
 kind: ConfigMap
 metadata:
   labels:
@@ -101,6 +101,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-transform-vrl-push-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
@@ -126,7 +127,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 46505453ed69aa2688e672cc4f57821665cc360a9ee1a6431167ca71c50da3ea
+        checksum/config: 6048b01e629ce07cb41221e66f8f3432c895eeb8619da48260ec3826f835c3f8
         checksum/files: 6de47759db582c89bb8cb234875625cbe7e0b31e08df6abb845ee6ccc9eb21f6
         prometheus.io/path: /metrics
         prometheus.io/port: '9090'
@@ -159,8 +160,6 @@ spec:
         env:
         - name: APP_ENV
           value: dev
-        - name: DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT
-          value: 'true'
         - name: DFE_TRANSFORM_VRL_TRANSFORMS_DIR
           value: ''
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -175,6 +174,9 @@ spec:
           value: 'false'
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
+        envFrom:
+        - configMapRef:
+            name: dfe-transform-vrl-push-env
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -313,6 +315,7 @@ spec:
                 path: namespace
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-transform-vrl-tls
       - emptyDir:
@@ -359,3 +362,57 @@ spec:
       value: '70'
     metricType: Utilization
     type: cpu
+---
+apiVersion: v1
+data:
+  DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__TRUST: bundle
+  DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_TRANSFORM_VRL_SOURCE__LISTEN_TLS__PROFILE: cnsa2
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vrl
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vrl-push-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-transform-vrl-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-transform-vrl
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-transform-vrl>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-transform-vrl-tls
+spec:
+  commonName: dfe-transform-vrl
+  dnsNames:
+  - dfe-transform-vrl
+  - dfe-transform-vrl.dfe
+  - dfe-transform-vrl.dfe.svc
+  - dfe-transform-vrl.dfe.svc.cluster.local
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-transform-vrl-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

@@ -276,6 +276,7 @@ spec:
         name: clickhouse-ca
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-hyperdx-tls
 ---

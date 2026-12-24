@@ -473,6 +473,7 @@ spec:
         name: ca-bundle
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-engine-tls
       - emptyDir:
@@ -583,6 +584,7 @@ data:
   DFE_ENGINE_CLICKHOUSE_SECURE: 'true'
   DFE_ENGINE_CLICKHOUSE_USERNAME: default
   DFE_ENGINE_DEPLOYMENT_TARGET: kubernetes
+  DFE_ENGINE_DIRECT_TLS_CA: /etc/dfe-tls/ca.crt
   DFE_ENGINE_ENV: dev
   DFE_ENGINE_FIELDMAPS_DIR: /config/fieldmaps
   DFE_ENGINE_GITOPS_BRANCH: main
@@ -1218,6 +1220,41 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: dfe-clickhouse-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-engine-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-engine
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-engine>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-engine-tls
+spec:
+  commonName: dfe-engine
+  dnsNames:
+  - dfe-engine
+  - dfe-engine.dfe
+  - dfe-engine.dfe.svc
+  - dfe-engine.dfe.svc.cluster.local
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-engine-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: external-secrets.io/v1
 kind: ClusterExternalSecret

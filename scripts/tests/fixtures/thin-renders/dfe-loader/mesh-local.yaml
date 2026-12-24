@@ -305,6 +305,7 @@ spec:
           secretName: dfe-clickhouse-ca
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-loader-tls
       - emptyDir:
@@ -368,8 +369,10 @@ data:
   DFE_LOADER_CLICKHOUSE__TLS__ENABLED: 'true'
   DFE_LOADER_CLICKHOUSE__TLS__PROFILE: cnsa2
   DFE_LOADER_DLQ_MODE: disabled
-  DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT: 'true'
   DFE_LOADER_GRPC__LISTEN: 0.0.0.0:6000
+  DFE_LOADER_GRPC__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_LOADER_GRPC__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_LOADER_GRPC__LISTEN_TLS__PROFILE: cnsa2
   DFE_LOADER_TRANSPORT: grpc
 kind: ConfigMap
 metadata:
@@ -406,6 +409,30 @@ spec:
     gateway.envoyproxy.io/owning-gateway-name: dfe-mesh
     gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
   type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-loader-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-loader
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-loader>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-loader-mesh
+spec:
+  targetRefs:
+  - group: ''
+    kind: Service
+    name: dfe-loader
+  validation:
+    caCertificateRefs:
+    - group: ''
+      kind: Secret
+      name: dfe-loader-tls
+    hostname: dfe-loader.dfe.svc.cluster.local
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
@@ -444,6 +471,41 @@ spec:
   timeout:
     http:
       requestTimeout: 30s
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-loader-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-loader
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-loader>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-loader-tls
+spec:
+  commonName: dfe-loader
+  dnsNames:
+  - dfe-loader
+  - dfe-loader.dfe
+  - dfe-loader.dfe.svc
+  - dfe-loader.dfe.svc.cluster.local
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-loader-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GRPCRoute

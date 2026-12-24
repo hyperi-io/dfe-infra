@@ -995,7 +995,7 @@ edges:
     to: dfe-infra
     kind: image-pin
     type: lockstep
-    evidence: "dfe-infra/argocd/values/apps/dfe-hyperdx/values.yaml:163-164"
+    evidence: "dfe-infra/argocd/values/apps/dfe-hyperdx/values.yaml:164-165"
     note: "A second copy of the engine tag: dfe-hyperdx's thin chart runs the engine image as the dashboards init container."
 
   # --- dfe-infra -----------------------------------------------------------

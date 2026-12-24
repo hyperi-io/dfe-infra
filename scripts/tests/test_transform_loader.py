@@ -42,14 +42,14 @@ BUS_PROFILES = ("single", "scale")
 # argocd/values/common.yaml `mesh.gateway.namespace`, restated so a move fails here.
 GATEWAY_NAMESPACE = "envoy-gateway-system"
 
-MESH_ALIAS = f"http://dfe-loader-mesh.{GATEWAY_NAMESPACE}.svc.cluster.local:6000"
+MESH_ALIAS = f"https://dfe-loader-mesh.{GATEWAY_NAMESPACE}.svc.cluster.local:6000"
 
 # What the engine writes to values/dfe-transform-*-<instance>-values.yaml on
 # direct after a routing sync (dfe-engine appmgmt/routing.py _transform), per profile.
 ENGINE_SINK = {
     "slim": {
         "transport": "direct",
-        "endpoint": "http://dfe-loader:6000",
+        "endpoint": "https://dfe-loader:6000",
         "topic": "auth_load",
     },
     "mesh": {"transport": "direct", "endpoint": MESH_ALIAS, "topic": "auth_load"},
@@ -153,9 +153,9 @@ def test_the_transforms_dial_what_the_receiver_dials() -> None:
     for profile in DIRECT_PROFILES:
         for cloud in CLOUDS:
             receiver_docs = golden("dfe-receiver", profile, cloud)
-            receiver = (
-                app_config(receiver_docs, "dfe-receiver").get("loader") or {}
-            ).get("grpc_endpoint")
+            loader = app_config(receiver_docs, "dfe-receiver")["loader"]
+            # The receiver derives https:// from its loader.grpc_tls section.
+            receiver = f"https://{loader['address']}"
             for service in TRANSFORMS:
                 endpoint = sink(service, profile, cloud).get("endpoint")
                 expect(

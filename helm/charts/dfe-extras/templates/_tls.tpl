@@ -56,6 +56,9 @@ metadata:
   name: {{ $name }}-tls
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # Issued before the pods that mount it start.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   secretName: {{ include "dfe-extras.tlsSecret" . }}
   commonName: {{ $name }}

@@ -86,9 +86,13 @@ Closed. The single and scale tiers serve clients on 9093 alone, and the single b
 
 ### Sender to Push listener, direct transport
 
-The senders are the loader, archiver, transforms and the receiver's `pushgrpc`. The hop is plaintext gRPC.
+The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-`inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. It's off by default: dfe-engine compiles every sender's endpoint as `http://`.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate and rereads it every 30 seconds, so a renewal needs no restart. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext.
+
+### Vector agent or EdgeStream Hub to dfe-receiver
+
+Plaintext gRPC on 6000, from a pod in the cluster or through the edge tunnel. No load balancer or gateway route publishes it.
 
 ### Edge gateway to engine, dfe-ui, dfe-hyperdx, Argo CD and receiver
 
@@ -220,11 +224,11 @@ The `KeeperCluster` holds the words to read-only ones (`clickhouse.keeper.fourLe
 
 Revisit when the operator scopes that peer to its own namespace, or if a deployment grants pod creation to anyone it does not trust with its data layer.
 
-### Design: plaintext Push gRPC on the direct transport
+### Design: plaintext gRPC on the receiver's Vector listener
 
-Package: the Push gRPC listeners. Component: dfe-receiver, dfe-loader, dfe-archiver and dfe-transform-*. Decision: accepted.
+Package: the receiver's gRPC listener. Component: dfe-receiver. Decision: accepted.
 
-The Push hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which would need the in-cluster CA before the listener could serve TLS. The tunnel encrypts the leg outside the cluster, and the namespace's NetworkPolicy admits only the gateway, DFE and otel namespaces and the tunnel. Set `grpc.tls` on the receiver where the senders can take the CA.
 
 ### Design: engine and dfe-hyperdx APIs plain inside the cluster
 

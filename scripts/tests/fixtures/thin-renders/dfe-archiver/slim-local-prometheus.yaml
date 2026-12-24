@@ -69,6 +69,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
+    configmap.reloader.stakater.com/reload: dfe-archiver-push-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-archiver-default-in-cluster
@@ -132,8 +133,6 @@ spec:
           value: ''
         - name: DFE_ARCHIVER_DLQ_ENABLED
           value: 'false'
-        - name: DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT
-          value: 'true'
         - name: DFE_ARCHIVER_GRPC_LISTEN
           value: 0.0.0.0:6000
         - name: DFE_ARCHIVER_S3_BUCKET
@@ -170,6 +169,9 @@ spec:
               key: secret_access_key
               name: dfe-archiver-s3
               optional: true
+        envFrom:
+        - configMapRef:
+            name: dfe-archiver-push-env
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -306,6 +308,7 @@ spec:
         name: archive
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-archiver-tls
       - emptyDir:
@@ -352,3 +355,55 @@ spec:
       value: '70'
     metricType: Utilization
     type: cpu
+---
+apiVersion: v1
+data:
+  DFE_ARCHIVER_GRPC__LISTEN_TLS__CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_ARCHIVER_GRPC__LISTEN_TLS__KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_ARCHIVER_GRPC__LISTEN_TLS__PROFILE: cnsa2
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-archiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-archiver>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-archiver-push-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-archiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-archiver>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-archiver-tls
+spec:
+  commonName: dfe-archiver
+  dnsNames:
+  - dfe-archiver
+  - dfe-archiver.dfe
+  - dfe-archiver.dfe.svc
+  - dfe-archiver.dfe.svc.cluster.local
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-archiver-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

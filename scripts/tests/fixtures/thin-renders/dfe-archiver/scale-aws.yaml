@@ -333,6 +333,7 @@ spec:
         name: archive
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-archiver-tls
       - name: dfe-kafka-ca

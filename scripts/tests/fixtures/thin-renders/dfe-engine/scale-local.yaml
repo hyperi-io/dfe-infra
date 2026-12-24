@@ -488,6 +488,7 @@ spec:
         name: ca-bundle
       - name: dfe-tls
         secret:
+          defaultMode: 288
           optional: true
           secretName: dfe-engine-tls
       - name: dfe-kafka-ca
