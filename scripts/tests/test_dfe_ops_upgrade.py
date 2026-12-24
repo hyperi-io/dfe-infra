@@ -31,7 +31,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -1355,6 +1355,7 @@ def test_preflight_and_apply_take_the_clickhouse_credentials_and_accept_flags() 
     parser = argparse.ArgumentParser()
     u.add_upgrade_subparser(parser.add_subparsers())
     accept = ["--accept-unsynced", "a", "--accept-unsynced", "b"]
+    accept += ["--accept-unhealthy", "c"]
     for verb in ("preflight", "apply"):
         args = parser.parse_args(
             [
@@ -1369,9 +1370,11 @@ def test_preflight_and_apply_take_the_clickhouse_credentials_and_accept_flags() 
         )
         assert args.clickhouse_credentials == "ch-admin"
         assert args.accept_unsynced == ["a", "b"]
+        assert args.accept_unhealthy == ["c"]
         defaults = parser.parse_args(["upgrade", verb, "--deploy", "d"])
         assert defaults.clickhouse_credentials == "clickhouse-admin-password"
         assert defaults.accept_unsynced == []
+        assert defaults.accept_unhealthy == []
 
 
 @pytest.mark.parametrize("verb", ["plan", "preflight", "apply", "rollback"])
@@ -2151,6 +2154,7 @@ def test_cmd_upgrade_apply_dry_run_prints_ordered_commands_and_touches_nothing(
         from_stack=None,
         target_revision=None,
         namespace=None,
+        accept_unhealthy=[],
     )
     rc = u.cmd_upgrade_apply(args)
     assert rc == u.EXIT_OK
@@ -2227,6 +2231,7 @@ def test_cmd_upgrade_apply_nothing_to_apply(
         from_stack=None,
         target_revision=target_revision,
         namespace=None,
+        accept_unhealthy=[],
     )
     rc = u.cmd_upgrade_apply(args)
     assert rc == u.EXIT_OK
@@ -2305,6 +2310,7 @@ def _apply_args(**overrides: object) -> _Args:
         cloud=None,
         allow_unverified_path=False,
         accept_unsynced=[],
+        accept_unhealthy=[],
         skip_schema_check=False,
     )
     base.update(overrides)
@@ -6041,6 +6047,149 @@ def test_check_argo_apps_accepts_only_a_named_healthy_app_out_of_sync(
     assert fragment in detail
     if sync == "Synced":
         assert "accepted" not in detail
+
+
+LOADER_MOVE = u.Move(
+    step=u.Step(stage="40-apps", order="50", key="apps.dfe-loader"),
+    old="v1.18.76",
+    new="v1.18.77",
+)
+GATED_MOVE = u.Move(
+    step=u.Step(
+        stage="20-operators", order="50", key="operators.dfe-loader", before="convert"
+    ),
+    old="0.51.0",
+    new="1.0.0",
+)
+ONE_WAY_MOVE = u.Move(
+    step=u.Step(
+        stage="30-services", order="40", key="services.dfe-loader", rollback="none"
+    ),
+    old="4.2.0",
+    new="4.3.1",
+)
+THIN_CHART = {"repoURL": "oci://ghcr.io/hyperi-io/charts/dfe-loader", "path": "."}
+HELM_CHART = {"repoURL": "https://charts.example.com", "chart": "dfe-loader"}
+GIT_CHART = {
+    "repoURL": "https://git.example.com/dfe-loader",
+    "path": "helm/charts/kafka",
+}
+
+
+@pytest.mark.parametrize("health", ["Degraded", "Progressing", "Missing"])
+@pytest.mark.parametrize(
+    ("source", "moves", "accept", "ok", "fragment"),
+    [
+        (
+            THIN_CHART,
+            [LOADER_MOVE],
+            ["loader"],
+            True,
+            "accepted unhealthy, as this plan replaces it: "
+            "loader (sync Synced, health {health}, v1.18.76 -> v1.18.77)",
+        ),
+        (HELM_CHART, [LOADER_MOVE], ["loader"], True, "v1.18.76 -> v1.18.77"),
+        (THIN_CHART, [], ["loader"], False, "this plan doesn't move its chart"),
+        (GIT_CHART, [LOADER_MOVE], ["loader"], False, "doesn't move its chart"),
+        (THIN_CHART, [GATED_MOVE], ["loader"], False, "doesn't move its chart"),
+        (THIN_CHART, [ONE_WAY_MOVE], ["loader"], False, "doesn't move its chart"),
+        (
+            THIN_CHART,
+            [LOADER_MOVE],
+            ["other"],
+            False,
+            "loader (sync Synced, health {health})",
+        ),
+    ],
+)
+def test_check_argo_apps_accepts_an_unhealthy_app_only_when_the_plan_replaces_it(
+    monkeypatch: pytest.MonkeyPatch,
+    health: str,
+    source: dict,
+    moves: list[u.Move],
+    accept: list[str],
+    ok: bool,
+    fragment: str,
+) -> None:
+    loader = _reconciled_app("loader", None, "Synced", health)
+    values = {"repoURL": "https://git.example.com/deploy.git", "ref": "values"}
+    loader["spec"] = {"sources": [source, values]}
+    _mock_run(monkeypatch, _apps(loader, _reconciled_app("ui", None)))
+
+    passed, detail = u.check_argo_apps("kc", accept_unhealthy=accept, moves=moves)
+
+    assert passed is ok, detail
+    assert fragment.format(health=health) in detail
+
+
+def test_the_rollouts_of_an_accepted_unhealthy_app_are_not_waited_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broken = _deployment("dfe-loader", available=0)
+    broken["metadata"]["annotations"] = {
+        u.TRACKING_ANNOTATION: "loader:apps/Deployment:dfe/dfe-loader"
+    }
+    rollouts = _proc(
+        0, stdout=json.dumps({"items": [broken, _deployment("dfe-engine")]})
+    )
+    _mock_run(monkeypatch, rollouts, rollouts)
+
+    assert u.check_rollouts("kc", "dfe", skip_apps=["loader"]) == (
+        True,
+        "1 rollout(s) finished",
+    )
+    ok, detail = u.check_rollouts("kc", "dfe")
+    assert ok is False
+    assert "deployment/dfe-loader" in detail
+
+
+@pytest.mark.parametrize(
+    ("current", "wanted"),
+    [
+        # Nothing is accepted once the cluster renders the target release.
+        ("1.0.0", [["loader"], ["loader"], [], []]),
+        ("2.0.0", [[], [], []]),
+    ],
+)
+def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
+    monkeypatch: pytest.MonkeyPatch,
+    pushed_deploy: tuple[Path, Path],
+    order_path: Path,
+    versions_path: Path,
+    capsys: pytest.CaptureFixture,
+    current: str,
+    wanted: list[list[str]],
+) -> None:
+    deploy, _remote = pushed_deploy
+    monkeypatch.setattr(u, "UPGRADE_ORDER", order_path)
+    monkeypatch.setattr(u, "VERSIONS_FILE", versions_path)
+    _ga_cluster(
+        monkeypatch,
+        {"target_revision": current, "kafka": "4.2.0", "metadata": "4.2-IV1"},
+    )
+    accepted: list[list[str]] = []
+
+    def wait(
+        *_a: object, accept_unhealthy: Collection[str] = (), **_k: object
+    ) -> tuple[bool, str]:
+        accepted.append(list(accept_unhealthy))
+        return True, "ok"
+
+    monkeypatch.setattr(u, "wait_for_argo", wait)
+
+    rc = u.cmd_upgrade_apply(
+        _apply_args(
+            deploy=str(deploy),
+            to="2.0.0",
+            yes=True,
+            dry_run=False,
+            push=True,
+            accept_unhealthy=["loader"],
+        )
+    )
+
+    assert rc == u.EXIT_OK, capsys.readouterr().err
+    assert accepted == wanted
 
 
 # ---------------------------------------------------------------------------

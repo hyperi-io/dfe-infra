@@ -10,8 +10,8 @@
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 """argo_sync -- land a pushed change on the cluster now, and know when it has.
 
-Argo CD polls the deploy repo about every three minutes, so a commit pushed to
-it shows in the cluster at the next poll. A hard refresh asks for the
+Argo CD polls the deploy repo, and a commit pushed to it can take up to 16 minutes
+to show in the cluster (docs/deploy-helpers.md). A hard refresh asks for the
 comparison at once. An Application is settled when it has taken the refresh,
 finished any sync operation, and reports Synced and Healthy.
 

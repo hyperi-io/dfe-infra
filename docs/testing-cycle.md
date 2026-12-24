@@ -145,9 +145,10 @@ What the cluster must supply:
 | An API server leaf the engine's cnsa2 profile takes (ECDSA P-384, SHA-384), or the `engineTls.exceptions.kubernetes` entry `common.yaml` sets by default | the engine refuses any other chain. EKS serves RSA 2048 and RKE2 ECDSA P-256 | WARN where the running engine has no entry and the leaf needs one |
 | Admin-ish RBAC (create ns/CRD/clusterrole/deploy/secret) | bootstrap installs operators | FAIL if not |
 | >= 1 Ready node (3 for `scale`) with headroom | scheduling | WARN under guidance floors |
+| On `scale` with Redpanda, a node for each broker (3) | its operator keeps two brokers off one node, so the rest stay Pending | WARN |
 | The workload node label, when the overlay selects on one | pods sit Pending forever without it -- looks like a chart fault, is the wrong cluster | FAIL if no Ready node has it |
 | A default StorageClass -- or none at all | PVCs. Bootstrap falls back to local-path when absent | WARN/FAIL as applicable |
-| A LoadBalancer path on cloud targets | on-prem gets MetalLB from bootstrap, pooled on `DFE_GATEWAY_IP`/`DFE_RECEIVER_IP` | WARN |
+| A LoadBalancer path on cloud targets | on-prem gets MetalLB from bootstrap, pooled on `DFE_GATEWAY_IP`, `DFE_RECEIVER_IP` and `DFE_TUNNEL_ADDRESS` | WARN |
 | No Strimzi CRD storing a version the 1.x operator no longer serves (`status.storedVersions` other than `v1`, e.g. `v1beta2`) | the 1.x operator chart cannot apply over it, so no Kafka broker starts and the readiness gate times out | FAIL naming each CRD and the `kubectl delete crd <name>` that clears it |
 | Pull access to the image registry | image supply | WARN (from the operator's machine) |
 

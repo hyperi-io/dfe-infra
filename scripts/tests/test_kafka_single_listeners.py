@@ -14,14 +14,17 @@ authorizer on it, so a bind to every interface lets any pod that can route to
 the broker read the quorum. The broker is the only voter, so the controller
 listener binds 127.0.0.1 and `controller.quorum.voters` dials `localhost`.
 
-Redpanda's admin API takes no credential either, and the start script's rpk
-calls reach it on loopback, so the script binds it there.
+Redpanda's admin API, HTTP Proxy and Schema Registry take no credential either,
+nor does its RPC port. A lone broker needs them on loopback alone, so the start
+script binds them there. A cluster's brokers bind every interface whatever the
+operator's chart is told, so there each HTTP port asks for a login.
 
     python3 -m pytest scripts/tests/test_kafka_single_listeners.py -q
 
 Needs `helm` on PATH.
 """
 
+import json
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -122,12 +125,86 @@ def test_only_sasl_listeners_bind_beyond_loopback(sets: tuple[str, ...]) -> None
     )
 
 
+@pytest.mark.parametrize("provider", ["strimzi", "redpanda"])
+@pytest.mark.parametrize(
+    ("sets", "port", "protocol"),
+    [
+        pytest.param((), 9092, "SASL_PLAINTEXT", id="plain"),
+        pytest.param(TLS, 9093, "SASL_SSL", id="tls"),
+    ],
+)
+def test_the_broker_serves_clients_on_one_port(
+    provider: str, sets: tuple[str, ...], port: int, protocol: str
+) -> None:
+    """With kafka.tls set, nothing answers in plaintext beside the TLS listener."""
+    docs = single(provider, sets)
+    (service,) = [d for d in docs if d["kind"] == "Service"]
+    assert [p["port"] for p in service["spec"]["ports"]] == [port]
+    (statefulset,) = [d for d in docs if d["kind"] == "StatefulSet"]
+    (container,) = statefulset["spec"]["template"]["spec"]["containers"]
+    assert [p["containerPort"] for p in container["ports"]] == [port]
+    assert container["readinessProbe"]["tcpSocket"]["port"] == port
+    if provider == "redpanda":
+        apis = [
+            json.loads(line.split("'")[1])
+            for line in container["args"][0].splitlines()
+            if "kafka_api '" in line
+        ]
+        named = [[(one["name"], one["port"]) for one in api] for api in apis]
+        assert named == [[(protocol, port)], [(protocol, port)]]
+    else:
+        properties = kafka_properties(sets)
+        assert set(listeners(properties)) == {protocol, "CONTROLLER"}
+        assert properties["inter.broker.listener.name"] == protocol
+
+
+@pytest.mark.parametrize(
+    ("sets", "names"), [((), ["plain", "tls"]), (TLS, ["tls"])], ids=["plain", "tls"]
+)
+def test_strimzi_drops_its_plain_listener_with_a_ca(
+    sets: tuple[str, ...], names: list[str]
+) -> None:
+    docs = single("strimzi", ("kafka.mode=cluster", *sets))
+    (kafka,) = [d for d in docs if d["kind"] == "Kafka"]
+    assert [one["name"] for one in kafka["spec"]["kafka"]["listeners"]] == names
+
+
 @pytest.mark.parametrize("sets", BROKER_TLS)
-def test_the_redpanda_admin_api_binds_loopback(sets: tuple[str, ...]) -> None:
+def test_only_redpandas_client_listener_leaves_loopback(sets: tuple[str, ...]) -> None:
+    """Unset, the image binds each of these to every interface with no login."""
     (statefulset,) = [d for d in single("redpanda", sets) if d["kind"] == "StatefulSet"]
     script = statefulset["spec"]["template"]["spec"]["containers"][0]["args"][0]
-    admin = [
-        line for line in script.splitlines() if "config set redpanda.admin " in line
-    ]
-    assert len(admin) == 1, "the start script leaves the admin API on the image default"
-    assert '"address":"127.0.0.1","port":9644' in admin[0], admin[0]
+    bound = {}
+    for line in script.splitlines():
+        words = line.split(maxsplit=5)
+        if words[:4] == ["rpk", "redpanda", "config", "set"] and "address" in line:
+            value = json.loads(line.split("'")[1])
+            (one,) = value if isinstance(value, list) else [value]
+            bound[words[4]] = (one["address"], one["port"])
+    del bound["redpanda.kafka_api"], bound["redpanda.advertised_kafka_api"]
+    assert bound == {
+        "redpanda.admin": ("127.0.0.1", 9644),
+        "pandaproxy.pandaproxy_api": ("127.0.0.1", 8082),
+        "schema_registry.schema_registry_api": ("127.0.0.1", 8081),
+        "redpanda.rpc_server": ("127.0.0.1", 33145),
+    }
+
+
+@pytest.mark.parametrize("sets", BROKER_TLS)
+def test_every_redpanda_cluster_port_asks_for_a_login(sets: tuple[str, ...]) -> None:
+    """A disabled listener is still bound by the broker, so off isn't enough."""
+    docs = single("redpanda", ("kafka.mode=cluster", *sets))
+    (cluster,) = [d for d in docs if d["kind"] == "Redpanda"]
+    spec = cluster["spec"]["clusterSpec"]
+    assert spec["config"]["cluster"]["admin_api_require_auth"] is True
+    assert spec["auth"]["sasl"]["enabled"] is True
+    for name in ("http", "schemaRegistry"):
+        assert spec["listeners"][name]["enabled"] is False
+        assert spec["listeners"][name]["authenticationMethod"] == "http_basic"
+    external = {
+        name: listener["external"]["default"]["enabled"]
+        for name, listener in spec["listeners"].items()
+    }
+    assert external == dict.fromkeys(
+        ("admin", "http", "schemaRegistry", "kafka"), False
+    )

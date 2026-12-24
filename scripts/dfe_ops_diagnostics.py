@@ -29,8 +29,8 @@ which takes that source's own transform with it. Each run writes DIR/<UTC time>-
                              dfe-loader, dfe-archiver, dfe-engine, dfe-hunt-runner, dfe-hyperdx,
                              the dfe-clickhouse servers,
                              every dfe-fetcher-* and dfe-transform-* deployment, the per-source
-                             ones included, the dfe-documentdb store's instances, argocd-server
-                             and the bundled dfe-forgejo. The cycle
+                             ones included, the dfe-documentdb store's instances, argocd-server,
+                             argocd-application-controller and the bundled dfe-forgejo. The cycle
                              passes the failed stage's own length when it ran longer than the
                              default
   logs/<namespace>/<pod>.<container>.previous.log
@@ -144,6 +144,8 @@ LOGGED_APPS = (
     # The Forgejo -> Argo push webhook: Argo's receiving end and the bundled Forgejo that sends it.
     "argocd-server",
     "dfe-forgejo",
+    # When each Application was compared, why, and at which revision.
+    "argocd-application-controller",
 )
 # Namespaces whose every pod is read: the collector's gateway, node agent and provider-logs
 # workloads, which carry the stack's own telemetry and say why it stopped.

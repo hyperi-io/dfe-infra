@@ -140,10 +140,10 @@ spec:
                 # imageTag and imageDigest are versions.yaml services.aws-load-balancer-controller-image, empty until pinned.
                 - chart: aws-load-balancer-controller
                   repo: https://aws.github.io/eks-charts
-                  version: "3.7.1"
+                  version: "3.8.0"
                   chartDigest: ""
-                  imageTag: "v3.7.1"
-                  imageDigest: "sha256:3b1fefd03bd43924976913851073826f690c80c78d9a03f2ee4b605bb6c8bcc4"
+                  imageTag: "v3.8.0"
+                  imageDigest: "sha256:60c0aa5c56bbe7b5120434443696001faf2dfb5346fde520fc0503fb2a8e53ad"
                   namespace: kube-system
                   wave: "1"
                   appProject: infra

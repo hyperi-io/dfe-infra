@@ -69,6 +69,7 @@ EXPECTED = {
     "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
 }
 RECREATE = {"type": "Recreate"}
+FETCHER = "dfe-fetcher"
 
 
 def deployments(docs: list[dict]) -> dict[str, dict]:
@@ -101,14 +102,52 @@ def app_cells(app: str) -> list[tuple[str, str, str, str]]:
 
 
 def test_every_app_deployment_replaces_surge_first() -> None:
+    """All but the fetcher above slim, whose cursor claim one pod holds at a time."""
     for app in sorted(APPS):
         for where, docs in goldens(app):
+            in_place = app == FETCHER and where[1] != "slim"
+            wanted = RECREATE if in_place else EXPECTED
             for name, dep in sorted(deployments(docs).items()):
                 expect(
-                    f"{name} on {label(where)} rolls surge-first",
-                    dep["spec"].get("strategy") == EXPECTED,
+                    f"{name} on {label(where)} rolls {wanted['type']}",
+                    dep["spec"].get("strategy") == wanted,
                     f"got {dep['spec'].get('strategy')!r}",
                 )
+
+
+def cursor_volume(docs: list[dict], name: str) -> dict:
+    pod = deployments(docs)[name]["spec"]["template"]["spec"]
+    return next(v for v in pod["volumes"] if v["name"] == "writable-cursor")
+
+
+def test_the_fetcher_keeps_its_cursor_on_a_claim_above_slim() -> None:
+    """A replaced pod with no cursor reads the last hour alone, and skips what is older."""
+    for where, docs in goldens(FETCHER):
+        claims = {
+            d["metadata"]["name"]
+            for d in docs
+            if d.get("kind") == "PersistentVolumeClaim"
+        }
+        wanted = set() if where[1] == "slim" else {"dfe-fetcher-cursor"}
+        mounted = cursor_volume(docs, FETCHER).get("persistentVolumeClaim") or {}
+        expect(
+            f"{FETCHER} on {label(where)} mounts {sorted(wanted) or 'no claim'}",
+            claims == wanted and mounted.get("claimName") == next(iter(wanted), None),
+            f"got {sorted(claims)}, mounting {mounted!r}",
+        )
+
+
+def test_each_fetcher_config_holds_its_own_claim() -> None:
+    """Two sources on one claim could not both run off one node."""
+    named = render_app(
+        FETCHER, BUS, "local", overlay={"fullnameOverride": "dfe-fetcher-okta"}
+    )
+    mounted = cursor_volume(named, "dfe-fetcher-okta")["persistentVolumeClaim"]
+    expect(
+        "a second fetcher config mounts a claim of its own name",
+        mounted == {"claimName": "dfe-fetcher-okta-cursor"},
+        f"got {mounted!r}",
+    )
 
 
 def test_the_engine_chart_replaces_in_place_where_it_must() -> None:
@@ -147,8 +186,8 @@ def test_the_engine_chart_replaces_in_place_where_it_must() -> None:
 def test_a_claim_is_what_makes_a_workload_replace_in_place() -> None:
     """Recreate follows the claim, not the app; the engine's contract pins it on top.
 
-    dfe-fetcher's cursor path is a claim the integration values turn off. Turned
-    on, the pod holds it and replaces in place. The engine is a singleton in its
+    dfe-fetcher's cursor path is a claim that slim turns off. Turned on, the pod
+    holds it and replaces in place. The engine is a singleton in its
     contract, so it keeps Recreate even with its config volume off the claim.
     """
     profile, cloud = DIAL_CELL

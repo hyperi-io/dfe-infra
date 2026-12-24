@@ -60,7 +60,7 @@ IMAGE_DEFAULT = (
 )
 SINGLE_LOGGER_PATH = "/etc/clickhouse-server/config.d/dfe-logger.yaml"
 SINGLE_SYSTEM_LOGS_PATH = "/etc/clickhouse-server/config.d/dfe-system-logs.yaml"
-# The system log tables the pinned operator (0.0.8) switches on, from its
+# The system log tables the pinned operator (0.0.9) switches on, from its
 # internal/controller/clickhouse/templates/log_tables.yaml.tmpl, and their shipped days.
 SHIPPED_TTL_DAYS = {
     "asynchronous_metric_log": 7,

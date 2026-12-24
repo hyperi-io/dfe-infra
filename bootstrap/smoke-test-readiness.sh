@@ -190,6 +190,36 @@ check_app_env() {
   fi
 }
 
+# dfe-engine stays Ready with its Kubernetes API calls failing, and a revoked ingest
+# token then keeps working. `dfe-ops engine-kube-api` owns the verdicts.
+check_engine_kube_api() {
+  local repo_root
+  if [[ -z "${DFE_NS}" ]]; then
+    echo "  [skip] engine Kubernetes API check: no DFE_NS"
+    return 0
+  fi
+  repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+  if ! python3 "${repo_root}/scripts/dfe-ops" engine-kube-api --namespace "${DFE_NS}" 2>&1; then
+    echo "=== READINESS GATE FAILED: dfe-engine cannot use the Kubernetes API"
+    return 1
+  fi
+}
+
+# Past 1 MiB the API server refuses an app's ConfigMap and the app keeps its old
+# config. `dfe-ops config-size` fails at half that.
+check_config_size() {
+  local repo_root
+  if [[ -z "${DFE_NS}" ]]; then
+    echo "  [skip] ConfigMap size check: no DFE_NS"
+    return 0
+  fi
+  repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+  if ! python3 "${repo_root}/scripts/dfe-ops" config-size --namespace "${DFE_NS}" 2>&1; then
+    echo "=== READINESS GATE FAILED: an app's ConfigMap is over half the size Kubernetes takes"
+    return 1
+  fi
+}
+
 # The edge issuer mode and, in self-signed mode, whether the root was restored or
 # newly minted (#238). Informational: a fresh root is a working deploy, so it
 # never fails the gate. `dfe-ops ca --status` owns the wording.
@@ -312,6 +342,8 @@ while :; do
     # password is open, so the credential verdict decides the exit code too.
     check_default_credentials || exit 1
     check_app_env || exit 1
+    check_engine_kube_api || exit 1
+    check_config_size || exit 1
     check_admin_uis || exit 1
     report_issuer_mode
     report_otel_ingress

@@ -50,11 +50,23 @@ TLS 2281, verified against the server certificate's CA. Keeper's raft port 9234 
 
 ### Clients to Strimzi Kafka, scale tier
 
-SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), P-384 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
+SCRAM-SHA-512 over SASL_SSL on 9093 (`kafka.tls` in `profile-scale.yaml`), SecP384r1MLKEM1024 key exchange ([cnsa-standard.md](cnsa-standard.md#post-quantum-migration---the-path-to-full-cnsa-20)), verified against the internal CA, which the kafka chart copies into the app namespace and `user.password.extraAppNamespaces`.
 
 ### Clients to the single-tier broker
 
 SASL_SSL on 9093 (`profile-single.yaml`), verified against the copied internal CA.
+
+### Redpanda's other ports
+
+On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (9644) and internal RPC (33145) are on loopback.
+
+A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
+
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator alone reaches 9644 and the other brokers alone reach 33145. No pod outside the brokers reaches 8081 or 8082.
+
+A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
+
+The admin API and RPC are plaintext ([recorded exceptions](cnsa-standard.md#recorded-exceptions)).
 
 ### KEDA's broker autoscaler to Strimzi Kafka
 
@@ -74,7 +86,7 @@ SASL_SSL on 9093, the headless Service's Kafka listener, verified against the in
 
 ### Kafka 9092
 
-No in-cluster client dials it. Strimzi and the single tier still bind SCRAM-SHA-512 over SASL_PLAINTEXT there until [#483](https://github.com/hyperi-io/dfe-infra/issues/483) closes it, and the Redpanda cluster's listeners are TLS only.
+Closed. The single and scale tiers serve clients on 9093 alone, and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both, and the kafka chart's notes warn it. The Redpanda cluster's listeners are TLS only.
 
 ### Sender to Push listener, direct transport
 
@@ -202,7 +214,7 @@ In DFE mode webhooks, the `/alerts` route, MCP and the external API are engine-o
 
 ### Design: operator Keeper policy trusts a label anywhere
 
-Package: `clickhouse-operator 0.0.8`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
+Package: `clickhouse-operator`'s Keeper policy. Component: ClickHouse Keeper, cluster mode. Decision: accepted.
 
 The operator's managed Keeper NetworkPolicy (`networkpolicy.go` in its controller package) matches its label in any namespace. The policy the `KeeperCluster` turns on admits any pod labelled `clickhouse.com/role: operator`, from any namespace, to 2181, 2281 and 9123. So whoever can create a pod in any namespace can send Keeper four-letter words and create znodes at its root.
 
@@ -224,12 +236,6 @@ Package: the engine and dfe-hyperdx API listeners. Component: dfe-engine, dfe-ui
 
 The API hops are plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt them just in case in 2.2.7, so every hop is encrypted.
 
-### Design: Kafka's plaintext 9092 listener
-
-Package: Kafka's SASL_PLAINTEXT listener. Component: Kafka, single and scale tiers. Decision: accepted.
-
-The listener is there, it's very low to no risk behind SCRAM, but we will close it just in case in 2.2.7, so every hop is encrypted.
-
 ### Design: receiver ingest in plaintext on the load balancer door
 
 Package: the receiver's HTTP ingest listener. Component: dfe-receiver. Decision: accepted, narrowed.
@@ -247,3 +253,22 @@ The images carry no signature, the charts deploy by pinned digest so what runs i
 Package: the collector's OTLP receiver. Component: every DFE app and the OTel collector. Decision: accepted.
 
 The OTLP hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+
+### Design: connections and signatures below CNSA 2.0
+
+Package: TLS key exchange, certificates and engine tokens. Component: each row below. Decision: accepted.
+
+Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid, so nothing recorded today is at risk from it. [Recorded exceptions](cnsa-standard.md#recorded-exceptions) has the cause of each gap.
+
+| Gap | What it exposes | Rating | Review by |
+|---|---|---|---|
+| Redpanda picks its own key-exchange groups | Every record on the bus, to someone who can capture traffic inside the cluster, when its build offers no ML-KEM group | Low | 2027-03-31 |
+| Redpanda's RPC (33145) and admin API (9644) are plaintext, scale tier | Every record on the bus and the bootstrap superuser's login, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
+| Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
+| Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
+| Senders on a named TLS 1.2 exception | The same. No exception is on by default | Medium | 2027-06-30 |
+| WireGuard clients on the VPN are classical Curve25519, with no pre-shared key | What they send through the tunnel, to anyone on the path | Medium | 2027-06-30 |
+| S3, Azure Blob, managed brokers and identity providers choose their own groups | What DFE sends them, to someone who can capture traffic on the provider's network | Low | 2027-06-30 |
+| Certificates and engine tokens are ECDSA P-384 | Nothing recorded today. Leaf certificates and tokens are short-lived, and the internal CA is the long-lived key | Low | 2027-06-30 |
+
+For a Medium row, use a sender that offers ML-KEM or send through the VPN's OpenVPN listener ([edge-vpn.md](deployment/edge-vpn.md)), which offers ML-KEM hybrids first. Revisit a row before its date when the project behind it ships the missing group or signature.

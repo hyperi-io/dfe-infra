@@ -10,11 +10,10 @@ keda:
   cpu:
     targetUtilization: 70
 
-# The cursor claim is off by default. Argo never prunes it, so a render that drops it leaves the Application OutOfSync until the claim is deleted by hand.
+# The contract puts the cursor on a claim, one per fetcher config. Argo never prunes it, so a render that drops it leaves the Application OutOfSync until the claim is deleted by hand.
 writablePaths:
   cursor:
     persistence:
-      enabled: false
       annotations:
         argocd.argoproj.io/sync-options: Prune=false
 

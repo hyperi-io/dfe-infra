@@ -39,6 +39,8 @@ spec:
         {{- end }}
         # Per-sender bandwidth while a replica catches up, Redpanda's equivalent of the Strimzi replication throttle.
         raft_learner_recovery_rate: {{ int64 .Values.kafka.rebalancing.redpanda.raftLearnerRecoveryRate }}
+        # Off unless set. The operator and redpanda-user.yaml log in as the bootstrap superuser.
+        admin_api_require_auth: true
     {{- with $licence.name }}
     # Beta: a licensed cluster keeps Redpanda's default Enterprise features.
     enterprise:
@@ -62,8 +64,6 @@ spec:
             - name: redpanda
               image: {{ $pinned }}
           initContainers:
-            - name: tuning
-              image: {{ $pinned }}
             - name: redpanda-configurator
               image: {{ $pinned }}
           {{- with $selector }}
@@ -74,6 +74,9 @@ spec:
           tolerations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+    # Its tuning container is privileged, which the namespace's baseline level refuses. The node owns fs.aio-max-nr instead.
+    tuning:
+      tune_aio_events: false
     # Bare semver, all the operator's chart accepts here. podTemplate above carries the digest.
     image:
       repository: {{ .Values.kafka.redpanda.image.repository }}
@@ -92,30 +95,49 @@ spec:
       limits:
         cpu: {{ .Values.kafka.resources.limits.cpu | quote }}
         memory: {{ .Values.kafka.resources.limits.memory | quote }}
-    # No external Service: clients are in-cluster. The chart still binds an external Kafka listener on each pod, so it takes the same certificate rather than the chart's own P-256 CA.
+    # No external Service: clients are in-cluster.
     external:
       enabled: false
     tls:
       enabled: false
       {{- if include "dfe-kafka.ownTls" . }}
-      # Only the Kafka listeners take TLS, from kafka-tls.yaml's P-384 keypair. The chart's own certificates are P-256.
+      # Only the Kafka listener takes TLS, from kafka-tls.yaml's P-384 keypair. The chart's own certificates are P-256.
       certs:
         default:
           secretRef:
             name: {{ .Values.kafka.name }}-tls
           caEnabled: true
+      {{- end }}
+    # external.enabled above drops the external Service alone, so each listener turns its own external port off.
     listeners:
+      # No TLS: the operator dials every broker the same way, so turning it on stalls a running cluster with no broker ready.
+      admin:
+        external:
+          default:
+            enabled: false
+      # Nothing in DFE calls these two. enabled: false drops them from the Service, but the broker still binds them, so they take a login.
+      http:
+        enabled: false
+        authenticationMethod: http_basic
+        external:
+          default:
+            enabled: false
+      schemaRegistry:
+        enabled: false
+        authenticationMethod: http_basic
+        external:
+          default:
+            enabled: false
       kafka:
+        external:
+          default:
+            enabled: false
+        {{- if include "dfe-kafka.ownTls" . }}
         tls:
           enabled: true
           cert: default
           requireClientAuth: false
-        external:
-          default:
-            tls:
-              enabled: true
-              cert: default
-      {{- end }}
+        {{- end }}
     auth:
       sasl:
         enabled: true

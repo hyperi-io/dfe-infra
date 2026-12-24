@@ -15,7 +15,7 @@ Two doors, both on one public LoadBalancer:
 | WireGuard | 51820/udp | the fast one, and the one a small appliance can run |
 | OpenVPN | 1194/udp | the compatible one, and the one with OIDC login |
 
-The chart defaults to the LoadBalancer. On AWS it bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
+The chart defaults to the LoadBalancer. `DFE_TUNNEL_ADDRESS` in the deployment's env file fixes its address, and `exposure.loadBalancerIP` in the tunnel's values file does where that is empty. On AWS a load balancer bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
 
 A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default because TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off because it needs a publicly trusted certificate and buys an ingest fleet nothing.
 
@@ -209,8 +209,8 @@ The tunnel is part of the edge module. With `edge.enabled` off, `argocd/appsets/
 
 `vpn.serverCN` is the name clients dial and the name the server certificate is issued for, so it has to resolve to the LoadBalancer's address. Left empty it derives `{hostnames.vpn}.{domain}` from the deploy-config SSoT.
 
-Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
+Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. For senders on the internet as well, name both doors: `[tunnel, loadbalancer]`. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
 
 Client and key management (issuing a config, revoking one, per-client routes) is culvert's CLI, and the engine and console don't drive it. This chart ships enable, disable and the deployment dials.
 
-The receiver's other two doors, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).
+The receiver's other two doors, opening several at once, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).

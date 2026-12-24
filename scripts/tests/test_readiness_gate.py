@@ -26,6 +26,7 @@ No third-party deps and no test runner, matching the script it tests.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -85,6 +86,12 @@ if "annotate" in args:
     sys.exit(0)
 if "exec" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
+    if any(":9090/metrics" in arg for arg in args):
+        if fixture.get("engine_metrics") is None and "engine_metrics" in fixture:
+            print("connection refused", file=sys.stderr)
+            sys.exit(1)
+        print(fixture.get("engine_metrics", ""))
+        sys.exit(0)
     if "exec_error" in fixture:
         print(fixture["exec_error"], file=sys.stderr)
         sys.exit(fixture.get("exec_rc", 1))
@@ -755,6 +762,64 @@ def test_app_env_is_read_through_the_charts_env_configmap() -> None:
             f"rc={out.returncode} {out.stdout}",
         )
         expect(f"{case}: says so", said in out.stdout, out.stdout)
+
+
+def _kube_api_up(**uses: int) -> str:
+    """An exposition carrying the engine's gauge beside another series."""
+    lines = ["# TYPE kubernetes_api_up gauge", 'process_open_fds{pid="1"} 0']
+    lines += [f'kubernetes_api_up{{use="{use}"}} {up}.0' for use, up in uses.items()]
+    return "\n".join(lines)
+
+
+def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
+    pod = {"metadata": {"name": "dfe-engine-abc", "namespace": "dfe-local"}}
+    rows = (
+        (_kube_api_up(argo_applications=1, bearer_token_mirror=0), 1, "bearer_token"),
+        (_kube_api_up(argo_applications=1, bearer_token_mirror=1), 0, "reaches the"),
+        ("process_open_fds 9", 0, "reports no kubernetes_api_up"),
+        (None, 1, "cannot read dfe-engine-abc's metrics"),
+    )
+    for metrics, wanted, said in rows:
+        out = run_gate(
+            {
+                **HEALTHY,
+                "setup_status": "False",
+                "json": {"pods": [pod]},
+                "engine_metrics": metrics,
+            },
+            DFE_NS="dfe-local",
+            DFE_ENV="local",
+        )
+        expect(
+            f"rc {wanted}: {said}",
+            out.returncode == wanted and said in out.stdout,
+            f"rc={out.returncode} {out.stdout} {out.stderr}",
+        )
+
+
+def test_a_config_map_over_half_kubernetes_limit_fails_the_gate() -> None:
+    """The gate is on decoded bytes, which is what the API server counts."""
+    kib = 1024
+    blob = base64.b64encode(b"x" * 500 * kib).decode()
+    rows = (
+        ({"data": {"app.yaml": "x" * 512 * kib}}, 0, "is dfe-loader-config, 512 KiB"),
+        ({"data": {"app.yaml": "x" * 513 * kib}}, 1, "holds 513 KiB"),
+        ({"binaryData": {"app.db": blob}}, 0, "is dfe-loader-config, 500 KiB"),
+        ({"data": {"a": "\u00e9" * 300 * kib}}, 1, "holds 600 KiB"),
+        ({"data": None}, 0, "is dfe-loader-config, 0 KiB"),
+    )
+    for content, wanted, said in rows:
+        item = {"metadata": {"name": "dfe-loader-config"}, **content}
+        out = run_gate(
+            {**HEALTHY, "setup_status": "False", "json": {"configmaps": [item]}},
+            DFE_NS="dfe-local",
+            DFE_ENV="local",
+        )
+        expect(
+            f"rc {wanted}: {said}",
+            out.returncode == wanted and said in out.stdout,
+            f"rc={out.returncode} {out.stdout[-600:]} {out.stderr[-600:]}",
+        )
 
 
 def test_a_cluster_secret_with_no_env_fails_the_app_env_check() -> None:

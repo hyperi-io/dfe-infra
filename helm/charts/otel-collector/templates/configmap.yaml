@@ -162,7 +162,7 @@ data:
           {{- range splitList "," (include "otel-collector.kafkaBrokers" .) }}
           - {{ trim . | quote }}
           {{- end }}
-        protocol_version: {{ .Values.clusterTelemetry.kafka.protocolVersion | quote }}
+        # No protocol_version: the receiver takes it as a floor too, and Redpanda's ListOffsets is older than Kafka 3.6's.
         collection_interval: {{ .Values.clusterTelemetry.kafka.collectionInterval }}
         scrapers:
           {{- toYaml .Values.clusterTelemetry.kafka.scrapers | nindent 10 }}
@@ -300,9 +300,6 @@ data:
       {{- end }}
 
     processors:
-      batch:
-        timeout: 5s
-        send_batch_size: 1024
       # Derived from gateway.resources.limits.memory, so resizing the container
       # resizes what it is allowed to buffer.
       memory_limiter:
@@ -359,6 +356,7 @@ data:
         endpoint: {{ required "exporters.hyperdx.endpoint is required when enabled" .Values.exporters.hyperdx.endpoint }}
         tls:
           insecure: true
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" 1024000 "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
         # An unreachable destination drops after this instead of retrying for
         # ever behind a full queue: self-monitoring degrades to loss, not a crash.
         retry_on_failure:
@@ -393,8 +391,7 @@ data:
           {{- end }}
         {{- end }}
         timeout: 10s
-        sending_queue:
-          queue_size: 1000
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" 1024000 "minRecords" .Values.batching.clickhouseMinRecords) | nindent 8 }}
         # Bounded, so a ClickHouse that has gone (a deleted Service, a rebuild)
         # costs the queued batches rather than backing the whole gateway up.
         retry_on_failure:
@@ -405,7 +402,7 @@ data:
         endpoint: 0.0.0.0:{{ .Values.gateway.service.prometheusPort }}
         metric_expiration: 5m
       {{- if .Values.gateway.debugExporter }}
-      # Prints a line per batch to the collector's own log. Diagnostic only: on a
+      # Prints a line per request to the collector's own log. Diagnostic only: on a
       # busy deploy it is the loudest thing in the namespace.
       debug:
         verbosity: basic
@@ -426,7 +423,7 @@ data:
       pipelines:
         traces:
           receivers: [otlp{{ if .Values.otel.ingress.enabled }}, otlp/ingress{{ end }}]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter]
           exporters:
             {{- if .Values.gateway.debugExporter }}
             - debug
@@ -448,7 +445,7 @@ data:
             # receiver's own gate or configured jobs are never routed anywhere.
             - prometheus
             {{- end }}
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter]
           exporters:
             - prometheus
             {{- if .Values.exporters.clickhouse.enabled }}
@@ -461,7 +458,7 @@ data:
         {{- if .Values.clusterTelemetry.k8sCluster.enabled }}
         metrics/k8s_cluster:
           receivers: [k8s_cluster]
-          processors: [memory_limiter, k8s_attributes/k8s_cluster, resource/k8s_cluster, batch]
+          processors: [memory_limiter, k8s_attributes/k8s_cluster, resource/k8s_cluster]
           exporters:
             - prometheus
             {{- if .Values.exporters.clickhouse.enabled }}
@@ -474,7 +471,7 @@ data:
         {{- if .Values.clusterTelemetry.clickhouse.enabled }}
         metrics/clickhouse:
           receivers: [sql_query/clickhouse]
-          processors: [memory_limiter, resource/clickhouse, batch]
+          processors: [memory_limiter, resource/clickhouse]
           exporters:
             - prometheus
             {{- if .Values.exporters.clickhouse.enabled }}
@@ -487,7 +484,7 @@ data:
         {{- if .Values.clusterTelemetry.kafka.enabled }}
         metrics/kafka:
           receivers: [kafka_metrics]
-          processors: [memory_limiter, resource/kafka, batch]
+          processors: [memory_limiter, resource/kafka]
           exporters:
             - prometheus
             {{- if .Values.exporters.clickhouse.enabled }}
@@ -499,7 +496,7 @@ data:
         {{- end }}
         logs:
           receivers: [otlp{{ if .Values.otel.ingress.enabled }}, otlp/ingress{{ end }}]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter]
           exporters:
             {{- if .Values.gateway.debugExporter }}
             - debug
@@ -719,11 +716,6 @@ data:
       {{- end }}
 
     processors:
-      batch:
-        timeout: 5s
-        # Pinned rather than left to the default 8192: the queue below is sized
-        # in batches, so an unbounded batch makes that bound meaningless.
-        send_batch_size: 1024
       # Derived from daemonset.resources.limits.memory. Without it the pipeline
       # has no back pressure of its own and the kernel is the only limit.
       memory_limiter:
@@ -763,11 +755,8 @@ data:
         endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
         tls:
           insecure: true
-        # Bounded in batches against this container's own memory limit; the
-        # default 1000 batches is more than the container can hold.
-        sending_queue:
-          enabled: true
-          queue_size: {{ include "otel-collector.queueSize" (include "otel-collector.daemonsetMemory" .) }}
+        # Bounded against this container's own memory limit.
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.daemonsetMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
         # A gateway refusing data (its own memory_limiter) or gone drops after
         # this rather than being retried until the queue fills the container.
         retry_on_failure:
@@ -779,7 +768,7 @@ data:
       pipelines:
         logs:
           receivers: [filelog]
-          processors: [memory_limiter, k8s_attributes, transform/log_service_name, batch]
+          processors: [memory_limiter, k8s_attributes, transform/log_service_name]
           exporters: [otlp/gateway]
         metrics:
           receivers:
@@ -787,5 +776,5 @@ data:
             {{- if .Values.clusterTelemetry.kubeletStats.enabled }}
             - kubeletstats
             {{- end }}
-          processors: [memory_limiter, k8s_attributes, resource/node, batch]
+          processors: [memory_limiter, k8s_attributes, resource/node]
           exporters: [otlp/gateway]

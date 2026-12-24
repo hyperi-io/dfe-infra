@@ -47,6 +47,7 @@ import ipaddress
 import json
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -276,7 +277,7 @@ INGEST_DOOR_PATH = ("exposure", "groups", "ingest", "door")
 _INGEST_DOOR_NOTE: dict[str, str] = {
     "loadbalancer": "the receiver's own load balancer, billed per GB processed",
     "gateway": "receiver.<domain> on the gateway, http only",
-    "tunnel": "no public door; senders arrive over culvert or their own peering",
+    "tunnel": "senders arrive over culvert or their own peering",
 }
 
 # The retired spellings of the receiver's door and allow list, each refused with
@@ -296,7 +297,7 @@ _INGEST_RETIRED: dict[tuple[str, ...], str] = {
 
 
 def _values_ingest_door(cloud: str) -> str | None:
-    """exposure.groups.ingest.door as argocd/values/<cloud>.yaml sets it, else common.yaml."""
+    """exposure.groups.ingest.door as argocd/values/<cloud>.yaml writes it, else common.yaml."""
     for name in ([f"{cloud}.yaml"] if cloud else []) + ["common.yaml"]:
         try:
             text = (CLOUD_VALUES / name).read_text(encoding="utf-8")
@@ -308,11 +309,18 @@ def _values_ingest_door(cloud: str) -> str | None:
     return None
 
 
-def _ingest_door(dial: dict[str, object]) -> str:
-    """The receiver's door the dial names, else the one the cloud overlay sets.
+def _ingest_doors(dial: dict[str, object]) -> tuple[str, ...]:
+    """The receiver's doors the dial names, else the ones the cloud overlay sets.
 
-    Refused by name outside the chart's own vocabulary, before an operator
-    carries it into the deploy repo's infra/common.yaml.
+    One name, or an inline list such as `[tunnel, loadbalancer]`. Refused by name
+    outside the chart's own vocabulary, before an operator carries it into the
+    deploy repo's infra/common.yaml.
+
+    Returns:
+        The doors, each once, in INGEST_DOORS order.
+
+    Raises:
+        DialError: a door the charts don't have, or a list naming none.
     """
     path = (*INGEST_AT, "door")
     value = (
@@ -320,11 +328,14 @@ def _ingest_door(dial: dict[str, object]) -> str:
         or _values_ingest_door(_text(dial, ("k8s", "cloud")))
         or "loadbalancer"
     )
-    if value not in INGEST_DOORS:
+    named = split_list(value.strip().removeprefix("[").removesuffix("]"))
+    unknown = [door for door in named if door not in INGEST_DOORS]
+    if unknown or not named:
         raise DialError(
-            f"{'.'.join(path)} must be one of {', '.join(INGEST_DOORS)}, got {value!r}"
+            f"{'.'.join(path)} must be one of {', '.join(INGEST_DOORS)}, or a list of them, "
+            f"got {value!r}"
         )
-    return value
+    return tuple(door for door in INGEST_DOORS if door in named)
 
 
 def _ingest_retired(dial: dict[str, object]) -> None:
@@ -348,18 +359,15 @@ INGEST_TIER2_KEY = "edge.groups.ingest"
 def ingest_opened(
     dial: dict[str, object], enums: dict[str, str], flags: dict[str, bool]
 ) -> str:
-    """The door the receiver's own load balancer renders on, or "" when none renders."""
-    door = enums[".".join((*INGEST_AT, "door"))]
+    """loadbalancer when the receiver's own load balancer renders, or "" when none does."""
+    doors = split_list(enums[".".join((*INGEST_AT, "door"))])
     named = _edge_cidrs(dial, (*INGEST_AT, "allow"))
-    return (
-        door
-        if flags[".".join((*INGEST_AT, "enabled"))] and door == "loadbalancer" and named
-        else ""
-    )
+    enabled = flags[".".join((*INGEST_AT, "enabled"))]
+    return "loadbalancer" if enabled and "loadbalancer" in doors and named else ""
 
 
 def ingest_fence(
-    dial: dict[str, object], door: str, enabled: bool
+    dial: dict[str, object], doors: Sequence[str], enabled: bool
 ) -> tuple[str, list[str]]:
     """What the ingest group opens, as the receiver and gateway charts render it.
 
@@ -367,11 +375,11 @@ def ingest_fence(
         (the summary line's value, warning lines -- empty unless a /0 is listed).
 
     Raises:
-        DialError: deny is set on door loadbalancer, where nothing enforces it.
+        DialError: deny is set beside door loadbalancer, where nothing enforces it.
     """
     allow = _edge_cidrs(dial, (*INGEST_AT, "allow"))
     deny = _edge_cidrs(dial, (*INGEST_AT, "deny"))
-    if enabled and door == "loadbalancer" and deny:
+    if enabled and "loadbalancer" in doors and deny:
         raise DialError(
             f"edge.groups.ingest.deny is {', '.join(deny)} on door loadbalancer, and nothing "
             "enforces it there: cloud load balancer rules are allow-only and the receiver's "
@@ -387,26 +395,30 @@ def ingest_fence(
         if ipaddress.ip_network(cidr, strict=False).prefixlen == 0
     ]
     warnings = []
-    if everything and door != "tunnel":
+    if everything and any(door != "tunnel" for door in doors):
         warnings.append(
             f"edge.groups.ingest.allow carries {', '.join(everything)}, which admits every "
             "address: the receiver takes data from the whole internet behind its own caller "
             "check only. Name the senders' ranges instead"
         )
-    note = _INGEST_DOOR_NOTE[door]
-    if door == "tunnel":
-        return f"tunnel -- {note}", []
-    if allow:
-        return f"{door} -- {note}, admitting {', '.join(allow)}", warnings
-    if door == "loadbalancer":
-        return (
-            "loadbalancer -- closed: no load balancer renders until edge.groups.ingest.allow names the senders",
-            [],
-        )
-    return (
-        f"gateway -- {note}, closed on an internet-facing gateway and unfenced elsewhere",
-        [],
-    )
+    said = []
+    for door in doors:
+        note = _INGEST_DOOR_NOTE[door]
+        if door == "tunnel":
+            alone = "no public door, " if len(doors) == 1 else ""
+            said.append(f"tunnel -- {alone}{note}")
+        elif allow:
+            said.append(f"{door} -- {note}, admitting {', '.join(allow)}")
+        elif door == "loadbalancer":
+            said.append(
+                "loadbalancer -- closed: no load balancer renders until "
+                "edge.groups.ingest.allow names the senders"
+            )
+        else:
+            said.append(
+                f"gateway -- {note}, closed on an internet-facing gateway and unfenced elsewhere"
+            )
+    return "; ".join(said), warnings
 
 
 # ---------------------------------------------------------------------------
@@ -734,7 +746,7 @@ def _edge_enums(dial: dict[str, object]) -> dict[str, str]:
     out: dict[str, str] = {}
     for path, choices in _EDGE_ENUMS.items():
         if path == (*INGEST_AT, "door"):
-            out[".".join(path)] = _ingest_door(dial)
+            out[".".join(path)] = ", ".join(_ingest_doors(dial))
             continue
         if path == ("edge", "flavour"):
             value, label = _edge_flavour(dial), "edge.flavour"
@@ -1286,7 +1298,7 @@ CONTROLLER_POOLS = ("combined", "separate")
 
 
 def _controller_pool(dial: dict[str, object]) -> str:
-    """Validate kafka.controller_pool the same way _ingest_door() guards its own.
+    """Validate kafka.controller_pool the same way _ingest_doors() guards its own.
 
     Anything outside the chart's own vocabulary is refused by name before a
     resolve carries it into a values fragment. combined is the default because
@@ -1652,14 +1664,14 @@ def _toolbox(dial: dict[str, object]) -> dict[str, object]:
 
 # Rule prefix -> (the URL ECR's CreatePullThroughCacheRule takes, the image host), for the
 # upstreams ECR caches with no credential.
-_REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_UPSTREAMS: dict[str, tuple[str, str]] = {
     "quay": ("quay.io", "quay.io"),
     "k8s": ("registry.k8s.io", "registry.k8s.io"),
     "ecr-public": ("public.ecr.aws", "public.ecr.aws"),
 }
 
 # The same, for the upstreams ECR caches only through a Secrets Manager credential the dial names.
-_REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
+REGISTRY_CACHE_CREDENTIALED: dict[str, tuple[str, str]] = {
     "docker-hub": ("registry-1.docker.io", "docker.io"),
     "ghcr": ("ghcr.io", "ghcr.io"),
 }
@@ -1676,12 +1688,12 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
     pull straight from the upstream.
     """
     credentials = _node(dial, ("registry_cache", "credentials"))
-    unknown = sorted(set(credentials) - set(_REGISTRY_CACHE_CREDENTIALED))
+    unknown = sorted(set(credentials) - set(REGISTRY_CACHE_CREDENTIALED))
     if unknown:
         raise DialError(
             f"registry_cache.credentials names {', '.join(unknown)}, which the cache takes no "
             f"credential for -- the upstreams that take one are "
-            f"{', '.join(_REGISTRY_CACHE_CREDENTIALED)}"
+            f"{', '.join(REGISTRY_CACHE_CREDENTIALED)}"
         )
     upstreams: dict[str, dict[str, object]] = {
         prefix: {
@@ -1690,9 +1702,9 @@ def _registry_cache(dial: dict[str, object]) -> dict[str, object]:
             "requires_credential": False,
             "credential_arn": "",
         }
-        for prefix, (url, host) in _REGISTRY_CACHE_UPSTREAMS.items()
+        for prefix, (url, host) in REGISTRY_CACHE_UPSTREAMS.items()
     }
-    for prefix, (url, host) in _REGISTRY_CACHE_CREDENTIALED.items():
+    for prefix, (url, host) in REGISTRY_CACHE_CREDENTIALED.items():
         credential_arn = _text(dial, ("registry_cache", "credentials", prefix))
         if credential_arn:
             upstreams[prefix] = {
@@ -2298,9 +2310,9 @@ def main() -> int:
             _edge_cidrs(dial, ("edge", "product", "allowed_cidrs")),
             edge_enums["edge.flavour"],
         )
-        ingest_door = edge_enums["edge.groups.ingest.door"]
+        ingest_doors = split_list(edge_enums["edge.groups.ingest.door"])
         ingest_on = edge_flags["edge.groups.ingest.enabled"]
-        ingest_line, ingest_warnings = ingest_fence(dial, ingest_door, ingest_on)
+        ingest_line, ingest_warnings = ingest_fence(dial, ingest_doors, ingest_on)
         _proxy_hop_cidrs(dial)
         controller_pool = _controller_pool(dial)
         disruption_line, disruption_warnings = disruption_summary(read_disruption(dial))

@@ -69,7 +69,25 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 `plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. `dfe-ops init` wrote "1.2" up to 2.2.5. The upgrade never changes it.
 
+An upgrade from 2.2.6 or earlier loses each fetcher's cursor once, on single, scale and mesh, because it moves from the pod to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
+
+On `scale` with Redpanda, `kafka` can't sync from 2.2.6 or earlier until its `User` is gone, because the operator won't change which cluster a live one names. While `apply` waits for `kafka`, Argo shows it as Unknown with "ClusterSource is immutable". Delete the `User` then. Argo makes it again within seconds, and no app can open a new Kafka connection until it does:
+
+```bash
+kubectl -n strimzi delete users.cluster.redpanda.com dfe-kafka-user
+```
+
+Brokers that never started on 2.2.6 need one more step. Once `kafka` is Synced, delete their empty StatefulSet and the operator makes it again:
+
+```bash
+kubectl -n strimzi delete statefulset dfe-kafka
+```
+
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
+
+`--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It passes only when this upgrade moves the app's own chart, and the PASS line names the app, its state and the two versions. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
+
+The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that when the broken Application isn't one of the DFE apps, because ClickHouse, Kafka and the other services have to be Healthy before they move.
 
 ## What apply does
 

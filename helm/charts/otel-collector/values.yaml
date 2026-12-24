@@ -20,9 +20,16 @@ podSecurityContext:
 # Served by both collector configs and probed by their workloads.
 healthCheckPort: 13133
 
+# When an exporter sends a batch: at minimum records, or flushTimeout after the first. An OTLP
+# batch stays small because a gRPC message is capped at 4 MiB. ClickHouse writes a part an insert.
+batching:
+  flushTimeout: 5s
+  otlpMinRecords: 1024
+  clickhouseMinRecords: 8192
+
 gateway:
   replicas: 1
-  # Adds the debug exporter, which prints a line per batch.
+  # Adds the debug exporter, which prints a line per request.
   debugExporter: false
   # Renders only when replicas >= 2.
   pdb:
@@ -89,7 +96,7 @@ waitForEngine:
     repository: public.ecr.aws/docker/library/busybox
     tag: "1.38.0"  # == versions.yaml services.busybox (drift-checked).
     # == versions.yaml services-digests.busybox (drift-checked).
-    digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+    digest: "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
     pullPolicy: IfNotPresent
   resources:
     requests:
@@ -126,7 +133,6 @@ clusterTelemetry:
   kafka:
     enabled: false
     collectionInterval: 30s
-    protocolVersion: "3.6.0"
     scrapers: [brokers, topics, consumers]
     # Dial TLS (system trust store). A managed broker always does, and kafka.tls's in-cluster listener trusts its own CA.
     tls:
@@ -287,6 +293,8 @@ exporters:
     # Merged into the exporter's DSN. See docs/observability/otel-collector.md#rows-and-writes.
     connectionParams:
       type_json_skip_duplicated_paths: "1"
+      input_format_try_infer_dates: "0"
+      input_format_try_infer_datetimes: "0"
 
 # gNMI telemetry from network devices: gnmic subscribes and pushes OTLP to the gateway. See docs/observability/gnmi.md.
 gnmic:

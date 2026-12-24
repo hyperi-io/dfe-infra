@@ -9,7 +9,7 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""Tests for render_dial.py's ingest exposure group (`_ingest_door`, `ingest_fence`).
+"""Tests for render_dial.py's ingest exposure group (`_ingest_doors`, `ingest_fence`).
 
     python3 -m pytest scripts/tests/test_render_dial_ingest.py -q
 
@@ -50,29 +50,32 @@ def test_an_absent_block_reports_the_cloud_overlays_door() -> None:
         ("rancher", "gateway"),
         ("", "loadbalancer"),
     ):
-        assert (
-            render_dial._ingest_door(
-                dial(f"k8s:\n  cloud: {cloud}\n" if cloud else "platform: k8s\n")
-            )
-            == door
-        )
+        assert render_dial._ingest_doors(
+            dial(f"k8s:\n  cloud: {cloud}\n" if cloud else "platform: k8s\n")
+        ) == (door,)
     assert render_dial._values_ingest_door("nosuchcloud") == "loadbalancer"
 
 
-def test_each_named_door_reads_through() -> None:
-    for door in render_dial.INGEST_DOORS:
-        assert (
-            render_dial._ingest_door(
-                dial(f"edge:\n  groups:\n    ingest:\n      door: {door}\n")
-            )
-            == door
-        )
+@pytest.mark.parametrize(
+    ("written", "doors"),
+    [
+        *((door, (door,)) for door in render_dial.INGEST_DOORS),
+        ("[tunnel]", ("tunnel",)),
+        ("[tunnel, loadbalancer]", ("loadbalancer", "tunnel")),
+        ("[loadbalancer,tunnel, loadbalancer]", ("loadbalancer", "tunnel")),
+        ("[tunnel, gateway, loadbalancer]", render_dial.INGEST_DOORS),
+    ],
+)
+def test_each_named_door_reads_through(written: str, doors: tuple[str, ...]) -> None:
+    parsed = dial(f"edge:\n  groups:\n    ingest:\n      door: {written}\n")
+    assert render_dial._ingest_doors(parsed) == doors
 
 
-def test_expected_fail_an_unknown_door_is_refused_by_name() -> None:
+@pytest.mark.parametrize("written", ["public", "[tunnel, public]", "[]"])
+def test_expected_fail_an_unknown_door_is_refused_by_name(written: str) -> None:
     with pytest.raises(render_dial.DialError, match=r"edge\.groups\.ingest\.door"):
-        render_dial._ingest_door(
-            dial("edge:\n  groups:\n    ingest:\n      door: public\n")
+        render_dial._ingest_doors(
+            dial(f"edge:\n  groups:\n    ingest:\n      door: {written}\n")
         )
 
 
@@ -107,15 +110,16 @@ def test_expected_fail_a_deny_list_on_the_load_balancer_door_is_refused() -> Non
     parsed = dial(
         "edge:\n  groups:\n    ingest:\n      allow: [198.51.100.0/24]\n      deny: [198.51.100.7/32]\n"
     )
-    with pytest.raises(render_dial.DialError, match="nothing enforces it there"):
-        render_dial.ingest_fence(parsed, "loadbalancer", True)
-    line, warnings = render_dial.ingest_fence(parsed, "gateway", True)
+    for doors in (("loadbalancer",), ("loadbalancer", "tunnel")):
+        with pytest.raises(render_dial.DialError, match="nothing enforces it there"):
+            render_dial.ingest_fence(parsed, doors, True)
+    line, warnings = render_dial.ingest_fence(parsed, ("gateway",), True)
     assert line.startswith("gateway"), line
     assert warnings == []
 
 
 @pytest.mark.parametrize(
-    ("door", "enabled", "allow", "said"),
+    ("doors", "enabled", "allow", "said"),
     [
         (
             "loadbalancer",
@@ -132,13 +136,27 @@ def test_expected_fail_a_deny_list_on_the_load_balancer_door_is_refused() -> Non
         ),
         ("tunnel", True, "[198.51.100.0/24]", "tunnel -- no public door"),
         ("loadbalancer", False, "[198.51.100.0/24]", "off -- no public door"),
+        (
+            "loadbalancer, tunnel",
+            True,
+            "[198.51.100.0/24]",
+            "admitting 198.51.100.0/24; tunnel -- senders arrive",
+        ),
+        (
+            "loadbalancer, tunnel",
+            True,
+            "[]",
+            "names the senders; tunnel -- senders arrive",
+        ),
     ],
 )
 def test_the_summary_says_what_the_door_opens(
-    door: str, enabled: bool, allow: str, said: str
+    doors: str, enabled: bool, allow: str, said: str
 ) -> None:
     line, warnings = render_dial.ingest_fence(
-        dial(f"edge:\n  groups:\n    ingest:\n      allow: {allow}\n"), door, enabled
+        dial(f"edge:\n  groups:\n    ingest:\n      allow: {allow}\n"),
+        doors.split(", "),
+        enabled,
     )
     assert said in line, line
     assert warnings == []
@@ -150,7 +168,7 @@ def test_expected_fail_every_address_warns(everything: str) -> None:
         dial(
             f"edge:\n  groups:\n    ingest:\n      allow: [198.51.100.0/24, {everything}]\n"
         ),
-        "loadbalancer",
+        ("loadbalancer", "tunnel"),
         True,
     )
     assert everything in line
@@ -166,6 +184,6 @@ def test_the_shipped_example_dial_carries_the_cloud_door_closed() -> None:
         source="deployment.example.yaml",
     )
     render_dial._ingest_retired(example)
-    assert render_dial._ingest_door(example) == "loadbalancer"
-    line, _ = render_dial.ingest_fence(example, "loadbalancer", True)
+    assert render_dial._ingest_doors(example) == ("loadbalancer",)
+    line, _ = render_dial.ingest_fence(example, ("loadbalancer",), True)
     assert "closed" in line, line

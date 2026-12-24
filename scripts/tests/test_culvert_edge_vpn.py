@@ -213,6 +213,46 @@ def test_the_source_range_dial_reaches_the_load_balancer() -> None:
     )
 
 
+def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
+    """MetalLB hands out only the pool's own addresses, and only to a Service that asks for one."""
+    fact = {"dfe.hyperi.io/tunnel_address": "192.0.2.12"}
+    for docs, wanted in (
+        (render({}, annotations=fact), "192.0.2.12"),
+        (render({"exposure": {"loadBalancerIP": "192.0.2.99"}}), "192.0.2.99"),
+        (render({}), None),
+    ):
+        service = one(docs, "Service", "dfe-culvert-public-udp")
+        assert service["spec"].get("loadBalancerIP") == wanted
+    overlay = {**INSTANCE["culvert"]["aws"]}
+    aws = render_app(
+        "culvert",
+        "slim",
+        "aws",
+        appset=APPSETS["culvert"],
+        overlay=overlay,
+        annotations=fact,
+    )
+    node_port = one(aws, "Service", "dfe-culvert-public-udp")["spec"]
+    assert node_port["type"] == "NodePort"
+    assert "loadBalancerIP" not in node_port
+
+
+def test_clients_are_routed_at_the_clusters_own_service_range() -> None:
+    """The receiver's ClusterIP sits in that range, so the default routes a client nowhere on another."""
+    fact = {"dfe.hyperi.io/service_cidr": "198.51.100.0/24"}
+    stale = {"networkModel": {"serviceCIDR": "203.0.113.0/24"}}
+    chosen = {"routes": {"destinations": ["192.0.2.0/24"]}}
+    for docs, wanted in (
+        (render({}, annotations=fact), "198.51.100.0/24"),
+        (render(stale, annotations=fact), "198.51.100.0/24"),
+        (render(chosen, annotations=fact), "192.0.2.0/24"),
+        (render(stale), "203.0.113.0/24"),
+    ):
+        env = env_of(docs)
+        assert env["CULVERT_PUSH_ROUTES"] == wanted
+        assert env["CULVERT_ALLOWED_DESTINATIONS"].startswith(f"{wanted}:8080/tcp")
+
+
 def test_the_pods_reach_the_receiver_and_nothing_else() -> None:
     for profile in PROFILES:
         for cloud in CLOUDS:
@@ -824,7 +864,7 @@ def test_the_receiver_gains_a_third_exposure_rendering() -> None:
         services == ["dfe-receiver"],
         f"got {services}",
     )
-    policy = one(tunnel, "NetworkPolicy", "dfe-receiver-ingest")
+    policy = one(tunnel, "NetworkPolicy", "dfe-receiver-ingest-tunnel")
     rule = policy["spec"]["ingress"][0]
     expect(
         "and admits the tunnel pods by label, in the namespace they run in",

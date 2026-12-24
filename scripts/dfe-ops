@@ -342,6 +342,7 @@ import argo_sync  # noqa: E402
 import capacity  # noqa: E402
 import cloud_sweep  # noqa: E402
 import composition  # noqa: E402
+import dfe_ops_config_size as config_size  # noqa: E402
 import dfe_ops_pod_logs as pod_logs  # noqa: E402
 import envfile  # noqa: E402
 import private_file  # noqa: E402
@@ -354,6 +355,7 @@ from dfe_ops_diagnostics import BUDGET as DIAGNOSTICS_BUDGET  # noqa: E402
 from dfe_ops_diagnostics import LOG_MINUTES as DIAGNOSTICS_LOG_MINUTES  # noqa: E402
 from dfe_ops_diagnostics import add_diagnostics_subparser  # noqa: E402
 from dfe_ops_edge_probe import add_admin_probe_subparser, add_edge_probe_subparser  # noqa: E402
+from dfe_ops_engine_kube import add_engine_kube_subparser  # noqa: E402
 from dfe_ops_failure_evidence import add_failure_evidence_subparser, safe_name  # noqa: E402
 from dfe_ops_init import add_init_subparser  # noqa: E402
 from dfe_ops_kind import add_kind_subparser  # noqa: E402
@@ -2062,12 +2064,25 @@ SOURCE_RUNNER = SCRIPTS / "acceptance" / "source" / "run.py"
 EDGE_SUITE = "edge"
 EDGE_RUNNER = SCRIPTS / "acceptance" / "edge" / "run.py"
 BROWSER_SUITES = (ONBOARDING_SUITE, SOURCE_SUITE, EDGE_SUITE)
+# An EdgeStream Hub's records over the VPN, the internet and both. Not part of `all`: it opens the
+# receiver's doors for the run, and needs docker and /dev/net/tun where it runs.
+EDGESTREAM_SUITE = "edgestream"
+EDGESTREAM_RUNNER = SCRIPTS / "acceptance" / "edgestream" / "run.py"
+# The suites that write the ingest door to the deploy repo.
+DOOR_SUITES = (EDGE_SUITE, EDGESTREAM_SUITE)
 
 # `all` runs onboarding FIRST: a deployment nobody could have onboarded has
 # failed whatever the data path then does. The flow suite creates every source
 # shape and removes it again, so it proves a fresh deploy. A suite that reads a
 # source the deployment must already carry is run through the pytest passthrough.
-SUITES = (ONBOARDING_SUITE, "flows", SOURCE_SUITE, EDGE_SUITE, "all")
+SUITES = (
+    ONBOARDING_SUITE,
+    "flows",
+    SOURCE_SUITE,
+    EDGE_SUITE,
+    EDGESTREAM_SUITE,
+    "all",
+)
 # The receiver's ingest port, which the acceptance forward and the alert sink both dial.
 RECEIVER_INGEST_PORT = 8080
 # The receiver URL the hunt runner POSTs the alert-delivery flow's alert to.
@@ -2202,64 +2217,6 @@ def edge_inputs_problem(env_files: Iterable[str], env: Mapping[str, str]) -> str
     return ""
 
 
-def ingest_allow_document(
-    original: str | None, cidrs: Sequence[str]
-) -> tuple[str, list[str]]:
-    """The deploy repo's overlay with *cidrs* added to exposure.groups.ingest.allow.
-
-    Round-trip, so the deployer's comments, key order and earlier senders survive.
-
-    Args:
-        original: The overlay as the deploy repo holds it; None when it holds none.
-        cidrs: The networks to admit.
-
-    Returns:
-        The overlay to write, and the allow list it now carries.
-
-    Raises:
-        EdgeSuiteError: The overlay, or a key on the path to the list, is some
-            other shape, which this leaves as it is rather than overwrite.
-    """
-    from ruamel.yaml import YAML
-    from ruamel.yaml.comments import CommentedMap, CommentedSeq
-
-    yaml = YAML()
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    doc = yaml.load(original) if original else None
-    if doc is None:
-        doc = CommentedMap()
-    if not isinstance(doc, dict):
-        raise EdgeSuiteError(
-            f"the deploy repo's {INGEST_ALLOW_FILE} is not a mapping, so it is left as it is"
-        )
-    node = doc
-    for key in ("exposure", "groups", "ingest"):
-        if node.get(key) is None:
-            node[key] = CommentedMap()
-        if not isinstance(node[key], dict):
-            raise EdgeSuiteError(
-                f"{INGEST_ALLOW_FILE} sets {key} to a {type(node[key]).__name__}, not a mapping, "
-                "so it is left as it is"
-            )
-        node = node[key]
-    if node.get("allow") is None:
-        node["allow"] = CommentedSeq()
-    listed = node["allow"]
-    if not isinstance(listed, list):
-        raise EdgeSuiteError(
-            f"{INGEST_ALLOW_FILE} sets exposure.groups.ingest.allow to a {type(listed).__name__}, "
-            "not a list, so it is left as it is"
-        )
-    allow = [str(entry) for entry in listed]
-    for cidr in cidrs:
-        if cidr not in allow:
-            listed.append(cidr)
-            allow.append(cidr)
-    buffer = io.StringIO()
-    yaml.dump(doc, buffer)
-    return buffer.getvalue(), allow
-
-
 def deploy_values_argv(
     git_port: int, kubeconfig: str | None, context: str | None, server: str | None
 ) -> list[str]:
@@ -2279,102 +2236,6 @@ def deploy_values_argv(
         if value:
             argv += [flag, value]
     return argv
-
-
-def _put_ingest_file(
-    deploy_values: list[str], text: str, message: str, env: dict | None
-) -> str:
-    """Write *text* as the deploy repo's INGEST_ALLOW_FILE; empty on success, else why it failed."""
-    with tempfile.TemporaryDirectory(prefix="dfe-edge-") as scratch:
-        path = Path(scratch) / "common.yaml"
-        path.write_text(text, encoding="utf-8", newline="\n")
-        rc, out, err = _run_text(
-            [
-                *deploy_values,
-                "put",
-                INGEST_ALLOW_FILE,
-                "--file",
-                str(path),
-                "-m",
-                message,
-            ],
-            env=env,
-        )
-    return "" if rc == 0 else (_last_line(err or out) or f"exit {rc}")
-
-
-def open_ingest(
-    deploy_values: list[str], cidrs: Sequence[str], env: dict | None
-) -> tuple[list[str], str | None]:
-    """Admit *cidrs* on the receiver's ingest door through the deploy repo.
-
-    Args:
-        deploy_values: The `dfe-ops deploy-values` argv, up to the action.
-        cidrs: The networks to admit.
-        env: The environment deploy-values runs in.
-
-    Returns:
-        The allow list now written, and the overlay as it was, None when the
-        repo held none, for restore_ingest.
-
-    Raises:
-        EdgeSuiteError: The repo could not be read or written, or holds an
-            overlay of another shape.
-    """
-    rc, out, err = _run_text([*deploy_values, "get", INGEST_ALLOW_FILE], env=env)
-    if rc == 0:
-        # deploy-values prints the file, which adds one newline of its own.
-        original: str | None = out.removesuffix("\n")
-    elif out.startswith("absent: "):
-        original = None
-    else:
-        raise EdgeSuiteError(
-            f"could not read the deploy repo's {INGEST_ALLOW_FILE}: {_last_line(err or out) or f'exit {rc}'}"
-        )
-    text, allow = ingest_allow_document(original, cidrs)
-    refused = _put_ingest_file(
-        deploy_values,
-        text,
-        f"acceptance: admit {', '.join(cidrs)} on the ingest door",
-        env,
-    )
-    if refused:
-        raise EdgeSuiteError(
-            f"could not write the deploy repo's {INGEST_ALLOW_FILE}: {refused}"
-        )
-    return allow, original
-
-
-def restore_ingest(
-    deploy_values: list[str], original: str | None, env: dict | None
-) -> tuple[bool, str]:
-    """Put the deploy repo's overlay back as open_ingest found it.
-
-    Returns:
-        Whether it went back, and one line saying so.
-    """
-    if original is None:
-        rc, out, err = _run_text(
-            [
-                *deploy_values,
-                "delete",
-                INGEST_ALLOW_FILE,
-                "-m",
-                "acceptance: remove the edge run's ingest overlay",
-            ],
-            env=env,
-        )
-        refused = "" if rc == 0 else (_last_line(err or out) or f"exit {rc}")
-    else:
-        refused = _put_ingest_file(
-            deploy_values, original, "acceptance: restore the ingest allow list", env
-        )
-    if refused:
-        return False, (
-            f"could NOT restore the deploy repo's {INGEST_ALLOW_FILE}: {refused}; the receiver's door "
-            "stays open to the edge run's sender until it is"
-        )
-    return True, f"restored the deploy repo's {INGEST_ALLOW_FILE} as the run found it"
 
 
 def _hyperdx_url(kube: list[str], console: str) -> str:
@@ -2424,9 +2285,14 @@ def _run_edge_suite(
     The door is restored whatever the runner does, and a restore that fails
     fails the stage: the receiver would stay open to the run's sender.
     """
+    from acceptance.deploy_repo import DeployRepo, DeployRepoError, admitting
+
+    repo = DeployRepo(deploy_values, _run_text, env)
     try:
-        allow, original = open_ingest(deploy_values, allow_cidrs, env)
-    except EdgeSuiteError as exc:
+        text, allow = admitting(repo.original(INGEST_ALLOW_FILE), allow_cidrs)
+        message = f"acceptance: admit {', '.join(allow_cidrs)} on the ingest door"
+        repo.change(INGEST_ALLOW_FILE, text, message)
+    except DeployRepoError as exc:
         print(f"acceptance: edge: {exc}", file=sys.stderr)
         return 1
     print(
@@ -2471,8 +2337,8 @@ def _run_edge_suite(
                 file=sys.stderr,
             )
         else:
-            restored, line = restore_ingest(deploy_values, original, env)
-            print(f"  {line}", file=sys.stderr)
+            restored, said = repo.restore()
+            print(f"  {said[0]}", file=sys.stderr)
     return rc if restored else (rc or 1)
 
 
@@ -2578,7 +2444,11 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         settings.update(loaded)
         print(f"  loaded {len(loaded)} var(s) from {env_file}", file=sys.stderr)
 
-    if _engine_checkout_gate(str(args.repo), args.stack, args.dev) != 0:
+    # The edgestream suite is this repo's own and reads nothing of the engine's.
+    if (
+        args.suite != EDGESTREAM_SUITE
+        and _engine_checkout_gate(str(args.repo), args.stack, args.dev) != 0
+    ):
         return 2
     if (
         _companion_checkouts_gate(args.suite, args.source_case, args.stack, args.dev)
@@ -2617,12 +2487,16 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
     # Before anything touches the cluster, and never a skip: a run without these proves nothing.
     edge_allow: list[str] = []
     edge_egress: list[str] = []
-    if EDGE_SUITE in steps:
+    writes_door = args.suite in DOOR_SUITES
+    if writes_door:
         try:
             edge_allow = ingest_allow_cidrs(settings)
-            edge_egress = egress_cidrs(settings)
+            if EDGE_SUITE in steps:
+                edge_egress = egress_cidrs(settings)
         except EdgeSuiteError as exc:
-            print(f"acceptance: the edge suite cannot run: {exc}", file=sys.stderr)
+            print(
+                f"acceptance: the {args.suite} suite cannot run: {exc}", file=sys.stderr
+            )
             return 1
     stop = threading.Event()
     ch_target = args.ch_target or _profile_clickhouse_target(args.mode)
@@ -2759,12 +2633,12 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
     forge_up = _forward_ready(
         f"http://localhost:{args.git_port}/api/healthz",
         "git",
-        45.0 if EDGE_SUITE in steps else FORGE_FORWARD_WAIT,
+        45.0 if writes_door else FORGE_FORWARD_WAIT,
     )
-    if EDGE_SUITE in steps and not forge_up:
+    if writes_door and not forge_up:
         stop.set()
         print(
-            f"the edge suite writes the ingest allow list to the deploy repo's {INGEST_ALLOW_FILE}, and "
+            f"the {args.suite} suite writes the ingest allow list to the deploy repo's {INGEST_ALLOW_FILE}, and "
             f"{args.git_target} in {args.git_namespace} never answered",
             file=sys.stderr,
         )
@@ -2843,6 +2717,9 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         )
         return 1
 
+    sizes = config_size.Sizes(kube, namespace)
+    sampler = threading.Thread(target=sizes.watch, args=(stop,), daemon=True)
+    sampler.start()
     rc = 0
     for step in steps:
         print(f"\n>>> acceptance suite: {step}", file=sys.stderr)
@@ -2983,6 +2860,31 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
                 deploy_values_argv(args.git_port, args.kubeconfig, context, server),
                 env,
             )
+        elif step == EDGESTREAM_SUITE:
+            deploy_values = deploy_values_argv(
+                args.git_port, args.kubeconfig, context, server
+            )
+            runner = [
+                sys.executable,
+                str(EDGESTREAM_RUNNER),
+                "--namespace",
+                namespace,
+                "--argocd-namespace",
+                args.argocd_namespace,
+                "--kubectl",
+                shlex.join(kube),
+                "--deploy-values",
+                shlex.join(deploy_values),
+                "--appliance-network",
+                args.appliance_network,
+                "--shots-dir",
+                args.shots_dir,
+            ]
+            for cidr in edge_allow:
+                runner += ["--allow", cidr]
+            if args.keep:
+                runner.append("--keep")
+            rc = subprocess.run(runner, env=env).returncode
         else:
             # Serial (-n 0, since the repo's addopts pin -n): every source the
             # flow suite writes rolls the receiver, so parallel workers would
@@ -3005,7 +2907,8 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             # A deployment nobody could onboard is not one to keep testing.
             break
     stop.set()
-    return rc
+    sampler.join(timeout=config_size.SAMPLE_SECONDS)
+    return rc or sizes.report()
 
 
 # --- creds subcommand (where every login of this deploy comes from) ----------
@@ -5023,6 +4926,31 @@ def _storage_class_verdict(
     )
 
 
+def _redpanda_nodes_verdict(brokers: int, nodes: list[dict]) -> tuple[str, str]:
+    """Preflight's verdict on a node for each Redpanda broker, as ("ok" | "warn", message).
+
+    The operator's chart keeps two brokers off one node. A warning, because the
+    deploy repo may set fewer brokers and an autoscaler may add nodes.
+    """
+    free = [
+        node
+        for node in nodes
+        if not (node.get("spec") or {}).get("unschedulable")
+        and not any(
+            taint.get("effect") in ("NoSchedule", "NoExecute")
+            and taint.get("value") != "kafka-broker"
+            for taint in (node.get("spec") or {}).get("taints") or []
+        )
+    ]
+    if len(free) >= brokers:
+        return "ok", f"redpanda: {len(free)} node(s) for {brokers} broker(s)"
+    return "warn", (
+        f"redpanda: {len(free)} node(s) can take a broker and scale runs {brokers}, "
+        "each on a node of its own, so the rest stay Pending. Add nodes, or set "
+        "kafka.replicas in the deploy repo's infra/kafka.yaml"
+    )
+
+
 def _strimzi_stored_versions(crds: list[dict], base: list[str]) -> tuple[bool, str]:
     """Whether the Strimzi CRDs already on the cluster let the 1.x operator chart install.
 
@@ -5287,6 +5215,13 @@ def cmd_preflight(args: argparse.Namespace) -> int:
                 f"{cap} is under the {args.mode} guidance floor "
                 f"({min_cpu:.0f} CPU / {min_mem / 1024**3:.0f}Gi / {min_nodes} node(s)) -- expect scheduling pressure"
             )
+    if args.mode == "scale" and file_env.get("DFE_KAFKA_PROVIDER") == "redpanda":
+        profile = REPO_ROOT / profiles.PROFILES["scale"].argocd_values
+        brokers = yaml_subset.value_at(
+            profile.read_text(encoding="utf-8"), ("kafka", "replicas")
+        )
+        level, msg = _redpanda_nodes_verdict(int(brokers or 0), ready_nodes)
+        {"ok": ok, "warn": warn}[level](msg)
     for pair in args.require_label:
         if "=" not in pair:
             fail(f"--require-label {pair!r} is not KEY=VALUE")
@@ -5992,11 +5927,11 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         )
         return 2
     # Refused before anything deploys, for the same reason, and never left to skip at the end.
-    if args.acceptance_suite == EDGE_SUITE:
+    if args.acceptance_suite in DOOR_SUITES:
         problem = edge_inputs_problem(args.env_file, os.environ)
         if problem:
             print(
-                f"ERROR: the edge acceptance stage cannot run: {problem}",
+                f"ERROR: the {args.acceptance_suite} acceptance stage cannot run: {problem}",
                 file=sys.stderr,
             )
             return 2
@@ -6650,7 +6585,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=SUITES,
         help="run `acceptance --suite <name>` as a stage after smoke (needs the engine "
         "checkout acceptance --repo finds, and a browser for onboarding, source and "
-        f"edge; edge also needs {INGEST_ALLOW_VAR}, refused before the deploy without it)",
+        f"edge, and docker for edgestream; edge and edgestream also need {INGEST_ALLOW_VAR}, "
+        "refused before the deploy without it)",
     )
     cy.add_argument(
         "--acceptance-source-case",
@@ -7083,7 +7019,13 @@ def build_parser() -> argparse.ArgumentParser:
         choices=SUITES,
         help="onboarding drives the wizard and the console in a browser; flows creates every source shape and removes it again; "
         f"edge admits {INGEST_ALLOW_VAR} on the receiver's public door, sends from one of them, finds the row in main, the console "
-        f"and HyperDX, and proves a send from the cluster's own egress ({EGRESS_CIDRS_VAR}) refused; all runs onboarding then flows",
+        f"and HyperDX, and proves a send from the cluster's own egress ({EGRESS_CIDRS_VAR}) refused; edgestream sends as an "
+        "EdgeStream Hub does, over the VPN and over the internet; all runs onboarding then flows",
+    )
+    ac.add_argument(
+        "--appliance-network",
+        default="bridge",
+        help="docker network the edgestream suite's appliances sit on; a kind cluster's is kind",
     )
     ac.add_argument(
         "--engine-user",
@@ -7126,8 +7068,8 @@ def build_parser() -> argparse.ArgumentParser:
     ac.add_argument(
         "--keep",
         action="store_true",
-        help="the source suite leaves the source it made deployed, and the edge suite the "
-        "ingest allow list it wrote, for a look",
+        help="the source suite leaves the source it made deployed, and the edge and edgestream "
+        "suites the ingest door they wrote, for a look",
     )
     ac.add_argument(
         "--source-case",
@@ -7466,6 +7408,8 @@ def build_parser() -> argparse.ArgumentParser:
     # toolbox instance (terraform/modules/toolbox/aws). Registered from
     # dfe_ops_bastion.
     add_bastion_subparser(sub)
+    add_engine_kube_subparser(sub)
+    config_size.add_config_size_subparser(sub)
 
     # edge-probe -- what an unauthenticated caller outside the cluster reaches,
     # which no render assertion can answer. Registered from dfe_ops_edge_probe.

@@ -46,6 +46,7 @@ Start here to deploy, test and secure the DFE suite with dfe-infra. It covers th
 - [Cloud cycles](cloud-cycle.md)
 - [The post-deploy source tests (`acceptance --suite source`)](source-suite.md)
 - [Source suite cases](source-suite-reference.md)
+- [EdgeStream Hub acceptance (`acceptance --suite edgestream`)](edgestream-suite.md)
 - [Auth testing -- where the identities come from](auth-testing.md)
 - [Readiness and failure evidence](failure-evidence.md)
 

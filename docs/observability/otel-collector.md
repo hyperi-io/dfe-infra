@@ -15,7 +15,7 @@ The gateway has an init container that waits for dfe-engine's `/readyz`, up to `
 
 With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gateway.pdb`, `maxUnavailable` 1). A budget on one replica would block every drain, so nothing renders below 2. The DaemonSet has none.
 
-`gateway.debugExporter` adds the `debug` exporter to the traces and logs pipelines. It prints a line per batch, so it is off.
+`gateway.debugExporter` adds the `debug` exporter to the traces and logs pipelines. It prints a line per request, so it is off.
 
 ## Memory and retry limits
 
@@ -23,9 +23,11 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 - `memory_limiter` `limit_mib` is 80% of it, and `spike_limit_mib` is 20%.
 - `GOMEMLIMIT` is the same 80%. The Go runtime otherwise sizes its heap against the node, not the container.
-- The DaemonSet's and provider-logs' export queue holds one batch per 4 MiB of the limit. A batch is 1024 records.
+- The DaemonSet's and provider-logs' export queue holds a quarter of the limit, counted as 1024 records a MiB.
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
+
+Each exporter batches in its own queue. ClickHouse takes an insert of 8,192 records or more and an OTLP hop 1,024 or more, because a gRPC message is capped at 4 MiB. A smaller batch goes 5 seconds after its first record. `batching` in the chart's values sets all three.
 
 Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 
@@ -49,7 +51,7 @@ Probes use the `health_check` extension on `healthCheckPort`. Each config enable
 
 The container runtime's log envelope has no severity, so without `logSeverity.enabled` every row stores an empty `SeverityText` and no severity filter matches. The `filelog` receiver routes each line by format (JSON, logfmt, klog, ClickHouse, bracketed, a bare token). A line matching none keeps an empty severity and is never guessed at. Every parser is `on_error: send`, so a regex miss does not drop the record.
 
-`exporters.clickhouse.connectionParams` merges into the exporter's DSN. `type_json_skip_duplicated_paths: "1"` is set because a log body that repeats a JSON path fails its whole batch with code 117, and a retry never drains it. The skip keeps the first occurrence and the raw `Body` column still holds the original text.
+`exporters.clickhouse.connectionParams` merges into the exporter's DSN. `type_json_skip_duplicated_paths: "1"` is set because a log body that repeats a JSON path fails its whole batch with code 117, and a retry never drains it. The skip keeps the first occurrence and the raw `Body` column still holds the original text. `input_format_try_infer_dates` and `input_format_try_infer_datetimes` at 0 keep a date in the body as text in `BodyJson`, so a search for it matches, as dfe-loader does for events.
 
 `clickhouse.tls` follows the shared block in `argocd/values/common.yaml`: on when it is enabled and there is a CA to sign with (an `issuerRef`, or the internal CA). An in-cluster server then serves the native protocol on `clickhouse.tls.nativePort`, and the collector verifies it against the CA copy in `ca.secretName`. An external server keeps its own port and trust: set `ca.configMapName` for a corporate bundle. The collector verifies every server.
 

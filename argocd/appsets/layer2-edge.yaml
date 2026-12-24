@@ -175,7 +175,7 @@ spec:
           # The literal map layer2-apps.yaml carries, held to versions.yaml chart-digests by scripts/check_versions_drift.py.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:02d94558b674101c9c209b36421e645e573839f6fcf4d8b5524b6dfc6d737ff8"
+                "culvert" "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"
             -}}
             {{- $pin := index $pins .deploy.service | default "" -}}
             {{- if not $pin -}}
@@ -232,6 +232,13 @@ spec:
               # A map, so it merges with the cloud file's own nodeSelector.
               nodeSelector:
                 topology.kubernetes.io/zone: {{ $tunnelZone | quote }}
+              {{- end }}
+              {{- $tunnelAddress := index .metadata.annotations "dfe.hyperi.io/tunnel_address" }}
+              {{- if $tunnelAddress }}
+              # The address clients dial. A NodePort tunnel ignores it, because the
+              # AWS forwarder holds that address in front of the nodes.
+              exposure:
+                loadBalancerIP: {{ $tunnelAddress | quote }}
               {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
               {{- $scaled := or (dig "keda" "enabled" false .) (gt (int (dig "replicaCount" 1 .)) 1) }}
@@ -299,6 +306,12 @@ spec:
               - name: dfeNamespace
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/dfe_namespace" }}'
             values: |
+              {{- $serviceCIDR := index .metadata.annotations "dfe.hyperi.io/service_cidr" }}
+              {{- if $serviceCIDR }}
+              # The route culvert pushes to its clients, so a wrong range leaves them no way to the receiver.
+              networkModel:
+                serviceCIDR: {{ $serviceCIDR | quote }}
+              {{- end }}
               {{- $tunnelZone := index .metadata.annotations "dfe.hyperi.io/tunnel_zone" }}
               {{- if $tunnelZone }}
               nodeSelector:
