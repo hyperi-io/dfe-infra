@@ -75,6 +75,8 @@ def test_a_managed_broker_gets_tls_its_mechanism_and_each_broker(
     assert receiver["tls"] == {}
     assert list(receiver["auth"]) == ["sasl"]
     assert receiver["auth"]["sasl"]["mechanism"] == mechanism
+    # Named, it is a floor as well, and Redpanda serves no ListOffsets as new as 3.6's.
+    assert "protocol_version" not in receiver
 
 
 def test_the_shipped_broker_stays_plaintext_scram() -> None:

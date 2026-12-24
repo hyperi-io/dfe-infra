@@ -133,7 +133,6 @@ clusterTelemetry:
   kafka:
     enabled: false
     collectionInterval: 30s
-    protocolVersion: "3.6.0"
     scrapers: [brokers, topics, consumers]
     # Dial TLS (system trust store). A managed broker always does, and kafka.tls's in-cluster listener trusts its own CA.
     tls:
