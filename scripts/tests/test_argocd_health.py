@@ -99,7 +99,7 @@ def test_every_redpanda_kind_the_chart_makes_has_a_check() -> None:
         doc["kind"]
         for template in (chart_dir("kafka") / "templates").glob("redpanda*.yaml")
         for doc in [_head(template)]
-        if doc["apiVersion"].startswith("cluster.redpanda.com/")
+        if doc["apiVersion"].partition("/")[0] == "cluster.redpanda.com"
     }
     assert {f"{PREFIX}cluster.redpanda.com_{kind}" for kind in kinds} == set(_checks())
 
