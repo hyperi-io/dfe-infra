@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA where they're on, which by default is every one but `hyperdx`. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA, and each is on by default. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
@@ -102,13 +102,15 @@ Plaintext gRPC on 6000, from a pod in the cluster or through the edge tunnel. No
 
 HTTPS on 8000, on `cnsa2`, verified against the internal CA. `inClusterTls.engine: false` puts it back on HTTP.
 
-### Edge gateway to dfe-ui, dfe-hyperdx, Argo CD and receiver
+### Edge gateway to dfe-ui, Argo CD and receiver
 
-Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The hyperdx route follows `inClusterTls.hyperdx`.
+Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`.
 
-### dfe-engine to dfe-hyperdx API
+### Edge gateway, dfe-engine and the collector to dfe-hyperdx
 
-Plain HTTP. `inClusterTls.hyperdx` stays off until dfe-hyperdx's API serves TLS.
+HTTPS on `cnsa2`, verified against the internal CA: the app on 8080 for the gateway, the API on 8000 for the engine and the collector's metrics scrape. dfe-hyperdx reads its certificate again every 30 seconds. `inClusterTls.hyperdx: false` puts both ports back on HTTP, and its three probes need `httpGet.scheme: HTTP` with it.
+
+Inside the pod, the app reaches the API over plain HTTP on 127.0.0.1:8001. OpAMP on 4320 is plain HTTP.
 
 ### Apps and DaemonSet to OTel collector
 
@@ -235,12 +237,6 @@ Revisit when the operator scopes that peer to its own namespace, or if a deploym
 Package: the receiver's gRPC listener. Component: dfe-receiver. Decision: accepted.
 
 A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which would need the in-cluster CA before the listener could serve TLS. The tunnel encrypts the leg outside the cluster, and the namespace's NetworkPolicy admits only the gateway, DFE and otel namespaces and the tunnel. Set `grpc.tls` on the receiver where the senders can take the CA.
-
-### Design: engine and dfe-hyperdx APIs plain inside the cluster
-
-Package: the engine and dfe-hyperdx API listeners. Component: dfe-engine, dfe-ui, dfe-hyperdx and the gateway. Decision: accepted.
-
-The API hops are plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt them just in case in 2.2.7, so every hop is encrypted.
 
 ### Design: receiver ingest in plaintext on the load balancer door
 

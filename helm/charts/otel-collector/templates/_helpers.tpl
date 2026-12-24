@@ -267,13 +267,37 @@ that names a source it cannot read fails the render.
 {{- end -}}
 
 {{/*
-otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS: inClusterTls.enabled, inClusterTls.otlp, and
-a CA to sign with (inClusterTls.issuerRef, or the internal CA). dfe-extras applies the same rule.
+otel-collector.inClusterTls -- "true" when hop (dict "ctx" . "hop" "otlp" | "hyperdx") runs TLS: inClusterTls.enabled,
+the hop's own switch, and a CA to sign with (inClusterTls.issuerRef, or the internal CA). dfe-extras applies the same rule.
+*/}}
+{{- define "otel-collector.inClusterTls" -}}
+{{- $values := .ctx.Values -}}
+{{- $tls := $values.inClusterTls | default dict -}}
+{{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false ($values.clickhouse | default dict))) "true") -}}
+{{- if and $ca (eq (toString $tls.enabled) "true") (eq (toString (get $tls .hop)) "true") -}}true{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS.
 */}}
 {{- define "otel-collector.otlpTls" -}}
-{{- $tls := .Values.inClusterTls | default dict -}}
-{{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false (.Values.clickhouse | default dict))) "true") -}}
-{{- if and $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
+{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
+{{- end }}
+
+{{/*
+otel-collector.hyperdxTls -- "true" when the dfe-services job scrapes dfe-hyperdx over HTTPS.
+*/}}
+{{- define "otel-collector.hyperdxTls" -}}
+{{- if .Values.clusterTelemetry.dfeServices.enabled -}}
+{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "hyperdx") -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve 4317, or for the CA it scrapes with.
+*/}}
+{{- define "otel-collector.gatewayTls" -}}
+{{- if or (include "otel-collector.otlpTls" .) (include "otel-collector.hyperdxTls" .) -}}true{{- end -}}
 {{- end }}
 
 {{/*

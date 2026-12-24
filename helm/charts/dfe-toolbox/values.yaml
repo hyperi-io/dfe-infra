@@ -46,10 +46,10 @@ image:
   # stacks.<current>.toolbox.dfe-toolbox in versions.yaml -- check_versions_drift.py
   # holds this and Chart.yaml's appVersion to the same pin (CHECKS entries
   # "dfe-toolbox chart image tag" / "dfe-toolbox chart appVersion").
-  tag: "v1.0.11"
+  tag: "v1.0.12"
   # stacks.<current>.digests.dfe-toolbox-base, drift-checked ("dfe-toolbox chart
   # image digest"); dfe-common.image renders tag@digest.
-  digest: "sha256:fba673081398265e79a7885129af29bedcb870adb3117725cabd2aa12d3c8df4"
+  digest: "sha256:1c0f7949e73eb4dc674f040363ef78711f2f5d826e527b9e483dd27c5b5cbddd"
   pullPolicy: IfNotPresent
 
 # The DFE namespaces the pod may read from when kubeApiAccess is true, and

@@ -207,6 +207,13 @@ data:
             # pushes the same metrics over OTLP with the pod as service.instance.id.
             - job_name: dfe-services
               scrape_interval: {{ .Values.clusterTelemetry.dfeServices.collectionInterval }}
+              {{- if include "otel-collector.hyperdxTls" . }}
+              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address, so the name comes from here.
+              tls_config:
+                ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
+                server_name: dfe-hyperdx
+                min_version: TLS13
+              {{- end }}
               kubernetes_sd_configs:
                 - role: pod
               relabel_configs:
@@ -230,6 +237,13 @@ data:
                   action: replace
                   regex: (.+)
                   target_label: __metrics_path__
+                {{- if include "otel-collector.hyperdxTls" . }}
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                  action: replace
+                  regex: dfe-hyperdx
+                  replacement: https
+                  target_label: __scheme__
+                {{- end }}
                 # The receiver maps `job` onto service.name, so setting it per pod
                 # is what gives each service its own ServiceName instead of one
                 # bucket named after the scrape job.

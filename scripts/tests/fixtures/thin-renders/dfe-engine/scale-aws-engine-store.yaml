@@ -579,7 +579,8 @@ data:
   DFE_ENGINE_HUNTS_ALERT_DESTINATIONS_DIR: /config/alerts
   DFE_ENGINE_HUNTS_DIR: /config/hunts
   DFE_ENGINE_HUNTS_RULES_DIR: /config/rules
-  DFE_ENGINE_HYPERDX_BASE_URL: http://dfe-hyperdx.dfe.svc.cluster.local:8000
+  DFE_ENGINE_HYPERDX_BASE_URL: https://dfe-hyperdx.dfe.svc.cluster.local:8000
+  DFE_ENGINE_HYPERDX_CA_CERT: /etc/dfe-tls/ca.crt
   DFE_ENGINE_HYPERDX_ENABLED: 'true'
   DFE_ENGINE_KAFKA_BOOTSTRAP_SERVERS: dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093
   DFE_ENGINE_KAFKA_ENSURE_TOPICS: 'true'

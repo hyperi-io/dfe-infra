@@ -101,7 +101,7 @@ def test_the_collector_serves_a_certificate_its_agents_verify() -> None:
 
 
 def test_the_switch_off_leaves_no_end_on_tls() -> None:
-    docs = _collector("inClusterTls.otlp=false")
+    docs = _collector("inClusterTls.otlp=false", "inClusterTls.hyperdx=false")
     assert "otel-tls" not in json.dumps(docs)
     assert not [d for d in docs if d["kind"] == "Certificate"]
     agent = _configs(docs)["daemonset-config.yaml"]["exporters"]["otlp/gateway"]

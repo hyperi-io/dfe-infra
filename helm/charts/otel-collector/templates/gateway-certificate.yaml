@@ -1,7 +1,7 @@
-{{- if include "otel-collector.otlpTls" . }}
+{{- if include "otel-collector.gatewayTls" . }}
 {{- $name := printf "%s-gateway" (include "dfe-common.fullname" .) }}
 {{- $tls := .Values.inClusterTls }}
-# The gateway's OTLP/gRPC certificate, named for its Service in every in-cluster spelling.
+# The gateway's OTLP/gRPC certificate, named for its Service in every in-cluster spelling. Its CA verifies dfe-hyperdx.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

@@ -109,6 +109,10 @@ EXTERNAL_INFRA = {
         "tls": {"ca": {"secretName": ""}},
     }
 }
+HTTP_PROBES = {
+    probe: {"httpGet": {"scheme": "HTTP"}}
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe")
+}
 SHAPES: dict[str, dict] = {
     "edge-off": {"labels": EDGE_OFF_LABELS},
     "no-ca": {"infra": NO_CA_INFRA},
@@ -208,7 +212,10 @@ def pods(docs: tuple[dict, ...]) -> dict[str, dict]:
 
 @functools.cache
 def _client(chart: str, tier: str, shape: str) -> tuple[dict, ...]:
-    return tuple(render_app(chart, tier, "local", **SHAPES[shape]))
+    # With no CA to sign with, HyperDX's port is HTTP, and its probes have to say so.
+    plain = chart == "dfe-hyperdx" and shape.startswith("no-ca")
+    overlay = {"overlay": HTTP_PROBES} if plain else {}
+    return tuple(render_app(chart, tier, "local", **SHAPES[shape], **overlay))
 
 
 def client(chart: str, tier: str, shape: str | None = None) -> tuple[dict, ...]:

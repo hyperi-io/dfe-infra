@@ -599,7 +599,8 @@ data:
   DFE_ENGINE_HUNTS_ALERT_DESTINATIONS_SECRET: dfe-alert-destinations
   DFE_ENGINE_HUNTS_DIR: /config/hunts
   DFE_ENGINE_HUNTS_RULES_DIR: /config/rules
-  DFE_ENGINE_HYPERDX_BASE_URL: http://dfe-hyperdx.dfe.svc.cluster.local:8000
+  DFE_ENGINE_HYPERDX_BASE_URL: https://dfe-hyperdx.dfe.svc.cluster.local:8000
+  DFE_ENGINE_HYPERDX_CA_CERT: /etc/dfe-tls/ca.crt
   DFE_ENGINE_HYPERDX_ENABLED: 'true'
   DFE_ENGINE_INGEST_BEARER_SECRET: dfe-ingest-bearer-tokens
   DFE_ENGINE_LIBRARY_SEED_DIR: /etc/dfe-engine/content/library
