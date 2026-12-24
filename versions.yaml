@@ -20953,7 +20953,7 @@ stacks:
     content:
       dfe-schemas: "v0.2.34"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
-      dfe-deploy: "v1.0.68"
+      dfe-deploy: "v1.0.69"  # 2026-12-24, tagged at 89ee7436 (#84): pins.yaml selects this stack, 2.2.7-rc.1. Our own release, so no cooldown.
       dfe-docker: "v1.0.18"  # 2026-12-23, keeps log bodies searchable on ClickHouse 26.8. Our own release, so no cooldown.
       dfe-hyperdx: "v0.3.30-rc.1"  # 2026-12-24, opens a detection that reads several JSON fields. Our own release, so no cooldown.
 
