@@ -45,17 +45,17 @@ VERSIONS = REPO_ROOT / "versions.yaml"
 CLUSTER_PROFILES = ("scale", "mesh")
 
 # --- fixture: what the ClickHouse operator writes on the pods it builds -------
-# Recorded from github.com/ClickHouse/clickhouse-operator at tag v0.0.8, the
-# source behind the pinned OCI chart clickhouse-operator-helm 0.0.8.
-OPERATOR_VERSION = "0.0.8"
+# Recorded from github.com/ClickHouse/clickhouse-operator at tag v0.0.9, the
+# source behind the pinned OCI chart clickhouse-operator-helm 0.0.9.
+OPERATOR_VERSION = "0.0.9"
 
 
 def server_pod_labels(cluster: str, shard: int, replica: int) -> dict[str, str]:
     """Labels on a ClickHouseCluster server pod.
 
-    internal/controller/clickhouse/templates.go:255-261 merges spec.labels, the
-    replica id labels (api/v1alpha1/clickhousecluster_types.go:406-411) and these
-    five, later maps winning; SpecificName() is <name>-clickhouse (line 447-449).
+    internal/controller/clickhouse/templates.go:256-262 merges spec.labels, the
+    replica id labels (api/v1alpha1/clickhousecluster_types.go:475-480) and these
+    five, later maps winning; SpecificName() is <name>-clickhouse (line 516-518).
     """
     specific = f"{cluster}-clickhouse"
     return {
@@ -72,15 +72,16 @@ def server_pod_labels(cluster: str, shard: int, replica: int) -> dict[str, str]:
 def keeper_pod_labels(keeper: str, replica: int) -> dict[str, str]:
     """Labels on a KeeperCluster pod.
 
-    internal/controller/keeper/templates.go:264-268 merges spec.labels,
-    replicaLabels() (line 317-321: the replica id from
-    api/v1alpha1/keepercluster_types.go:244-248, plus `app`) and these three;
-    SpecificName() is <name>-keeper (keepercluster_types.go:273-275).
+    internal/controller/keeper/templates.go:271-275 merges spec.labels,
+    replicaLabels() (line 326-332: the replica id from
+    api/v1alpha1/keepercluster_types.go:249-253, plus `app` and the cluster) and
+    these three; SpecificName() is <name>-keeper (keepercluster_types.go:278-280).
     """
     specific = f"{keeper}-keeper"
     return {
         "clickhouse.com/keeper-replica-id": str(replica),
         "app": specific,
+        "clickhouse.com/cluster": keeper,
         "clickhouse.com/role": "clickhouse-keeper",
         "app.kubernetes.io/name": "clickhouse-keeper",
         "app.kubernetes.io/instance": specific,

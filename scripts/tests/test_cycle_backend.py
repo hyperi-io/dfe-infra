@@ -143,6 +143,59 @@ def test_a_run_name_that_is_no_dns_label_is_refused(tmp_path: Path, name: str) -
     assert path.read_text(encoding="utf-8") == STRIMZI_DIAL
 
 
+@pytest.mark.parametrize("name", cycle_backend.SECRET_FOLDERS)
+def test_a_run_name_that_is_a_shared_secrets_folder_is_refused(name: str) -> None:
+    with pytest.raises(cycle_backend.BackendError, match="secrets"):
+        cycle_backend.name_overlay(parse_dial(STRIMZI_DIAL), name)
+
+
+@pytest.mark.parametrize(
+    ("cache", "refused"),
+    [
+        ({"namespace": "a" * 16}, False),
+        ({"namespace": "a" * 17}, True),
+        ({"namespace": "a" * 17, "enabled": "false"}, False),
+    ],
+    ids=["at-ecrs-limit", "one-over", "no-cache"],
+)
+def test_a_run_name_is_refused_when_ecr_would_reject_the_cache(
+    cache: dict[str, str], refused: bool
+) -> None:
+    dial = {**parse_dial(STRIMZI_DIAL), "registry_cache": cache}
+    if refused:
+        with pytest.raises(cycle_backend.BackendError, match="registry cache"):
+            cycle_backend.name_overlay(dial, "r1")
+    else:
+        assert cycle_backend.name_overlay(dial, "r1")
+
+
+def test_a_runs_zones_sit_beside_the_dials_and_keep_their_nesting() -> None:
+    dial = {
+        "metadata": {"name": "dfe"},
+        "dns": {"public_zone": "dfe.example.com"},
+        "k8s": {"domain": "aws.dfe.example.com"},
+        "edge": {"product": {"domain": "logs.example.net"}},
+    }
+    overlay = cycle_backend.name_overlay(dial, "r1")
+    assert at(overlay, ("dns", "public_zone")) == "r1-dfe.example.com"
+    assert at(overlay, ("k8s", "domain")) == "aws.r1-dfe.example.com"
+    assert at(overlay, ("edge", "product", "domain")) == "r1-logs.example.net"
+
+
+def test_the_cache_limit_is_the_one_the_module_checks() -> None:
+    module = REPO_ROOT / "terraform/modules/registry-cache/aws/variables.tf"
+    assert 'length("${var.namespace}/${prefix}") <= 30' in module.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_shared_secrets_folders_are_the_secrets_modules_own() -> None:
+    module = REPO_ROOT / "terraform/modules/secrets/aws-sm/main.tf"
+    text = module.read_text(encoding="utf-8")
+    for folder in cycle_backend.SECRET_FOLDERS:
+        assert f'_name_prefix = "${{local.path}}/{folder}"' in text
+
+
 def test_the_default_secrets_path_is_the_roots_own() -> None:
     main = (REPO_ROOT / "terraform/environments/aws/main.tf").read_text(
         encoding="utf-8"
