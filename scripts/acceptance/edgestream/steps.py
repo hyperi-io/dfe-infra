@@ -444,7 +444,8 @@ def cut_off(
                 return f"dfe-ops bastion hub still reaches {gone.name}"
         except SuiteError as exc:
             said = str(exc)
-            return ""
+            # Any other failure says nothing about the revoke.
+            return "" if "no live tunnel" in said else said
 
     problem = wait_until(check, REVOKED_DEADLINE)
     if problem:

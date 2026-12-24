@@ -333,6 +333,8 @@ HUB = """
 import sys, time
 if "gone" in sys.argv:
     sys.exit("dfe-ops bastion: no live tunnel for 'gone'")
+if "rolled" in sys.argv:
+    sys.exit('dfe-ops bastion: pods "dfe-culvert-0" not found')
 flags = "--context" in sys.argv and "kubectl" not in sys.argv
 print("starting", file=sys.stderr)
 print(f"127.0.0.1:{4000 + flags} reaches", *sys.argv[1:], file=sys.stderr, flush=True)
@@ -399,9 +401,10 @@ def test_the_admin_path_ends_at_the_appliance_named(
     [
         ("gone", "kept", True, "no live tunnel for 'gone'"),
         ("still-there", "kept", False, "still reaches still-there"),
+        ("rolled", "kept", False, "not found"),
         ("gone", "gone", False, "no live tunnel"),
     ],
-    ids=["cut off", "still reached", "nothing is reached"],
+    ids=["cut off", "still reached", "another failure", "nothing is reached"],
 )
 def test_a_revoked_appliance_is_out_of_the_hubs_reach(
     gone: str, kept: str, held: bool, said: str, monkeypatch: pytest.MonkeyPatch

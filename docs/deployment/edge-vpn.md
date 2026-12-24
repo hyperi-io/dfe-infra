@@ -192,6 +192,8 @@ The Secret is the only peer list, so `generate-client` and `revoke-client` don't
 
 To revoke an OpenVPN client, update `crl.pem` in the Secret. To revoke a WireGuard client, remove its block from `wg-peers.conf`. Each pod picks either up in about two minutes.
 
+Annotate the Secret `reloader.stakater.com/ignore: "true"`. Without it Reloader restarts every tunnel pod on each change to the Secret, so adding one client drops all the others. With it, a new CA, server certificate or server key takes effect after `kubectl -n culvert rollout restart deployment/dfe-culvert`.
+
 The render fails where several pods can't work: a WireGuard listener without `pki.sharedWireguard`, local PKI, `vpn.oidc.enabled`, or the PKI volume.
 
 The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
