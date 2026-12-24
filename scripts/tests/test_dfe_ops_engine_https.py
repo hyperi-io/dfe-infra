@@ -63,6 +63,7 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
     ca = _authority(tmp_path, "in-cluster-ca", *usage)
     chain, key = _server(tmp_path, ca)
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(chain, key)
     server = http.server.ThreadingHTTPServer(("localhost", 0), _Answers)
     server.socket = context.wrap_socket(server.socket, server_side=True)

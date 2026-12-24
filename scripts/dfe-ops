@@ -3276,11 +3276,11 @@ def _engine_api(
     url = f"{scheme}://localhost:{port}"
     if scheme == "http":
         return url, ""
-    secret = f"{target.rsplit('/', 1)[-1]}-tls"
-    pem = _secret_value(kube, namespace, secret, "ca.crt")
+    name = f"{target.rsplit('/', 1)[-1]}-tls"
+    pem = _secret_value(kube, namespace, name, "ca.crt")
     if not pem:
         print(
-            f"  engine: {namespace}/{secret} has no readable ca.crt, so its HTTPS can't be verified",
+            f"  engine: {namespace}/{name} has no readable ca.crt, so its HTTPS can't be verified",
             file=sys.stderr,
         )
         return url, ""
