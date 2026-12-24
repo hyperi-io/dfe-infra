@@ -81,46 +81,6 @@ resource "aws_vpc_security_group_egress_rule" "targets" {
   description = "Forward target or managed backend on ${each.value.port}, scope ${each.value.scope}"
 }
 
-// The tunnel's own UDP listeners -- the only non-TCP egress this module has.
-// Scoped to the one address the edge module built, so it reaches the tunnel and
-// nothing else on the internet, and absent entirely when there is no such
-// address (variables.tf `tunnel`).
-//
-// Keyed on the PORTS and never on the address: the address is an Elastic IP that
-// is unknown until apply, and a for_each that reads it refuses to plan at all on
-// the run that creates it. The ports travel with the address, so an empty list
-// is the same "no forwarder" case the address's own emptiness names.
-resource "aws_vpc_security_group_egress_rule" "tunnel" {
-  for_each = var.enabled && length(var.tunnel.ports) > 0 ? toset([for p in var.tunnel.ports : tostring(p)]) : toset([])
-
-  security_group_id = aws_security_group.this[0].id
-
-  cidr_ipv4   = "${var.tunnel.address}/32"
-  ip_protocol = "udp"
-  from_port   = tonumber(each.value)
-  to_port     = tonumber(each.value)
-
-  description = "Fleet tunnel listener ${each.value}/udp at ${var.tunnel.address}"
-}
-
-// The reach-back's own egress, aimed at the tunnel's CLIENT range rather than
-// at one appliance, because the hub allocates a peer's tunnel address and no
-// plan can know it. Absent when the admin class is off, and it carries no
-// dependency on the tunnel address: this path routes the client range at the
-// culvert pod instead of dialling the tunnel.
-resource "aws_vpc_security_group_egress_rule" "tunnel_reach" {
-  for_each = var.enabled && var.tunnel.client_cidr != "" ? toset([for p in var.tunnel.reach : tostring(p)]) : toset([])
-
-  security_group_id = aws_security_group.this[0].id
-
-  cidr_ipv4   = var.tunnel.client_cidr
-  ip_protocol = "tcp"
-  from_port   = tonumber(each.value)
-  to_port     = tonumber(each.value)
-
-  description = "Appliance ${each.value}/tcp through the fleet tunnel"
-}
-
 // The one rule this module puts on a security group it does not own. Egress on
 // 443 is not enough to reach the Kubernetes API: the control plane's own group
 // admits nodes and pods and nothing else, so the eks-api forward target times

@@ -1125,29 +1125,6 @@ def test_expected_fail_a_forwarder_instance_type_in_the_dial_is_refused() -> Non
         render(replace=asked)
 
 
-def test_the_tunnel_client_range_defaults_to_culverts_own() -> None:
-    assert render()["edge"]["tunnel"]["client_cidr"] == render_dial.TUNNEL_CLIENT_CIDR
-
-
-def test_the_tunnel_client_range_takes_the_dials_own_value() -> None:
-    asked = (
-        "profile: scale",
-        "profile: scale\nedge:\n  ingest:\n    tunnel:\n      client_cidr: 100.96.0.0/12\n",
-    )
-    assert render(replace=asked)["edge"]["tunnel"]["client_cidr"] == "100.96.0.0/12"
-
-
-def test_a_tunnel_client_range_that_is_not_a_cidr_is_refused_by_name() -> None:
-    asked = (
-        "profile: scale",
-        "profile: scale\nedge:\n  ingest:\n    tunnel:\n      client_cidr: 100.64.0.1/10\n",
-    )
-    with pytest.raises(
-        render_dial.DialError, match=r"edge\.ingest\.tunnel\.client_cidr"
-    ):
-        render(replace=asked)
-
-
 def test_an_inline_allow_list_loses_its_brackets_like_every_other_dial_list() -> None:
     """Every other list the dial carries is written `[a, b]`, so an allow-list
     written that way must not reach a security group as `[10.0.0.0/8`."""

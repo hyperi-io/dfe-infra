@@ -923,11 +923,6 @@ def build_dial_text(a: Answers) -> str:
         f"      pki_mode: {'external' if is_aws else 'local'}\n"
         "      address:\n"
         "        mode: byo\n"
-        "      admin_peer:\n"
-        f"        enabled: {_bool(is_aws)}\n"
-        "        ttl_minutes: 60\n"
-        '        peer_cidr: ""\n'
-        "        reach: [22, 443]\n"
         "    otel:\n"
         "      enabled: false\n"
         "      port: 4319\n"

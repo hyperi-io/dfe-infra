@@ -147,17 +147,21 @@ Past that, culvert authenticates each client:
 
 ## Reaching an appliance from the bastion
 
-Cloud flavours alone. On-prem the operator is on the LAN and the module supplies nothing.
+An appliance holds its tunnel open, so you reach it down that tunnel and open nothing on its network. `dfe-ops bastion hub` puts one of its ports on your own machine:
 
-An appliance holds its tunnel open, so an operator reaches it through the hub rather than by opening anything on the appliance's network. The mechanism, the four `dfe-ops bastion` verbs, what the appliance has to accept and the isolation regression to run on every `peers.classes` change are in [the tunnel's inbound](edge.md#the-tunnels-inbound-and-reaching-one-appliance).
+```bash
+dfe-ops bastion peers                   # the clients, when each was last seen and its pod
+dfe-ops bastion hub <peer>              # its ssh, on a free local port
+dfe-ops bastion hub <peer> --port 443   # its web console
+```
 
-`dfe-ops bastion join` waits on https://github.com/hyperi-io/culvert/issues/40 and is not available in this release. `edge.ingest.tunnel.admin_peer.ttl_minutes` and `peer_cidr` belong to the admin peer it would mint, so neither reaches a rendered resource. `render_dial.py` rejects a dial that sets either to anything but its default. The culvert chart likewise rejects `exposure.loadBalancerSourceRanges` on a NodePort. What ends a session is `dfe-ops bastion down`, which revokes and then terminates.
+Each connection is one `kubectl exec` into the culvert pod that holds the appliance's tunnel, where a small relay connects to that one appliance. The local port binds 127.0.0.1. It works for WireGuard and OpenVPN, with one culvert pod or several, on any cluster. The appliance has to accept the port on its tunnel interface, and it still asks for its own login. With no live tunnel `hub` fails and says when the appliance was last seen.
 
-`peers.classes.admin.adminCIDRs` is the toolbox instance's `/32`. One host, not its subnet. The subnet is a `/20` shared with every EKS managed node group, with Karpenter, and under the stock VPC CNI with every pod holding a secondary address on a node in that zone.
+Anyone Kubernetes lets exec into the culvert pod can use it, so `pods/exec` in the `culvert` namespace is the grant to guard. The toolbox operator's own grant is view-only and can't. Where the API server is private, hold `dfe-ops bastion forward eks-api <port>` open and give `hub` a kubeconfig for an identity that can.
 
-A `/32` goes stale, because every `dfe-ops bastion up` rebuilds the instance. `up` learns the address from the toolbox module's output after its targeted apply, writes it on the Argo cluster secret, and waits until culvert's `CULVERT_DOWNSTREAM_ADMIN_CIDRS` has it. `down` takes it off and waits for that before the instance is destroyed. It goes on the cluster secret, because the ApplicationSet controller reverts a patch on a generated Application.
+The Kubernetes audit log records each connection, where the cluster keeps one: who, which pod, and the relay's command with the appliance's address and port. Session Manager's shell log has none of it.
 
-So there's no hole at all when no bastion is up, and the one that exists names a single address. A packet reaches an appliance when something ROUTES the client range at the culvert pod, which takes the host network namespace. An ordinary pod can't do that from its own network namespace, and node root can. Behind that stands the appliance's ssh and TLS authentication.
+`peers.classes.admin` is a separate setting for a service that reaches many appliances from its own network, off by default with no range named.
 
 ## One pod or several
 
@@ -187,6 +191,8 @@ AllowedIPs = 100.64.2.10/32
 The Secret is the only peer list, so `generate-client` and `revoke-client` don't issue or revoke WireGuard clients on this tunnel. A file with any other setting, a duplicate or an address outside the range is rejected whole, and the pods keep the last good list.
 
 To revoke an OpenVPN client, update `crl.pem` in the Secret. To revoke a WireGuard client, remove its block from `wg-peers.conf`. Each pod picks either up in about two minutes.
+
+Annotate the Secret `reloader.stakater.com/ignore: "true"`. Without it Reloader restarts every tunnel pod on each change to the Secret, so adding one client drops all the others. With it, a new CA, server certificate or server key takes effect after `kubectl -n culvert rollout restart deployment/dfe-culvert`.
 
 The render fails where several pods can't work: a WireGuard listener without `pki.sharedWireguard`, local PKI, `vpn.oidc.enabled`, or the PKI volume.
 

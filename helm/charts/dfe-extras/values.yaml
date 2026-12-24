@@ -148,9 +148,8 @@ extras:
             isolation: true
           admin:
             enabled: false
-            # Where an admin reaches appliances from, on the pod's ethernet side.
+            # For a service that reaches many appliances from its own network. One operator needs none of it: dfe-ops bastion hub.
             adminCIDRs: []
-            peerCIDR: ""
             reach:
               - 22
               - 443
@@ -164,7 +163,7 @@ extras:
       networkPolicy:
         enabled: true
         otelNamespace: otel
-        otelPort: 4317
+        otelPort: 4318
         # Extra egress rules in NetworkPolicy's own shape: an external PKI or OIDC issuer.
         extraEgress: []
       otel:

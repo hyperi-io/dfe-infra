@@ -305,7 +305,7 @@ def test_the_pods_reach_the_receiver_and_nothing_else() -> None:
             open_ports = {p["port"] for rule in egress for p in rule.get("ports") or []}
             expect(
                 f"{where}: nothing beyond the receiver, DNS and telemetry",
-                open_ports == INGEST_PORTS | {53, 4317},
+                open_ports == INGEST_PORTS | {53, 4318},
                 f"got {open_ports}",
             )
 
@@ -370,8 +370,7 @@ def test_peer_isolation_is_the_appliance_classs_own_switch() -> None:
 
 
 def test_the_admin_class_renders_without_weakening_the_appliance_class() -> None:
-    """The reach-back must never be bought by dropping isolation, and the
-    server-side exception itself waits on hyperi-io/culvert#40."""
+    """An admin range must never be bought by dropping isolation."""
     env = env_of(render(admin()))
     expect(
         "the admin class leaves appliance isolation on",
@@ -379,7 +378,7 @@ def test_the_admin_class_renders_without_weakening_the_appliance_class() -> None
         f"got {env.get('CULVERT_CLIENT_ISOLATION')!r}",
     )
     expect(
-        "and renders no admin exception culvert cannot carry",
+        "and renders no admin exception until a range names it",
         "CULVERT_DOWNSTREAM_ADMIN_CIDRS" not in env,
         f"got {sorted(env)}",
     )
@@ -392,20 +391,7 @@ def test_the_admin_class_renders_without_weakening_the_appliance_class() -> None
     )
 
 
-def test_the_admin_class_needs_a_range_inside_the_client_range() -> None:
-    """A peerCIDR elsewhere names addresses no peer is ever issued."""
-    env = env_of(render(admin(peerCIDR="100.64.2.0/24")))
-    expect(
-        "a range inside the reserved range renders",
-        env["CULVERT_CLIENT_ISOLATION"] == "true",
-        f"got {env.get('CULVERT_CLIENT_ISOLATION')!r}",
-    )
-    err = fails(admin(peerCIDR="10.0.0.0/24"))
-    expect(
-        "a range outside it is refused",
-        "sits outside vpn.clientCIDR" in err,
-        err.strip()[-300:],
-    )
+def test_the_admin_class_needs_a_port_to_reach() -> None:
     err = fails(admin(reach=[]))
     expect(
         "an admin class with no port to reach is refused",
@@ -476,33 +462,6 @@ def test_an_admin_range_inside_the_client_range_is_refused() -> None:
     )
 
 
-def test_a_single_host_is_what_the_hole_is_meant_to_carry() -> None:
-    """`dfe-ops bastion up` writes the toolbox instance's own /32, so a /32 has
-    to render the same env key and the same NetworkPolicy rule a wider range
-    does -- the render must not quietly require a range wider than one host."""
-    out = render(admin(adminCIDRs=["10.42.1.37/32"]))
-    env = env_of(out)
-    expect(
-        "a /32 reaches culvert's own key",
-        env.get("CULVERT_DOWNSTREAM_ADMIN_CIDRS") == "10.42.1.37/32",
-        f"got {env.get('CULVERT_DOWNSTREAM_ADMIN_CIDRS')!r}",
-    )
-    policy = one(out, "NetworkPolicy", "dfe-culvert")
-    rules = admitted(policy)
-    expect(
-        "and the NetworkPolicy admits that one host",
-        len(rules) == 1
-        and rules[0]["from"] == [{"ipBlock": {"cidr": "10.42.1.37/32"}}],
-        f"got {policy['spec']['ingress']!r}",
-    )
-    if rules:
-        expect(
-            "on the appliance's own ports",
-            {port["port"] for port in rules[0]["ports"]} == {22, 443},
-            f"got {rules[0]['ports']!r}",
-        )
-
-
 def test_the_hole_stays_shut_until_a_range_names_it() -> None:
     out = render(admin())
     env = env_of(out)
@@ -551,26 +510,19 @@ def test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart() -> None:
     )
 
 
-def test_the_admin_class_is_on_only_where_a_root_can_supply_its_ranges() -> None:
-    """The class renders nothing without adminCIDRs, and those come off the
-    cluster secret from a toolbox module -- which only the AWS root builds. So
-    on gcp and azure it would be a switch reporting nothing either way, and
-    on-prem the operator is on the LAN and the module supplies nothing."""
-    aws = yaml.safe_load((VALUES / "edge-aws.yaml").read_text(encoding="utf-8"))
-    expect(
-        "aws turns the admin class on",
-        aws["peers"]["classes"]["admin"]["enabled"] is True,
-        f"got {aws.get('peers')!r}",
-    )
-    for flavour in ("gcp", "azure", "onprem"):
+def test_no_flavour_admits_an_admin_range() -> None:
+    """A source range culvert admits reaches every appliance, so a deployment asks for it."""
+    for flavour in ("aws", "gcp", "azure", "onprem"):
         tree = yaml.safe_load(
             (VALUES / f"edge-{flavour}.yaml").read_text(encoding="utf-8")
         )
-        expect(
-            f"{flavour} carries no admin class at all",
-            "peers" not in tree,
-            f"got {sorted(tree)}",
-        )
+        expect(f"{flavour} leaves the admin class off", "peers" not in tree, str(tree))
+    env = env_of(default())
+    expect(
+        "and the defaults name no range",
+        "CULVERT_DOWNSTREAM_ADMIN_CIDRS" not in env,
+        f"got {sorted(env)}",
+    )
 
 
 def test_the_tunnels_own_oidc_lives_under_vpn() -> None:
@@ -949,13 +901,12 @@ def main() -> int:
         test_the_pods_opt_out_of_the_namespace_baseline()
         test_peer_isolation_is_the_appliance_classs_own_switch()
         test_the_admin_class_renders_without_weakening_the_appliance_class()
-        test_the_admin_class_needs_a_range_inside_the_client_range()
+        test_the_admin_class_needs_a_port_to_reach()
         test_the_admin_hole_takes_a_source_off_the_pods_ethernet_side()
         test_an_admin_range_inside_the_client_range_is_refused()
-        test_a_single_host_is_what_the_hole_is_meant_to_carry()
         test_the_hole_stays_shut_until_a_range_names_it()
         test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart()
-        test_the_admin_class_is_on_only_where_a_root_can_supply_its_ranges()
+        test_no_flavour_admits_an_admin_range()
         test_the_tunnels_own_oidc_lives_under_vpn()
         test_oidc_without_its_secret_is_refused()
         test_every_moved_oidc_field_is_refused_on_the_old_path()

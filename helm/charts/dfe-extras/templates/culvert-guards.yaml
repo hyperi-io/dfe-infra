@@ -46,17 +46,7 @@ on a Service type that does not filter. This file emits no object.
 {{- fail "culvert: peers.classes.admin.enabled is true with peers.classes.appliance.isolation false. That reaches an appliance by opening every appliance to every other one -- keep isolation true, or turn the admin class off." }}
 {{- end }}
 {{- if and $admin.enabled (not $admin.reach) }}
-{{- fail "culvert: peers.classes.admin.enabled is true with an empty peers.classes.admin.reach. Name the appliance ports the admin peer may initiate to (22 and 443 by default), or turn the admin class off." }}
-{{- end }}
-{{- if $admin.peerCIDR }}
-{{- $adminParts := splitList "/" $admin.peerCIDR }}
-{{- $adminOctets := splitList "." (index $adminParts 0) }}
-{{- if or (ne (len $adminParts) 2) (ne (len $adminOctets) 4) }}
-{{- fail (printf "culvert: peers.classes.admin.peerCIDR %q is not an IPv4 CIDR." $admin.peerCIDR) }}
-{{- end }}
-{{- if ne (printf "%s.%s" (index $adminOctets 0) (index $adminOctets 1)) (include "dfe-extras.culvert.clientPrefix" .) }}
-{{- fail (printf "culvert: peers.classes.admin.peerCIDR %q sits outside vpn.clientCIDR %q, so no peer is ever issued an address in it." $admin.peerCIDR .Values.vpn.clientCIDR) }}
-{{- end }}
+{{- fail "culvert: peers.classes.admin.enabled is true with an empty peers.classes.admin.reach. Name the appliance ports an admin may initiate to (22 and 443 by default), or turn the admin class off." }}
 {{- end }}
 {{- range $cidr := $admin.adminCIDRs }}
 {{- $parts := splitList "/" $cidr }}

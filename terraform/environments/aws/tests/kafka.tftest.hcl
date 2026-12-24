@@ -246,7 +246,6 @@ override_module {
     instance_id          = ""
     ssm_session_document = ""
     targets              = {}
-    admin_cidr           = ""
     security_group_id    = ""
     iam_role_name        = ""
   }
@@ -315,7 +314,7 @@ variables {
 
   storage_class = "gp3"
 
-  edge       = { enabled = false, tunnel = { client_cidr = "100.64.0.0/10" } }
+  edge       = { enabled = false }
   cloudtrail = { enabled = false }
 
   kafka = {

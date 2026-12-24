@@ -35,10 +35,4 @@ pki:
 
 # persistence.enabled is set in layer2-edge.yaml, not here.
 
-peers:
-  classes:
-    admin:
-      # The reach-back for dfe-ops bastion hub. See docs/deployment/values-clouds-edge.md#aws-edge.
-      enabled: true
-
 # Tier 2 and tier 3 have no key here. See docs/deployment/values-clouds-edge.md#edge-flavour-files.
