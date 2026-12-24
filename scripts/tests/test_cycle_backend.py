@@ -14,6 +14,7 @@
 python3 -m pytest scripts/tests/test_cycle_backend.py -q
 """
 
+import itertools
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ SCRIPTS = REPO_ROOT / "scripts"
 EXAMPLE = REPO_ROOT / "deployment.example.yaml"
 
 sys.path.insert(0, str(SCRIPTS))
+import cloud_run  # noqa: E402
 import cycle_backend  # noqa: E402
 import render_dial  # noqa: E402
 from test_render_dial_tofu import DIAL  # noqa: E402
@@ -97,6 +99,55 @@ def test_the_merge_keeps_every_key_the_overlay_does_not_name(tmp_path: Path) -> 
     assert after["kafka"].pop("msk")
     after["kafka"]["provider"] = "strimzi"
     assert after == before
+
+
+# STRIMZI_DIAL leaves these empty, and each is a name an account holds once.
+OPTIONAL_NAMES = """
+registry_cache:
+  namespace: dfe-cache
+
+edge:
+  product:
+    domain: dfe.example.com
+"""
+
+
+@pytest.mark.parametrize("extra", ["", OPTIONAL_NAMES], ids=["defaults", "named"])
+def test_two_run_names_leave_two_deployments_no_name_in_common(
+    tmp_path: Path, extra: str
+) -> None:
+    runs = []
+    for run in ("", "r1", "r2"):
+        path = write(tmp_path, STRIMZI_DIAL + extra)
+        cycle_backend.apply(path, "default", {}, run)
+        dial = parse_dial(path.read_text(encoding="utf-8"))
+        runs.append((dial, render_dial._tofu_vars(dial)[1]))
+    for (one, vars_one), (other, vars_other) in itertools.combinations(runs, 2):
+        assert cloud_run.shared_names(vars_one, vars_other) == []
+        assert vars_one["state"]["key"] != vars_other["state"]["key"]
+        for zone in cycle_backend.ZONES:
+            assert not at(one, zone) or at(one, zone) != at(other, zone), zone
+
+
+def test_a_run_name_moves_names_and_nothing_else(tmp_path: Path) -> None:
+    path = write(tmp_path, STRIMZI_DIAL)
+    changed = cycle_backend.apply(path, "default", {}, "r1")
+    assert changed == ["metadata.name", "secrets.ref", "state.key", "dns.public_zone"]
+
+
+@pytest.mark.parametrize("name", ["R1", "r_1", "-r1", "r1-", "a" * 13, "r1.x"])
+def test_a_run_name_that_is_no_dns_label_is_refused(tmp_path: Path, name: str) -> None:
+    path = write(tmp_path, STRIMZI_DIAL)
+    with pytest.raises(cycle_backend.BackendError, match="run name"):
+        cycle_backend.apply(path, "default", {}, name)
+    assert path.read_text(encoding="utf-8") == STRIMZI_DIAL
+
+
+def test_the_default_secrets_path_is_the_roots_own() -> None:
+    main = (REPO_ROOT / "terraform/environments/aws/main.tf").read_text(
+        encoding="utf-8"
+    )
+    assert f'project = "{cloud_run.SECRETS_PROJECT}"' in main
 
 
 def test_the_msk_overlay_is_the_shape_the_example_dial_documents() -> None:

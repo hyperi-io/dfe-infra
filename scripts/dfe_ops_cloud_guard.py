@@ -33,10 +33,11 @@ cloud-preflight reads and never writes. It REFUSES (exit 2) when:
   (c) run-tagged resources whose expiry has already passed exist in the region
       -- a previous run left them, and it prints the cloud_sweep command that
       removes them;
-  (d) a run is unfinished: a run record exists under the state prefix, or a
-      run-tagged resource in the region has not yet expired. A run's names come
-      from its dial, so applying the dial again stops on AlreadyExists after
-      paying for part of a deployment;
+  (d) a run that shares a name with this one is unfinished: its run record is
+      under the state prefix, or a resource it tagged in the region has not yet
+      expired. A run's names come from its dial, so applying the dial again stops
+      on AlreadyExists after paying for part of a deployment.
+      `cycle_backend.py --run-name` gives a second run names of its own;
   (e) a command bootstrap.sh or destroy.sh runs is not on the PATH the run's
       children get (bootstrap/check_tools.py names them). The deploy would
       otherwise stop at it after `tofu apply` had built the cluster.
@@ -996,6 +997,9 @@ class AwsGuard:
         """Every run record under the prefix; a record goes only when its run's destroy succeeds."""
         return cloud_sweep.list_run_record_keys(bucket, region, prefix)
 
+    def run_record(self, bucket: str, region: str, key: str) -> dict[str, object]:
+        return cloud_sweep.read_run_record(bucket, region, key)
+
     def put_record(self, bucket: str, region: str, key: str, body: str) -> None:
         with tempfile.TemporaryDirectory(prefix="dfe-run-record-") as scratch:
             path = private_file.write_private(Path(scratch) / "run.json", body)
@@ -1320,8 +1324,8 @@ def _run_resource_checks(
     else:
         report.add("(c) expired run resources", True, "none in this region")
 
-    # (d) no other run is still up, since an apply sharing its names would stop on AlreadyExists after
-    # paying for part of a deployment. A run tag with no readable expiry is never swept, so it counts here.
+    # (d) no other run that shares a name with this one is still up, since the apply would stop on AlreadyExists
+    # after paying for part of a deployment. A run tag with no readable expiry is never swept, so it counts here.
     live = [
         (
             r,
@@ -1341,7 +1345,8 @@ def _run_resource_checks(
             "(d) unfinished runs", False, f"could not list the run records: {exc}"
         )
         return
-    held = [f"run record {key}" for key in records]
+    held, apart = _runs_apart(config, guard, records)
+    live = [(r, note) for r, note in live if r.tags.get(config.keys.run) not in apart]
     if live:
         held.append(_resource_names([r for r, _ in live], [note for _, note in live]))
     # The tagging API lists these after AWS deleted them, so they hold no run up.
@@ -1359,8 +1364,39 @@ def _run_resource_checks(
             "it, run `tofu destroy` against its state, or let the reaper remove it once it expires",
         )
     else:
-        clear = f"no run record under {config.state_prefix}/, no live run resources{dropped}"
+        clear = (
+            f"up under other names: {', '.join(sorted(apart))}{dropped}"
+            if apart
+            else f"no run record under {config.state_prefix}/, no live run resources{dropped}"
+        )
         report.add("(d) unfinished runs", True, clear)
+
+
+def _runs_apart(
+    config: GuardConfig, guard, records: list[str]
+) -> tuple[list[str], set[str]]:
+    """Why each unfinished run holds this one up, and the ids of those that share no name with it.
+
+    A record that cannot be read or trusted says nothing about its run's names, so
+    it holds this one up.
+    """
+    held: list[str] = []
+    apart: set[str] = set()
+    for key in records:
+        try:
+            record = guard.run_record(config.state_bucket, config.state_region, key)
+        except (cloud_sweep.CloudSweepError, ValueError) as exc:
+            held.append(f"run record {key} (unreadable: {exc})")
+            continue
+        if not isinstance(record, dict) or cloud_run.record_problems(
+            record, bucket=config.state_bucket, prefix=config.state_prefix
+        ):
+            held.append(f"run record {key} (not one this guard wrote)")
+        elif shared := cloud_run.shared_names(config.tfvars, record["tfvars"]):
+            held.append(f"run record {key} (the same {', '.join(shared)})")
+        else:
+            apart.add(str(record["run_id"]))
+    return held, apart
 
 
 def _resource_names(

@@ -277,6 +277,38 @@ def state_key(prefix: str, run_id: str) -> str:
     return f"{validate_state_prefix(prefix)}/{validate_run_id(run_id)}/{STATE_OBJECT}"
 
 
+# The secrets path's first segment when a dial names no secrets.ref: `project` in terraform/environments/aws/main.tf.
+SECRETS_PROJECT = "dfe"
+
+
+def account_names(tfvars: Mapping[str, object]) -> dict[str, str]:
+    """The names a deployment claims that one account can hold only once, by kind."""
+
+    def text(*path: str) -> str:
+        node: object = tfvars
+        for key in path:
+            node = node.get(key) if isinstance(node, Mapping) else None
+        return str(node or "")
+
+    names = {
+        "deployment name": text("name"),
+        "secrets path": text("secrets", "ref") or f"{SECRETS_PROJECT}/{text('env')}",
+        "registry cache namespace": text("registry_cache", "namespace") or text("name"),
+        "public zone": text("dns", "public_zone"),
+    }
+    return {kind: name for kind, name in names.items() if name}
+
+
+def shared_names(one: Mapping[str, object], other: Mapping[str, object]) -> list[str]:
+    """Every name two deployments' tfvars both claim, as `<kind> <name>`."""
+    theirs = account_names(other)
+    return [
+        f"{kind} {name}"
+        for kind, name in account_names(one).items()
+        if theirs.get(kind) == name
+    ]
+
+
 def record_key(prefix: str, run_id: str) -> str:
     """The run record's object key, beside that run's state."""
     return f"{validate_state_prefix(prefix)}/{validate_run_id(run_id)}/{RECORD_OBJECT}"
