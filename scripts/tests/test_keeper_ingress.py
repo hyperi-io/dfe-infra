@@ -226,7 +226,9 @@ def test_data_ingress_leaves_keeper_to_the_operator() -> None:
 def test_an_empty_opt_out_selects_every_pod() -> None:
     """The store's namespace still leaves the DocumentDB instances out (documentdbAccess)."""
     for ns, policy in sorted(
-        data_ingress(render_policies("operatorIngressScoped=null")).items()
+        data_ingress(
+            render_policies("operatorIngressScoped=null", "redpandaAccess=null")
+        ).items()
     ):
         selector = policy["spec"]["podSelector"]
         if ns == STORE_NS:
