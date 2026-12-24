@@ -390,6 +390,7 @@ spec:
   - dfe-loader.dfe
   - dfe-loader.dfe.svc
   - dfe-loader.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

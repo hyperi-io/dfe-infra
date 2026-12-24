@@ -564,6 +564,9 @@ apiVersion: v1
 data:
   DFE_CONFIG_DIR: /config
   DFE_ENGINE_API_FORWARDED_ALLOW_IPS: 198.18.0.0/16
+  DFE_ENGINE_API_TLS_CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_ENGINE_API_TLS_KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_ENGINE_API_TLS_PROFILE: cnsa2
   DFE_ENGINE_APP_CATALOGUE_FILE: /etc/dfe-engine/catalogue/apps.yaml
   DFE_ENGINE_APP_CONTRACT_DIR: /etc/dfe-engine/content/contract
   DFE_ENGINE_AUTH_DIR: /config/auth
@@ -1222,6 +1225,7 @@ spec:
   - dfe-engine.dfe
   - dfe-engine.dfe.svc
   - dfe-engine.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

@@ -205,8 +205,8 @@ inClusterTls:
   grpc: true
   # The collector's OTLP/gRPC port, 4317. Its HTTP port, 4318, stays plain.
   otlp: true
-  # The engine API and dfe-hyperdx API listeners.
-  engine: false
+  engine: true
+  # Off until dfe-hyperdx's API serves TLS.
   hyperdx: false
 
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.

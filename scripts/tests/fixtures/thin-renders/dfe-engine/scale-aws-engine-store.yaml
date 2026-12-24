@@ -553,6 +553,9 @@ data:
   DFE_ENGINE_API_FORWARDED_ALLOW_IPS: 198.18.0.0/16
   DFE_ENGINE_API_KAFKA__TLS__CA_PATHS: /etc/dfe-kafka-ca/ca.crt
   DFE_ENGINE_API_KAFKA__TLS__TRUST: bundle
+  DFE_ENGINE_API_TLS_CERT_FILE: /etc/dfe-tls/tls.crt
+  DFE_ENGINE_API_TLS_KEY_FILE: /etc/dfe-tls/tls.key
+  DFE_ENGINE_API_TLS_PROFILE: cnsa2
   DFE_ENGINE_APP_CATALOGUE_FILE: /etc/dfe-engine/catalogue/apps.yaml
   DFE_ENGINE_APP_CONTRACT_DIR: /etc/dfe-engine/content/contract
   DFE_ENGINE_AUTH_DIR: /config/auth
@@ -1103,6 +1106,42 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: dfe-clickhouse-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-engine-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-engine
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-engine>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-engine-tls
+spec:
+  commonName: dfe-engine
+  dnsNames:
+  - dfe-engine
+  - dfe-engine.dfe
+  - dfe-engine.dfe.svc
+  - dfe-engine.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-engine-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth
 ---
 apiVersion: external-secrets.io/v1
 kind: ClusterExternalSecret

@@ -16,7 +16,7 @@ The deployed dfe-ui Application takes its namespace and posture from the cluster
 secret, and a deployer names an engine elsewhere in its instance values, through
 config.internalApiUrl or the env itself. HYPERDX_URL, the embedded HyperDX the
 console frames, follows config.hyperdxUrl and config.hyperdxHostname the same way.
-With inClusterTls.engine on, the URL is https and Node trusts the in-cluster CA.
+The URL is https and Node trusts the in-cluster CA, or plain http with inClusterTls.engine off.
 
     python3 -m pytest scripts/tests/test_ui_engine_url.py -q
 
@@ -36,13 +36,13 @@ def _internal_api_url(namespace: str, env: str, overlay: dict | None = None) -> 
 
 def test_the_engine_is_found_in_the_release_namespace_not_one_built_from_env() -> None:
     assert _internal_api_url("dfe-local", "test") == (
-        "http://dfe-engine.dfe-local.svc.cluster.local:8000"
+        "https://dfe-engine.dfe-local.svc.cluster.local:8000"
     )
 
 
 def test_a_namespace_matching_the_env_convention_still_resolves() -> None:
     assert _internal_api_url("dfe-prod", "prod") == (
-        "http://dfe-engine.dfe-prod.svc.cluster.local:8000"
+        "https://dfe-engine.dfe-prod.svc.cluster.local:8000"
     )
 
 
@@ -60,13 +60,8 @@ def test_config_internal_api_url_names_an_engine_elsewhere() -> None:
     )
 
 
-ENGINE_TLS = {"inClusterTls": {"engine": True, "issuerRef": {"name": "example-ca"}}}
-
-
-def test_the_engine_hop_turns_the_url_https_and_trusts_the_in_cluster_ca() -> None:
-    docs = render_app(
-        "dfe-ui", "slim", "local", namespace="dfe-local", overlay=ENGINE_TLS
-    )
+def test_the_ui_trusts_the_in_cluster_ca_for_the_engine() -> None:
+    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local")
     env = effective_env(docs, "Deployment/dfe-ui")
     assert (
         env["INTERNAL_API_URL"] == "https://dfe-engine.dfe-local.svc.cluster.local:8000"
@@ -77,8 +72,13 @@ def test_the_engine_hop_turns_the_url_https_and_trusts_the_in_cluster_ca() -> No
 
 
 def test_without_the_engine_hop_no_ca_is_named_and_no_cert_is_issued() -> None:
-    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local")
-    assert "NODE_EXTRA_CA_CERTS" not in effective_env(docs, "Deployment/dfe-ui")
+    off = {"inClusterTls": {"engine": False}}
+    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local", overlay=off)
+    env = effective_env(docs, "Deployment/dfe-ui")
+    assert env["INTERNAL_API_URL"] == (
+        "http://dfe-engine.dfe-local.svc.cluster.local:8000"
+    )
+    assert "NODE_EXTRA_CA_CERTS" not in env
     assert not [d for d in docs if d["kind"] == "Certificate"]
 
 

@@ -310,6 +310,7 @@ spec:
   - dfe-fetcher.dfe
   - dfe-fetcher.dfe.svc
   - dfe-fetcher.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer

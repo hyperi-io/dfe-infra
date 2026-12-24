@@ -39,6 +39,7 @@ from dfe_suite.rebuild import (
     _gate_features,
     _release_timeout,
     _relock,
+    _relock_detached,
     _suite_node,
 )
 from dfe_suite.repos import remove_worktree, walk_worktree
@@ -715,6 +716,22 @@ class RustRebuildFailureTests(OnPathTestCase):
                     _relock(self.repo, "scalo", "2.14.34")
                 assert stderr.splitlines()[0] in str(raised.value)
                 assert self._calls().count("update -p arc-swap") <= 1
+
+    def test_a_detached_lock_moves_and_one_without_the_crate_resolves(self) -> None:
+        _git(self.repo, "init", "-q")
+        for tracked, crate in (("", "scalo"), ("fuzz", "scalo"), ("ci", "scalo-x")):
+            (self.repo / tracked).mkdir(exist_ok=True)
+            lock = self.repo / tracked / "Cargo.lock"
+            lock.write_text(f'name = "{crate}"\n', encoding="utf-8")
+        _git(self.repo, "add", "-A")
+        self._cargo('basename "$PWD" >> "$0.calls"\n')
+        _relock_detached(self.repo, "scalo", "2.14.34")
+        assert self._calls() == [
+            "metadata --format-version 1",
+            "ci",
+            "update -p scalo --precise 2.14.34",
+            "fuzz",
+        ]
 
     def test_a_failed_emit_names_a_compile_error_as_one(self) -> None:
         cases = [

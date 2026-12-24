@@ -450,6 +450,7 @@ spec:
   - dfe-transform-vector.dfe
   - dfe-transform-vector.dfe.svc
   - dfe-transform-vector.dfe.svc.cluster.local
+  - localhost
   issuerRef:
     group: cert-manager.io
     kind: ClusterIssuer
