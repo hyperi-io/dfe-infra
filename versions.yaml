@@ -20871,15 +20871,15 @@ stacks:
     # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
-      dfe-engine: "v1.22.97-rc.1"
-      dfe-ui: "v1.7.50-rc.1"
-      dfe-receiver: "v1.15.75-rc.1"
-      dfe-loader: "v1.18.79-rc.1"
-      dfe-archiver: "v1.7.57-rc.1"
-      dfe-fetcher: "v1.4.64-rc.1"
-      dfe-transform-vrl: "v1.1.54-rc.1"
-      dfe-transform-vector: "v1.0.71-rc.1"
-      dfe-transform-elastic: "v1.1.38-rc.1"
+      dfe-engine: "v1.22.97-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.32.55. Our own release, so no cooldown.
+      dfe-ui: "v1.7.50-rc.1"  # 2026-12-24, the console image on Ubuntu 26.04. Our own release, so no cooldown.
+      dfe-receiver: "v1.15.75-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-loader: "v1.18.79-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-archiver: "v1.7.57-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-fetcher: "v1.4.64-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-transform-vrl: "v1.1.54-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-transform-vector: "v1.0.71-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
+      dfe-transform-elastic: "v1.1.38-rc.1"  # 2026-12-24, on grippo 0.5.10 and scalo 2.14.86. Our own release, so no cooldown.
       # dfe-transform-wasm: "2.2.0"
       # dfe-transform-splack: "2.2.0"
       culvert: "v2.1.36"            # 2026-12-24, several WireGuard pods, and WireGuard starts under Ubuntu 26.04 AppArmor.
@@ -20954,14 +20954,14 @@ stacks:
       dfe-schemas: "v0.2.34"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
       dfe-deploy: "v1.0.68"
-      dfe-docker: "v1.0.18"
-      dfe-hyperdx: "v0.3.30-rc.1"
+      dfe-docker: "v1.0.18"  # 2026-12-23, keeps log bodies searchable on ClickHouse 26.8. Our own release, so no cooldown.
+      dfe-hyperdx: "v0.3.30-rc.1"  # 2026-12-24, opens a detection that reads several JSON fields. Our own release, so no cooldown.
 
     # The dfe-toolbox operator shell images (docker/dfe-toolbox/), not part of the deployed stack.
     # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.
     toolbox:
       # renovate: datasource=docker depName=ghcr.io/hyperi-io/dfe-toolbox-base
-      dfe-toolbox: "v1.0.11"
+      dfe-toolbox: "v1.0.11"  # Built from this block's pins. A family tag never moves, so a moved pin takes a new one.
       # renovate: datasource=docker depName=debian
       debian: "trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
       # renovate: datasource=github-releases depName=kubernetes/kubernetes
