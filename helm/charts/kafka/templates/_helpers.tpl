@@ -111,6 +111,19 @@ true
 {{- if and (has .Values.kafka.mode (list "single" "cluster")) (dig "tls" "bootstrapServers" "" .Values.kafka) -}}true{{- end -}}
 {{- end }}
 
+{{/* The cnsa2 key-exchange groups this image's Java has. Java leaves SecP384r1MLKEM1024 off until it is named. */}}
+{{- define "dfe-kafka.tlsGroups" -}}
+SecP384r1MLKEM1024,secp384r1
+{{- end }}
+
+{{/* The groups on every listener of a Strimzi node pool. */}}
+{{- define "dfe-kafka.jvmOptions" -}}
+jvmOptions:
+  javaSystemProperties:
+    - name: jdk.tls.namedGroups
+      value: {{ include "dfe-kafka.tlsGroups" . }}
+{{- end }}
+
 {{/* The single broker's one client listener: SASL_SSL on 9093, or SASL_PLAINTEXT on 9092 where kafka.tls names no TLS listener. */}}
 {{- define "dfe-kafka.singleListener" -}}
 {{- if include "dfe-kafka.ownTls" . -}}
