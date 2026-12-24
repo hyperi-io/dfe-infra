@@ -86,6 +86,7 @@ PROTOCOL = "OTEL_EXPORTER_OTLP_PROTOCOL"
 OTLP_HTTP: dict[str, list[str]] = {
     "dfe-engine": ["http/protobuf"],
     "dfe-ui": ["http/protobuf"],
+    "culvert": ["http/protobuf"],
     "dfe-hyperdx": [],
 }
 

@@ -163,6 +163,8 @@ spec:
           value: http/protobuf
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: ''
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: http/protobuf
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
