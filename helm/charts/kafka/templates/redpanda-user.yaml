@@ -13,7 +13,7 @@ metadata:
     # The operator won't change spec.cluster on a live User, so Argo CD deletes a changed one and makes it again.
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 spec:
-  # By reference, so the operator syncs the user again once the brokers are up. Dialled by address, a user made before them never syncs.
+  # By reference, so the operator syncs the user again once the brokers are up. Dialled by address, a user made before them waits out its retry backoff, 11 minutes on kind.
   cluster:
     clusterRef:
       name: {{ .Values.kafka.name }}

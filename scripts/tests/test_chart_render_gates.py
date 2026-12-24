@@ -270,7 +270,7 @@ def test_the_redpanda_cluster_turns_off_both_enterprise_balancers() -> None:
 
 
 def test_the_redpanda_user_finds_its_cluster_by_name() -> None:
-    """Given addresses instead, a user made before the brokers are up never syncs."""
+    """Given addresses instead, a user made before the brokers waits out the operator's backoff."""
     docs = render(KAFKA, *REDPANDA_CLUSTER)
     user = next(d for d in docs if d["kind"] == "User")
     cluster = next(d for d in docs if d["kind"] == "Redpanda")
