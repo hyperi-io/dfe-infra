@@ -4,7 +4,8 @@
 #  Purpose:      Prove preflight's storage verdict agrees with what bootstrap
 #                does: a fresh EKS cluster with only gp2 passes, because
 #                bootstrap creates the named class there, while the same
-#                missing class off AWS is still refused.
+#                missing class off AWS is still refused. And that Redpanda on
+#                scale is told when it has fewer nodes than brokers.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -51,6 +52,29 @@ def test_a_missing_named_class_off_aws_is_refused() -> None:
 def test_a_missing_named_class_with_no_cloud_is_refused() -> None:
     level, _ = verdict("fast-ssd", "", ["local-path"], [])
     expect("on-prem with the wrong class fails", level == "fail", f"got {level}")
+
+
+CONTROL_PLANE = {"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}
+BROKER_POOL = {
+    "key": "dfe.hyperi.io/workload",
+    "value": "kafka-broker",
+    "effect": "NoSchedule",
+}
+
+
+def test_each_redpanda_broker_needs_a_node_it_can_take() -> None:
+    for name, specs, level, count in (
+        ("three", [{}, {}, {}], "ok", 3),
+        ("broker pool", [{"taints": [BROKER_POOL]}] * 3, "ok", 3),
+        ("one", [{}], "warn", 1),
+        ("cordoned", [{}, {}, {"unschedulable": True}], "warn", 2),
+        ("control plane", [{}, {}, {"taints": [CONTROL_PLANE]}], "warn", 2),
+        ("none", [], "warn", 0),
+    ):
+        nodes = [{"spec": spec} for spec in specs]
+        said, msg = dfeops._redpanda_nodes_verdict(3, nodes)
+        held = said == level and f"redpanda: {count} node(s)" in msg
+        expect(f"{name}: {level} on {count} node(s)", held, f"got {said}: {msg}")
 
 
 def test_an_existing_named_class_passes() -> None:
