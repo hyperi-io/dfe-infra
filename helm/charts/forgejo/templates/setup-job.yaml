@@ -69,6 +69,7 @@ spec:
               # a branch already carries it and layer2-data never syncs without it.
               # A deploy repo's own copy stands, unless it is the empty one an
               # earlier run seeded and this run has a resolved file to put there.
+              yaml_body() { sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d'; }
               for path in "${SIZING_SEED_DIR}"/*; do
                 [ -f "${path}" ] || continue
                 file="sizing/$(basename "${path}")"
@@ -76,8 +77,8 @@ spec:
                 sha=$(curl -s -u "$AUTH" "$API/${file}?ref=${BRANCH}" \
                   | grep -o '"sha":"[^"]*"' | head -1 | cut -d'"' -f4)
                 if [ -n "${sha}" ]; then
-                  if [ "$(curl -s -u "$AUTH" "$REPO_API/raw/${file}?ref=${BRANCH}")" != "{}" ] \
-                    || [ "$(cat "${path}")" = "{}" ]; then
+                  if [ "$(curl -s -u "$AUTH" "$REPO_API/raw/${file}?ref=${BRANCH}" | yaml_body)" != "{}" ] \
+                    || [ "$(yaml_body < "${path}")" = "{}" ]; then
                     echo "  ${file} already in the deploy repo -- left as it is"
                     continue
                   fi

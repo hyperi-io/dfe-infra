@@ -1597,6 +1597,16 @@ fi
 
 echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
+# Argo CD runs a hook on a sync alone, so a Forgejo with nothing out of sync is asked for one.
+dfe_resync_forgejo() {
+  local app
+  for app in $(kubectl -n argocd get applications -o name | grep '/forgejo-' || true); do
+    if [[ "$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')" == "Synced" ]]; then
+      kubectl -n argocd patch "${app}" --type merge -p \
+        '{"operation":{"initiatedBy":{"username":"dfe-bootstrap"},"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true"]}}}'
+    fi
+  done
+}
 # The triggers are in argocd-notifications.yaml. A project's annotation subscribes every app in it.
 dfe_argocd_notifications() {
   local trigger mark="-"
@@ -1682,6 +1692,11 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
     exit 1
   fi
   echo "  [ok] chart repo readable"
+
+  # The setup Job reads the sizing seed after a sync, and a Forgejo already Synced has none due.
+  if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]]; then
+    dfe_resync_forgejo
+  fi
 fi
 
 # NOTE: the deploy-repo app-of-apps is retired. The engine no longer authors Argo

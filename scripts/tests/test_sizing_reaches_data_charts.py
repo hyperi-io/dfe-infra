@@ -268,11 +268,12 @@ def test_a_deploy_repos_own_sizing_is_left_as_it_is(
     assert (job.repo / "sizing" / BASE).read_text(encoding="utf-8") == own
 
 
+@pytest.mark.parametrize("empty", ["{}\n", "## Written by a resolve.\n\n{}\n"])
 def test_a_resolved_sizing_replaces_the_empty_one_an_earlier_run_seeded(
-    tmp_path: Path, resolved: Path
+    tmp_path: Path, resolved: Path, empty: str
 ) -> None:
     job = run_job(
-        tmp_path, repo_files={f"sizing/{BASE}": "{}\n"}, sizing=_seed(resolved)
+        tmp_path, repo_files={f"sizing/{BASE}": empty}, sizing=_seed(resolved)
     )
     assert job.returncode == 0, job.output
     assert [w for w in job.writes if w["path"].startswith("sizing/")] == [
