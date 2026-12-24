@@ -46,7 +46,7 @@ metadata:
 ---
 apiVersion: v1
 binaryData:
-  config.yaml: YnVmZmVyOgogIG1lbW9yeV9saW1pdDogMApkZXN0aW5hdGlvbnM6CiAgZGVmYXVsdDogbG9hZGVyCmdycGM6CiAgYmluZF9hZGRyZXNzOiAwLjAuMC4wOjYwMDAKICBlbmFibGVkOiB0cnVlCmxvYWRlcjoKICBncnBjX2VuZHBvaW50OiBodHRwOi8vZGZlLWxvYWRlcjo2MDAwCiAgdHJhbnNwb3J0OiBncnBjCg==
+  config.yaml: YnVmZmVyOgogIG1lbW9yeV9saW1pdDogMApkZXN0aW5hdGlvbnM6CiAgZGVmYXVsdDogbG9hZGVyCmdycGM6CiAgYmluZF9hZGRyZXNzOiAwLjAuMC4wOjYwMDAKICBlbmFibGVkOiB0cnVlCmxvYWRlcjoKICBhZGRyZXNzOiBkZmUtbG9hZGVyOjYwMDAKICB0cmFuc3BvcnQ6IGdycGMK
 kind: ConfigMap
 metadata:
   labels:
@@ -158,7 +158,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b3bb32eb7a7ff5447bb8d5e8b093f4a4d7051ea652ee3965d099eb1b320ef9b4
+        checksum/config: 87bad352e92e47d07cfaa1cc597b14b3702586a50d32956b23482374356c641d
         prometheus.io/path: /metrics
         prometheus.io/port: '9090'
         prometheus.io/scrape: 'true'
@@ -191,7 +191,7 @@ spec:
         - name: APP_ENV
           value: dev
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -348,6 +348,9 @@ spec:
       - name: dfe-tls
         secret:
           defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
           optional: true
           secretName: dfe-receiver-tls
       - emptyDir:
@@ -398,7 +401,13 @@ spec:
 apiVersion: v1
 data:
   DFE_RECEIVER_DLQ_ENABLED: 'false'
+  DFE_RECEIVER_LOADER__GRPC_TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_RECEIVER_LOADER__GRPC_TLS__TRUST: bundle
   DFE_RECEIVER_MAX_BODY_SIZE: '8000000'
+  DFE_RECEIVER_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_RECEIVER_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_RECEIVER_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_RECEIVER_OTEL_TRACING__TLS__TRUST: bundle
 kind: ConfigMap
 metadata:
   labels:
@@ -410,3 +419,39 @@ metadata:
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
   name: dfe-receiver-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-receiver-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-receiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-receiver>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-receiver-tls
+spec:
+  commonName: dfe-receiver
+  dnsNames:
+  - dfe-receiver
+  - dfe-receiver.dfe
+  - dfe-receiver.dfe.svc
+  - dfe-receiver.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-receiver-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

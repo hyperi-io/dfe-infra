@@ -867,32 +867,21 @@ def test_a_tls_listener_turns_tls_on_in_every_app() -> None:
         expect(f"{app} renders {name}=SASL_SSL", got == "SASL_SSL", f"got {got!r}")
 
 
-# The direct transport's Push listeners serve plaintext where inClusterTls.grpc is off,
-# and the archiver and transforms have no listen_tls wiring, so each opts out.
-PLAINTEXT_ON_THE_DIRECT_TRANSPORT = {
-    "dfe-archiver": {"DFE_ARCHIVER_GRPC_ALLOW_INSECURE_TRANSPORT"},
-    "dfe-loader": {"DFE_LOADER_GRPC__ALLOW_INSECURE_TRANSPORT"},
-    "dfe-transform-elastic": {"DFE_TRANSFORM_ELASTIC_SOURCE_ALLOW_INSECURE_TRANSPORT"},
-    "dfe-transform-vector": {"DFE_TRANSFORM_VECTOR_SOURCE__ALLOW_INSECURE_TRANSPORT"},
-    "dfe-transform-vrl": {"DFE_TRANSFORM_VRL_SOURCE__ALLOW_INSECURE_TRANSPORT"},
-}
-
-
 def plaintext_flags(docs: list[dict], app: str) -> set[str]:
     """The allow_insecure_transport names an app renders true."""
     env = env_of(docs, app)
     return {n for n in env if "ALLOW_INSECURE_TRANSPORT" in n and env[n] == "true"}
 
 
-def test_only_a_plaintext_hop_the_chart_renders_allows_plaintext() -> None:
-    """The direct transport's plaintext Push listeners opt out, and the bus renders no opt-out."""
-    for scenario, wanted in ((BUS, {}), (DIRECT, PLAINTEXT_ON_THE_DIRECT_TRANSPORT)):
+def test_no_app_allows_plaintext() -> None:
+    """Every hop runs TLS on both transports (test_push_tls.py has the switch off)."""
+    for scenario in (BUS, DIRECT):
         for app in APPS:
             for at, docs in renders(app, scenario):
                 got = plaintext_flags(docs, app)
                 expect(
-                    f"{app} allows plaintext on exactly its plaintext hops [{at}]",
-                    got == wanted.get(app, set()),
+                    f"{app} opts out of no TLS [{at}]",
+                    got == set(),
                     f"got {sorted(got)}",
                 )
 
@@ -1191,6 +1180,20 @@ def test_the_ui_pushes_otlp_to_the_http_port() -> None:
             env.get("OTEL_EXPORTER_OTLP_PROTOCOL") == "http/protobuf",
             f"got {env.get('OTEL_EXPORTER_OTLP_PROTOCOL')!r}",
         )
+
+
+def test_every_engine_workload_pushes_otlp_to_the_http_port() -> None:
+    """scalo-py's TLS exporters are HTTP alone, so the engine and the two beside it use 4318."""
+    override = "https://otlp.example.com"
+    for overlay, wanted in (
+        (None, "http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"),
+        ({"otel": {"endpoint": override}}, override),
+    ):
+        docs = render_app("dfe-engine", *DIAL_CELL, overlay=overlay)
+        for name in ("dfe-engine", "dfe-hunt-runner", "dfe-keda-shim"):
+            env = env_of(docs, name)
+            assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == wanted, name
+            assert env["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/protobuf", name
 
 
 def network_policies() -> list[dict]:

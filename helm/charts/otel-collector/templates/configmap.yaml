@@ -21,6 +21,14 @@ data:
         protocols:
           grpc:
             endpoint: 0.0.0.0:4317
+            {{- if include "otel-collector.otlpTls" . }}
+            tls:
+              cert_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.crt
+              key_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.key
+              min_version: "1.3"
+              # A renewed certificate is served without a restart.
+              reload_interval: 5m
+            {{- end }}
           http:
             endpoint: 0.0.0.0:4318
       {{- if .Values.otel.ingress.enabled }}
@@ -199,6 +207,13 @@ data:
             # pushes the same metrics over OTLP with the pod as service.instance.id.
             - job_name: dfe-services
               scrape_interval: {{ .Values.clusterTelemetry.dfeServices.collectionInterval }}
+              {{- if include "otel-collector.hyperdxTls" . }}
+              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address, so the name comes from here.
+              tls_config:
+                ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
+                server_name: dfe-hyperdx
+                min_version: TLS13
+              {{- end }}
               kubernetes_sd_configs:
                 - role: pod
               relabel_configs:
@@ -222,6 +237,13 @@ data:
                   action: replace
                   regex: (.+)
                   target_label: __metrics_path__
+                {{- if include "otel-collector.hyperdxTls" . }}
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                  action: replace
+                  regex: dfe-hyperdx
+                  replacement: https
+                  target_label: __scheme__
+                {{- end }}
                 # The receiver maps `job` onto service.name, so setting it per pod
                 # is what gives each service its own ServiceName instead of one
                 # bucket named after the scrape job.
@@ -753,8 +775,7 @@ data:
     exporters:
       otlp/gateway:
         endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
-        tls:
-          insecure: true
+        {{- include "otel-collector.gatewayClientTls" . | nindent 8 }}
         # Bounded against this container's own memory limit.
         {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.daemonsetMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
         # A gateway refusing data (its own memory_limiter) or gone drops after

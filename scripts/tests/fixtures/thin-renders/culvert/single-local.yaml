@@ -155,11 +155,11 @@ spec:
         - name: CULVERT_OTEL_ENABLED
           value: 'true'
         - name: CULVERT_OTEL_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: CULVERT_OTEL_PROTOCOL
-          value: grpc
+          value: http/protobuf
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -343,7 +343,7 @@ spec:
       protocol: TCP
     to: []
   - ports:
-    - port: 4317
+    - port: 4318
       protocol: TCP
     to:
     - namespaceSelector:

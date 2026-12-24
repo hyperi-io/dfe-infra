@@ -36,7 +36,13 @@ secrets:
   seed-accounts:
     existingSecret: '{{ .Values.seedAuth.secretName }}'
 
+# OTLP over HTTP, so an otel.endpoint must name the collector's HTTP port. The hunt runner and keda shim follow (dfe-engine.otlpEnv).
+otel:
+  protocol: http/protobuf
+
 extraEnv:
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   # Optional: an engine with no gateway starts with no admin links.
   DFE_ENGINE_ADMIN_LINKS:
     valueFrom:

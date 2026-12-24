@@ -86,7 +86,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    configmap.reloader.stakater.com/reload: dfe-archiver-kafka-tls
+    configmap.reloader.stakater.com/reload: dfe-archiver-env
     reloader.stakater.com/auto: 'true'
   labels:
     app.kubernetes.io/instance: dfe-archiver-default-in-cluster
@@ -163,7 +163,7 @@ spec:
         - name: DFE_ARCHIVER_SPOOL_DIR
           value: /var/spool/dfe/archiver
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -205,8 +205,7 @@ spec:
               optional: true
         envFrom:
         - configMapRef:
-            name: dfe-archiver-kafka-tls
-            optional: true
+            name: dfe-archiver-env
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -397,6 +396,10 @@ spec:
 apiVersion: v1
 data:
   DFE_ARCHIVER_KAFKA_TLS_CA_PATHS: /etc/dfe-kafka-ca/ca.crt
+  DFE_ARCHIVER_METRICS__OTEL__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_ARCHIVER_METRICS__OTEL__TLS__TRUST: bundle
+  DFE_ARCHIVER_OTEL_TRACING__TLS__CA_PATHS: /etc/dfe-tls/ca.crt
+  DFE_ARCHIVER_OTEL_TRACING__TLS__TRUST: bundle
 kind: ConfigMap
 metadata:
   labels:
@@ -407,4 +410,40 @@ metadata:
     app.kubernetes.io/version: <pin:apps.dfe-archiver>
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
-  name: dfe-archiver-kafka-tls
+  name: dfe-archiver-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-archiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-archiver>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-archiver-tls
+spec:
+  commonName: dfe-archiver
+  dnsNames:
+  - dfe-archiver
+  - dfe-archiver.dfe
+  - dfe-archiver.dfe.svc
+  - dfe-archiver.dfe.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-archiver-tls
+  usages:
+  - digital signature
+  - server auth
+  - client auth

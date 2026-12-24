@@ -28,9 +28,16 @@ telemetry:
     {{- $ep = printf "%s://%s" (ternary "https" "http" ((.Values.otel | default dict).tls | default false)) $ep -}}
     {{- end -}}
     {{- $ep -}}
+  # "true" where the collector DFE deploys serves TLS on 4317, by dfe-extras.inClusterTls's rule. An endpoint a deployment names is left alone.
+  otlpTlsTemplate: |-
+    {{- $t := .Values.telemetry | default dict -}}
+    {{- $tls := .Values.inClusterTls | default dict -}}
+    {{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false (.Values.clickhouse | default dict))) "true") -}}
+    {{- $ours := and (eq ($t.mode | default "hyperdx") "hyperdx") (not $t.hyperdxEndpoint) (not (dig "endpoint" "" (.Values.otel | default dict))) -}}
+    {{- if and $ours $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
 
 # otel.endpoint overrides this entry and is exported as written.
 extraEnv:
-  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpEndpointTemplate . }}'
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ $ep := tpl .Values.telemetry.otlpEndpointTemplate . }}{{ if tpl .Values.telemetry.otlpTlsTemplate . }}{{ $ep = replace "http://" "https://" $ep }}{{ end }}{{ $ep }}'
   # scalo's production-only refusals key on APP_ENV. A dev posture passes through, as the engine maps it, and anything else is production.
   APP_ENV: '{{ $e := lower (trim (toString .Values.env)) }}{{ ternary $e "production" (has $e (list "dev" "development" "local" "test" "ci")) }}'

@@ -136,6 +136,7 @@ spec:
           httpGet:
             path: /livez
             port: metrics
+            scheme: HTTPS
           periodSeconds: 10
           timeoutSeconds: 3
         name: dfe-hyperdx
@@ -151,6 +152,7 @@ spec:
           httpGet:
             path: /readyz
             port: metrics
+            scheme: HTTPS
           periodSeconds: 5
           timeoutSeconds: 3
         resources:
@@ -171,6 +173,7 @@ spec:
           httpGet:
             path: /livez
             port: metrics
+            scheme: HTTPS
           periodSeconds: 5
           timeoutSeconds: 3
         volumeMounts:
@@ -305,6 +308,9 @@ data:
   DFE_AUTH_MODE: oidc-proxy
   DFE_ENGINE_JWKS_URL: https://dfe-engine.dfe.svc.cluster.local:8000/.well-known/jwks.json
   FRONTEND_URL: https://hyperdx.dfe.example.com
+  HYPERDX_TLS_CERT_PATH: /etc/dfe-tls/tls.crt
+  HYPERDX_TLS_KEY_PATH: /etc/dfe-tls/tls.key
+  HYPERDX_TLS_PROFILE: cnsa2
   NEXT_PUBLIC_DFE_UI_BASE_URL: https://dfe.dfe.example.com
   NODE_EXTRA_CA_CERTS: /etc/dfe/clickhouse-ca/ca.crt
   USAGE_STATS_ENABLED: 'false'
@@ -323,6 +329,8 @@ metadata:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
   labels:
     app.kubernetes.io/instance: dfe-hyperdx-default-in-cluster
     app.kubernetes.io/managed-by: helm

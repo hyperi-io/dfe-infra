@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA where they're on, which by default is the engine API alone. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA, and each is on by default. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
@@ -86,25 +86,33 @@ Closed. The single and scale tiers serve clients on 9093 alone, and the single b
 
 ### Sender to Push listener, direct transport
 
-The senders are the loader, archiver, transforms and the receiver's `pushgrpc`. The hop is plaintext gRPC.
+The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-`inClusterTls.grpc` issues each app a P-384 cert and turns the loader's listener to TLS, and in the mesh profile the mesh listener and the proxy's dial to each pool. It's off by default: dfe-engine compiles every sender's endpoint as `http://`.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext.
+
+### Vector agent or EdgeStream Hub to dfe-receiver
+
+Plaintext gRPC on 6000, from a pod in the cluster or through the edge tunnel. No load balancer or gateway route publishes it.
 
 ### Edge gateway, dfe-ui and dfe-hyperdx to engine API
 
 HTTPS on 8000, on `cnsa2`, verified against the internal CA. `inClusterTls.engine: false` puts it back on HTTP.
 
-### Edge gateway to dfe-ui, dfe-hyperdx, Argo CD and receiver
+### Edge gateway to dfe-ui, Argo CD and receiver
 
-Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`. The hyperdx route follows `inClusterTls.hyperdx`.
+Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `<backendService>-tls`.
 
-### dfe-engine to dfe-hyperdx API
+### Edge gateway, dfe-engine and the collector to dfe-hyperdx
 
-Plain HTTP. `inClusterTls.hyperdx` stays off until dfe-hyperdx's API serves TLS.
+HTTPS on `cnsa2`, verified against the internal CA: the app on 8080 for the gateway, the API on 8000 for the engine and the collector's metrics scrape. dfe-hyperdx reads its certificate again every 30 seconds. `inClusterTls.hyperdx: false` puts both ports back on HTTP, and its three probes need `httpGet.scheme: HTTP` with it.
+
+Inside the pod, the app reaches the API over plain HTTP on 127.0.0.1:8001. OpAMP on 4320 is plain HTTP.
 
 ### Apps and DaemonSet to OTel collector
 
-OTLP, plaintext, until scalo-rs adds `metrics.otel.tls` and `otel_tracing.tls`.
+gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts the port back on plaintext, and an endpoint a deployment names itself keeps its own scheme.
+
+HTTP on 4318 is plaintext. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA send there.
 
 ### OTel collector to the kubelet
 
@@ -220,17 +228,11 @@ The `KeeperCluster` holds the words to read-only ones (`clickhouse.keeper.fourLe
 
 Revisit when the operator scopes that peer to its own namespace, or if a deployment grants pod creation to anyone it does not trust with its data layer.
 
-### Design: plaintext Push gRPC on the direct transport
+### Design: plaintext gRPC on the receiver's Vector listener
 
-Package: the Push gRPC listeners. Component: dfe-receiver, dfe-loader, dfe-archiver and dfe-transform-*. Decision: accepted.
+Package: the receiver's gRPC listener. Component: dfe-receiver. Decision: accepted.
 
-The Push hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
-
-### Design: engine and dfe-hyperdx APIs plain inside the cluster
-
-Package: the engine and dfe-hyperdx API listeners. Component: dfe-engine, dfe-ui, dfe-hyperdx and the gateway. Decision: accepted.
-
-The API hops are plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt them just in case in 2.2.7, so every hop is encrypted.
+A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which would need the in-cluster CA before the listener could serve TLS. The tunnel encrypts the leg outside the cluster, and the namespace's NetworkPolicy admits only the gateway, DFE and otel namespaces and the tunnel. Set `grpc.tls` on the receiver where the senders can take the CA.
 
 ### Design: receiver ingest in plaintext on the load balancer door
 
@@ -244,11 +246,11 @@ Package: the DFE container images. Component: every DFE image. Decision: mitigat
 
 The images carry no signature, the charts deploy by pinned digest so what runs is what we pinned, and we will sign them once a release workflow calls hyperi-ci's `sign-image`.
 
-### Design: plaintext OTLP from the apps to the collector
+### Design: plaintext OTLP/HTTP to the collector
 
-Package: the collector's OTLP receiver. Component: every DFE app and the OTel collector. Decision: accepted.
+Package: the collector's OTLP/HTTP receiver on 4318. Component: dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA and the OTel collector. Decision: accepted.
 
-The OTLP hop is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+The HTTP port is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
 
 ### Design: connections and signatures below CNSA 2.0
 

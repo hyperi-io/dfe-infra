@@ -30,6 +30,7 @@ Needs node on PATH, as the CI runner has. No third-party deps and no test runner
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -174,6 +175,28 @@ class Frontend(BaseHTTPRequestHandler):
             self.reply(404)
 
 
+def over_tls(frontend: ThreadingHTTPServer, tmp: Path) -> tuple[str, Path]:
+    """The frontend again on a port of its own, as HyperDX serves it: its port and its certificate."""
+    cert, key = tmp / "tls.crt", tmp / "tls.key"
+    subprocess.run(
+        [
+            *("openssl", "req", "-x509", "-newkey", "ec"),
+            *("-pkeyopt", "ec_paramgen_curve:P-384", "-sha384", "-nodes"),
+            *("-subj", "/CN=dfe-hyperdx", "-addext", "subjectAltName=DNS:localhost"),
+            *("-keyout", str(key), "-out", str(cert)),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
+    server.cfg, server.seen = frontend.cfg, frontend.seen
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return str(server.server_address[1]), cert
+
+
 def run_smoke(
     serve: dict | None = None,
     pod_env: dict | None = None,
@@ -183,6 +206,7 @@ def run_smoke(
     in_deployment_env: bool = False,
     engine_ch: dict | None = None,
     reader_password: str | None = CH_FIXTURE_VALUE,
+    tls: bool = False,
 ) -> tuple[subprocess.CompletedProcess, dict]:
     """The smoke script against the local server, and what the server saw.
 
@@ -190,7 +214,8 @@ def run_smoke(
     `in_deployment_env` puts them in the Deployment's own env. `engine_ch` deploys
     an engine whose ClickHouse settings name the local server, with these entries
     laid over them. An entry of None leaves that variable unset. `reader_password`
-    is the query reader's Secret, None for a deployment that has none.
+    is the query reader's Secret, None for a deployment that has none. `tls` puts
+    HyperDX's own port on HTTPS.
     """
     server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
     server.cfg = {
@@ -236,6 +261,13 @@ def run_smoke(
                 if reader_password is None
                 else {CH_SECRET: reader_password},
             }
+            port = base.rsplit(":", 1)[1]
+            if tls:
+                port, cert = over_tls(server, Path(tmp))
+                pod["pod_env"] |= {
+                    "HYPERDX_TLS_CERT_PATH": str(cert),
+                    "NODE_EXTRA_CA_CERTS": str(cert),
+                }
             if engine_token:
                 pod["engine_token"] = engine_token
                 pod["engine_account"] = engine_account
@@ -257,7 +289,7 @@ def run_smoke(
                 FAKE_POD=str(fixture),
                 FAKE_POD_BIN=str(podbin),
                 DFE_NS="dfe",
-                DFE_HYPERDX_PORT=base.rsplit(":", 1)[1],
+                DFE_HYPERDX_PORT=port,
             )
             out = subprocess.run(
                 ["bash", str(SMOKE)],
@@ -297,6 +329,17 @@ def test_a_node_only_pod_passes_all_three_checks() -> None:
     expect(
         "the password is never echoed", CH_FIXTURE_VALUE not in out.stdout + out.stderr
     )
+
+
+def test_a_hyperdx_on_tls_is_probed_over_https_with_its_certificate_checked() -> None:
+    out, _ = run_smoke(
+        engine_token=TOKEN,
+        engine_ch={"DFE_ENGINE_CLICKHOUSE_SECURE": "false"},
+        tls=True,
+    )
+
+    for name in (BEARER, REFUSES, CSP, XFO):
+        expect(f"{name} passes", verdict(out, "PASS", name), out.stdout)
 
 
 def test_hyperdx_holding_a_credential_of_its_own_is_not_used() -> None:

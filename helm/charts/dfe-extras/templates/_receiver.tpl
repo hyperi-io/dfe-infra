@@ -15,6 +15,10 @@ while its condition holds.
             # The DFE-wide record cap, decimal so a whole Kafka message fits an 8 MiB broker with its framing.
             - name: DFE_RECEIVER_MAX_BODY_SIZE
               value: {{ $door | quote }}
+            {{- range $name, $value := include "dfe-extras.otlpTlsEnv" . | fromYaml }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
 {{- if (include "dfe-common.transportIsBus" .) }}
 {{- $listener := include "dfe-extras.kafkaListener" . | fromJson }}
             # A bare KAFKA_BOOTSTRAP_SERVERS is read by nothing; DFE_RECEIVER is the app's prefix.
@@ -38,6 +42,13 @@ while its condition holds.
             # The DLQ's kafka backend goes with the broker; the receiver's DLQ modes have no "disabled".
             - name: DFE_RECEIVER_DLQ_ENABLED
               value: "false"
+{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+            # The in-cluster CA, trusted alone. Set, loader.address is dialled over https.
+            - name: DFE_RECEIVER_LOADER__GRPC_TLS__TRUST
+              value: "bundle"
+            - name: DFE_RECEIVER_LOADER__GRPC_TLS__CA_PATHS
+              value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+{{- end }}
 {{- else }}
             # The per-app topic dfe-engine creates from the dfe-schemas topic set.
             - name: DFE_RECEIVER_DLQ_TOPIC

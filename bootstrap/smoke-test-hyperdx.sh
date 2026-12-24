@@ -157,10 +157,8 @@ for account, user_env, pass_env, default in (
 ' "$ENGINE_PORT" 2>/dev/null
 }
 
-# 127.0.0.1, never localhost: the frontend binds IPv4 only while the API binds
-# IPv6 too, so localhost resolves to ::1 and the frontend probe is refused.
 hdx_head() {
-  hdx_probe HEAD "http://127.0.0.1:${HYPERDX_PORT}$1"
+  hdx_probe HEAD "${HDX_URL}$1"
 }
 
 echo "=== DFE HyperDX smoke test (auth / data / embed) ==="
@@ -173,6 +171,12 @@ if ! kubectl -n "$NS_HYPERDX" get deploy "$HYPERDX_DEPLOY" >/dev/null 2>&1; then
   echo ""
   echo "=== Results: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped ==="
   exit 1
+fi
+
+# Over TLS the name has to be one the certificate has, and 127.0.0.1 isn't.
+HDX_URL="http://127.0.0.1:${HYPERDX_PORT}"
+if [ -n "$(hdx_env HYPERDX_TLS_CERT_PATH)" ]; then
+  HDX_URL="https://localhost:${HYPERDX_PORT}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -227,9 +231,9 @@ else
     if [ -n "$TOKEN" ]; then
       note "signed in to ${ENGINE_DEPLOY} as $(printf '%s\n' "$SIGNIN" | sed -n 1p)"
       check "HyperDX accepts an engine-issued token" \
-        "printf '%s' \"\$TOKEN\" | hdx_probe_bearer 'http://127.0.0.1:${HYPERDX_PORT}/api/me' | grep -q '\"email\"'"
+        "printf '%s' \"\$TOKEN\" | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
       check "HyperDX refuses a token it did not issue and the engine did not sign" \
-        "! printf '%s' 'not.a.jwt' | hdx_probe_bearer 'http://127.0.0.1:${HYPERDX_PORT}/api/me' | grep -q '\"email\"'"
+        "! printf '%s' 'not.a.jwt' | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
     else
       echo "  [FAIL] engine-issued-token round trip -- neither the local admin nor break-glass signed in to ${ENGINE_DEPLOY}"
       FAIL=$((FAIL+1))

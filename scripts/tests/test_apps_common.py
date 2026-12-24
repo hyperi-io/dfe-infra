@@ -83,12 +83,21 @@ DIGEST = "sha256:" + "ab" * 32
 ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
 PROTOCOL = "OTEL_EXPORTER_OTLP_PROTOCOL"
 # The apps that export over OTLP/HTTP, and the protocol their integration values name.
-OTLP_HTTP: dict[str, list[str]] = {"dfe-ui": ["http/protobuf"], "dfe-hyperdx": []}
+OTLP_HTTP: dict[str, list[str]] = {
+    "dfe-engine": ["http/protobuf"],
+    "dfe-ui": ["http/protobuf"],
+    "dfe-hyperdx": [],
+}
 
 
-def _for(service: str, endpoint: str) -> str:
-    """The endpoint an app exports to: the collector's HTTP port for an OTLP/HTTP app."""
-    return re.sub(r":4317$", ":4318", endpoint) if service in OTLP_HTTP else endpoint
+def _for(service: str, mode: str, tls: bool) -> str:
+    """The endpoint an app exports to: the collector's HTTP port for an OTLP/HTTP app, plain without otel.tls."""
+    endpoint = KNOWN[(mode, tls)]
+    if service not in OTLP_HTTP:
+        return endpoint
+    if mode == "hyperdx" and not tls:
+        endpoint = endpoint.replace("https://", "http://")
+    return re.sub(r":4317$", ":4318", endpoint)
 
 
 # What each telemetry.mode needs beyond common.yaml, as a deployment's infra/common.yaml sets it.
@@ -125,8 +134,9 @@ _ELSEWHERE = "dfe-otel-collector-gateway.monitoring.svc.cluster.local:4317"
 
 # The endpoint each mode and shape exports to, by otel.tls. A bare host takes its scheme from
 # otel.tls, a scheme the deployer wrote is kept, and an empty endpoint means export nothing.
+# The collector DFE deploys serves TLS on 4317 whatever otel.tls says (inClusterTls.otlp).
 KNOWN = {
-    ("hyperdx", False): f"http://{_COLLECTOR}",
+    ("hyperdx", False): f"https://{_COLLECTOR}",
     ("hyperdx", True): f"https://{_COLLECTOR}",
     ("receiver", False): "http://dfe-receiver.dfe.svc.cluster.local:4317",
     ("receiver", True): "https://dfe-receiver.dfe.svc.cluster.local:4317",
@@ -134,7 +144,7 @@ KNOWN = {
     ("external", True): "https://otlp.example.net:4317",
     ("prometheus", False): "",
     ("prometheus", True): "",
-    ("collector-namespace", False): f"http://{_ELSEWHERE}",
+    ("collector-namespace", False): f"https://{_ELSEWHERE}",
     ("collector-namespace", True): f"https://{_ELSEWHERE}",
     ("hyperdx-endpoint", False): "http://collector.example.net:4317",
     ("hyperdx-endpoint", True): "https://collector.example.net:4317",
@@ -295,7 +305,7 @@ def test_every_app_resolves_each_mode_to_its_known_endpoint(
 ) -> None:
     overlay = _overlay(mode, tls)
     env = _stand_in_env(stand_in, deploy_for(overlay), service)
-    assert env[ENDPOINT] == _for(service, KNOWN[(mode, tls)])
+    assert env[ENDPOINT] == _for(service, mode, tls)
 
 
 @pytest.mark.parametrize(
@@ -385,7 +395,7 @@ def test_the_thin_chart_exports_each_modes_known_endpoint(
 ) -> None:
     overlay = _overlay(mode, tls)
     docs = _render(thin_charts[service], deploy_for(overlay), service)
-    assert _env_values(docs, ENDPOINT) == [_for(service, KNOWN[(mode, tls)])]
+    assert _env_values(docs, ENDPOINT) == [_for(service, mode, tls)]
     # The app's own default protocol applies unless its integration values name one;
     # otherwise only an otel.endpoint override sets one.
     assert _env_values(docs, PROTOCOL) == OTLP_HTTP.get(service, [])

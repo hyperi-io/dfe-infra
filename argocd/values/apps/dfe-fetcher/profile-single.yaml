@@ -6,16 +6,3 @@ extraEnv:
   DFE_FETCHER_DLQ_TOPIC: '{{ if ne (toString (dig "output" "type" "kafka" (.Values.config | default dict))) "grpc" }}{{ .Values.dlq.topic }}{{ end }}'
   DFE_FETCHER_DLQ_MODE: '{{ if ne (toString (dig "output" "type" "kafka" (.Values.config | default dict))) "grpc" }}{{ .Values.dlq.mode }}{{ end }}'
   DFE_FETCHER_DLQ_ENABLED: '{{ if eq (toString (dig "output" "type" "kafka" (.Values.config | default dict))) "grpc" }}false{{ end }}'
-
-# The base list again, with dfe-extras' <fullname>-kafka-tls, which names the CA only on the TLS listener.
-extraEnvFrom:
-  - secretRef:
-      name: '{{ .Values.credentials.secretName }}'
-      optional: true
-  - configMapRef:
-      name: '{{ include "scalo-service.fullname" . }}-kafka-tls'
-      optional: true
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
-reload:
-  configmaps:
-    - dfe-fetcher-kafka-tls
