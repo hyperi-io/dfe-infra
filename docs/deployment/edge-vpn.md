@@ -177,7 +177,11 @@ pki:
   mode: external
   existingSecret: dfe-culvert-pki   # ca.crt, server.crt, server.key, tc.key and crl.pem
   sharedWireguard: true             # wg.key and wg-peers.conf too
+exposure:
+  externalTrafficPolicy: Cluster    # spread clients over every pod
 ```
+
+The last setting is for a load balancer that sends an address to one node, such as MetalLB in layer 2 mode. The default there is `Local`, which puts every client on that node's pods and leaves the others idle. With `Cluster` culvert logs a node's address in place of the client's, and `exposure.loadBalancerSourceRanges` still filters on the client's own. AWS has it set.
 
 `wg.key` is the WireGuard server's private key (`wg genkey`). `wg-peers.conf` lists the clients, one block each, with addresses from the tunnel's third `/24` (`100.64.2.0/24` by default) and never the server's own `.1`:
 

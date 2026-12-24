@@ -472,6 +472,7 @@ def test_several_pods_keep_the_tunnels_ports_and_take_the_shared_identity() -> N
         "existingSecret": pods.SECRET,
         "sharedWireguard": True,
     }
+    assert doc["exposure"] == {"externalTrafficPolicy": "Cluster"}
     assert {entry["port"] for entry in doc["ingest"]["ports"]} == set(overlay.SENT_TO)
 
 

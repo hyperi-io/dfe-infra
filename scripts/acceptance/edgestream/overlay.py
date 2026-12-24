@@ -49,6 +49,8 @@ def shared(text: str, secret: str, pods: int) -> str:
         doc["pki"] = CommentedMap(
             mode="external", existingSecret=secret, sharedWireguard=True
         )
+        # Under Local a layer 2 load balancer sends every client to one node's pods.
+        doc.setdefault("exposure", CommentedMap())["externalTrafficPolicy"] = "Cluster"
 
     return edited(TUNNEL, text, change)
 
