@@ -385,10 +385,12 @@ def hyperdx_env(rendered: list[dict], name: str) -> object:
 
 def test_hyperdx_keys_are_minted_once_and_read_by_the_pod() -> None:
     """Unset, sessions are signed with upstream's published key and tokens stored plain."""
-    first = extras("dfe-hyperdx")
+    # The probe schemes are the thin chart's values, which this render has none of.
+    plain = "inClusterTls.hyperdx=false"
+    first = extras("dfe-hyperdx", plain)
     expect(
         "dfe-extras renders the hyperdx objects byte-identically twice",
-        first == extras("dfe-hyperdx"),
+        first == extras("dfe-hyperdx", plain),
         "two renders of the same inputs differ",
     )
     for env, secret, key, value, _ in HYPERDX_KEYS:
