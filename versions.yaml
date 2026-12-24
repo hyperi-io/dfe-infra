@@ -55,7 +55,7 @@
 # ---------------------------------------------------------------------------
 
 schema: 2
-current: "2.2.7-rc.1"
+current: "2.2.7-rc.2"
 latest: "2.2.6"
 lts:
   # <stack version>: "<LTS expiry, ISO 8601>". Empty until the first LTS is
@@ -21015,6 +21015,269 @@ stacks:
     stack:
       # The release an environment upgrades to this one from.
       previous: "2.2.6"  # 2.2.6-rc.20 with dfe-engine, dfe-loader and dfe-transform-elastic rebuilt as releases.
+      upgrade-order: "dfe-schemas, dfe-engine, data-plane, dfe-ui"
+
+    # OpenTofu provider constraints. They mirror required_providers under terraform/, which is what runs.
+    providers:
+      hashicorp-null: "~> 3.0"
+      hashicorp-vault: "~> 5.0"
+      hashicorp-random: "~> 3.6"
+      hashicorp-aws: "~> 6.64"
+      confluentinc-confluent: "~> 2.86"
+      redpanda-data-redpanda: "~> 2.7"
+      hashicorp-archive: "~> 2.8"
+      okta-okta: "~> 8.0"
+      hashicorp-google: "~> 8.5"
+      hashicorp-azuread: "~> 3.0"
+  2.2.7-rc.2:
+    maturity: rc
+    support: standard
+    constraints: "constraints/2.2.7-rc.2.yaml"
+
+    # What the cluster must already be. Floors, because the operator owns the cluster and upgrades it.
+    # Keep every leaf a string: check_versions_drift.py skips a nested map without saying so.
+    platform:
+      kubernetes: "1.34-1.36"
+      rke2: ">=v1.34"
+      rancher: ">=2.15"
+      eks: ">=1.34"
+      amd64-cpu: "x86-64-v3"
+
+    # Installed by bootstrap.sh, which reads these through read_versions.py.
+    bootstrap:
+      cert-manager: "v1.21.3"
+      external-secrets: "2.15.0"
+      argocd: "10.20.12"
+      # image: valkey/valkey
+      valkey: "9.2.1-alpine"
+      # image: docker.io/rancher/local-path-provisioner
+      local-path-provisioner: "v0.0.38"
+      metallb: "0.16.2"
+
+    # Cluster addons and the data operators: Argo waves 2-3 (appsets/layer1-addons.yaml, layer-scale.yaml).
+    operators:
+      envoy-gateway: "v1.9.4"
+      external-dns: "1.24.0"
+      keda: "2.21.1"
+      metrics-server: "3.14.0"
+      reloader: "2.2.21"
+      strimzi-kafka-operator: "1.4.0"
+      clickhouse-operator: "0.0.9"
+      redpanda-operator: "26.2.8"
+      # renovate: datasource=github-releases depName=kubernetes-sigs/aws-load-balancer-controller
+      aws-load-balancer-controller: "3.8.0"
+      # image: public.ecr.aws/karpenter/karpenter
+      # renovate: datasource=github-releases depName=aws/karpenter-provider-aws
+      karpenter: "1.14.5"
+      # renovate: datasource=github-releases depName=awslabs/amazon-eks-ami
+      karpenter-al2023-ami: "v20261210"
+      # image: ghcr.io/documentdb/documentdb-operator
+      documentdb-operator: "1.2.2"
+
+    # Datastores, brokers and telemetry: Argo waves 4-5 (appsets/layer2-data.yaml).
+    services:
+      postgresql: "18"
+      # image: apache/kafka rejects=apache/kafka-native
+      kafka-version: "4.3.2"
+      # image: quay.io/strimzi/kafka
+      strimzi-kafka: "1.4.0-kafka-4.3.2"
+      kafka-replicas: "3"
+      # image: docker.redpanda.com/redpandadata/redpanda aliases=redpandadata/redpanda
+      redpanda-version: "v26.2.8"
+      # image: clickhouse/clickhouse-server
+      clickhouse-version: "26.8.66.20"
+      # image: docker.io/clickhouse/clickhouse-keeper
+      clickhouse-keeper: "26.8.66.20"
+      clickhouse-replicas: "1"
+      # renovate: datasource=docker depName=ghcr.io/documentdb/documentdb/documentdb-local
+      documentdb-local: "pg18-1.0.0"
+      # image: code.forgejo.org/forgejo/forgejo
+      forgejo: "15.0.12"
+      # renovate: datasource=docker depName=otel/opentelemetry-collector-contrib
+      otel-collector: "0.167.0"
+      # renovate: datasource=docker depName=ghcr.io/openconfig/gnmic
+      gnmic: "0.50.0"
+      hyperdx: "2.46.0"
+      # renovate: datasource=docker depName=ghcr.io/kafbat/kafka-ui
+      kafbat: "v1.5.1"
+      # renovate: datasource=docker depName=envoyproxy/envoy
+      envoy-proxy: "v1.40.2"
+      # renovate: datasource=docker depName=nginxinc/nginx-unprivileged
+      nginx-unprivileged: "1.31.7-trixie"
+      # renovate: datasource=docker depName=registry.k8s.io/git-sync/git-sync
+      git-sync: "v4.8.1"
+      # image: timberio/vector
+      vector: "0.63.0-alpine"
+      # renovate: datasource=github-releases depName=aws/aws-msk-iam-auth
+      aws-msk-iam-auth: "2.4.0"
+      # renovate: datasource=github-releases depName=linkedin/cruise-control-ui
+      cruise-control-ui: "0.4.0"
+      # renovate: datasource=docker depName=docker.io/library/busybox
+      busybox: "1.38.0"
+      # image: docker.io/envoyproxy/envoy
+      envoy-gateway-proxy: "distroless-v1.39.6"
+      # image: public.ecr.aws/eks/aws-load-balancer-controller
+      aws-load-balancer-controller-image: "v3.8.0"
+      # image: ghcr.io/documentdb/documentdb-kubernetes-operator/operator
+      documentdb-operator-image: "1.2.2"
+      # image: ghcr.io/documentdb/documentdb-kubernetes-operator/sidecar
+      documentdb-sidecar: "1.2.2"
+      # image: ghcr.io/cloudnative-pg/cloudnative-pg
+      cloudnative-pg: "1.29.3"
+      # image: ghcr.io/documentdb/documentdb-kubernetes-operator/documentdb
+      documentdb: "1.0.1"
+      # image: ghcr.io/documentdb/documentdb-kubernetes-operator/gateway
+      documentdb-gateway: "1.0.1"
+      # image: ghcr.io/cloudnative-pg/postgresql
+      documentdb-postgres: "18.7-minimal-trixie"
+
+    # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
+    # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
+    apps:
+      dfe-engine: "v1.22.97-rc.2"  # 2026-12-24, verifies dfe-hyperdx against a private CA (dfe-engine#1458). Our own release, so no cooldown.
+      dfe-ui: "v1.7.50-rc.1"
+      dfe-receiver: "v1.15.75-rc.1"
+      dfe-loader: "v1.18.79-rc.1"
+      dfe-archiver: "v1.7.57-rc.1"
+      dfe-fetcher: "v1.4.64-rc.1"
+      dfe-transform-vrl: "v1.1.54-rc.1"
+      dfe-transform-vector: "v1.0.71-rc.1"
+      dfe-transform-elastic: "v1.1.38-rc.1"
+      # dfe-transform-wasm: "2.2.0"
+      # dfe-transform-splack: "2.2.0"
+      culvert: "v2.1.36"
+
+    # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
+    # An app with no digest here is unpublished and left out of rendered manifests.
+    digests:
+      dfe-engine: "sha256:755bc7e1304a351067703943791b874f75bced0a0f06fa68c948606402a4b61b"
+      dfe-ui: "sha256:1abc878a0ae6a2fece6d4012a990a7465b0bd5744be4ca2ebb7c0d9226cc6455"
+      dfe-receiver: "sha256:35358d7ec037ab723d9c7e57eb596633bde0b6a7f6268efb045a6813ececfc76"
+      dfe-loader: "sha256:8bc63477b55c698095cd0b54d90ecc9375ad968cf87a5950dc06c91e079642bb"
+      dfe-archiver: "sha256:e7ae13bb75abf1b840b6dcf00d259fd7d4ee4c25a74c0d532ac984ba9a9474a7"
+      dfe-fetcher: "sha256:f6d15ac81374ab861528fc2ff342c0fd1dec11e9526dbab273034790716bbe0d"
+      dfe-transform-vrl: "sha256:ceffe2aedf42ef04374601cf02fe25db49ccfb4489935b7b73a798436f44a49b"
+      dfe-transform-vector: "sha256:25a24b6e4fa27f20aedd08fd32386adfabe04d5920c3d5dbf00e9d49529f5417"
+      dfe-transform-elastic: "sha256:769cbd0340a37d59dfda65204f373d69627a1898c3b75ae7704eb92d4a06e6b0"
+      dfe-hyperdx: "sha256:04d14f78dcd98a5e66a787d8675c27e7494ee0fc2c66a6772e9e0aeda3bf7921"
+      culvert: "sha256:828f4da30c665a114c95358289147aeb30bc8f91daa57a309be4c29d1b702d08"
+      dfe-toolbox-base: "sha256:1c0f7949e73eb4dc674f040363ef78711f2f5d826e527b9e483dd27c5b5cbddd"
+
+    # Each component's thin chart, assembled from its deployment contract, by manifest digest and
+    # keyed by deploy.service. The layer 2 appsets carry a literal copy (check_versions_drift.py),
+    # and refuse to render a service whose entry is not a sha256 digest: "unpublished" marks a chart
+    # not published yet. The chart version is the app tag without its v, so it has no key here.
+    # dfe-stack cut and bump-app read each digest from the registry at that version.
+    chart-digests:
+      culvert: "sha256:dd7c4f9ce1d4d9b053fcf03588e41b41e752a8d3a2aef691d427d02376aa8866"
+      dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
+      dfe-engine: "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"  # 1.22.97-rc.2
+      dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
+      dfe-hyperdx: "sha256:aa0d20b5760d90681da6e9fa769d5a4695c465db8c940fe4283746511ad95111"
+      dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"
+      dfe-receiver: "sha256:ad8dfe4977108df43ae17bd5d68b99cfdd13aa6e411440c8327acd228b2b5d3d"
+      dfe-transform-elastic: "sha256:85b5dc9d175b501a3eaa50015c607b18f8aace0357fddc65872b9666b5d648c8"
+      dfe-transform-vector: "sha256:da9c596f2eead0e5763d499872826765f4fdbb5441ccf70abc9897627e89299e"
+      dfe-transform-vrl: "sha256:5f82f0ac344ce36937825cdfab5de42e39e1085d7990520cee9dea17f7f008db"
+      dfe-ui: "sha256:4a6a9756fe02f232ca28dea528e358ef893020a4d374e63417d2b6093fba3fc0"
+
+    # Digests for the third-party images, keyed like their version under services: or bootstrap:.
+    # Index digests, so multi-arch safe. On k8s Strimzi's broker deploys by tag.
+    services-digests:
+      clickhouse-version: "sha256:c787699094569e879f7cb8e51145b75096785f7782eaca24aa88ddba19cb1fda"
+      clickhouse-keeper: "sha256:1e2c5a139a44675403cf910b4d527f5b186f8c477a6984a0c333d58680166c30"
+      kafka-version: "sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
+      strimzi-kafka: "sha256:a6510260e8b84b20c240a6bf5c3f0c16649b1234623aa7b7b7d14a1e0b3f97c3"
+      redpanda-version: "sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d"
+      kafbat: "sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1"
+      envoy-proxy: "sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
+      documentdb-local: "sha256:475cfab1e3c2e9b7e19c114611b6198d59d823f472127b22ae865b702fa0dd20"
+      nginx-unprivileged: "sha256:09b0d3eda2aa592d2487f284519419015cab010d7df16cd0fe224b585fc60eb6"
+      otel-collector: "sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
+      gnmic: "sha256:b93295aed11b06ff18b1825c9fbc1772a9593b6f7494d0e1244340f09050147c"
+      git-sync: "sha256:6eabb33faf08810811756f364a8e2ec9a3a2622363352e469f7bef78cc2294f5"
+      vector: "sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
+      busybox: "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+      forgejo: "sha256:9a95f97ccfdf374472c96d958f6e3788d54076e0349fdce7af56ba8541d066b2"
+      valkey: "sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66"
+      local-path-provisioner: "sha256:fda898fc822433e0e6372c66eca1959c135d666a1677123782b6ce5364a2769c"
+      envoy-gateway-proxy: "sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994"
+      karpenter: "sha256:95265794071e523c7438dce4e5d68fd28ba46354ddc16709158da6ab60d0781a"
+      aws-load-balancer-controller-image: "sha256:60c0aa5c56bbe7b5120434443696001faf2dfb5346fde520fc0503fb2a8e53ad"
+      documentdb-operator: "sha256:77d3488ffe3c0e70156d9d18bdc9edbfad21bf9269be5ddf85d8c4134099b7ac"
+      documentdb-operator-image: "sha256:a6667de9e08d885803510ecac61fec1ea615531a7848c2940adbd5d25586c1ee"
+      documentdb-sidecar: "sha256:508ba7b1d2f62d735fcd224c960c55306a7b971f2afd1fca4d286c236f0845fc"
+      cloudnative-pg: "sha256:cc0594bd9fd8cdd654dfbd91e4cf2c8fc1bfc4e3a09c4a90a2ab4ffc524f1db5"
+      documentdb: "sha256:e848b1d09d2ec14f4f6e6b87e1f97d7292e43b98a67e7b61d7755e9b4ef06a94"
+      documentdb-gateway: "sha256:502b4e7bfcbb926597a9f9d4a2a6dc8174ff502fbcf72cdb9e4c1a3b2d58a41e"
+      documentdb-postgres: "sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9"
+
+    # Content repos, tagged with this stack.
+    content:
+      dfe-schemas: "v0.2.34"
+      # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
+      dfe-deploy: "v1.0.69"
+      dfe-docker: "v1.0.18"
+      dfe-hyperdx: "v0.3.30-rc.2"  # 2026-12-24, serves TLS on both ports. Our own release, so no cooldown.
+
+    # The dfe-toolbox operator shell images (docker/dfe-toolbox/), not part of the deployed stack.
+    # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.
+    toolbox:
+      # renovate: datasource=docker depName=ghcr.io/hyperi-io/dfe-toolbox-base
+      dfe-toolbox: "v1.0.12"  # The aws image moves to session-manager-plugin 1.2.936.0. A family tag never moves, so a moved pin takes a new one.
+      # renovate: datasource=docker depName=debian
+      debian: "trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
+      # renovate: datasource=github-releases depName=kubernetes/kubernetes
+      kubectl: "v1.35.12"
+      # renovate: datasource=github-releases depName=helm/helm
+      helm: "v4.3.3"
+      # renovate: datasource=github-releases depName=argoproj/argo-cd
+      argocd-cli: "v3.6.7"
+      argocd-cli-arm64-sha256: "073bd0bb7efd6c3d095aeed40b251e59146cec8cb29b75131a343c9679864bc4"
+      # renovate: datasource=docker depName=quay.io/argoproj/argocd
+      argocd-cli-image: "v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910"
+      # renovate: datasource=github-releases depName=opentofu/opentofu
+      tofu: "1.13.11"
+      # renovate: datasource=github-releases depName=mikefarah/yq
+      yq: "v4.55.1"
+      yq-arm64-sha256: "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9"
+      # renovate: datasource=docker depName=ghcr.io/mikefarah/yq
+      yq-image: "4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b"
+      # renovate: datasource=github-tags depName=aws/aws-cli
+      aws-cli: "2.44.2"
+      # renovate: datasource=github-releases depName=aws/session-manager-plugin
+      aws-session-manager-plugin: "1.2.936.0"  # Published 2026-12-16, past the 7-day cooldown.
+      gcloud: "595.0.0"
+      # renovate: datasource=pypi depName=azure-cli
+      az-cli: "2.94.1"
+      kafka-cli-signer: "4.3.2:062C22C0F467AF9A02D512B5504473FAF80CBBCB"
+
+    # The EKS managed add-ons terraform/modules/kubernetes-cluster/aws installs, which
+    # render_dial.py renders into the aws root's eks_addon_versions tfvar. Each is built for one
+    # Kubernetes minor, and kube-proxy's version IS that minor: the module refuses a plan whose
+    # kube-proxy minor is not kubernetes_version, and scripts/tests/test_eks_addon_pins.py holds it
+    # to the minor deployment.example.yaml runs.
+    # These are what EKS resolved for 1.36 on 2026-10-13. EKS publishes the build suffix only
+    # through `aws eks describe-addon-versions --kubernetes-version <minor>`.
+    eks-addons:
+      aws-ebs-csi-driver: "v1.66.0-eksbuild.1"
+      coredns: "v1.14.7-eksbuild.11"
+      eks-pod-identity-agent: "v1.4.0-eksbuild.3"
+      kube-proxy: "v1.36.0-eksbuild.45"
+      vpc-cni: "v1.23.3-eksbuild.2"
+
+    # The Lambda runtimes terraform/ deploys, which render_dial.py renders into the aws root's
+    # lambda_runtimes tfvar. A runtime has to ship what its inline handler imports.
+    # python3.14 is the newest Python runtime Lambda lists as generally available (Amazon Linux
+    # 2023, deprecated 2029-06-30), read from
+    # https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html on 2026-10-16.
+    # python3.15 is a public preview, which Lambda does not cover for production.
+    lambda-runtimes:
+      msk-broker-scaler: "python3.14"
+
+    stack:
+      # The release an environment upgrades to this one from.
+      previous: "2.2.7-rc.1"
       upgrade-order: "dfe-schemas, dfe-engine, data-plane, dfe-ui"
 
     # OpenTofu provider constraints. They mirror required_providers under terraform/, which is what runs.
