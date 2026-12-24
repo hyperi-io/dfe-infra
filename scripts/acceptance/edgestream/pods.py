@@ -103,7 +103,8 @@ def write_secret(kube: list[str], files: Mapping[str, str]) -> None:
     Raises:
         SuiteError: The cluster refused it.
     """
-    apply = ["apply", "--server-side", "--force-conflicts", "-f", "-"]
+    apply = ["apply", "--server-side", "--field-manager=dfe-acceptance"]
+    apply += ["--force-conflicts", "-f", "-"]
     code, _, err = kubectl(kube, *apply, stdin=json.dumps(secret(files)))
     if code:
         raise steps.SuiteError(f"the shared identity: {hub.last_line(err)}")
