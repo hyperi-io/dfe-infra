@@ -52,8 +52,9 @@ HANDSHAKE_SECONDS = 15
 TABLES = ("main", "edgestream-hub-syslog")
 DIAL_DEADLINE = 120.0
 LANDED_DEADLINE = 180.0
-# culvert's OpenVPN rereads its revocation list each minute.
-REVOKED_DEADLINE = 180.0
+# culvert rereads its revocations each minute, and several pods first wait on the kubelet's
+# refresh of the Secret that holds them.
+REVOKED_DEADLINE = 300.0
 POLL = 5.0
 
 
