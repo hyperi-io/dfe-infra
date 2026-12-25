@@ -14,7 +14,7 @@ locals {
 
 // The bucket's ARN is built from its name because the module's arn is unknown before the bucket exists.
 locals {
-  cloudtrail_bucket_name = "${var.s3_bucket_prefix}${local.cloudtrail_name}"
+  cloudtrail_bucket_name = "${var.s3_bucket_prefix}${local.cloudtrail_name}-${var.provision.account}"
   cloudtrail_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${local.cloudtrail_bucket_name}"
 }
 

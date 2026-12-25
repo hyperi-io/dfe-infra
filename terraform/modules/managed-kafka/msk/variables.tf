@@ -411,6 +411,11 @@ variable "iam_path" {
   default     = null
 }
 
+variable "account" {
+  description = "The AWS account id, which ends the broker-log bucket's name because S3 names are global."
+  type        = string
+}
+
 variable "s3_bucket_prefix" {
   description = "Prepended to the name of every bucket this module creates. Empty by default; an account that scopes S3 writes to a name prefix sets it."
   type        = string

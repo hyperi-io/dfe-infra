@@ -43,7 +43,7 @@ Each address, with the ID it imports:
 
 ```bash
 tofu import 'module.cluster.aws_kms_key.retained[0]' 00000000-0000-0000-0000-000000000000
-tofu import 'module.toolbox_session_logs.aws_s3_bucket.retained[0]' dfe-toolbox-session-logs
+tofu import 'module.toolbox_session_logs.aws_s3_bucket.retained[0]' dfe-toolbox-session-logs-000000000000
 ```
 
 Then `tofu plan` shows the imported resources unchanged and everything else to create. The key's alias is recreated, pointing at the imported key.

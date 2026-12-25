@@ -241,8 +241,8 @@ run "the_toolbox_and_the_forwarder_launch_on_the_resolved_shape" {
   }
 
   assert {
-    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs"
-    error_message = "the session-log bucket takes the deployment's name, or two deployments of one env in an account share it"
+    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs-000000000000"
+    error_message = "the session-log bucket takes the deployment's name and account, or two deployments share it"
   }
 }
 

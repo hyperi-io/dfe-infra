@@ -286,6 +286,7 @@ module "kafka" {
   permissions_boundary = var.permissions_boundary
   iam_path             = var.iam_path
   s3_bucket_prefix     = var.s3_bucket_prefix
+  account              = var.provision.account
 
   // No module-wide depends_on: it would hold the broker behind the control plane, node groups and add-ons
   // (docs/deployment/aws-configuration.md, "What the apply builds").
@@ -482,7 +483,7 @@ locals {
 module "toolbox_session_logs" {
   source = "../../modules/s3-bucket"
 
-  name        = "${var.s3_bucket_prefix}${var.name}-toolbox-session-logs"
+  name        = "${var.s3_bucket_prefix}${var.name}-toolbox-session-logs-${var.provision.account}"
   retain      = !local.ephemeral
   kms_key_arn = module.cluster.kms_key_arn
   versioning  = true
