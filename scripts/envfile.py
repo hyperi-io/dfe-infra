@@ -30,6 +30,10 @@ The shape it accepts (matching bootstrap/local.env.example):
     # Several files, later wins:
     envfile.load_env_files(["bootstrap/.env", "local.env"])
 
+A shell script takes a file's values as defaults, leaving what is already set:
+
+    defaults="$(python3 scripts/envfile.py .env)" && eval "${defaults}"
+
 A missing file raises FileNotFoundError -- a tool told to read an env file that
 is not there has been mis-invoked, and silently returning {} would show up much
 later as a confusing failure.
@@ -37,7 +41,10 @@ later as a confusing failure.
 stdlib only.
 """
 
-from collections.abc import Iterable
+import os
+import shlex
+import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 
@@ -90,3 +97,32 @@ def load_env_files(
     for path in paths:
         merged.update(parse_env_file(Path(path)))
     return merged
+
+
+def export_lines(values: Mapping[str, str], environ: Mapping[str, str]) -> list[str]:
+    """The ``export`` commands that fill in what ``environ`` leaves unset or empty.
+
+    Args:
+        values: Variables read from an env file.
+        environ: The environment the file must not overwrite.
+
+    Returns:
+        One shell-quoted ``export`` command for each variable to set.
+
+    Raises:
+        ValueError: A name is not a shell identifier.
+    """
+    lines = []
+    for key, value in values.items():
+        if not (key.isascii() and key.isidentifier()):
+            raise ValueError(f"not a variable name: {key!r}")
+        if not environ.get(key):
+            lines.append(f"export {key}={shlex.quote(value)}")
+    return lines
+
+
+if __name__ == "__main__":
+    try:
+        print("\n".join(export_lines(parse_env_file(Path(sys.argv[1])), os.environ)))
+    except (OSError, ValueError) as exc:
+        sys.exit(f"ERROR: {sys.argv[1]}: {exc}")
