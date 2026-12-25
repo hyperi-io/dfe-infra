@@ -239,6 +239,45 @@ run "the_toolbox_and_the_forwarder_launch_on_the_resolved_shape" {
     condition     = module.edge[0].tunnel_zone != ""
     error_message = "address.mode forwarder must build the forwarder from the resolved shape"
   }
+
+  assert {
+    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs"
+    error_message = "the session-log bucket takes the deployment's name, or two deployments of one env in an account share it"
+  }
+}
+
+run "the_toolbox_takes_the_deployments_name" {
+  command = plan
+
+  variables {
+    toolbox = {
+      enabled                    = true
+      aws                        = { shape_ref = "toolbox", operator_role_arn = "arn:aws:iam::000000000000:role/example-operator" }
+      ttl_minutes                = 60
+      session                    = { idle_timeout_minutes = 15, max_duration_minutes = 240 }
+      session_log_retention_days = 90
+      tool_versions = {
+        kubectl                    = "1"
+        helm                       = "1"
+        argocd-cli                 = "1"
+        tofu                       = "1"
+        yq                         = "1"
+        aws-cli                    = "1"
+        aws-session-manager-plugin = "1"
+        clickhouse-client          = "1"
+        psql                       = "1"
+        kafka-cli                  = "1"
+        argocd-cli-arm64-sha256    = "1111111111111111111111111111111111111111111111111111111111111111"
+        yq-arm64-sha256            = "2222222222222222222222222222222222222222222222222222222222222222"
+        kafka-cli-signer           = "1:3333333333333333333333333333333333333333"
+      }
+    }
+  }
+
+  assert {
+    condition     = module.toolbox.ssm_session_document == "dfe-example-toolbox-shell" && module.toolbox.iam_role_name == "dfe-example-toolbox"
+    error_message = "the toolbox's role and Session documents take the deployment's name, or a second deployment in the account can't create them"
+  }
 }
 
 // With no AMI from the resolver or tfvars, the forwarder is refused by name.

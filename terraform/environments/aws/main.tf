@@ -402,16 +402,6 @@ module "secrets" {
 // Toolbox (docs/deployment/toolbox.md). Always instantiated, with var.toolbox.enabled as an input, so
 // bastion up and down never destroy the session-log bucket.
 
-module "toolbox_naming" {
-  source = "../../modules/tf-naming"
-
-  project   = local.project
-  component = "toolbox"
-  env       = var.env
-  cloud     = local.cloud
-  region    = var.provision.region
-}
-
 locals {
   // The forward targets `dfe-ops bastion forward` picks a Session document by (docs/deployment/toolbox.md#forward-targets).
   toolbox_eks_api_target = {
@@ -492,7 +482,7 @@ locals {
 module "toolbox_session_logs" {
   source = "../../modules/s3-bucket"
 
-  name        = "${var.s3_bucket_prefix}${module.toolbox_naming.canonical_name}-toolbox-session-logs"
+  name        = "${var.s3_bucket_prefix}${var.name}-toolbox-session-logs"
   retain      = !local.ephemeral
   kms_key_arn = module.cluster.kms_key_arn
   versioning  = true
@@ -505,13 +495,13 @@ module "toolbox_session_logs" {
     },
   ]
 
-  tags = merge(local.tags, { Name = "${module.toolbox_naming.canonical_name}-toolbox-session-logs" })
+  tags = merge(local.tags, { Name = "${var.name}-toolbox-session-logs" })
 }
 
 module "toolbox" {
   source = "../../modules/toolbox/aws"
 
-  name = module.toolbox_naming.canonical_name
+  name = var.name
   env  = var.env
 
   enabled = var.toolbox.enabled
