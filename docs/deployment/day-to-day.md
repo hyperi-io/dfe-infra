@@ -51,7 +51,7 @@ Sources, rules and hunts live under `config/` in the same repo. Change those in 
 
 ## Scale an app
 
-KEDA sets the replica count of the receiver, loader, archiver and console between a floor and a ceiling. `kubectl scale` doesn't last, because its autoscaler sets the count again from the load. Move the floor or the ceiling in the app's values file:
+KEDA sets the replica count of the receiver, loader, archiver, console and transforms between a floor and a ceiling. `kubectl scale` doesn't last, because its autoscaler sets the count again from the load. Move the floor or the ceiling in the app's values file:
 
 ```yaml
 keda:
@@ -91,10 +91,10 @@ It holds recent logs of every DFE app, events, Argo CD status and Kafka consumer
 
 ## Watch the ClickHouse disk
 
-A full disk stops inserts, and events then wait in Kafka until its retention drops them. Check free space and the largest tables:
+A full disk stops inserts. On `single` and `scale` events then wait in Kafka until its retention drops them. `slim` has no broker, so each sender has to hold and resend. Check free space and the largest tables:
 
 ```bash
-kubectl -n clickhouse exec -it <clickhouse-pod> -- clickhouse-client
+kubectl -n clickhouse exec -it <clickhouse-pod> -- clickhouse-client --user default --password
 ```
 
 ```sql

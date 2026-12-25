@@ -13,6 +13,7 @@ The steps here copy ClickHouse. DFE keeps state outside it as well:
 | events, detections, telemetry | the `dfe` database | yes |
 | the engine's schema records | the `dfe_meta` database | yes |
 | sources, rules, hunts, settings | the deploy repo | no, mirror the git repo |
+| organisations, ingest credentials (hashes alone) | dfe-engine's `/config` volume | no, back up its PersistentVolumeClaim |
 | saved searches and dashboards | the console's document store | no |
 | passwords and keys | your secrets store | no |
 
@@ -44,11 +45,11 @@ spec:
 
 ## Take a backup
 
-Open a client on any ClickHouse pod. Paste the statements there rather than passing them as arguments, so the key stays out of your shell history:
+Open a client on any ClickHouse pod. It asks for the `default` user's password, which [`dfe-ops creds`](day-to-day.md#find-a-login) tells you how to fetch. Paste the statements there rather than passing them as arguments, so the key stays out of your shell history:
 
 ```bash
 kubectl -n clickhouse get pods
-kubectl -n clickhouse exec -it <clickhouse-pod> -- clickhouse-client
+kubectl -n clickhouse exec -it <clickhouse-pod> -- clickhouse-client --user default --password
 ```
 
 ```sql
@@ -81,7 +82,7 @@ SETTINGS base_backup = S3('https://<bucket-host>/<bucket>/<full>', '<key id>', '
 
 Restore into a second database and compare the counts. The live data isn't touched. You need free disk for a second copy.
 
-On `scale` the database is replicated, so create the target first with a path of its own:
+The database is replicated on every tier, so create the target first with a path of its own. On `single` leave out `ON CLUSTER 'default'`:
 
 ```sql
 CREATE DATABASE dfe_check ON CLUSTER 'default'
@@ -91,8 +92,6 @@ RESTORE DATABASE dfe AS dfe_check
 FROM S3('https://<bucket-host>/<bucket>/<name>', '<key id>', '<secret key>')
 SETTINGS allow_different_database_def = 1;
 ```
-
-On `single` run the `RESTORE` on its own, without the `CREATE` or the setting.
 
 Then compare, and remove the copy:
 

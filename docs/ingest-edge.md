@@ -24,7 +24,7 @@ exposure:
       allow: [203.0.113.0/24]
 ```
 
-An EdgeStream Hub sends to the internet door with its `http` destination. Its `vector` destination needs the tunnel, because the receiver's contract keeps plaintext gRPC on 6000 off every public door.
+An EdgeStream Hub sends to the internet door with its `http` destination. Its `vector` destination needs the tunnel, because the receiver's contract keeps plaintext gRPC on 6000 off every public door. To take it there, set `exposed: true` on the receiver's `pushgrpc` listener and add port 6000 to culvert's `ingest.ports`.
 
 `door: tunnel` on its own refuses every send from the internet: no load balancer renders and the NetworkPolicy admits the tunnel pods alone. `allow` is for the load balancer and the gateway, and the tunnel doesn't read it.
 

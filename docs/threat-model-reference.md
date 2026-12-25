@@ -92,7 +92,7 @@ Closed. The single and scale tiers serve clients on 9093 alone, and the single b
 
 The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext. dfe-engine compiles each transform's `sink.endpoint` to match, and an instance written by hand sets its own `http://` one.
 
 ### Vector agent or EdgeStream Hub to dfe-receiver
 
@@ -242,7 +242,7 @@ A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which
 
 Package: the receiver's HTTP ingest listener. Component: dfe-receiver. Decision: accepted, narrowed.
 
-On `door: loadbalancer` the receiver takes plain HTTP, and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set, and TLS becomes the default in 2.2.7.
+On `door: loadbalancer` the receiver takes plain HTTP, and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set.
 
 ### Design: unsigned container images
 

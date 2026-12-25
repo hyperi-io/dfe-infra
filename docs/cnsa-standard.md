@@ -14,7 +14,7 @@ Copyright: HyperI / DFE contributors
 
 DFE targets the NSA Commercial National Security Algorithm (CNSA) family for the same reason the stack is built for big and scaled down: it is a lot easier to build sensibly secure up front than to shoehorn security into something that is not (cue your cyber security team here). National-security deployment is in scope. Algorithm choices favour strength and future proofing: crypto requirements rise year on year, so strong now means less remediation later.
 
-DFE's symmetric and hash primitives are at CNSA 2.0, and so is its key exchange: every TLS connection offers ML-KEM-1024 first. Its signatures are still the CNSA 1.0 classical suite, ECDSA P-384, because no certificate authority DFE deploys can issue ML-DSA-87 yet. So the accurate description is: **CNSA 2.0 for symmetric, hash and key exchange, CNSA 1.0 classical for signatures, and a documented migration to ML-DSA-87**.
+DFE's symmetric and hash primitives are at CNSA 2.0, and so is its key exchange: every TLS connection offers ML-KEM-1024 first, except the Kafka brokers', whose Java has no such group and offers SecP384r1MLKEM1024. Its signatures are still the CNSA 1.0 classical suite, ECDSA P-384, because no certificate authority DFE deploys can issue ML-DSA-87 yet. So the accurate description is: **CNSA 2.0 for symmetric, hash and key exchange, CNSA 1.0 classical for signatures, and a documented migration to ML-DSA-87**.
 
 This document covers the deployment layer: transport (TLS), certificates, and data at rest. Application signing (the ES384 JWT) is covered by dfe-engine's `docs/auth-envoy-topology.md`.
 
@@ -81,7 +81,7 @@ Managed-service caveat: where a deployment fronts DFE with a managed load balanc
 
 CNSA 2.0's asymmetric end-state is ML-KEM-1024 (FIPS 203) for key establishment and ML-DSA-87 (FIPS 204) for signatures.
 
-- Key establishment (live). Every scalo connection and every in-cluster hop offers ML-KEM-1024 first, then the CNSA-pure hybrid SecP384r1MLKEM1024. The edge offers ML-KEM-1024 and X25519MLKEM768, because BoringSSL has no SecP384r1MLKEM1024. AWS-LC defines it, so an Envoy build on AWS-LC is the route to the CNSA-pure hybrid at the edge. Recheck the group names Envoy accepts when the proxy image moves (older builds used `X25519Kyber768Draft00`).
+- Key establishment (live). Every scalo connection and every in-cluster hop but the Kafka brokers' offers ML-KEM-1024 first, then the CNSA-pure hybrid SecP384r1MLKEM1024. The edge offers ML-KEM-1024 and X25519MLKEM768, because BoringSSL has no SecP384r1MLKEM1024. AWS-LC defines it, so an Envoy build on AWS-LC is the route to the CNSA-pure hybrid at the edge. Recheck the group names Envoy accepts when the proxy image moves (older builds used `X25519Kyber768Draft00`).
 - Signatures (roadmap). ES384 is in use across the chain. ML-DSA's JOSE binding is [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/), and Node `jose` signs and verifies it. ML-DSA-87 replaces ES384 once Envoy `jwt_authn` and PyJWT verify it too. With `kid`-tagged keys and a config-driven `alg`, the change is a key rotation.
 
 ## Recorded exceptions

@@ -116,7 +116,9 @@ These hops stay plain:
 | Hop | Transport |
 |---|---|
 | Vector agent or EdgeStream Hub -> receiver, in the cluster or the edge tunnel | Plaintext gRPC 6000 |
+| Sender in the edge tunnel -> receiver | Plain HTTP 8080 |
 | Edge gateway -> dfe-ui, Argo CD, receiver | Plain HTTP |
+| Edge gateway -> OTel collector, where `otel.ingress` is on | OTLP/HTTP 4319, plaintext, with a bearer token |
 | dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
 | Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |

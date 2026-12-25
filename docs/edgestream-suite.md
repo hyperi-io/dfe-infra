@@ -135,7 +135,7 @@ env DFE_RUN_INGEST_ALLOW_CIDRS=203.0.113.7/32 \
   python3 scripts/dfe-ops acceptance --suite edgestream --env-file run.env
 ```
 
-On a kind cluster the appliances join the cluster's docker network, named after the cluster by default. Pass `--appliance-network <name>` and allow that network's range.
+On a kind cluster pass `--appliance-network` with the cluster's docker network, and allow that network's range.
 
 The step table prints at the end and is saved in `--shots-dir`.
 
@@ -147,4 +147,4 @@ It writes three files in the deploy repo and puts each back as it was, last one 
 - `values/culvert-default-values.yaml` lets VPN clients reach the receiver's Vector listener on 6000. With no such file the run adds a VPN on a CA culvert makes itself, then removes it and its namespace.
 - `values/dfe-receiver-default-values.yaml` opens the Vector listener.
 
-The clients it issues are revoked. `--keep` leaves the doors open for a look.
+The clients it issues are revoked. `--keep` leaves the doors open and those clients valid, for a look.

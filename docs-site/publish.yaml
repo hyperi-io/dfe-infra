@@ -136,6 +136,7 @@ internal:
     cutting-a-stack.md: "cutting a stack release"
     deploy-helpers.md: "release helpers for unattended runs"
     deployment/deployment-logs/: "a blank test log template"
+    edgestream-suite.md: "the EdgeStream path acceptance suite"
     failure-evidence.md: "the validation cycle's readiness gate and failure evidence"
     release-rounds.md: "how a release candidate is proven"
     source-suite.md: "the post-deploy source tests"

@@ -1,6 +1,6 @@
 # Dead-letter topics
 
-On Kubernetes each DFE app but dfe-transform-elastic dead-letters to a Kafka topic dfe-engine creates:
+On the `single` and `scale` tiers each DFE app but dfe-transform-elastic dead-letters to a Kafka topic dfe-engine creates. `slim` and `mesh` have no broker, so the receiver, loader, archiver and fetcher have no dead letters there.
 
 | App | Topic |
 |---|---|
@@ -10,7 +10,7 @@ On Kubernetes each DFE app but dfe-transform-elastic dead-letters to a Kafka top
 | dfe-fetcher | `dfe_fetcher_dlq` |
 | dfe-transform-vrl, dfe-transform-vector | `dfe_transform_dlq`, or a topic the transform names |
 
-The five names and their retention are declared in dfe-schemas, and dfe-engine creates them at startup on every tier and provider. A dead-letter write happens at failure time, the one moment nothing can be creating topics, so the engine's wave-5 sync is what has them in place before an app can need one.
+The five names and their retention are declared in dfe-schemas, and dfe-engine creates them at startup on every provider. A dead-letter write happens at failure time, the one moment nothing can be creating topics, so the engine's wave-5 sync is what has them in place before an app can need one.
 
 They keep 7 days, against the in-cluster broker's 24-hour default for data topics. A poisoned record is the one an operator still has to find days later, and once its source offset commits it exists nowhere else.
 
@@ -20,7 +20,7 @@ The charts set `dlq.mode: kafka_only` for the receiver, loader, archiver and fet
 
 dfe-transform-elastic writes its dead letters only to files, in `/var/spool/scalo/dlq` on its pod's own volume. They go when the pod does, so copy out any you need before a roll.
 
-For the other four Kafka is the one backend because the file fallback can't write under the charts' read-only root filesystem, and would drop silently. `cascade` would fall through to it, so it isn't used.
+For the other four Kafka is the one backend, because a file on a pod's own volume goes when the pod does. `cascade` would fall through to files, so it isn't used.
 
 An entry over the producer's `message.max.bytes`, counting its base64 payload a third larger than the record, fits no backend. It is dropped and counted on `messages_dropped_total`, reason `dlq_too_large` on the archiver.
 
