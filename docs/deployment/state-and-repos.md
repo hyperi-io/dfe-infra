@@ -20,6 +20,7 @@ Where each kind of state lives, who writes it, and whether it survives an update
 | Backing service settings | deploy repo `infra/` | operators | yes |
 | Sources, custom schemas, transforms | deploy repo `config/` | dfe-engine, analysts | yes |
 | Rules, hunts, alerts, OIDC | deploy repo `config/` | dfe-engine, analysts | yes |
+| Organisations, ingest credentials (hashes alone) | dfe-engine's `/config` volume, no repo. Back up its PersistentVolumeClaim | operators through dfe-engine | yes |
 | Saved searches, dashboards, preferences | dfe-hyperdx's document store, no repo | end users | yes |
 | Secrets | the secrets store, read through External Secrets | operators | yes |
 
@@ -33,7 +34,7 @@ Mutability has three levels:
 
 One environment deploys from one repository, a copy of the [dfe-deploy](https://github.com/hyperi-io/dfe-deploy) template. It references dfe-infra by pin and never copies it in.
 
-The engine commits into the deploy repo. Argo CD reads `values/`, `infra/` and `sizing/` from it, at the revision in the cluster secret's `dfe.hyperi.io/target_revision` annotation. `dfe-ops upgrade` and `dfe-stack` read `pins.yaml`.
+The engine commits into the deploy repo. Argo CD reads `values/`, `infra/` and `sizing/` from it, at the revision in the cluster secret's `dfe.hyperi.io/target_revision` annotation. The scale profile [requires one of those files](appsets.md#required-values). `dfe-ops upgrade` and `dfe-stack` read `pins.yaml`.
 
 ```mermaid
 ---

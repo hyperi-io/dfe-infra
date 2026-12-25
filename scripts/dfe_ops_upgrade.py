@@ -60,7 +60,8 @@ does, so a component whose tag stays put while its digest moves still moves.
                groups' allow lists when the plan crosses WEB_FENCE_STACK on an
                internet-facing gateway (where an empty list started refusing
                every address), no 2.2.0 value key needs a hand edit when the
-               plan crosses the first thin-chart stack, the cluster answers, every Argo
+               plan crosses the first thin-chart stack, the cluster answers, the deploy
+               repo holds every file its profile requires, every Argo
                Application is Synced and Healthy, no KafkaRebalance is
                mid-flight, ClickHouse carries
                no long merge, every Strimzi CRD the 1.x operator needs stores
@@ -335,6 +336,7 @@ WEB_GROUPS = {
 WEB_GROUP_KEYS = ("enabled", "allow", "allowPublic")
 INTERNET_FACING_PATH = ("envoyGateway", "service", "internetFacing")
 CLOUD_ANNOTATION = "dfe.hyperi.io/cloud"
+PROFILE_ANNOTATION = "dfe.hyperi.io/profile"
 # The label layer2-edge.yaml selects on, true or false.
 EDGE_LABEL = "dfe.hyperi.io/edge"
 # The cluster's own egress, comma-separated, which layer2-edge.yaml hands the gateway as exposure.selfRanges.
@@ -1965,6 +1967,45 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
     )
 
 
+def required_files(profile: str) -> list[str]:
+    """The deploy repo files *profile* can't run without, from its values file's `requiredFiles`."""
+    path = REPO_ROOT / "argocd" / "values" / f"profile-{profile}.yaml"
+    if not path.is_file():
+        return []
+    stated = yaml_subset.value_at(path.read_text(encoding="utf-8"), ("requiredFiles",))
+    return list(yaml_subset.split_list((stated or "").strip("[]")))
+
+
+def check_required_files(
+    deploy: Path, kubeconfig: str | None, namespace: str
+) -> tuple[bool, str]:
+    """The deploy repo holds every file its profile requires, or Argo CD stops syncing the data charts.
+
+    Args:
+        deploy: The deploy repo checkout.
+        kubeconfig: The cluster's kubeconfig.
+        namespace: Argo CD's namespace, which holds the cluster secret naming the profile.
+
+    Returns:
+        (ok, the evidence line).
+    """
+    try:
+        profile = _cluster_secret_annotation(kubeconfig, namespace, PROFILE_ANNOTATION)
+    except UpgradeError as exc:
+        return False, f"cannot read the profile: {exc}"
+    if not profile:
+        return False, f"secret/{ARGO_CLUSTER}'s {PROFILE_ANNOTATION} is empty"
+    needed = required_files(profile)
+    missing = [name for name in needed if not (deploy / name).is_file()]
+    if missing:
+        return False, (
+            f"the {profile} profile requires {', '.join(missing)}, which the deploy repo lacks. "
+            "Write it with scripts/resolve_sizing.py, or commit {} to keep the chart defaults. "
+            "See docs/deployment/appsets.md#required-values."
+        )
+    return True, f"the {profile} profile requires {', '.join(needed) or 'no file'}"
+
+
 def read_cloud(kubeconfig: str | None, namespace: str) -> str:
     """The cluster secret's cloud, which picks the gateway's values files. Raises UpgradeError when unreadable."""
     return _cluster_secret_annotation(kubeconfig, namespace, CLOUD_ANNOTATION)
@@ -2773,6 +2814,12 @@ def run_preflight(
         )
     )
     checks.append(("cluster reachable", *check_cluster_reachable(kubeconfig)))
+    checks.append(
+        (
+            "deploy repo holds the profile's required files",
+            *check_required_files(deploy, kubeconfig, argocd_namespace),
+        )
+    )
     checks.append(
         ("edge label set", *check_edge_label(kubeconfig, argocd_namespace)),
     )

@@ -1373,7 +1373,12 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
 
   # The sizing and node images the setup Job seeds into the repo's first commit.
   # Applied empty where the resolve wrote none, so an earlier resolve's file cannot seed.
+  # The data-chart sizing always seeds, because a profile can require the file.
   sizing_seed_args=()
+  if [[ ! -f "${DFE_SIZING_BASE_FILE}" ]]; then
+    sizing_seed_args+=(--from-literal="${DFE_SIZING_BASE_FILE##*/}={}")
+    echo "  No resolved sizing: Kafka and ClickHouse run on the chart defaults until a bootstrap finds ${DFE_SIZING_BASE_FILE}" >&2
+  fi
   for seed_file in "${DFE_SIZING_BASE_FILE}" "${DFE_NODE_POOLS_VALUES_FILE}" "${DFE_NODE_IMAGES_FILE}"; do
     if [[ -f "${seed_file}" ]]; then
       sizing_seed_args+=(--from-file="${seed_file##*/}=${seed_file}")
@@ -1446,9 +1451,14 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
     echo "  WARNING: external deploy repo with no DFE_CONFIG_REPO_TOKEN -- the engine CANNOT push (gitcrud) over SSH; it needs an HTTPS token. Set DFE_CONFIG_REPO_TOKEN for engine writes."
   fi
   # Nothing here writes an external repo, so its copy of the sizing is the deployer's commit.
+  echo "  NOTE: layer2-data sizes Kafka and ClickHouse from sizing/${DFE_SIZING_BASE_FILE##*/} in ${DFE_CONFIG_REPO_URL}."
   if [[ -f "${DFE_SIZING_BASE_FILE}" ]]; then
-    echo "  NOTE: layer2-data sizes Kafka and ClickHouse from sizing/${DFE_SIZING_BASE_FILE##*/} in ${DFE_CONFIG_REPO_URL}."
-    echo "        Commit ${DFE_SIZING_DIR}/sizing/ there, or the data charts run at their chart defaults."
+    echo "        Commit ${DFE_SIZING_DIR}/sizing/ there."
+  else
+    echo "        Nothing resolved it. Write it with scripts/resolve_sizing.py, or commit {} to run at the chart defaults."
+  fi
+  if [[ "${DFE_PROFILE}" == "scale" ]]; then
+    echo "        The data charts don't sync until it's there."
   fi
   if [[ -f "${DFE_NODE_POOLS_VALUES_FILE}" ]]; then
     echo "  NOTE: Karpenter takes its gated node image from sizing/${DFE_NODE_POOLS_VALUES_FILE##*/} in ${DFE_CONFIG_REPO_URL}."
@@ -1587,6 +1597,16 @@ fi
 
 echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
+# Argo CD runs a hook on a sync alone, so a Forgejo with nothing out of sync is asked for one.
+dfe_resync_forgejo() {
+  local app
+  for app in $(kubectl -n argocd get applications -o name | grep '/forgejo-' || true); do
+    if [[ "$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')" == "Synced" ]]; then
+      kubectl -n argocd patch "${app}" --type merge -p \
+        '{"operation":{"initiatedBy":{"username":"dfe-bootstrap"},"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true"]}}}'
+    fi
+  done
+}
 # The triggers are in argocd-notifications.yaml. A project's annotation subscribes every app in it.
 dfe_argocd_notifications() {
   local trigger mark="-"
@@ -1672,6 +1692,11 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
     exit 1
   fi
   echo "  [ok] chart repo readable"
+
+  # The setup Job reads the sizing seed after a sync, and a Forgejo already Synced has none due.
+  if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]]; then
+    dfe_resync_forgejo
+  fi
 fi
 
 # NOTE: the deploy-repo app-of-apps is retired. The engine no longer authors Argo

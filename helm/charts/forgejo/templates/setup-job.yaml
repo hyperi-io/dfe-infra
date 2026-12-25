@@ -67,20 +67,29 @@ spec:
 
               # The resolver's sizing goes first, so the commit that gives the repo
               # a branch already carries it and layer2-data never syncs without it.
-              # Seeded only where absent: a deploy repo's own copy stands.
+              # A deploy repo's own copy stands, unless it is the empty one an
+              # earlier run seeded and this run has a resolved file to put there.
+              yaml_body() { sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d'; }
               for path in "${SIZING_SEED_DIR}"/*; do
                 [ -f "${path}" ] || continue
                 file="sizing/$(basename "${path}")"
-                if curl -s -u "$AUTH" "$API/${file}?ref=${BRANCH}" | grep -q '"sha":'; then
-                  echo "  ${file} already in the deploy repo -- left as it is"
-                  continue
+                method=POST; held=""
+                sha=$(curl -s -u "$AUTH" "$API/${file}?ref=${BRANCH}" \
+                  | grep -o '"sha":"[^"]*"' | head -1 | cut -d'"' -f4)
+                if [ -n "${sha}" ]; then
+                  if [ "$(curl -s -u "$AUTH" "$REPO_API/raw/${file}?ref=${BRANCH}" | yaml_body)" != "{}" ] \
+                    || [ "$(yaml_body < "${path}")" = "{}" ]; then
+                    echo "  ${file} already in the deploy repo -- left as it is"
+                    continue
+                  fi
+                  method=PUT; held="\"sha\":\"${sha}\","
                 fi
                 body=$(base64 < "${path}" | tr -d '\n')
                 code=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" \
-                  -X POST -H "Content-Type: application/json" \
-                  -d "{\"content\":\"${body}\",\"branch\":\"${BRANCH}\",\"message\":\"seed ${file}\"}" \
+                  -X "${method}" -H "Content-Type: application/json" \
+                  -d "{${held}\"content\":\"${body}\",\"branch\":\"${BRANCH}\",\"message\":\"seed ${file}\"}" \
                   "$API/${file}")
-                if [ "$code" = "201" ]; then
+                if [ "$code" = "201" ] || [ "$code" = "200" ]; then
                   echo "  seeded ${file}"
                 else
                   # Seeding the apps now would give the repo a branch without it.

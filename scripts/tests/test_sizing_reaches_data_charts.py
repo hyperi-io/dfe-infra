@@ -268,6 +268,25 @@ def test_a_deploy_repos_own_sizing_is_left_as_it_is(
     assert (job.repo / "sizing" / BASE).read_text(encoding="utf-8") == own
 
 
+@pytest.mark.parametrize("empty", ["{}\n", "## Written by a resolve.\n\n{}\n"])
+def test_a_resolved_sizing_replaces_the_empty_one_an_earlier_run_seeded(
+    tmp_path: Path, resolved: Path, empty: str
+) -> None:
+    job = run_job(
+        tmp_path, repo_files={f"sizing/{BASE}": empty}, sizing=_seed(resolved)
+    )
+    assert job.returncode == 0, job.output
+    assert [w for w in job.writes if w["path"].startswith("sizing/")] == [
+        {"method": "PUT", "path": f"sizing/{BASE}", "content": _seed(resolved)[BASE]}
+    ]
+
+
+def test_an_empty_sizing_is_not_seeded_over_an_empty_one(tmp_path: Path) -> None:
+    job = run_job(tmp_path, repo_files={f"sizing/{BASE}": "{}"}, sizing={BASE: "{}"})
+    assert job.returncode == 0, job.output
+    assert not [w for w in job.writes if w["path"].startswith("sizing/")]
+
+
 def test_a_failed_sizing_write_stops_before_the_repo_gets_a_branch(
     tmp_path: Path, resolved: Path
 ) -> None:
@@ -360,12 +379,12 @@ def test_bootstrap_carries_the_resolve_into_the_configmap(resolved: Path) -> Non
     assert configmap["data"] == _seed(resolved)
 
 
-def test_bootstrap_empties_the_configmap_when_nothing_was_resolved(
+def test_bootstrap_seeds_an_empty_sizing_when_nothing_was_resolved(
     tmp_path: Path,
 ) -> None:
-    """An earlier resolve's file would otherwise seed a deploy repo created later."""
+    """An earlier resolve's file can't seed, and the scale profile requires the file."""
     configmap = _run_configmap_block(tmp_path / "sizing" / BASE)
-    assert "data" not in configmap
+    assert configmap["data"] == {BASE: "{}"}
 
 
 def _images_resolved(out: Path) -> Path:

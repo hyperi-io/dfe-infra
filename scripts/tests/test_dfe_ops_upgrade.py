@@ -5607,6 +5607,7 @@ def test_preflight_runs_the_conversion_check_with_the_operator_move(
         "check_deploy_clean",
         "check_cluster_reachable",
         "check_edge_label",
+        "check_required_files",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
@@ -7145,6 +7146,7 @@ def _ingest_upgrade(
         "check_web_plane",
         "check_cluster_reachable",
         "check_edge_label",
+        "check_required_files",
         "check_argo_apps",
         "check_no_kafka_rebalance",
         "check_clickhouse_merges",
@@ -7482,6 +7484,34 @@ def test_the_cloud_comes_from_the_cluster_secret_when_not_given(
     assert ok is False
     assert "internet-facing on gcp (argocd/values/edge-gcp.yaml" in detail
     assert seen == [("kc", "cd")]
+
+
+@pytest.mark.parametrize(
+    ("profile", "held", "ok", "line"),
+    [
+        ("scale", False, False, "requires sizing/scale.data-charts.values.yaml, which"),
+        ("scale", True, True, "requires sizing/scale.data-charts.values.yaml"),
+        ("slim", False, True, "the slim profile requires no file"),
+        ("", False, False, "dfe.hyperi.io/profile is empty"),
+    ],
+)
+def test_preflight_names_a_required_file_the_deploy_repo_lacks(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    profile: str,
+    held: bool,
+    ok: bool,
+    line: str,
+) -> None:
+    _mock_run(monkeypatch, _proc(0, stdout=f"{profile}\n"))
+    if held:
+        (tmp_path / "sizing").mkdir()
+        (tmp_path / "sizing" / "scale.data-charts.values.yaml").write_text(
+            "{}\n", encoding="utf-8"
+        )
+    passed, detail = u.check_required_files(tmp_path, "kc", "argocd")
+    assert passed is ok
+    assert line in detail
 
 
 def test_read_cloud_reads_only_that_annotation(monkeypatch: pytest.MonkeyPatch) -> None:

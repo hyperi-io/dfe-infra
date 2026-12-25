@@ -1,0 +1,5 @@
+apiVersion: v2
+name: required-values
+description: Renders no object. Each layer 2 Application carries it as a source with no ignoreMissingValueFiles, so Argo CD fails the sync and names a values file or cluster fact the deployment needs and doesn't have.
+type: application
+version: 0.1.0

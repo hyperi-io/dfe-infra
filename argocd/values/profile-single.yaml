@@ -1,5 +1,8 @@
 # One node of everything, with Kafka. See docs/deployment/values-tiers-apps.md#tier-profiles.
 
+# The deploy repo files this tier can't run without. A missing one fails the sync, and layer2-data.yaml names each.
+requiredFiles: []
+
 replicaCount: 1
 resources:
   requests:

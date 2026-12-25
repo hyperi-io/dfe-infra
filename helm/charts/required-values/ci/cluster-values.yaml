@@ -1,0 +1,10 @@
+# A complete cluster, for the lint render: the defaults fail by design.
+facts:
+  env: dev
+  cloud: onprem
+  profile: single
+  domain: example.com
+  registry: ghcr.io/hyperi-io
+  dfe_namespace: dfe
+  config_repo_url: https://git.example.com/dfe/deploy.git
+  config_repo_revision: main

@@ -4300,18 +4300,15 @@ def run_resolve(args: argparse.Namespace) -> int:
     # infra/, and bootstrap.sh seeds it into a bundled deploy repo.
     base_path = out / "sizing" / f"{core.tier}.data-charts.values.yaml"
     base = data_chart_values(values)
-    if base:
-        base_header = [
-            "## Written by scripts/resolve_sizing.py -- do not edit by hand.",
-            "## layer2-data reads this under the deploy repo's infra/ overlays, which win over it.",
-            "",
-        ]
-        base_path.write_text(
-            "\n".join([*base_header, *_yaml_block(base)]) + "\n", encoding="utf-8"
-        )
-        written.append(base_path)
-    else:
-        base_path.unlink(missing_ok=True)
+    # Written even with nothing to size, because a profile can require the file.
+    base_lines = [
+        "## Written by scripts/resolve_sizing.py -- do not edit by hand.",
+        "## layer2-data reads this under the deploy repo's infra/ overlays, which win over it.",
+        "",
+        *(_yaml_block(base) if base else ["{}"]),
+    ]
+    base_path.write_text("\n".join(base_lines) + "\n", encoding="utf-8")
+    written.append(base_path)
 
     report_path = out / "sizing" / f"{core.tier}.report.md"
     report_path.write_text(

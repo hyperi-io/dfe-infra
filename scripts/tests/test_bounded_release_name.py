@@ -15,7 +15,7 @@
 layer2-apps names each Application {service}-{instance}-{cluster}, which reaches 82
 characters for dfe-transform-elastic with a 40-character instance. Argo CD names the
 Helm release for the Application unless a helm source sets releaseName, and Helm
-refuses a release name past 53. Both helm sources set releaseName for a name past 53
+refuses a release name past 53. The chart and extras sources set releaseName for a name past 53
 and leave it empty otherwise, which Argo drops, so an Application that rendered
 before keeps its release name and every app.kubernetes.io/instance label with it.
 
@@ -78,10 +78,9 @@ def generated(
 
 
 def release_names(app: dict) -> list[str]:
-    """Each helm source's releaseName, empty where it sets none."""
-    return [
-        s["helm"].get("releaseName", "") for s in app["spec"]["sources"] if "helm" in s
-    ]
+    """The releaseName of the two sources that render objects, empty where it sets none."""
+    chart, extras = app["spec"]["sources"][:2]
+    return [source["helm"].get("releaseName", "") for source in (chart, extras)]
 
 
 def identity(service: str, instance: str) -> dict:
@@ -151,7 +150,7 @@ def over_limit(docs: list[dict]) -> list[str]:
 def unbounded(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """layer2-apps with every releaseName line dropped: the appset before the cap was handled."""
     lines = appset().read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if not line.lstrip().startswith("releaseName:")]
+    kept = [line for line in lines if not line.lstrip().startswith("releaseName: '{{")]
     assert len(lines) - len(kept) == 2, "expected one releaseName per helm source"
     path = tmp_path_factory.mktemp("unbounded") / "layer2-apps.yaml"
     path.write_text("".join(kept), encoding="utf-8", newline="\n")

@@ -37,7 +37,7 @@ On a verified path, bump `pins.yaml` in the deployment repo. One pin selects the
 2. The data services, Keeper before ClickHouse, then the Kafka brokers under the operator's rolling update, with `metadata.version` finalised after a soak.
 3. The apps.
 
-Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operator Application renders from the cluster secret's `dfe.hyperi.io/target_revision`, and `pins.yaml` reaches `dfe-stack resolve` alone, so a pin bump alone leaves a tag-pinned deployment on its old charts. `dfe-ops upgrade apply` rewrites that annotation, with `dfe.hyperi.io/stack_version` beside it.
+Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operator Application renders from the cluster secret's `dfe.hyperi.io/target_revision`, and `pins.yaml` reaches `dfe-stack resolve` alone, so a pin bump alone leaves a tag-pinned deployment on its old charts. `dfe-ops upgrade apply` rewrites that annotation, with `dfe.hyperi.io/stack_version` beside it. It also misses a [file the profile requires](appsets.md#required-values): a scale deploy repo with no sizing file stops syncing until you commit one, or `{}` to keep the chart defaults.
 
 A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because the 1.x operator's chart won't apply over a CRD that still stores a pre-v1 version. So `preflight` and `apply` stop when any of the ten Strimzi CRDs stores one.
 
@@ -57,6 +57,7 @@ Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `a
 
 - the path is verified and the deploy repo is clean
 - the ingest door (`exposure.groups.ingest`) and the web plane (`exposure.groups` console and api) are stated when the move crosses the stack that changed them
+- the deploy repo holds every [file its profile requires](appsets.md#required-values)
 - every old value key can be carried onto its thin-chart key, checked when the move crosses `since` in `values-migrations.yaml`
 - the cluster secret has its `dfe.hyperi.io/edge` label, `true` or `false`, because a secret without it would lose its gateway
 - the cluster answers, every Argo Application is Synced and Healthy, and no KafkaRebalance is running

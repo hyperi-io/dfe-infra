@@ -1,0 +1,13 @@
+# The cluster secret annotations (dfe.hyperi.io/<name>) every layer 2 Application reads. A blank one fails the render.
+requiredFacts:
+  - env
+  - cloud
+  - profile
+  - domain
+  - registry
+  - dfe_namespace
+  - config_repo_url
+  - config_repo_revision
+
+# Name to value, which each ApplicationSet fills from the cluster secret.
+facts: {}

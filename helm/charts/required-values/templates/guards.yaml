@@ -1,0 +1,10 @@
+{{- /* Render-time refusals only: this chart emits no object. */ -}}
+{{- $missing := list -}}
+{{- range .Values.requiredFacts -}}
+{{- if not (get $.Values.facts .) -}}
+{{- $missing = append $missing (printf "dfe.hyperi.io/%s" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "the cluster secret has no value for %s -- re-run dfe-ops stack-deploy from this revision to write it" (join ", " $missing)) -}}
+{{- end -}}

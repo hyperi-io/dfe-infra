@@ -8,7 +8,7 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""The layer 2 appsets' four-source Application, rendered for every component.
+"""The layer 2 appsets' five-source Application, rendered for every component.
 
     python3 -m pytest scripts/tests/test_appset_oci_sources.py -q
 
@@ -21,7 +21,7 @@ broken.
 The order is the one Argo needs: (1) the thin chart, oci://<registry>/charts/<chart>
 at path "." and a sha256 digest; (2) helm/charts/dfe-extras at target_revision;
 (3) this repo as ref `infra` at the same revision; (4) the deploy repo as ref
-`values`. Both helm sources read nine value files in order -- the stack's
+`values`; (5) helm/charts/required-values, which emits no object. The first two read nine value files in order -- the stack's
 common, cloud and profile files, the component's apps/_common.yaml, values.yaml,
 cloud and profile files, then the deploy repo's infra/common.yaml and instance
 file -- and culvert's edge Application reads its flavour file after the cloud one.
@@ -183,13 +183,13 @@ def _written(tmp_path: Path, name: str, text: str) -> Path:
 
 
 @pytest.mark.parametrize(("service", "appset_name"), CASES, ids=IDS)
-def test_every_component_gets_four_sources_in_order(
+def test_every_component_gets_five_sources_in_order(
     service: str, appset_name: str
 ) -> None:
     app = application(service, appset_name)
     sources = app["spec"]["sources"]
-    assert len(sources) == 4, sources
-    chart, extras, infra, values = sources
+    assert len(sources) == 5, sources
+    chart, extras, infra, values, required = sources
     assert chart["repoURL"] == f"oci://registry.example.com/dfe/charts/{service}"
     assert chart["path"] == "."
     assert DIGEST_RE.fullmatch(chart["targetRevision"]), chart["targetRevision"]
@@ -206,6 +206,11 @@ def test_every_component_gets_four_sources_in_order(
         "repoURL": w.DEPLOY_REPO_URL,
         "targetRevision": DEPLOY_REVISION,
         "ref": "values",
+    }
+    assert {k: required[k] for k in ("repoURL", "targetRevision", "path")} == {
+        "repoURL": w.INFRA_REPO_URL,
+        "targetRevision": INFRA_REVISION,
+        "path": "helm/charts/required-values",
     }
 
 
