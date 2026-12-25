@@ -21216,7 +21216,7 @@ stacks:
     content:
       dfe-schemas: "v0.2.34"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
-      dfe-deploy: "v1.0.69"
+      dfe-deploy: "v1.0.70"  # 2026-12-25, tagged at 51a82782 (#86): pins.yaml selects this stack, 2.2.7-rc.2. Our own release, so no cooldown.
       dfe-docker: "v1.0.18"
       dfe-hyperdx: "v0.3.30-rc.3"  # 2026-12-25, matches whole values and reads a pasted list of thousands of them. Our own release, so no cooldown.
 
