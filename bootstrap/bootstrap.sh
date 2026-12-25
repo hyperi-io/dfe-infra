@@ -334,6 +334,16 @@ dfe_apply_secret() {
   run kubectl apply --server-side --field-manager=dfe-bootstrap --force-conflicts -f -
 }
 
+# The private mirror's docker config on stdout, its token never an argument.
+dfe_docker_config() {
+  DFE_PULL_SECRET_SERVER="${DFE_PULL_SECRET_SERVER}" DFE_PULL_SECRET_USER="${DFE_PULL_SECRET_USER:-token}" \
+    DFE_PULL_SECRET_TOKEN="${DFE_PULL_SECRET_TOKEN}" python3 -c '
+import base64, json, os
+server, user, token = (os.environ[f"DFE_PULL_SECRET_{k}"] for k in ("SERVER", "USER", "TOKEN"))
+auth = base64.b64encode(f"{user}:{token}".encode()).decode()
+print(json.dumps({"auths": {server: {"username": user, "password": token, "auth": auth}}}))'
+}
+
 # Fills DFE_RELEASE_VALUES with the values helm_releases.py holds for one install,
 # the same ones `dfe-ops upgrade` prints. Expanded as ${A[@]+"${A[@]}"} because
 # bash 3.2 reads an empty array as unbound under set -u.
@@ -1136,7 +1146,7 @@ fi
 # detect-or-install gate so an existing install still gets the secret.
 if [[ -n "${DFE_CERTMANAGER_SECRET_ID:-}" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   kubectl -n cert-manager create secret generic cert-manager-approle \
-    --from-literal=secretId="${DFE_CERTMANAGER_SECRET_ID}" \
+    --from-file=secretId=<(printf '%s' "${DFE_CERTMANAGER_SECRET_ID}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Seeded cert-manager AppRole SecretID (cert-manager-approle)"
 fi
@@ -1227,7 +1237,7 @@ else
   if [[ -n "${DFE_VAULT_SECRET_ID:-}" ]]; then
     kubectl create namespace external-secrets --dry-run=client -o yaml | kubectl apply -f -
     kubectl -n external-secrets create secret generic dfe-vault-approle-secret \
-      --from-literal=roleSecretID="${DFE_VAULT_SECRET_ID}" \
+      --from-file=roleSecretID=<(printf '%s' "${DFE_VAULT_SECRET_ID}") \
       --dry-run=client -o yaml | dfe_apply_secret
     echo "  Seeded ESO AppRole SecretID (dfe-vault-approle-secret)"
   else
@@ -1334,9 +1344,7 @@ for ns in argocd "${DFE_NAMESPACE}" strimzi clickhouse otel hyperdx forgejo; do
   kubectl create namespace "$ns" --dry-run=client -o yaml | run kubectl apply -f -
   if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" ]]; then
     kubectl -n "$ns" create secret docker-registry "${DFE_IMAGE_PULL_SECRET}" \
-      --docker-server="${DFE_PULL_SECRET_SERVER}" \
-      --docker-username="${DFE_PULL_SECRET_USER:-token}" \
-      --docker-password="${DFE_PULL_SECRET_TOKEN}" \
+      --from-file=.dockerconfigjson=<(dfe_docker_config) \
       --dry-run=client -o yaml | dfe_apply_secret
   fi
 done
@@ -1362,12 +1370,12 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
   kubectl create namespace forgejo --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n forgejo create secret generic dfe-forgejo-admin \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | dfe_apply_secret
   kubectl create namespace "${DFE_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n "${DFE_NAMESPACE}" create secret generic dfe-deploy-repo-auth \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Forgejo admin secret (forgejo ns) + engine write cred dfe-deploy-repo-auth (${DFE_NAMESPACE}) ready"
 
@@ -1398,7 +1406,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
     ARGO_WEBHOOK_SECRET=$(openssl rand -hex 24)
   fi
   kubectl -n forgejo create secret generic dfe-argo-webhook \
-    --from-literal=secret="${ARGO_WEBHOOK_SECRET}" \
+    --from-file=secret=<(printf '%s' "${ARGO_WEBHOOK_SECRET}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Argo push webhook secret minted (forgejo ns)"
 
@@ -1408,7 +1416,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
     --from-literal=type=git \
     --from-literal=url="${DFE_CONFIG_REPO_URL}" \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
   echo "  Argo repo cred registered for ${DFE_CONFIG_REPO_URL}"
 elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
@@ -1431,7 +1439,7 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
       --from-literal=type=git \
       --from-literal=url="${DFE_CONFIG_REPO_URL}" \
       --from-literal=username="${DFE_CONFIG_REPO_USER:-oauth2}" \
-      --from-literal=password="${DFE_CONFIG_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_CONFIG_REPO_TOKEN}") \
       --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
     echo "  Argo repo cred (HTTPS+token) registered for ${DFE_CONFIG_REPO_URL}"
   else
@@ -1444,7 +1452,7 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
     kubectl create namespace "${DFE_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
     kubectl -n "${DFE_NAMESPACE}" create secret generic dfe-deploy-repo-auth \
       --from-literal=username="${DFE_CONFIG_REPO_USER:-oauth2}" \
-      --from-literal=password="${DFE_CONFIG_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_CONFIG_REPO_TOKEN}") \
       --dry-run=client -o yaml | dfe_apply_secret
     echo "  Engine write cred dfe-deploy-repo-auth ready in ${DFE_NAMESPACE}"
   else
@@ -1536,7 +1544,7 @@ fi
 # PATCHED, never applied over: the Secret also holds Argo's signing key and admin hash.
 if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   if kubectl -n argocd patch secret argocd-secret --type merge \
-      -p "{\"stringData\":{\"webhook.gogs.secret\":\"${ARGO_WEBHOOK_SECRET}\"}}" >/dev/null 2>&1; then
+      --patch-file <(printf '{"stringData":{"webhook.gogs.secret":"%s"}}' "${ARGO_WEBHOOK_SECRET}") >/dev/null 2>&1; then
     echo "  Argo push webhook secret ready (argocd-secret webhook.gogs.secret)"
   else
     echo "  ERROR: could not patch argocd-secret with webhook.gogs.secret."
@@ -1565,7 +1573,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
       --from-literal=type=git \
       --from-literal=url="${DFE_REPO_URL}" \
       --from-literal=username="${DFE_REPO_USER:-git}" \
-      --from-literal=password="${DFE_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_REPO_TOKEN}") \
       --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
   else
     echo "  [chart repo] no DFE_REPO_TOKEN/DFE_REPO_SSH_KEY -- assuming ${DFE_REPO_URL} is PUBLIC"
@@ -1586,7 +1594,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
         --from-literal=name="${chart}" \
         --from-literal=url="oci://${DFE_REGISTRY}/charts/${chart}" \
         --from-literal=username="${DFE_PULL_SECRET_USER:-token}" \
-        --from-literal=password="${DFE_PULL_SECRET_TOKEN}" \
+        --from-file=password=<(printf '%s' "${DFE_PULL_SECRET_TOKEN}") \
         --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
     done
     echo "  [thin charts] private mirror: Argo OCI credential registered for each chart under oci://${DFE_REGISTRY}/charts"
@@ -1599,9 +1607,12 @@ echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
 # Argo CD runs a hook on a sync alone, so a Forgejo with nothing out of sync is asked for one.
 dfe_resync_forgejo() {
-  local app
-  for app in $(kubectl -n argocd get applications -o name | grep '/forgejo-' || true); do
-    if [[ "$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')" == "Synced" ]]; then
+  local app apps state
+  apps="$(kubectl -n argocd get applications -o name)"
+  for app in ${apps}; do
+    [[ "${app}" == */forgejo-* ]] || continue
+    state="$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')"
+    if [[ "${state}" == "Synced" ]]; then
       kubectl -n argocd patch "${app}" --type merge -p \
         '{"operation":{"initiatedBy":{"username":"dfe-bootstrap"},"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true"]}}}'
     fi
@@ -1618,7 +1629,13 @@ dfe_argocd_notifications() {
     else
       python3 "${SCRIPT_DIR}/render_env.py" < "${TEMPLATES_DIR}/argocd-notifications-webhook.yaml.tpl" | kubectl apply -f -
     fi
-    echo "  [argocd] notices: a broken app posts to the webhook at ${DFE_NOTIFICATIONS_WEBHOOK_REF}"
+    # Argo CD posts nothing until External Secrets has read the URL.
+    if run kubectl -n argocd wait --for=condition=Ready externalsecret/argocd-notifications-webhook --timeout=60s; then
+      echo "  [argocd] notices: a broken app posts to the webhook at ${DFE_NOTIFICATIONS_WEBHOOK_REF}"
+    else
+      echo "  [argocd] WARNING: no webhook URL read from ${DFE_NOTIFICATIONS_WEBHOOK_REF}, so a broken app tells nobody." >&2
+      echo "           kubectl -n argocd describe externalsecret argocd-notifications-webhook" >&2
+    fi
   else
     run kubectl -n argocd delete externalsecret argocd-notifications-webhook --ignore-not-found
     echo "  [argocd] notices: OFF, so an app that breaks after a deploy tells nobody (notifications.webhook_ref)"

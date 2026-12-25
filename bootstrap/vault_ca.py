@@ -16,12 +16,12 @@ store, and whoever holds that CA receives the AppRole SecretID. In order:
 - --fingerprint names the one CA to trust. A server that does not chain to it is refused.
 - --stored is the bundle already in the cluster. It stays while the server still
   verifies against it, and the run stops when it does not.
-- A chain this host's trust store verifies is used as sent.
-- Anything else is a first use: the chain is used, and each fingerprint is printed
-  to compare with OpenBao's own.
+- A server this host's trust store verifies gets the root it chains to.
+- Anything else is a first use: the CAs the server sends are used, and each fingerprint
+  is printed to compare with OpenBao's own. A server that sends no CA is refused.
 
 An address this host cannot reach prints a warning and no bundle, because the
-cluster may still reach it.
+cluster may still reach it. With --fingerprint and nothing stored, it stops the run.
 
 Usage:
     python3 bootstrap/vault_ca.py --addr https://vault.example.com:8200
@@ -40,6 +40,8 @@ import re
 import socket
 import ssl
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 # Last resort for a host that drops packets, as --timeout sets it.
@@ -79,28 +81,55 @@ def client_context(pem: str | None = None) -> ssl.SSLContext:
     return context
 
 
+@contextmanager
+def connected(
+    context: ssl.SSLContext, host: str, port: int, timeout: float
+) -> Iterator[ssl.SSLSocket]:
+    """A TLS connection to the server, closed on exit."""
+    with (
+        socket.create_connection((host, port), timeout=timeout) as raw,
+        context.wrap_socket(raw, server_hostname=host) as tls,
+    ):
+        yield tls
+
+
 def server_chain(host: str, port: int, timeout: float) -> list[bytes]:
     """The certificates the server sends, leaf first, as DER, with nothing verified."""
     context = client_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
-    with (
-        socket.create_connection((host, port), timeout=timeout) as raw,
-        context.wrap_socket(raw, server_hostname=host) as tls,
-    ):
+    with connected(context, host, port, timeout) as tls:
         return tls.get_unverified_chain()
 
 
-def verify_problem(host: str, port: int, timeout: float, pem: str | None) -> str:
-    """Why the server does not verify against *pem*, or this host's trust store, else ""."""
-    context = client_context(pem)
-    # External Secrets verifies with Go, which takes a CA that has no key usage extension.
-    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+def trusted_chain(host: str, port: int, timeout: float) -> list[bytes]:
+    """The chain from the leaf to a CA in this host's trust store, as DER, or []."""
     try:
-        with (
-            socket.create_connection((host, port), timeout=timeout) as raw,
-            context.wrap_socket(raw, server_hostname=host),
-        ):
+        with connected(verifier(), host, port, timeout) as tls:
+            return tls.get_verified_chain()
+    except ssl.SSLCertVerificationError:
+        return []
+
+
+def verifier(pem: str | None = None) -> ssl.SSLContext:
+    """A context that takes what External Secrets takes: Go accepts a CA with no key usage."""
+    context = client_context(pem)
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
+def verify_problem(
+    host: str, port: int, timeout: float, pem: str, *, to_a_root: bool = False
+) -> str:
+    """Why the server does not verify against *pem*, else "".
+
+    With *to_a_root* the chain has to end at a self-signed certificate.
+    """
+    context = verifier(pem)
+    if to_a_root:
+        context.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+    try:
+        with connected(context, host, port, timeout):
             return ""
     except ssl.SSLCertVerificationError as exc:
         return exc.verify_message or str(exc)
@@ -132,13 +161,17 @@ def choose_bundle(
     seen = "\n".join(f"    {fingerprint(der)}" for der in authorities)
 
     if expected:
-        named = [der for der in authorities if normalized(fingerprint(der)) == expected]
+        # Servers leave their root out, so it may be in this host's trust store alone.
+        candidates = [*authorities, *trusted_chain(host, port, timeout)[1:]]
+        named = [der for der in candidates if normalized(fingerprint(der)) == expected]
         if not named:
             raise UntrustedServerError(
-                f"{host}:{port} did not send the CA in DFE_VAULT_CA_FINGERPRINT. It sent:\n{seen}"
+                f"{host}:{port} did not send the CA in DFE_VAULT_CA_FINGERPRINT, and this host's "
+                "trust store does not hold it. Set DFE_VAULT_CA_BUNDLE to it as base64 PEM. "
+                f"The server sent:\n{seen}"
             )
         # The rest of the chain is the server's claim, so only the named CA is trusted.
-        pem = bundle_pem(named)
+        pem = bundle_pem(named[:1])
         if problem := verify_problem(host, port, timeout, pem):
             raise UntrustedServerError(
                 f"{host}:{port} does not chain to the CA in DFE_VAULT_CA_FINGERPRINT: {problem}"
@@ -156,11 +189,13 @@ def choose_bundle(
         say("OpenBao still verifies against the CA in the store, so it stays")
         return ""
 
-    pem = bundle_pem(authorities)
-    if not verify_problem(host, port, timeout, None):
+    if trusted := trusted_chain(host, port, timeout):
         say("OpenBao's CA is in this host's trust store")
-        return pem
-    if problem := verify_problem(host, port, timeout, pem):
+        # The root, since a renewal may bring another intermediate.
+        return bundle_pem(trusted[-1:])
+    pem = bundle_pem(authorities)
+    # A leaf sent alone is trusted only as its own CA: pinned as another CA's, its renewal would fail.
+    if problem := verify_problem(host, port, timeout, pem, to_a_root=not chain[1:]):
         raise UntrustedServerError(
             f"{host}:{port} does not verify against the chain it sends: {problem}. "
             "Set DFE_VAULT_CA_BUNDLE to its CA as base64 PEM."
@@ -220,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
         say(f"ERROR: {exc}")
         return 1
     except OSError as exc:
+        if expected and not stored:
+            say(f"ERROR: {host}:{port} was not checked against the CA named: {exc}")
+            return 1
         say(
             f"WARNING: no CA read from {host}:{port} ({exc}), so the store's caBundle is as it was"
         )

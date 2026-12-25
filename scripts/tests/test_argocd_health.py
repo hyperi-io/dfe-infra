@@ -87,7 +87,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
                 {"type": "Ready", "status": "True"},
                 {"type": "Healthy", "status": "False"},
             ],
-            "Progressing",
+            "Degraded",
         ),
         (
             "Redpanda",
@@ -102,7 +102,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
         ("User", [{"type": "Synced", "status": "True"}], "Healthy"),
     ],
 )
-def test_a_redpanda_resource_is_healthy_once_its_operator_says_so(
+def test_a_redpanda_resource_takes_its_health_from_its_operator(
     kind: str, conditions: list[dict] | None, want: str, tmp_path: Path
 ) -> None:
     said = [{**c, "message": "as the operator put it"} for c in conditions or []]

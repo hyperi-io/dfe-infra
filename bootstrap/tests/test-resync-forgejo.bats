@@ -11,7 +11,7 @@ setup() {
         cat <<'STUB'
 kubectl() {
     case "$*" in
-        *"-o name"*) printf '%s\n' ${APPS} ;;
+        *"-o name"*) [[ -z "${DOWN:-}" ]] || return 1; printf '%s\n' ${APPS} ;;
         *jsonpath*) printf '%s' "${STATE}" ;;
         *) echo "$*" >> "${CALLS}" ;;
     esac
@@ -39,6 +39,12 @@ STUB
         [ "$status" -eq 0 ]
     done
     [ ! -s "${CALLS}" ]
+}
+
+@test "Applications that can't be listed stop the run" {
+    export STATE=Synced DOWN=1
+    run bash "${DRIVER}"
+    [ "$status" -ne 0 ]
 }
 
 @test "a first bootstrap with no Forgejo Application yet asks for nothing" {

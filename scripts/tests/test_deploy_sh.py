@@ -35,7 +35,9 @@ echo "$1 ${TF_VAR_secrets_backend-<unset>}" >> "$STUB_LOG"
 """
 
 
-def _deploy(tmp_path: Path, env_file: str | None, **env: str) -> tuple[int, list[str]]:
+def _deploy(
+    tmp_path: Path, env_file: str | None, flags: tuple[str, ...] = (), **env: str
+) -> tuple[int, list[str]]:
     """(deploy.sh's exit code, one "<tofu subcommand> <TF_VAR_secrets_backend>" line per call)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -51,7 +53,7 @@ def _deploy(tmp_path: Path, env_file: str | None, **env: str) -> tuple[int, list
         k: v for k, v in os.environ.items() if not k.startswith(("DFE_", "TF_VAR_"))
     }
     done = subprocess.run(
-        ["bash", str(DEPLOY), "--tf-dir", str(tf_dir), "--dry-run"],
+        ["bash", str(DEPLOY), "--tf-dir", str(tf_dir), *flags],
         env={
             **base,
             "PATH": f"{bin_dir}:{base.get('PATH', '')}",
@@ -87,13 +89,24 @@ def _deploy(tmp_path: Path, env_file: str | None, **env: str) -> tuple[int, list
 def test_the_store_choice_reaches_the_root(
     tmp_path: Path, env_file: str | None, env: dict[str, str], expected: str
 ) -> None:
-    rc, calls = _deploy(tmp_path, env_file, **env)
+    rc, calls = _deploy(tmp_path, env_file, ("--dry-run",), **env)
     assert calls == [f"init {expected}", f"plan {expected}"], calls
     # The stub's failed `output` stops bridge.py, so deploy.sh exits non-zero.
     assert rc == 1, calls
 
 
+@pytest.mark.parametrize(
+    ("env_file", "ran"),
+    [("DFE_DRY_RUN=true\n", "plan"), ("DFE_DRY_RUN=false\n", "apply")],
+)
+def test_an_env_file_can_ask_for_a_dry_run(
+    tmp_path: Path, env_file: str, ran: str
+) -> None:
+    _, calls = _deploy(tmp_path, env_file)
+    assert calls == ["init <unset>", f"{ran} <unset>"]
+
+
 def test_an_env_file_that_names_no_variable_stops_before_tofu(tmp_path: Path) -> None:
-    rc, calls = _deploy(tmp_path, "DFE SECRETS=none\n")
+    rc, calls = _deploy(tmp_path, "DFE SECRETS=none\n", ("--dry-run",))
     assert rc != 0
     assert calls == []
