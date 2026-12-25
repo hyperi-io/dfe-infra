@@ -379,7 +379,8 @@ SCENARIOS = [
             "env": {
                 "DFE_AUTH_HEADER_EMAIL": "x-oidc-subject",
                 "DFE_LOCAL_AUTH_PAGES": "true",
-                "NODE_EXTRA_CA_CERTS": "/etc/dfe/clickhouse-ca/ca.crt",
+                "NODE_CA_SOURCES": "/etc/dfe/clickhouse-ca/ca.crt /etc/dfe-tls/ca.crt",
+                "NODE_EXTRA_CA_CERTS": "/etc/dfe/node-ca/ca.crt",
             },
             # The admin user stays the engine's: HyperDX reads as each team's connection.
             "unset": ["DFE_ENGINE_JWKS_URL", "CLICKHOUSE_USER"],

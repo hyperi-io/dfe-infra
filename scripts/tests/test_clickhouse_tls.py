@@ -745,11 +745,15 @@ def test_hyperdx_adds_the_ca_to_node_and_rolls_on_a_new_one() -> None:
             expect(f"{tier} renders hyperdx", False, "")
             continue
         container = pod["containers"][0]
-        path = str(workload_env(docs, "dfe-hyperdx").get("NODE_EXTRA_CA_CERTS", ""))
+        paths = str(workload_env(docs, "dfe-hyperdx").get("NODE_CA_SOURCES", ""))
         expect(
-            f"{tier} hyperdx trusts the ClickHouse CA",
-            ca_volume_holds(mounted_file(pod, container, path)),
-            f"got {path!r}",
+            f"{tier} hyperdx trusts the ClickHouse CA and the engine's",
+            any(
+                ca_volume_holds(mounted_file(pod, container, path))
+                for path in paths.split()
+            )
+            and "/etc/dfe-tls/ca.crt" in paths.split(),
+            f"got {paths!r}",
         )
         annotations = (
             one(docs, "Deployment", "dfe-hyperdx")["metadata"].get("annotations") or {}
@@ -772,9 +776,9 @@ def hyperdx_ca_gate(pod: dict) -> dict | None:
 
 
 def test_hyperdx_starts_node_only_once_the_ca_is_there() -> None:
-    """Node reads NODE_EXTRA_CA_CERTS once, at start, and the CA volume is optional, so a
-    pod that starts before the CA's copy lands never trusts ClickHouse. An init
-    container reading the same variable off the same volume holds the pod until it is there."""
+    """Node reads NODE_EXTRA_CA_CERTS once, at start, and the CA volumes are optional, so a
+    pod that starts before a CA's copy lands never trusts that server. An init
+    container holds the pod until each is there, and writes the file Node reads."""
     for tier in TIERS:
         for cloud in CLOUDS:
             where = f"{tier}/{cloud}"
@@ -784,7 +788,9 @@ def test_hyperdx_starts_node_only_once_the_ca_is_there() -> None:
                 expect(f"{where} renders hyperdx", False, "")
                 continue
             container = pod["containers"][0]
-            path = str(workload_env(docs, "dfe-hyperdx").get("NODE_EXTRA_CA_CERTS", ""))
+            env = workload_env(docs, "dfe-hyperdx")
+            sources = str(env.get("NODE_CA_SOURCES", "")).split()
+            bundle = str(env.get("NODE_EXTRA_CA_CERTS", ""))
             gate = hyperdx_ca_gate(pod)
             expect(
                 f"{where} hyperdx holds Node until the ClickHouse CA is there",
@@ -794,20 +800,27 @@ def test_hyperdx_starts_node_only_once_the_ca_is_there() -> None:
             if gate is None:
                 continue
             expect(
-                f"{where} the gate reads NODE_EXTRA_CA_CERTS from the app's own ConfigMap",
+                f"{where} the gate reads its paths from the app's own ConfigMap",
                 gate.get("envFrom") == container.get("envFrom"),
                 f"gate {gate.get('envFrom')} app {container.get('envFrom')}",
             )
             expect(
-                f"{where} and finds that path on the volume Node reads it from",
-                ca_volume_holds(mounted_file(pod, gate, path))
-                and mounted_file(pod, gate, path) == mounted_file(pod, container, path),
-                f"got {path!r}",
+                f"{where} and finds each CA on a volume of its own",
+                len(sources) == 2
+                and any(ca_volume_holds(mounted_file(pod, gate, s)) for s in sources)
+                and all(mounted_file(pod, gate, s) for s in sources),
+                f"got {sources!r}",
             )
             expect(
-                f"{where} the gate waits on that variable",
-                '[ -s "${NODE_EXTRA_CA_CERTS}" ]'
-                in " ".join(gate.get("command") or []),
+                f"{where} and writes the bundle Node reads",
+                bool(mounted_file(pod, gate, bundle))
+                and mounted_file(pod, gate, bundle)
+                == mounted_file(pod, container, bundle),
+                f"got {bundle!r}",
+            )
+            expect(
+                f"{where} the gate waits on each CA",
+                '[ -s "${ca}" ]' in " ".join(gate.get("command") or []),
                 "",
             )
 
@@ -841,13 +854,19 @@ def test_the_hyperdx_ca_gate_passes_only_once_the_file_is_there() -> None:
         return
     command = list(gate["command"])
     with tempfile.TemporaryDirectory(prefix="dfe-ca-gate-") as scratch:
-        ca = Path(scratch) / "ca.crt"
+        ca, ours = Path(scratch) / "ca.crt", Path(scratch) / "ours.crt"
+        ours.write_text("OURS", encoding="utf-8")
+        bundle = Path(scratch) / "bundle.crt"
+        named = {
+            "NODE_CA_SOURCES": f"{ours} {ca}",
+            "NODE_EXTRA_CA_CERTS": str(bundle),
+        }
         quick = {"WAIT_TIMEOUT_SECONDS": "1", "WAIT_INTERVAL_SECONDS": "1"}
         unset = run_ca_gate(command, quick)
         expect(
             "no CA named: the gate lets Node start", unset.returncode == 0, unset.stderr
         )
-        missing = run_ca_gate(command, {**quick, "NODE_EXTRA_CA_CERTS": str(ca)})
+        missing = run_ca_gate(command, {**quick, **named})
         expect(
             "a CA that never lands fails the gate, naming the file and the Secret",
             missing.returncode == 1
@@ -860,13 +879,15 @@ def test_the_hyperdx_ca_gate_passes_only_once_the_file_is_there() -> None:
             {
                 "WAIT_TIMEOUT_SECONDS": "30",
                 "WAIT_INTERVAL_SECONDS": "1",
-                "NODE_EXTRA_CA_CERTS": str(ca),
+                **named,
             },
             land=ca,
         )
         expect(
             "a CA that lands after the pod starts opens the gate",
-            late.returncode == 0 and "ClickHouse CA present" in late.stdout,
+            late.returncode == 0
+            and bundle.read_text(encoding="utf-8").splitlines()
+            == ["OURS", "-----BEGIN CERTIFICATE-----", ""],
             f"rc={late.returncode} stdout={late.stdout!r} stderr={late.stderr!r}",
         )
 

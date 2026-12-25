@@ -522,7 +522,7 @@ def test_hyperdx_refuses_webhooks_at_the_external_server(
     env = effective_env(docs, "Deployment/dfe-hyperdx")
     assert env["CLICKHOUSE_HOST"] == f"{scheme}://{HOST}:{port}"
     # The in-cluster CA, for the engine's JWKS, never one for this server.
-    assert env["NODE_EXTRA_CA_CERTS"] == "/etc/dfe-tls/ca.crt"
+    assert env["NODE_CA_SOURCES"] == "/etc/dfe-tls/ca.crt"
 
 
 @pytest.mark.parametrize("service", ["dfe-engine", "dfe-loader", "dfe-hyperdx"])

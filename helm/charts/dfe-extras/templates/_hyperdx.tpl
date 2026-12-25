@@ -58,18 +58,20 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             {{- $clickhouseTls := eq (include "dfe-common.clickhouseTls" (dict "clickhouse" .Values.clickhouse "side" "client")) "true" }}
             - name: CLICKHOUSE_HOST
               value: {{ printf "%s://%s:%v" (ternary "https" "http" $clickhouseTls) .Values.clickhouse.host (ternary .Values.clickhouse.tls.port .Values.clickhouse.port $clickhouseTls) | quote }}
+            {{- $cas := list }}
             {{- if $clickhouseCa }}
-            {{- if and (include "hyperdx.inClusterCa" .) (dig "issuerRef" "name" "" .Values.clickhouse.tls) (ne (dig "issuerRef" "name" "" .Values.clickhouse.tls) (dig "issuerRef" "name" "" (.Values.inClusterTls | default dict))) }}
-            {{- fail "clickhouse.tls.issuerRef and inClusterTls.issuerRef name different CAs, and Node trusts one extra CA file -- give both the same issuer" }}
+            {{- $cas = append $cas (printf "/etc/dfe/clickhouse-ca/%s" (.Values.clickhouse.tls.ca.dataKey | default "ca.crt")) }}
             {{- end }}
-            # Added to Node's bundled roots, not in place of them, for every
-            # process in the image: the ClickHouse client and proxy verify 8443.
+            {{- if include "hyperdx.inClusterCa" . }}
+            {{- $cas = append $cas (printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .)) }}
+            {{- end }}
+            {{- if $cas }}
+            # The pod's wait-for-clickhouse-ca init container joins NODE_CA_SOURCES into this one file, because Node takes one.
+            # Added to Node's bundled roots, not in place of them.
+            - name: NODE_CA_SOURCES
+              value: {{ join " " $cas | quote }}
             - name: NODE_EXTRA_CA_CERTS
-              value: {{ printf "/etc/dfe/clickhouse-ca/%s" (.Values.clickhouse.tls.ca.dataKey | default "ca.crt") | quote }}
-            {{- else if include "hyperdx.inClusterCa" . }}
-            # The in-cluster CA, beside Node's bundled roots, for the engine's https JWKS.
-            - name: NODE_EXTRA_CA_CERTS
-              value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+              value: /etc/dfe/node-ca/ca.crt
             {{- end }}
             {{- if .Values.mongodb.passwordSecretName }}
             # Declared before MONGO_URI: kubelet $(VAR) expansion reads only earlier env. Referenced only when the deploy
