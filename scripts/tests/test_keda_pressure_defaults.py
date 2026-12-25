@@ -177,10 +177,18 @@ def overlay(name: str) -> dict:
 
 
 def test_only_the_brokerless_minimum_tier_turns_pressure_off() -> None:
-    """slim runs no broker and caps at 2 replicas, so cpu is the whole signal."""
+    """slim runs no broker and caps at 2 replicas, so cpu is the whole signal.
+
+    Its archiver has no scaler, because one pod holds the spool's claim.
+    """
     for profile in PROFILES:
         for app in PRESSURE_APPS:
-            got = kinds(golden(app, profile, "local"), f"{app}-scaler")
+            docs = golden(app, profile, "local")
+            if (app, profile) == ("dfe-archiver", CPU_ONLY_TIER):
+                scalers = [d for d in docs if d.get("kind") == "ScaledObject"]
+                expect(f"{app} on {profile} has no scaler", not scalers, f"{scalers}")
+                continue
+            got = kinds(docs, f"{app}-scaler")
             want = ["cpu"] if profile == CPU_ONLY_TIER else ["cpu", "metrics-api"]
             expect(f"{app} on {profile} pressure posture", got == want, f"got {got}")
 

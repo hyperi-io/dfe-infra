@@ -3,9 +3,28 @@ extraEnv:
   DFE_ARCHIVER_TRANSPORT: grpc
   DFE_ARCHIVER_GRPC_LISTEN: "0.0.0.0:6000"
   DFE_ARCHIVER_DLQ_ENABLED: "false"
+  # The archiver sizes what it stores from this. The chart sets it for an emptyDir alone, and drops this one there.
+  SCALO_WRITABLE_PATH_LIMITS: '/var/spool/dfe/archiver={{ .Values.writablePaths.spool.persistence.size }}'
 
 configOverrides:
   transport: grpc
+  grpc:
+    spool:
+      enabled: true
+
+# One pod, because one archiver at a time may use the spool. See docs/deployment/values-tiers-apps.md#the-archivers-spool.
+replicaCount: 1
+keda:
+  enabled: false
+
+# Argo never prunes the claim, since it can hold records the archive has not got yet.
+writablePaths:
+  spool:
+    persistence:
+      enabled: true
+      size: 20Gi
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false
 
 secrets:
   kafka:

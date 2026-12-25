@@ -99,6 +99,9 @@ THIN_SUFFIXES: dict[str, tuple[str, ...]] = {
 # which fails the render when a layer switches the thin chart's copy on.
 GUARDED_KINDS = {"culvert": {"NetworkPolicy"}}
 
+# dfe-archiver on a slim cluster with no StorageClass.
+SPOOL_OFF_ITS_CLAIM = {"writablePaths": {"spool": {"persistence": {"enabled": False}}}}
+
 # argocd/values/local.yaml restates `listeners` for the receiver, and culvert reads
 # the same key, so a culvert on local restates its own in its instance file.
 CULVERT_LISTENERS = {
@@ -1219,6 +1222,62 @@ def test_a_plain_http_object_store_off_loopback_is_refused(
     )
     got = env.get("DFE_ARCHIVER_ARCHIVE_ALLOW_INSECURE_TRANSPORT")
     assert (got == "true") is allow, f"got {got!r}"
+
+
+@pytest.mark.parametrize(
+    ("profile", "overlay", "refused"),
+    [
+        ("slim", {}, None),
+        ("slim", {"keda": {"enabled": True}}, "KEDA may run 2"),
+        ("slim", {"keda": {"enabled": None}}, "KEDA may run 2"),
+        ("slim", {"keda": {"enabled": True, "maxReplicaCount": 1}}, None),
+        ("slim", {"replicaCount": 2}, "replicaCount is 2"),
+        (
+            "slim",
+            {"autoscaling": {"enabled": True}},
+            "the HorizontalPodAutoscaler may run 10",
+        ),
+        ("slim", {"autoscaling": {"enabled": True, "maxReplicas": 1}}, None),
+        (
+            "slim",
+            {"strategy": {"type": "RollingUpdate"}},
+            "strategy.type RollingUpdate",
+        ),
+        ("slim", {"strategy": {"type": "Recreate"}}, None),
+        ("slim", {**SPOOL_OFF_ITS_CLAIM, "replicaCount": 2}, None),
+        ("slim", {**SPOOL_OFF_ITS_CLAIM, "keda": {"enabled": True}}, None),
+        ("scale", {}, None),
+        (
+            "scale",
+            {"writablePaths": {"spool": {"persistence": {"enabled": True}}}},
+            "KEDA may run",
+        ),
+    ],
+    ids=[
+        "as-shipped",
+        "keda",
+        "keda-by-default",
+        "keda-at-one",
+        "replicas",
+        "hpa",
+        "hpa-at-one",
+        "surge",
+        "recreate",
+        "replicas-no-claim",
+        "keda-no-claim",
+        "scale",
+        "scale-with-a-claim",
+    ],
+)
+def test_an_archiver_spool_on_a_claim_is_held_to_one_pod(
+    profile: str, overlay: dict, refused: str | None
+) -> None:
+    """A second pod could not open the spool, so the render fails before it can start."""
+    if refused is None:
+        render("dfe-archiver", profile, "local", overlay=overlay)
+        return
+    with pytest.raises(RenderError, match=re.escape(refused)):
+        render("dfe-archiver", profile, "local", overlay=overlay)
 
 
 def test_a_fullname_override_outside_the_project_fails() -> None:

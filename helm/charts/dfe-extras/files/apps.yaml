@@ -464,6 +464,7 @@ apps:
       config.grpc.listen_tls.key_file: DFE_ARCHIVER_GRPC__LISTEN_TLS__KEY_FILE
       config.transport: DFE_ARCHIVER_TRANSPORT
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
+      config.grpc.spool.enabled: configOverrides.grpc.spool.enabled
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
       config.kafka.security_protocol: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
       # Sets kafka.tls.trust to bundle as well.

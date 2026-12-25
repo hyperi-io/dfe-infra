@@ -71,6 +71,8 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 An upgrade from 2.2.6 or earlier loses each fetcher's cursor once, on single, scale and mesh, because it moves from the pod to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
 
+An upgrade from 2.2.6 or earlier gives the slim archiver [a claim](values-tiers-apps.md#the-archivers-spool), 20 GiB on the default StorageClass, and turns its KEDA scaler off. A values file that turns KEDA on or asks for a second archiver pod on slim fails the render until you remove it or turn the claim off.
+
 On `scale` with Redpanda, `kafka` can't sync from 2.2.6 or earlier until its `User` is gone, because the operator won't change which cluster a live one names. While `apply` waits for `kafka`, Argo shows it as Unknown with "ClusterSource is immutable". Delete the `User` then. Argo makes it again within seconds, and no app can open a new Kafka connection until it does:
 
 ```bash
