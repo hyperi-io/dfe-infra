@@ -306,21 +306,25 @@ def _destroy_toolbox() -> bool:
     return result.returncode == 0
 
 
-def _tofu_outputs() -> dict[str, object]:
-    """`tofu output -json` from the aws root, or {} on any failure -- a bare
-    `dfe-ops bastion status` on a deployment that has never been applied
-    should report "not enabled", not crash."""
+def _read_outputs() -> dict[str, object] | None:
+    """`tofu output -json` from the aws root, or None when it can't be read."""
     result = _run(
         ["tofu", f"-chdir={AWS_ROOT}", "output", "-json"],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
-        return {}
+        return None
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError:
-        return {}
+        return None
+
+
+def _tofu_outputs() -> dict[str, object]:
+    """The root's outputs, none when they can't be read, so `status` on a
+    deployment never applied says "not enabled" rather than crashing."""
+    return _read_outputs() or {}
 
 
 def _output(outputs: dict[str, object], name: str, default: object = "") -> object:
@@ -337,7 +341,7 @@ def _output(outputs: dict[str, object], name: str, default: object = "") -> obje
 
 def _kubectl(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["kubectl", *args],
+        ["kubectl", "--request-timeout=20s", *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -453,24 +457,39 @@ def _fleet(kube: list[str]) -> list[dict[str, str]]:
     so the newest connection under an OpenVPN name wins. Pods sharing a WireGuard
     key each list every peer, so the newest handshake under an address wins.
     """
-    peers: dict[str, dict[str, str]] = {}
-    clients: dict[str, dict[str, str]] = {}
-    for pod in _culvert_pods(kube):
-        if _pod_setting(kube, pod, WG_NETWORK_ENV):
-            for peer in _peers(kube, pod):
-                held = peers.get(peer["address"])
-                if held is None or int(peer["since"]) > int(held["since"]):
-                    seen = f"handshake {peer['handshake']}"
-                    peers[peer["address"]] = {**peer, "seen": seen, "pod": pod}
-        for name, status_file in OPENVPN_LISTENERS.items():
-            if not _pod_setting(kube, pod, name):
-                continue
+    newest: dict[tuple[str, str], dict[str, str]] = {}
+    pods = _culvert_pods(kube)
+    silent = 0
+    for pod in pods:
+        try:
+            held = _pod_clients(kube, pod)
+        except BastionError as error:
+            # A pod on a lost node still reads as Running, and the others hold clients.
+            silent += 1
+            if silent == len(pods):
+                raise
+            print(f"dfe-ops bastion: skipped {pod}: {error}", file=sys.stderr)
+            continue
+        for key, client in held:
+            if key not in newest or int(client["since"]) > int(newest[key]["since"]):
+                newest[key] = {**client, "pod": pod}
+    return sorted(newest.values(), key=lambda peer: peer["name"])
+
+
+def _pod_clients(
+    kube: list[str], pod: str
+) -> list[tuple[tuple[str, str], dict[str, str]]]:
+    """One pod's clients, each with the protocol and the name or address it is known by."""
+    held = []
+    if _pod_setting(kube, pod, WG_NETWORK_ENV):
+        for peer in _peers(kube, pod):
+            seen = f"handshake {peer['handshake']}"
+            held.append((("wireguard", peer["address"]), {**peer, "seen": seen}))
+    for name, status_file in OPENVPN_LISTENERS.items():
+        if _pod_setting(kube, pod, name):
             status = _culvert(kube, pod, ["cat", status_file])
-            for client in _openvpn_clients(status):
-                held = clients.get(client["name"])
-                if held is None or int(client["since"]) > int(held["since"]):
-                    clients[client["name"]] = {**client, "pod": pod}
-    return sorted([*peers.values(), *clients.values()], key=lambda peer: peer["name"])
+            held += [(("openvpn", c["name"]), c) for c in _openvpn_clients(status)]
+    return held
 
 
 def _peer_names(kube: list[str], pod: str) -> dict[str, str]:
@@ -617,7 +636,9 @@ def cmd_bastion_hub(args: argparse.Namespace) -> int:
     kube = _kube(args)
     try:
         peers = _fleet(kube)
-        peer = next((p for p in peers if p["name"] == args.peer), None)
+        # One name may have a WireGuard peer and an OpenVPN certificate.
+        named = [p for p in peers if p["name"] == args.peer]
+        peer = max(named, key=lambda p: int(p["since"]), default=None)
         if peer is None:
             names = ", ".join(p["name"] for p in peers) or "(none)"
             raise BastionError(
@@ -887,126 +908,100 @@ def cmd_bastion_forward(args: argparse.Namespace) -> int:
 # --- down ------------------------------------------------------------------
 
 
-def _prove_teardown(instance_id: str) -> int:
-    """Query and print each of the four things a leak would look like --
-    never trust a single check, and never claim done without evidence.
+def _aws_json(region: str, args: list[str]) -> object:
+    """What one AWS query returned.
+
+    Raises:
+        BastionError: The query failed, so it says nothing about what is left.
     """
-    problems = 0
-    if instance_id:
-        result = aws_cli.run_aws(
-            [
-                "ec2",
-                "describe-instances",
-                "--instance-ids",
-                instance_id,
-                "--query",
-                "Reservations[].Instances[].State.Name",
-                "--output",
-                "json",
-            ],
-            timeout=30,
-        )
-        try:
-            states = json.loads(result.stdout or "[]") if result.returncode == 0 else []
-        except json.JSONDecodeError:
-            states = []
-        remaining = [s for s in states if s != "terminated"]
-        ok = not remaining
-        print(
-            f"  [{'ok' if ok else 'FAIL'}] instance {instance_id}: {states or 'gone'}",
-            file=sys.stderr,
-        )
-        problems += 0 if ok else 1
-
-        sessions = aws_cli.run_aws(
-            [
-                "ssm",
-                "describe-sessions",
-                "--state",
-                "Active",
-                "--filters",
-                f"key=Target,value={instance_id}",
-                "--output",
-                "json",
-            ],
-            timeout=30,
-        )
-        try:
-            active = (
-                json.loads(sessions.stdout or "{}").get("Sessions", [])
-                if sessions.returncode == 0
-                else []
-            )
-        except json.JSONDecodeError:
-            active = []
-        ok = not active
-        print(
-            f"  [{'ok' if ok else 'FAIL'}] active sessions: {len(active)}",
-            file=sys.stderr,
-        )
-        problems += 0 if ok else 1
-    else:
-        print("  [ok] instance: never brought up", file=sys.stderr)
-        print("  [ok] active sessions: never brought up", file=sys.stderr)
-
-    volumes = aws_cli.run_aws(
-        [
-            "ec2",
-            "describe-volumes",
-            "--filters",
-            "Name=tag:dfe.hyperi.io/component,Values=toolbox",
-            "--query",
-            "Volumes[].VolumeId",
-            "--output",
-            "json",
-        ],
-        timeout=30,
-    )
+    flags = ["--region", region] if region else []
+    result = aws_cli.run_aws([*args, *flags, "--output", "json"], timeout=30)
+    if result.returncode != 0:
+        raise BastionError(result.stderr.strip() or f"exit {result.returncode}")
     try:
-        volume_ids = (
-            json.loads(volumes.stdout or "[]") if volumes.returncode == 0 else []
-        )
-    except json.JSONDecodeError:
-        volume_ids = []
-    ok = not volume_ids
-    print(
-        f"  [{'ok' if ok else 'FAIL'}] volumes: {volume_ids or 'none'}", file=sys.stderr
-    )
-    problems += 0 if ok else 1
+        return json.loads(result.stdout or "null")
+    except json.JSONDecodeError as error:
+        raise BastionError(f"not JSON: {error}") from error
 
-    enis = aws_cli.run_aws(
+
+def _attached(region: str, instance_id: str) -> tuple[list[str], list[str]]:
+    """The volume and network interface ids on the instance, which carry no tag of their own."""
+    query = (
+        "Reservations[].Instances[].{v:BlockDeviceMappings[].Ebs.VolumeId,"
+        "n:NetworkInterfaces[].NetworkInterfaceId}"
+    )
+    found = _aws_json(
+        region,
         [
-            "ec2",
-            "describe-network-interfaces",
-            "--filters",
-            "Name=tag:dfe.hyperi.io/component,Values=toolbox",
-            "--query",
-            "NetworkInterfaces[].NetworkInterfaceId",
-            "--output",
-            "json",
+            *("ec2", "describe-instances", "--instance-ids", instance_id),
+            *("--query", query),
         ],
-        timeout=30,
     )
-    try:
-        eni_ids = json.loads(enis.stdout or "[]") if enis.returncode == 0 else []
-    except json.JSONDecodeError:
-        eni_ids = []
-    ok = not eni_ids
-    print(
-        f"  [{'ok' if ok else 'FAIL'}] network interfaces: {eni_ids or 'none'}",
-        file=sys.stderr,
+    held = found if isinstance(found, list) else []
+    return (
+        [volume for entry in held for volume in entry["v"] or []],
+        [interface for entry in held for interface in entry["n"] or []],
     )
-    problems += 0 if ok else 1
 
-    print(
-        f"=== bastion down {'CLEAN' if not problems else 'INCOMPLETE'} ({problems} problem(s)) ===",
-        file=sys.stderr,
-    )
-    return 1 if problems else 0
+
+def _left(region: str, what: str, args: list[str]) -> int:
+    """Print whether AWS still holds any of *what*, 1 when it does or can't say."""
+    try:
+        found = _aws_json(region, args) or []
+    except BastionError as error:
+        print(f"  [FAIL] {what}: not checked: {error}", file=sys.stderr)
+        return 1
+    print(f"  [{'FAIL' if found else 'ok'}] {what}: {found or 'none'}", file=sys.stderr)
+    return 1 if found else 0
+
+
+def _prove_teardown(
+    region: str, instance_id: str, volumes: list[str], interfaces: list[str]
+) -> int:
+    """Ask AWS for each thing a leak would leave running or billing."""
+
+    def ids(names: list[str]) -> str:
+        return ",".join(names)
+
+    live = "Reservations[].Instances[?State.Name!='terminated'][].State.Name"
+    checks = {
+        f"instance {instance_id}": [
+            *("ec2", "describe-instances", "--query", live),
+            *("--filters", f"Name=instance-id,Values={instance_id}"),
+        ],
+        "active sessions": [
+            *("ssm", "describe-sessions", "--state", "Active"),
+            *("--filters", f"key=Target,value={instance_id}"),
+            *("--query", "Sessions[].SessionId"),
+        ],
+    }
+    if volumes:
+        checks["volumes"] = [
+            *("ec2", "describe-volumes", "--query", "Volumes[].VolumeId"),
+            *("--filters", f"Name=volume-id,Values={ids(volumes)}"),
+        ]
+    if interfaces:
+        checks["network interfaces"] = [
+            *("ec2", "describe-network-interfaces"),
+            *("--query", "NetworkInterfaces[].NetworkInterfaceId"),
+            *("--filters", f"Name=network-interface-id,Values={ids(interfaces)}"),
+        ]
+    return sum(_left(region, what, query) for what, query in checks.items())
 
 
 def cmd_bastion_down(args: argparse.Namespace) -> int:
-    instance_id = str(_output(_tofu_outputs(), "toolbox_instance_id"))
+    """Destroy the toolbox, then prove from AWS that nothing of it is left."""
+    outputs = _read_outputs()
+    region = str(_output(outputs or {}, "DFE_REGION"))
+    instance_id = str(_output(outputs or {}, "toolbox_instance_id"))
+    volumes: list[str] = []
+    interfaces: list[str] = []
+    unread = "" if outputs is not None else "OpenTofu's outputs could not be read"
+    if instance_id:
+        try:
+            volumes, interfaces = _attached(region, instance_id)
+        except BastionError as error:
+            unread = f"the instance's volumes could not be read: {error}"
     try:
         _set_toolbox_enabled(False)
     except BastionError as error:
@@ -1025,7 +1020,17 @@ def cmd_bastion_down(args: argparse.Namespace) -> int:
         SCRATCH_KUBECONFIG.unlink()
         print(f"dfe-ops bastion: removed {SCRATCH_KUBECONFIG}", file=sys.stderr)
 
-    return _prove_teardown(instance_id)
+    problems = 0
+    if unread:
+        print(f"  [FAIL] {unread}", file=sys.stderr)
+        problems = 1
+    if instance_id:
+        problems += _prove_teardown(region, instance_id, volumes, interfaces)
+    elif not unread:
+        print("  [ok] instance: never brought up", file=sys.stderr)
+    verdict = "INCOMPLETE" if problems else "CLEAN"
+    print(f"=== bastion down {verdict} ({problems} problem(s)) ===", file=sys.stderr)
+    return 1 if problems else 0
 
 
 # --- status ------------------------------------------------------------------

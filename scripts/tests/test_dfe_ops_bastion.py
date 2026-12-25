@@ -213,6 +213,7 @@ TOOLBOX_OUTPUTS = {
     "cluster_name": {"value": "dfe-test"},
     "DFE_REGION": {"value": "us-west-2"},
 }
+ATTACHED = [{"v": ["vol-0123456789abcdef0"], "n": ["eni-0123456789abcdef0"]}]
 
 
 def _mock_outputs(
@@ -282,6 +283,8 @@ class FakeCulvert:
         self.shared: dict[str, dict[str, str]] = {}
         # What the relay says on stderr when it can't connect.
         self.relay = relay
+        # Pods that read as Running and answer no exec.
+        self.silent: set[str] = set()
         self.calls: list[list[str]] = []
 
     def _table(self, rows: dict[str, str]) -> str:
@@ -308,6 +311,8 @@ class FakeCulvert:
 
     def __call__(self, args: list[str]) -> subprocess.CompletedProcess:
         self.calls.append(args)
+        if "--" in args and args[args.index("--") - 1] in self.silent:
+            return _refused("unable to upgrade connection")
         if "printenv" in args:
             return self._setting(args[-1])
         if bastion.RELAY in args:
@@ -444,6 +449,8 @@ MOVED = {
     [
         ("wireguard", "hub-appliance-1", 22, "100.64.2.2"),
         ("openvpn", "hub-1", 443, "100.64.0.4"),
+        ("openvpn-beside-a-silent-pod", "hub-1", 443, "100.64.0.4"),
+        ("openvpn-beside-an-idle-wireguard-peer", "hub-1", 443, "100.64.0.4"),
     ],
 )
 def test_hub_relays_through_the_pod_holding_the_newest_connection(
@@ -454,8 +461,11 @@ def test_hub_relays_through_the_pod_holding_the_newest_connection(
     port: int,
     address: str,
 ) -> None:
-    if protocol == "openvpn":
-        hub = FakeCulvert(wireguard=False, openvpn=MOVED)
+    if protocol.startswith("openvpn"):
+        idle = "idle" in protocol
+        hub = FakeCulvert(handshake="0", wireguard=idle, openvpn=MOVED)
+        hub.allocations = {"hub-1": "100.64.2.2"}
+        hub.silent = {"dfe-culvert-a"} if "silent" in protocol else set()
     else:
         hub = FakeCulvert()
         hub.pods, hub.shared = list(SHARED), SHARED
@@ -932,7 +942,7 @@ def test_down_flips_enabled_destroys_and_proves_clean_teardown(
     )
     # Outputs BEFORE the destroy (still carries the instance id) are read once,
     # then render_dial.py + tofu destroy run.
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
+    monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
     tofu_calls = _mock_run(
         monkeypatch,
         subprocess.CompletedProcess(args=[], returncode=0),
@@ -940,17 +950,21 @@ def test_down_flips_enabled_destroys_and_proves_clean_teardown(
     )
     aws_calls = _mock_aws(
         monkeypatch,
-        _ok(["terminated"]),  # describe-instances
-        _ok({"Sessions": []}),  # describe-sessions
-        _ok([]),  # describe-volumes
-        _ok([]),  # describe-network-interfaces
+        _ok(ATTACHED),
+        _ok([]),  # the instance
+        _ok([]),  # its sessions
+        _ok([]),  # its volumes
+        _ok([]),  # its network interfaces
     )
 
     rc = bastion.cmd_bastion_down(_args())
 
     assert rc == 0
     assert '  enabled: "false"' in dial.read_text(encoding="utf-8")
-    assert len(aws_calls) == 4
+    assert len(aws_calls) == 5
+    assert all(call[call.index("--region") + 1] == "us-west-2" for call in aws_calls)
+    assert "Name=volume-id,Values=vol-0123456789abcdef0" in aws_calls[3]
+    assert "Name=network-interface-id,Values=eni-0123456789abcdef0" in aws_calls[4]
     # A targeted DESTROY creates nothing, so a resource broken anywhere else in
     # the root cannot leave the instance running and billing.
     assert "destroy" in tofu_calls[1]
@@ -968,7 +982,7 @@ def test_down_fails_when_the_targeted_destroy_fails(
         monkeypatch,
         text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
     )
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
+    monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
     _mock_run(
         monkeypatch,
         subprocess.CompletedProcess(args=[], returncode=0),
@@ -978,79 +992,53 @@ def test_down_fails_when_the_targeted_destroy_fails(
     assert bastion.cmd_bastion_down(_args()) == 1
 
 
-def test_down_reports_non_zero_when_a_volume_survives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("row", "answer", "said"),
+    [
+        (0, _fail(), "the instance's volumes could not be read: boom"),
+        (1, _ok(["shutting-down"]), "['shutting-down']"),
+        (1, _fail(), "not checked: boom"),
+        (2, _ok(["s-1"]), "active sessions: ['s-1']"),
+        (2, _fail(), "active sessions: not checked: boom"),
+        (3, _ok(["vol-0123456789abcdef0"]), "volumes: ['vol-0123456789abcdef0']"),
+        (3, _fail(), "volumes: not checked: boom"),
+        (4, _ok(["eni-0123456789abcdef0"]), "eni-0123456789abcdef0"),
+    ],
+)
+def test_down_is_incomplete_when_anything_survives_or_goes_unread(
+    row: int,
+    answer: subprocess.CompletedProcess,
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _dial_file(
-        tmp_path,
-        monkeypatch,
-        text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
-    )
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
-    _mock_run(
-        monkeypatch,
-        subprocess.CompletedProcess(args=[], returncode=0),
-        subprocess.CompletedProcess(args=[], returncode=0),
-    )
-    _mock_aws(
-        monkeypatch,
-        _ok(["terminated"]),
-        _ok({"Sessions": []}),
-        _ok(["vol-0123456789abcdef0"]),  # a volume survived
-        _ok([]),
-    )
+    _dial_file(tmp_path, monkeypatch, text=DIAL_WITH_TOOLBOX)
+    monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
+    done = subprocess.CompletedProcess(args=[], returncode=0)
+    _mock_run(monkeypatch, done, done)
+    answers = [_ok(ATTACHED), _ok([]), _ok([]), _ok([]), _ok([])]
+    answers[row] = answer
+    _mock_aws(monkeypatch, *answers)
 
     assert bastion.cmd_bastion_down(_args()) == 1
+    err = capsys.readouterr().err
+    assert said in err
+    assert "INCOMPLETE (1 problem(s))" in err
 
 
-def test_down_reports_non_zero_when_the_instance_has_not_terminated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_down_is_incomplete_when_the_outputs_go_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _dial_file(
-        tmp_path,
-        monkeypatch,
-        text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
-    )
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
-    _mock_run(
-        monkeypatch,
-        subprocess.CompletedProcess(args=[], returncode=0),
-        subprocess.CompletedProcess(args=[], returncode=0),
-    )
-    _mock_aws(
-        monkeypatch,
-        _ok(["shutting-down"]),  # not yet terminated
-        _ok({"Sessions": []}),
-        _ok([]),
-        _ok([]),
-    )
+    """The toolbox is still destroyed, since it is billing."""
+    _dial_file(tmp_path, monkeypatch, text=DIAL_WITH_TOOLBOX)
+    done = subprocess.CompletedProcess(args=[], returncode=0)
+    unread = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+    tofu_calls = _mock_run(monkeypatch, unread, done, done)
 
     assert bastion.cmd_bastion_down(_args()) == 1
-
-
-def test_down_reports_non_zero_on_an_active_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _dial_file(
-        tmp_path,
-        monkeypatch,
-        text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
-    )
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
-    _mock_run(
-        monkeypatch,
-        subprocess.CompletedProcess(args=[], returncode=0),
-        subprocess.CompletedProcess(args=[], returncode=0),
-    )
-    _mock_aws(
-        monkeypatch,
-        _ok(["terminated"]),
-        _ok({"Sessions": [{"SessionId": "s-1"}]}),
-        _ok([]),
-        _ok([]),
-    )
-
-    assert bastion.cmd_bastion_down(_args()) == 1
+    assert "destroy" in tofu_calls[2]
+    assert "outputs could not be read" in capsys.readouterr().err
 
 
 def test_down_removes_the_scratch_kubeconfig_if_present(
@@ -1061,13 +1049,13 @@ def test_down_removes_the_scratch_kubeconfig_if_present(
         monkeypatch,
         text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
     )
-    monkeypatch.setattr(bastion, "_tofu_outputs", lambda: TOOLBOX_OUTPUTS)
+    monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
     _mock_run(
         monkeypatch,
         subprocess.CompletedProcess(args=[], returncode=0),
         subprocess.CompletedProcess(args=[], returncode=0),
     )
-    _mock_aws(monkeypatch, _ok(["terminated"]), _ok({"Sessions": []}), _ok([]), _ok([]))
+    _mock_aws(monkeypatch, _ok(ATTACHED), *[_ok([])] * 4)
 
     scratch = tmp_path / "toolbox-eks-api.kubeconfig"
     scratch.write_text("stale", encoding="utf-8")
@@ -1082,18 +1070,18 @@ def test_down_with_no_prior_instance_reports_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bastion down on a toolbox that was never brought up: nothing to prove
-    wrong, and the two instance-scoped checks are never even queried."""
+    wrong, so AWS is never queried."""
     _dial_file(tmp_path, monkeypatch)
-    monkeypatch.setattr(bastion, "_tofu_outputs", dict)
+    monkeypatch.setattr(bastion, "_read_outputs", dict)
     _mock_run(
         monkeypatch,
         subprocess.CompletedProcess(args=[], returncode=0),
         subprocess.CompletedProcess(args=[], returncode=0),
     )
-    aws_calls = _mock_aws(monkeypatch, _ok([]), _ok([]))
+    aws_calls = _mock_aws(monkeypatch)
 
     assert bastion.cmd_bastion_down(_args()) == 0
-    assert len(aws_calls) == 2  # volumes + network interfaces only
+    assert aws_calls == []
 
 
 # ---------------------------------------------------------------------------
