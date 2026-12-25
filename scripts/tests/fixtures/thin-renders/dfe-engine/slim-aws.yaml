@@ -1630,3 +1630,56 @@ spec:
   length: 32
   noUpper: false
   symbols: 0
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-engine-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-engine
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-engine>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-engine-argo-refresh.dfe
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - expression: request.userInfo.username == 'system:serviceaccount:dfe:dfe-engine'
+    name: engine
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - argoproj.io
+      apiVersions:
+      - '*'
+      operations:
+      - UPDATE
+      resources:
+      - applications
+  validations:
+  - expression: object.spec == oldObject.spec && object.?operation == oldObject.?operation && object.?status == oldObject.?status && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?finalizers == oldObject.metadata.?finalizers && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && variables.after.all(k, k == 'argocd.argoproj.io/refresh' || (k in variables.before && variables.before[k] == variables.after[k])) && variables.before.all(k, k == 'argocd.argoproj.io/refresh' || k in variables.after)
+    message: dfe-engine may set argocd.argoproj.io/refresh on an Application and change nothing else
+  variables:
+  - expression: 'has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
+    name: before
+  - expression: 'has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    name: after
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    app.kubernetes.io/instance: dfe-engine-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-engine
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-engine>
+    dfe.hyperi.io/cloud: aws
+    dfe.hyperi.io/env: dev
+  name: dfe-engine-argo-refresh.dfe
+spec:
+  policyName: dfe-engine-argo-refresh.dfe
+  validationActions:
+  - Deny

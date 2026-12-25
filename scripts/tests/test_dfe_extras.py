@@ -733,6 +733,16 @@ def test_the_engine_may_hard_refresh_argo_applications_and_nothing_else_there(
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
     (subject,) = binding["subjects"]
     assert subject["kind"] == "ServiceAccount"
+    (policy,) = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"]
+    (held,) = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"]
+    (engine,) = policy["spec"]["matchConditions"]
+    who = f"system:serviceaccount:{subject['namespace']}:{subject['name']}"
+    assert engine["expression"] == f"request.userInfo.username == '{who}'"
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    assert held["spec"] == {
+        "policyName": policy["metadata"]["name"],
+        "validationActions": ["Deny"],
+    }
     assert subject["name"] == "dfe-engine"
 
 
