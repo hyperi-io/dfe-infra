@@ -53,7 +53,7 @@ Hunt Results holds hits from `demo-cyber-bad-network-sign-in`, `demo-cyber-anony
 
 ## demo-telco: a mobile network and the routes around it
 
-dfe-fetcher polls RIPEstat every minute for BGP updates to four well-known prefixes. RIPEstat publishes 12 hours behind, so each poll reads the minute 12 hours ago. The cell counters and probe records are generated, posted to dfe-receiver as JSON and loaded with no parser.
+dfe-fetcher polls RIPEstat every minute for BGP updates to four well-known prefixes. RIPEstat publishes hours behind, so each poll reads a minute from at least 12 hours ago. The cell counters and probe records are generated, posted to dfe-receiver as JSON and loaded with no parser.
 
 | Open | What it shows | Fed by |
 |---|---|---|
