@@ -38,10 +38,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
+from urllib.parse import quote
 
 import pytest
 import yaml
-from _observe_frame import SearchFrame
+from _observe_frame import QUERY_URL, SearchFrame
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
@@ -4486,6 +4487,23 @@ class TestTheStrayQueryAgainstClickHouse:
 
 
 # --- standalone runner (mirrors the other tests in this dir) ------------------
+@pytest.mark.parametrize(
+    ("url", "body", "asked"),
+    [
+        (QUERY_URL, "lower(text) LIKE lower('%192.0.2.1%')", True),
+        (QUERY_URL, r"match(text, lower('(^|\\W)192\\.0\\.2\\.1($|\\W)'))", True),
+        (QUERY_URL, json.dumps({"sql": r"match(text, '192\\.0\\.2\\.1')"}), True),
+        (QUERY_URL + quote(r"match(text, '192\\.0\\.2\\.1')"), "", True),
+        (QUERY_URL, r"match(text, '192\\.0\\.2\\.7')", False),
+        ("https://hyperdx.example/api/sources", "192.0.2.1", False),
+    ],
+    ids=["raw", "regex", "regex in JSON", "regex in the URL", "another", "no query"],
+)
+def test_a_search_is_known_by_its_term_raw_or_as_a_regex(url, body, asked) -> None:
+    request = types.SimpleNamespace(url=url, post_data_buffer=body.encode())
+    assert steps.asks_for(request, "192.0.2.1") is asked
+
+
 def main() -> int:
     return pytest.main([__file__, "-q"])
 
