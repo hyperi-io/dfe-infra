@@ -21134,7 +21134,7 @@ stacks:
     # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
-      dfe-engine: "v1.22.97-rc.2"  # 2026-12-24, verifies dfe-hyperdx against a private CA (dfe-engine#1458). Our own release, so no cooldown.
+      dfe-engine: "v1.22.97-rc.3"  # 2026-12-25, reads its tier from DFE_ENGINE_DEPLOYMENT_PROFILE, the name this stack sets (dfe-engine#1463). Our own release, so no cooldown.
       dfe-ui: "v1.7.50-rc.1"
       dfe-receiver: "v1.15.75-rc.1"
       dfe-loader: "v1.18.79-rc.1"
@@ -21150,7 +21150,7 @@ stacks:
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
     digests:
-      dfe-engine: "sha256:755bc7e1304a351067703943791b874f75bced0a0f06fa68c948606402a4b61b"
+      dfe-engine: "sha256:120949f297d2feafc69173ad0701dc44e83005f46fba721a8cd0ccfa890e51f9"
       dfe-ui: "sha256:1abc878a0ae6a2fece6d4012a990a7465b0bd5744be4ca2ebb7c0d9226cc6455"
       dfe-receiver: "sha256:35358d7ec037ab723d9c7e57eb596633bde0b6a7f6268efb045a6813ececfc76"
       dfe-loader: "sha256:8bc63477b55c698095cd0b54d90ecc9375ad968cf87a5950dc06c91e079642bb"
@@ -21171,7 +21171,7 @@ stacks:
     chart-digests:
       culvert: "sha256:d4cc3c57609c7c47a7bba16b0f86e0c25b25472ec0dbc699ea602250af7a55da"  # 2.1.37
       dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
-      dfe-engine: "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"  # 1.22.97-rc.2
+      dfe-engine: "sha256:f39d5493fb369f5683fc02f7534fc558edf5a6f2a0eab1bc53c9140e9cfa7a6f"  # 1.22.97-rc.3
       dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
       dfe-hyperdx: "sha256:cc90d89639b2dd6ecead45787c07292ef701f544bf3f2f9c5c9e314d50ec0032"
       dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"
