@@ -447,6 +447,19 @@ run "instance_profile_carries_no_read_only_access" {
   }
 }
 
+run "every_account_wide_name_starts_with_the_deployments" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_iam_role.this[0].name == "dfe-toolbox-contract-toolbox" &&
+      aws_iam_instance_profile.this[0].name == "dfe-toolbox-contract-toolbox" &&
+      aws_ssm_document.shell[0].name == "dfe-toolbox-contract-toolbox-shell"
+    )
+    error_message = "a role, instance profile or Session document without var.name can't be created twice in one account"
+  }
+}
+
 // --- the session document carries the dial's timeouts
 
 run "the_session_document_carries_the_dials_timeouts" {

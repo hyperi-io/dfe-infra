@@ -5,7 +5,7 @@
 // the evidence of the session it is closing out. See CONTRACT.md.
 
 variable "name" {
-  description = "Name prefix for every resource this module creates -- the tf-naming canonical_name for the toolbox component."
+  description = "Name prefix for every resource this module creates: the deployment's own name, which IAM needs to be unique in the account."
   type        = string
 }
 

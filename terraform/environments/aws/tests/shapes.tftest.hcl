@@ -239,6 +239,11 @@ run "the_toolbox_and_the_forwarder_launch_on_the_resolved_shape" {
     condition     = module.edge[0].tunnel_zone != ""
     error_message = "address.mode forwarder must build the forwarder from the resolved shape"
   }
+
+  assert {
+    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs"
+    error_message = "the session-log bucket takes the deployment's name, or two deployments of one env in an account share it"
+  }
 }
 
 // With no AMI from the resolver or tfvars, the forwarder is refused by name.
