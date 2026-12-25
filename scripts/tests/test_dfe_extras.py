@@ -398,7 +398,7 @@ SCENARIOS = [
                 }
             }
         },
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-loadbalancer",
     ),
     pytest.param(
@@ -486,9 +486,14 @@ SCENARIOS = [
         "dfe-receiver",
         "mesh",
         "aws",
-        {"exposure": {"networkPolicy": {"enabled": False}}},
         {
-            "absent": [("NetworkPolicy", "dfe-receiver-ingest")],
+            "exposure": {
+                "networkPolicy": {"enabled": False},
+                "groups": {"ingest": {"door": "tunnel"}},
+            }
+        },
+        {
+            "absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")],
             "present": [("GRPCRoute", "dfe-receiver-mesh")],
         },
         id="receiver-policy-off",
@@ -1054,6 +1059,7 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
     ("overlay", "message"),
     [
         ({"replicaCount": 2}, "several pods with a wireguard listener"),
+        ({"autoscaling": {"enabled": True}}, "several pods with a wireguard listener"),
         (
             {"pki": {"mode": "external"}},
             "pki.mode is external with no pki.existingSecret",
@@ -1138,6 +1144,27 @@ def test_a_culvert_protocol_in_its_profile_is_refused(
     ) as refused:
         render("culvert", "scale", "aws", overlay=overlay)
     assert "through CULVERT_PROTOCOL" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "port"),
+    [
+        ("https://otel-collector.otel.svc:14318", 14318),
+        ("http://otel-collector.otel.svc:14318/v1", 14318),
+        ("https://otel-collector.otel.svc", 4318),
+    ],
+)
+def test_culvert_reaches_the_collector_on_its_endpoints_port(
+    endpoint: str, port: int
+) -> None:
+    overlay = {**INSTANCE["culvert"]["aws"], "otel": {"endpoint": endpoint}}
+    docs = render("culvert", "scale", "aws", overlay=overlay)
+    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
+    collector = {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "otel"}}
+    }
+    rules = [r for r in policy["spec"]["egress"] if r.get("to") == [collector]]
+    assert [r["ports"] for r in rules] == [[{"port": port, "protocol": "TCP"}]]
 
 
 def test_an_openvpn_profile_protocol_renders() -> None:

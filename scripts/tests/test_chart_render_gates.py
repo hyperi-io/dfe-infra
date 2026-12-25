@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -397,8 +398,30 @@ def test_the_kafka_provider_is_untouched_by_the_gate() -> None:
     )
 
 
+def test_every_packaged_dfe_common_matches_its_source() -> None:
+    """A chart renders the archive committed under charts/, so a stale one ships old templates."""
+    source = REPO_ROOT / "helm" / "library" / "dfe-common" / "templates"
+    want = {f.name: f.read_bytes() for f in source.iterdir()}
+    archives = sorted(REPO_ROOT.glob("helm/*/*/charts/dfe-common-*.tgz"))
+    expect("charts package dfe-common", bool(archives), "no archive found")
+    for archive in archives:
+        with tarfile.open(archive) as tar:
+            got = {
+                Path(m.name).name: tar.extractfile(m).read()
+                for m in tar.getmembers()
+                if "/templates/" in m.name and m.isfile()
+            }
+        stale = sorted(f for f in want.keys() | got.keys() if want.get(f) != got.get(f))
+        expect(
+            f"{archive.relative_to(REPO_ROOT)} holds the library's templates",
+            not stale,
+            f"run `helm dependency update` in the chart: {stale}",
+        )
+
+
 def main() -> int:
     with standalone():
+        test_every_packaged_dfe_common_matches_its_source()
         test_two_providers_render_one_policy_per_route()
         test_the_designated_provider_owns_the_login()
         test_an_unset_designation_takes_the_first_provider()

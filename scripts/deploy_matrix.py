@@ -252,6 +252,9 @@ def _mode_flag(cell: Cell) -> list[str]:
     # OWN namespace. The single tier makes no copy there.
     if cell.chart == "kafka":
         flags += ["--set", f"appNamespace={cell.namespace}"]
+        # A cell has no issuer for the broker's certificate, so it runs the SASL_PLAINTEXT
+        # listener the acceptance dials, whatever the profile file turns on.
+        flags += ["--set", "kafka.tls.bootstrapServers="]
     return flags
 
 

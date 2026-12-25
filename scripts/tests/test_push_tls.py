@@ -30,10 +30,10 @@ SENDERS = {
     "dfe-transform-vector": "DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__",
     "dfe-transform-vrl": "DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__",
 }
-PLAIN = {"inClusterTls": {"grpc": False}}
 ALL_PLAIN = {
     "inClusterTls": {"grpc": False, "otlp": False, "engine": False, "hyperdx": False}
 }
+GRPC_ALONE = {"inClusterTls": {**ALL_PLAIN["inClusterTls"], "grpc": True}}
 
 
 def _of(docs: list[dict], kind: str) -> list[dict]:
@@ -95,6 +95,17 @@ def test_the_switch_off_leaves_no_end_on_tls(app: str) -> None:
     assert not _of(docs, "BackendTLSPolicy")
     if listener := LISTENERS.get(app):
         assert env[f"{listener}ALLOW_INSECURE_TRANSPORT"] == "true"
+
+
+@pytest.mark.parametrize(("profile", "certificates"), [("mesh", 1), ("scale", 0)])
+def test_the_push_hop_alone_gives_the_engine_a_certificate(
+    profile: str, certificates: int
+) -> None:
+    """On the bus no Push listener runs, so the engine has no endpoint to verify."""
+    docs = render_app("dfe-engine", profile, "local", infra=GRPC_ALONE)
+    env = effective_env(docs, "Deployment/dfe-engine")
+    assert len(_of(docs, "Certificate")) == certificates
+    assert ("DFE_ENGINE_DIRECT_TLS_CA" in env) == bool(certificates)
 
 
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS}))

@@ -33,6 +33,7 @@ CLOSED = "INGEST CLOSED"
 SENDERS = ("exposure.groups.ingest.allow={198.51.100.0/24}",)
 EVERYONE = ("exposure.groups.ingest.allow={0.0.0.0/0}",)
 LOADBALANCER = ("exposure.groups.ingest.door=loadbalancer",)
+TWO_DOORS = ("exposure.groups.ingest.door={tunnel,loadbalancer}",)
 TLS_ON = ("config.server.tls.enabled=true",)
 
 
@@ -98,6 +99,12 @@ def notes(*sets: str, chart: str = "dfe-receiver") -> str:
         ),
         pytest.param(
             ("exposure.groups.ingest.door=tunnel", *SENDERS), False, "", id="tunnel"
+        ),
+        pytest.param(
+            (*TWO_DOORS, *SENDERS), True, "refuses every other", id="two-doors"
+        ),
+        pytest.param(
+            TWO_DOORS, False, f"{CLOSED} on the load balancer.", id="two-doors-closed"
         ),
     ],
 )

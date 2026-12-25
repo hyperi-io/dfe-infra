@@ -362,7 +362,7 @@ def _published_inputs() -> list[str]:
         Path(_weave.__file__),
         Path(__file__).with_name("test_weave_published.py"),
         REPO_ROOT / weave.APPSET,
-        *(REPO_ROOT / path for path in _gate.APPSETS.values()),
+        REPO_ROOT / weave.EDGE_APPSET,
         REPO_ROOT / weave.VALUES_DIR,
         REPO_ROOT / weave.EXTRAS_PATH,
     ]

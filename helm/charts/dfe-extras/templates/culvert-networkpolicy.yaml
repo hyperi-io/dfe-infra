@@ -103,7 +103,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ $.Values.networkPolicy.otelNamespace }}
       ports:
-        - port: {{ $.Values.networkPolicy.otelPort }}
+        - port: {{ regexFind ":[0-9]+(/|$)" . | trimAll ":/" | default (toString $.Values.networkPolicy.otelPort) | int }}
           protocol: TCP
     {{- end }}
     {{- end }}

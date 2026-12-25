@@ -163,6 +163,7 @@ extras:
       networkPolicy:
         enabled: true
         otelNamespace: otel
+        # Opened when otel.endpoint names no port of its own.
         otelPort: 4318
         # Extra egress rules in NetworkPolicy's own shape: an external PKI or OIDC issuer.
         extraEgress: []

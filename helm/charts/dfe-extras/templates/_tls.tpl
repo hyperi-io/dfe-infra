@@ -13,6 +13,13 @@ true
 {{- end -}}
 {{- end }}
 
+{{/* dfe-extras.pushTls -- "true" when the direct transport's Push listeners run TLS, empty otherwise. */}}
+{{- define "dfe-extras.pushTls" -}}
+{{- if eq (include "dfe-common.transport" .) "direct" -}}
+{{- include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 dfe-extras.tlsProfile -- inClusterTls.profile, cnsa2 when unset. cnsa2 is the one profile: scalo fails config load on
 standard, and cnsa2-strict accepts ML-DSA-87 certificates, which cert-manager can't issue (cert-manager#9436).

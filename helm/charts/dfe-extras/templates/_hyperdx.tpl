@@ -140,7 +140,7 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
             {{- $scheme := dig "httpGet" "scheme" "HTTP" (get $.Values $probe | default dict) }}
             {{- if ne $scheme (ternary "HTTPS" "HTTP" $tls) }}
-            {{- fail (printf "dfe-hyperdx: %s dials %s, and inClusterTls.hyperdx makes the port %s -- set %s.httpGet.scheme to match in the deploy repo's apps/dfe-hyperdx values" $probe $scheme (ternary "HTTPS" "HTTP" $tls) $probe) }}
+            {{- fail (printf "dfe-hyperdx: %s dials %s, and inClusterTls (enabled, hyperdx, the CA) makes the port %s -- set %s.httpGet.scheme to match in the deploy repo's apps/dfe-hyperdx values" $probe $scheme (ternary "HTTPS" "HTTP" $tls) $probe) }}
             {{- end }}
             {{- end }}
             {{- if $tls }}

@@ -1,13 +1,11 @@
 {{- define "dfe-extras.tls.app" -}}
-{{- $push := and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
-{{- if or $push (include "dfe-extras.otlpTlsEnv" .) -}}
+{{- if or (include "dfe-extras.pushTls" .) (include "dfe-extras.otlpTlsEnv" .) -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
 {{- define "dfe-extras.tls.engine" -}}
 {{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles, and the hyperdx hop for its API calls. */ -}}
-{{- $push := and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
-{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) $push -}}
+{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) (include "dfe-extras.pushTls" .) -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
