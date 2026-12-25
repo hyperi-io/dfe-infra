@@ -132,8 +132,8 @@ def test_the_profile_reaches_the_engine() -> None:
         env = engine_env(golden(ENGINE, profile, cloud))
         expect(
             f"{profile}/{cloud} is passed to the engine",
-            env.get("DFE_ENGINE_PROFILE") == profile,
-            f"got {env.get('DFE_ENGINE_PROFILE')!r}",
+            env.get("DFE_ENGINE_DEPLOYMENT_PROFILE") == profile,
+            f"got {env.get('DFE_ENGINE_DEPLOYMENT_PROFILE')!r}",
         )
 
 
@@ -141,8 +141,8 @@ def test_an_unset_profile_renders_no_variable() -> None:
     """Absent beats empty: the engine's default already means unknown."""
     env = engine_env(render_app(ENGINE, "", "local"))
     expect(
-        "a cluster secret naming no profile renders no DFE_ENGINE_PROFILE",
-        "DFE_ENGINE_PROFILE" not in env,
+        "a cluster secret naming no profile renders no DFE_ENGINE_DEPLOYMENT_PROFILE",
+        "DFE_ENGINE_DEPLOYMENT_PROFILE" not in env,
         "the variable was rendered with nothing in it",
     )
 
@@ -780,8 +780,8 @@ def test_every_profile_still_renders_with_the_real_overlays() -> None:
         env = engine_env(golden(ENGINE, profile, cloud))
         expect(
             f"{profile}/{cloud} renders the engine with its tier",
-            env.get("DFE_ENGINE_PROFILE") == profile,
-            f"got {env.get('DFE_ENGINE_PROFILE')!r}",
+            env.get("DFE_ENGINE_DEPLOYMENT_PROFILE") == profile,
+            f"got {env.get('DFE_ENGINE_DEPLOYMENT_PROFILE')!r}",
         )
         expect(
             f"{profile}/{cloud} still carries the transport facts",
