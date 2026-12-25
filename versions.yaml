@@ -21110,7 +21110,7 @@ stacks:
       vector: "0.63.0-alpine"
       # renovate: datasource=github-releases depName=aws/aws-msk-iam-auth
       aws-msk-iam-auth: "2.4.0"
-      # renovate: datasource=github-releases depName=linkedin/cruise-control-ui
+      # renovate: datasource=git-tags depName=https://github.com/linkedin/cruise-control-ui
       cruise-control-ui: "0.4.0"
       # renovate: datasource=docker depName=docker.io/library/busybox
       busybox: "1.38.0"
