@@ -33,6 +33,7 @@ A source is active, dormant or disabled. [Storing and operating a source](../dfe
 
 ## Everything else
 
+- [Configuration](configuration.md) is where each setting comes from, and where to change it.
 - [Transforms](transforms.md) reshape events on the way in.
 - [Users and OIDC](users-and-oidc.md) lets people in and decides what they can do.
 - [The console](../dfe-ui/console-and-the-flow.md) is where you search, build dashboards and define rules and hunts. Its menu runs in the order the data moves: Observe, Data flow, Detect, Stack, Access.

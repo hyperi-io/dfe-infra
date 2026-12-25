@@ -1537,7 +1537,9 @@ def asks_for(request, term: str) -> bool:
     if QUERY_PATH not in request.url:
         return False
     body = (request.post_data_buffer or b"").decode("utf-8", errors="replace")
-    return term in unquote(request.url) or term in body
+    # HyperDX can search with a regex, which puts backslashes inside a term such as an address.
+    asked = f"{unquote(request.url)}\n{body}".replace("\\", "")
+    return term.replace("\\", "") in asked
 
 
 def run_search(frame, term: str) -> None:

@@ -21134,7 +21134,7 @@ stacks:
     # DFE apps: Argo wave 5 (appsets/layer2-apps.yaml). Each has its own release line on GHCR.
     # A tag also names its thin chart's version, the tag less its v; dfe-stack cut and bump-app move chart-digests with it.
     apps:
-      dfe-engine: "v1.22.97-rc.2"  # 2026-12-24, verifies dfe-hyperdx against a private CA (dfe-engine#1458). Our own release, so no cooldown.
+      dfe-engine: "v1.22.97-rc.3"  # 2026-12-25, reads its tier from DFE_ENGINE_DEPLOYMENT_PROFILE, the name this stack sets (dfe-engine#1463). Our own release, so no cooldown.
       dfe-ui: "v1.7.50-rc.1"
       dfe-receiver: "v1.15.75-rc.1"
       dfe-loader: "v1.18.79-rc.1"
@@ -21150,7 +21150,7 @@ stacks:
     # The immutable half of each app's tag@sha256 pin, always the multi-arch index digest.
     # An app with no digest here is unpublished and left out of rendered manifests.
     digests:
-      dfe-engine: "sha256:755bc7e1304a351067703943791b874f75bced0a0f06fa68c948606402a4b61b"
+      dfe-engine: "sha256:120949f297d2feafc69173ad0701dc44e83005f46fba721a8cd0ccfa890e51f9"
       dfe-ui: "sha256:1abc878a0ae6a2fece6d4012a990a7465b0bd5744be4ca2ebb7c0d9226cc6455"
       dfe-receiver: "sha256:35358d7ec037ab723d9c7e57eb596633bde0b6a7f6268efb045a6813ececfc76"
       dfe-loader: "sha256:8bc63477b55c698095cd0b54d90ecc9375ad968cf87a5950dc06c91e079642bb"
@@ -21159,7 +21159,7 @@ stacks:
       dfe-transform-vrl: "sha256:ceffe2aedf42ef04374601cf02fe25db49ccfb4489935b7b73a798436f44a49b"
       dfe-transform-vector: "sha256:25a24b6e4fa27f20aedd08fd32386adfabe04d5920c3d5dbf00e9d49529f5417"
       dfe-transform-elastic: "sha256:769cbd0340a37d59dfda65204f373d69627a1898c3b75ae7704eb92d4a06e6b0"
-      dfe-hyperdx: "sha256:04d14f78dcd98a5e66a787d8675c27e7494ee0fc2c66a6772e9e0aeda3bf7921"
+      dfe-hyperdx: "sha256:1eba94c45822c19d9d23661e33700a72d288645669385db6288d51fbe406866d"
       culvert: "sha256:0b7af0a5cdade679baa58e73377a0df2645065b3d469000aded56d551fc9dc8a"
       dfe-toolbox-base: "sha256:1c0f7949e73eb4dc674f040363ef78711f2f5d826e527b9e483dd27c5b5cbddd"
 
@@ -21171,9 +21171,9 @@ stacks:
     chart-digests:
       culvert: "sha256:d4cc3c57609c7c47a7bba16b0f86e0c25b25472ec0dbc699ea602250af7a55da"  # 2.1.37
       dfe-archiver: "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
-      dfe-engine: "sha256:9a83dfa5da1cc85589b04fca001649c63efbeefef7956755b8d83d6cb99109da"  # 1.22.97-rc.2
+      dfe-engine: "sha256:f39d5493fb369f5683fc02f7534fc558edf5a6f2a0eab1bc53c9140e9cfa7a6f"  # 1.22.97-rc.3
       dfe-fetcher: "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
-      dfe-hyperdx: "sha256:aa0d20b5760d90681da6e9fa769d5a4695c465db8c940fe4283746511ad95111"
+      dfe-hyperdx: "sha256:cc90d89639b2dd6ecead45787c07292ef701f544bf3f2f9c5c9e314d50ec0032"
       dfe-loader: "sha256:6d075a4e3188b9b374c5a37ee073d2a763523113fb121c6597db8337f4bb08a9"
       dfe-receiver: "sha256:ad8dfe4977108df43ae17bd5d68b99cfdd13aa6e411440c8327acd228b2b5d3d"
       dfe-transform-elastic: "sha256:85b5dc9d175b501a3eaa50015c607b18f8aace0357fddc65872b9666b5d648c8"
@@ -21216,9 +21216,9 @@ stacks:
     content:
       dfe-schemas: "v0.2.34"
       # renovate: datasource=github-tags depName=hyperi-io/dfe-deploy
-      dfe-deploy: "v1.0.69"
+      dfe-deploy: "v1.0.70"  # 2026-12-25, tagged at 51a82782 (#86): pins.yaml selects this stack, 2.2.7-rc.2. Our own release, so no cooldown.
       dfe-docker: "v1.0.18"
-      dfe-hyperdx: "v0.3.30-rc.2"  # 2026-12-24, serves TLS on both ports. Our own release, so no cooldown.
+      dfe-hyperdx: "v0.3.30-rc.3"  # 2026-12-25, matches whole values and reads a pasted list of thousands of them. Our own release, so no cooldown.
 
     # The dfe-toolbox operator shell images (docker/dfe-toolbox/), not part of the deployed stack.
     # Each Dockerfile ARG default equals its pin here (drift-checked). clickhouse-client follows services.clickhouse-version.

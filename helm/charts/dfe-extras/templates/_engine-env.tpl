@@ -139,7 +139,7 @@ thin chart's env.
             {{- with .Values.profile }}
             # The tier, from the cluster secret annotation that selects profile-<x>.yaml. Without it the console lists every
             # optional app.
-            - name: DFE_ENGINE_PROFILE
+            - name: DFE_ENGINE_DEPLOYMENT_PROFILE
               value: {{ . | quote }}
             {{- end }}
             {{- with .Values.uiVersion }}
