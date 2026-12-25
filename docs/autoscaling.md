@@ -97,7 +97,7 @@ Two triggers render and the HPA takes the higher. The app charts ship `keda.cpu`
 
 - The shim matches the bare `scaling_pressure` gauge and any `<prefix>_scaling_pressure` for that ServiceName (dfe-engine `scaling_pressure.py`), so an app's metrics namespace needs no app release.
 - The shim address comes from the release namespace, so a deployment in any namespace reaches it without a values override. `keda.pressure.shimAddress` is for a shim outside the release namespace.
-- dfe-receiver and dfe-loader carry the pressure trigger in every tier but slim. dfe-transform-vrl, dfe-transform-vector and dfe-archiver carry it in their single and scale profiles. Slim has none, so cpu is the one trigger there.
+- dfe-receiver and dfe-loader carry the pressure trigger in every tier but slim. dfe-transform-vrl, dfe-transform-vector and dfe-archiver carry it in their single and scale profiles. Slim has none, so cpu is the one trigger there. dfe-archiver has no ScaledObject on slim, because one pod holds [its spool](deployment/values-tiers-apps.md#the-archivers-spool).
 - The hunt runner scales on its due-hunt backlog through the same shim. That trigger is off by default: `huntRunner.autoscaling.enabled` in the dfe-engine values turns it on.
 
 `bootstrap/keda-scale-test.sh` tests the path on each deploy:

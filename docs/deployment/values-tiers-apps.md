@@ -34,7 +34,7 @@ The memory figure is stated and not left to the app's auto-detect, which takes 8
 - dfe-engine, its hunt runner and keda shim, culvert, dfe-ui and HyperDX export OTLP over HTTP, so they take the collector's HTTP port (4318) and not 4317.
 - dfe-loader uses `protocol: http`, because the pinned ClickHouse client has no TCP row fetch and schema queries stall on 9000. The key is `protocol`, and `transport` is ignored.
 - dfe-fetcher runs one pod per fetcher config, since N replicas of one config poll the same source N times. Its cursor is on a claim, or in the pod on slim ([the fetcher's cursor](#the-fetchers-cursor)).
-- dfe-archiver writes a `file://` destination to `archive.localPath` on a read-only root filesystem, so a writable directory mounts there on every cloud. `archive` is empty in the file because the cloud file or the overlay sets `localPath`, and a default here would beat it.
+- dfe-archiver writes a `file://` destination to `archive.localPath` on a read-only root filesystem, so a writable directory mounts there on every cloud. `archive` is empty in the file because the cloud file or the overlay sets `localPath`, and a default here would beat it. On slim it runs one pod and keeps each record on a claim until the record's file is uploaded ([the archiver's spool](#the-archivers-spool)).
 - All DFE consumers use the `classic` consumer-group protocol, because a broker rejects a KIP-848 member into a classic group.
 - dfe-hyperdx's `wait-for-clickhouse-ca` init container holds the pod until the CA file exists, because Node reads `NODE_EXTRA_CA_CERTS` once as each process starts and the CA lands through two asynchronous copies. Its `mongodb` block is the bundled DocumentDB gateway, which serves TLS and authenticates with SCRAM-SHA-256. An external endpoint sets `uri` with credentials inline, `extraEnv.MONGO_PASSWORD` to an empty string and `caSecretName` to a Secret holding its CA under `ca.crt`.
 
@@ -47,6 +47,18 @@ The cursor is how far dfe-fetcher has read each source. With no cursor it reads 
 - `dfe_fetcher_cursor_cold_start_total{source}` counts each start with no cursor. A rise on a source that has run before means its cursor was lost.
 - `config.cursor.on_missing_cursor: refuse` stops a source that has no cursor rather than skipping data. A new source never starts under it, so set it once the source has run.
 - Deleting a source deletes its Application, and the claim goes with it. Turning the claim off or renaming the fetcher leaves the old claim and the Application OutOfSync until you delete the claim.
+
+## The archiver's spool
+
+Slim has no Kafka to hold a record until its archive file is uploaded, so dfe-archiver spools each record to disk before it answers dfe-receiver, and a restart archives what is left. Some records land twice.
+
+- The spool, the files waiting to upload and the quarantine share one 20 GiB claim, `dfe-archiver-spool`. One pod at a time can use it, so KEDA is off, and the render fails if a second pod could start.
+- With no StorageClass, set `writablePaths.spool.persistence.enabled: false` in the archiver's values file. The spool is then on the pod's own 10 GiB volume, which survives a killed container and is lost with the pod.
+- `writablePaths.spool.persistence.size` sets every limit: the spool gets half the claim, waiting files 30%, quarantine 10%, and 10% stays free. `configOverrides.grpc.spool.max_bytes` sets the spool's alone.
+- For the size, multiply the bytes a second `intake_spool_bytes` grows by between uploads by the longest store outage to ride out plus the 300 s roll interval, and double it.
+- When full, the archiver refuses pushes and their senders hold the records. It stays ready, with its `intake_spool` health component Degraded, and takes pushes again once files upload.
+- `intake_spool_set_aside` above 0 means damaged parts of the spool were moved aside. dfe-archiver's [intake spool page](https://github.com/hyperi-io/dfe-archiver/blob/main/docs/intake-spool.md) says how to archive the records in them.
+- Argo never prunes the claim. Turn it off once `intake_spool_bytes` reads 0, then delete the claim, or the Application stays OutOfSync.
 
 ## Fragments and culvert
 

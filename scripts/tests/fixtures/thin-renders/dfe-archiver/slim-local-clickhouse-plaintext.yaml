@@ -19,7 +19,7 @@ metadata:
 ---
 apiVersion: v1
 binaryData:
-  archiver.yaml: dHJhbnNwb3J0OiBncnBjCg==
+  archiver.yaml: Z3JwYzoKICBzcG9vbDoKICAgIGVuYWJsZWQ6IHRydWUKdHJhbnNwb3J0OiBncnBjCg==
 kind: ConfigMap
 metadata:
   labels:
@@ -34,6 +34,30 @@ metadata:
     helm.sh/chart: dfe-archiver-<pin:chart-version.dfe-archiver>
   name: dfe-archiver-config
   namespace: dfe
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: dfe-archiver
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.dfe-archiver>
+    dfe.hyperi.io/app: dfe-archiver
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+    helm.sh/chart: dfe-archiver-<pin:chart-version.dfe-archiver>
+  name: dfe-archiver-spool
+  namespace: dfe
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
 ---
 apiVersion: v1
 kind: Service
@@ -84,18 +108,16 @@ metadata:
   name: dfe-archiver
   namespace: dfe
 spec:
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: dfe-archiver
   strategy:
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
-    type: RollingUpdate
+    type: Recreate
   template:
     metadata:
       annotations:
-        checksum/config: 7d4398435fd2586f87d14f444a0e7c9e6f67d3a3ba7b8a68a2287270be2f7331
+        checksum/config: 30118034d56d56ceffaf35a76d1b198535f691322e9fe96edad0b80242c4e39f
         prometheus.io/path: /metrics
         prometheus.io/port: '9090'
         prometheus.io/scrape: 'true'
@@ -110,15 +132,6 @@ spec:
         dfe.hyperi.io/env: dev
         helm.sh/chart: dfe-archiver-<pin:chart-version.dfe-archiver>
     spec:
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-          - podAffinityTerm:
-              labelSelector:
-                matchLabels:
-                  app.kubernetes.io/name: dfe-archiver
-              topologyKey: kubernetes.io/hostname
-            weight: 100
       automountServiceAccountToken: false
       containers:
       - args:
@@ -145,6 +158,8 @@ spec:
           value: grpc
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4317
+        - name: SCALO_WRITABLE_PATH_LIMITS
+          value: /var/spool/dfe/archiver=20Gi
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -153,8 +168,6 @@ spec:
           value: dfe-archiver
         - name: DFE_ARCHIVER_VERSION_CHECK__ENABLED
           value: 'false'
-        - name: SCALO_WRITABLE_PATH_LIMITS
-          value: /var/spool/dfe/archiver=10Gi
         - name: OPENSSL_CONF
           value: /tmp/scalo-openssl.cnf
         - name: DFE_ARCHIVER_S3_ACCESS_KEY_ID
@@ -284,9 +297,9 @@ spec:
       - configMap:
           name: dfe-archiver-config
         name: config
-      - emptyDir:
-          sizeLimit: 10Gi
-        name: writable-spool
+      - name: writable-spool
+        persistentVolumeClaim:
+          claimName: dfe-archiver-spool
       - emptyDir: {}
         name: writable-dlq
       - emptyDir: {}
@@ -318,43 +331,6 @@ spec:
           name: dfe-kafka-openssl-tls12
           optional: true
         name: dfe-kafka-openssl
----
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  labels:
-    app.kubernetes.io/instance: dfe-archiver-default-in-cluster
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/name: dfe-archiver
-    app.kubernetes.io/part-of: dfe
-    app.kubernetes.io/version: <pin:apps.dfe-archiver>
-    dfe.hyperi.io/app: dfe-archiver
-    dfe.hyperi.io/cloud: local
-    dfe.hyperi.io/env: dev
-    helm.sh/chart: dfe-archiver-<pin:chart-version.dfe-archiver>
-  name: dfe-archiver-scaler
-  namespace: dfe
-spec:
-  advanced:
-    horizontalPodAutoscalerConfig:
-      behavior:
-        scaleDown:
-          policies:
-          - periodSeconds: 60
-            type: Percent
-            value: 25
-          stabilizationWindowSeconds: 300
-  cooldownPeriod: 300
-  maxReplicaCount: 2
-  minReplicaCount: 1
-  pollingInterval: 15
-  scaleTargetRef:
-    name: dfe-archiver
-  triggers:
-  - metadata:
-      value: '70'
-    metricType: Utilization
-    type: cpu
 ---
 apiVersion: v1
 data:

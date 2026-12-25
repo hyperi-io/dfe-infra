@@ -167,10 +167,18 @@ def test_the_spool_lands_on_a_writable_volume() -> None:
 
 def test_the_spool_volume_is_bounded() -> None:
     """The archiver's own brake reads the node's free space, so an unsized
-    emptyDir lets a spooling pod fill the node instead of being evicted."""
+    emptyDir lets a spooling pod fill the node instead of being evicted. Slim's is a
+    claim, sized by its request (test_rollout.py)."""
     for where, docs in goldens(ARCHIVER):
         at = "/".join(where[1:])
         _, spool = mount_at(docs, str(env_of(docs).get("DFE_ARCHIVER_SPOOL_DIR")))
+        if where[1] == DIRECT_PROFILE:
+            expect(
+                f"the spool is on a claim [{at}]",
+                "persistentVolumeClaim" in (spool or {}),
+                f"got {spool!r}",
+            )
+            continue
         limit = ((spool or {}).get("emptyDir") or {}).get("sizeLimit")
         expect(
             f"the spool emptyDir carries a sizeLimit [{at}]",

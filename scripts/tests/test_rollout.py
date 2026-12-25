@@ -34,8 +34,18 @@ The dial cases need `helm` on PATH and the scalo-service library (_weave.library
 
 import sys
 
+import yaml
+
 from _expect import expect, standalone, summary
-from _gate import CELLS, cell, golden, goldens, object_id
+from _gate import (
+    CELLS,
+    cell,
+    configmap_files,
+    effective_env,
+    golden,
+    goldens,
+    object_id,
+)
 from _weave import render_app
 
 # The DFE app components and a settable key under their opaque `config` blob, used
@@ -70,6 +80,9 @@ EXPECTED = {
 }
 RECREATE = {"type": "Recreate"}
 FETCHER = "dfe-fetcher"
+ARCHIVER = "dfe-archiver"
+# The archiver runs a second pod only with its spool off the claim.
+SPOOL_IN_THE_POD = {"writablePaths": {"spool": {"persistence": {"enabled": False}}}}
 
 
 def deployments(docs: list[dict]) -> dict[str, dict]:
@@ -101,12 +114,18 @@ def app_cells(app: str) -> list[tuple[str, str, str, str]]:
     return [c for c in CELLS if c[0] == app]
 
 
+def holds_a_claim(app: str, profile: str) -> bool:
+    """The fetcher's cursor above slim, and the archiver's spool on slim alone."""
+    return (app == FETCHER and profile != "slim") or (
+        app == ARCHIVER and profile == "slim"
+    )
+
+
 def test_every_app_deployment_replaces_surge_first() -> None:
-    """All but the fetcher above slim, whose cursor claim one pod holds at a time."""
+    """All but an app on a claim, which one pod holds at a time."""
     for app in sorted(APPS):
         for where, docs in goldens(app):
-            in_place = app == FETCHER and where[1] != "slim"
-            wanted = RECREATE if in_place else EXPECTED
+            wanted = RECREATE if holds_a_claim(app, where[1]) else EXPECTED
             for name, dep in sorted(deployments(docs).items()):
                 expect(
                     f"{name} on {label(where)} rolls {wanted['type']}",
@@ -134,6 +153,41 @@ def test_the_fetcher_keeps_its_cursor_on_a_claim_above_slim() -> None:
             f"{FETCHER} on {label(where)} mounts {sorted(wanted) or 'no claim'}",
             claims == wanted and mounted.get("claimName") == next(iter(wanted), None),
             f"got {sorted(claims)}, mounting {mounted!r}",
+        )
+
+
+def test_the_archiver_spools_to_a_volume_whose_size_it_knows() -> None:
+    """Slim answers a push from the spool, so the spool is on a claim and capped below it.
+
+    The chart declares the size of an emptyDir alone. With the claim off the pod's own
+    volume holds the spool, at the size the contract gives it.
+    """
+    limits, spool = "SCALO_WRITABLE_PATH_LIMITS", "/var/spool/dfe/archiver"
+    bigger = {"writablePaths": {"spool": {"persistence": {"size": "100Gi"}}}}
+    for case, overlay, claims, limit in (
+        ("as shipped", {}, {"dfe-archiver-spool": "20Gi"}, "20Gi"),
+        ("on a bigger claim", bigger, {"dfe-archiver-spool": "100Gi"}, "100Gi"),
+        ("with the claim off", SPOOL_IN_THE_POD, {}, "10Gi"),
+    ):
+        docs = render_app(ARCHIVER, DIRECT, "local", overlay=overlay)
+        held = {
+            d["metadata"]["name"]: d["spec"]["resources"]["requests"]["storage"]
+            for d in docs
+            if d.get("kind") == "PersistentVolumeClaim"
+        }
+        expect(f"{ARCHIVER} {case} holds {claims}", held == claims, f"got {held}")
+        got = effective_env(docs, f"Deployment/{ARCHIVER}").get(limits)
+        expect(
+            f"{ARCHIVER} {case} sizes its spool for {limit}",
+            got == f"{spool}={limit}",
+            f"got {got!r}",
+        )
+        mounted = next(d for d in docs if d["metadata"]["name"] == f"{ARCHIVER}-config")
+        config = yaml.safe_load(configmap_files(mounted)["archiver.yaml"])
+        expect(
+            f"{ARCHIVER} {case} spools",
+            config["grpc"]["spool"] == {"enabled": True},
+            f"got {config}",
         )
 
 
@@ -308,7 +362,10 @@ def test_a_multi_replica_workload_carries_a_budget() -> None:
     profile, cloud = DIAL_CELL
     overlay = {"replicaCount": 2, "keda": {"enabled": True, "minReplicaCount": 2}}
     for app in sorted(APPS):
-        found = budgets(render_app(app, profile, cloud, overlay=overlay))
+        off_its_claim = SPOOL_IN_THE_POD if app == ARCHIVER else {}
+        found = budgets(
+            render_app(app, profile, cloud, overlay=overlay | off_its_claim)
+        )
         expect(f"{app} has a PDB at two replicas", len(found) == 1, f"got {len(found)}")
         if found:
             expect(
@@ -323,7 +380,10 @@ def test_a_budget_never_blocks_a_drain_the_autoscaler_can_cause() -> None:
     profile, cloud = DIAL_CELL
     overlay = {"replicaCount": 2, "keda": {"enabled": True, "minReplicaCount": 1}}
     for app in sorted(APPS):
-        found = budgets(render_app(app, profile, cloud, overlay=overlay))
+        off_its_claim = SPOOL_IN_THE_POD if app == ARCHIVER else {}
+        found = budgets(
+            render_app(app, profile, cloud, overlay=overlay | off_its_claim)
+        )
         if not found:
             expect(f"{app} renders a PDB at replicaCount 2", False, "none rendered")
             continue

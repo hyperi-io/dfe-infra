@@ -344,3 +344,34 @@ first. archive.allowInsecureTransport passes the opt-out through.
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+dfe-extras.archiverSpoolGuard -- fail the render when the archiver's spool is on a claim and more
+than one pod could want it.
+
+A second pod cannot open the spool the first one holds, so it never starts. An unset keda.enabled
+counts as on, as the contract has it.
+*/}}
+{{- define "dfe-extras.archiverSpoolGuard" -}}
+{{- if eq (toString (dig "spool" "persistence" "enabled" false (.Values.writablePaths | default dict))) "true" -}}
+{{- $keda := .Values.keda | default dict -}}
+{{- $hpa := .Values.autoscaling | default dict -}}
+{{- $strategy := toString (dig "type" "" (.Values.strategy | default dict)) -}}
+{{- $why := "" -}}
+{{- if ne (toString (dig "enabled" true $keda)) "false" -}}
+{{- $max := int (dig "maxReplicaCount" 10 $keda) -}}
+{{- if gt $max 1 -}}{{- $why = printf "KEDA may run %d (keda.enabled false stops it)" $max -}}{{- end -}}
+{{- else if eq (toString (dig "enabled" false $hpa)) "true" -}}
+{{- $max := int (dig "maxReplicas" 10 $hpa) -}}
+{{- if gt $max 1 -}}{{- $why = printf "the HorizontalPodAutoscaler may run %d (autoscaling.enabled false stops it)" $max -}}{{- end -}}
+{{- else if gt (int (.Values.replicaCount | default 1)) 1 -}}
+{{- $why = printf "replicaCount is %d" (int .Values.replicaCount) -}}
+{{- end -}}
+{{- if and (not $why) $strategy (ne $strategy "Recreate") -}}
+{{- $why = printf "strategy.type %s starts a new pod beside the old one (Recreate does not)" $strategy -}}
+{{- end -}}
+{{- if $why -}}
+{{- fail (printf "writablePaths.spool.persistence.enabled gives dfe-archiver one claim, which one pod at a time can use, and %s" $why) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
