@@ -14,7 +14,7 @@ extras:
   # The version each component's objects are labelled with, and the engine image tag the hunt runner and keda shim run
   # (image.tag empty takes it). Each is versions.yaml apps.<component>, checked by scripts/check_versions_drift.py.
   appVersions:
-    dfe-engine: "v1.22.97-rc.2"
+    dfe-engine: "v1.22.97-rc.3"
     dfe-ui: "v1.7.50-rc.1"
     dfe-receiver: "v1.15.75-rc.1"
     dfe-loader: "v1.18.79-rc.1"
@@ -24,7 +24,7 @@ extras:
     dfe-transform-vector: "v1.0.71-rc.1"
     dfe-transform-elastic: "v1.1.38-rc.1"
     culvert: "v2.1.37"
-    dfe-hyperdx: "v0.3.30-rc.2"
+    dfe-hyperdx: "v0.3.30-rc.3"
 
   # Each component's defaults. A layer that sets a key wins, false and empty included.
   defaults:
@@ -272,7 +272,7 @@ extras:
       image:
         repository: ""
         tag: ""
-        digest: "sha256:755bc7e1304a351067703943791b874f75bced0a0f06fa68c948606402a4b61b"
+        digest: "sha256:120949f297d2feafc69173ad0701dc44e83005f46fba721a8cd0ccfa890e51f9"
         pullPolicy: IfNotPresent
       stackVersion: ""
       profile: ""
