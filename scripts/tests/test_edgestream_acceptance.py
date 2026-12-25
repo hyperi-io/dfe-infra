@@ -15,6 +15,7 @@ import re
 import sys
 import tarfile
 import types
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,73 @@ class Box:
 def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("DIAL_DEADLINE", "REVOKED_DEADLINE", "LANDED_DEADLINE"):
         monkeypatch.setattr(steps, name, 0.0)
+
+
+# --- what it removes --------------------------------------------------------------
+
+
+def _quick(wait: Callable) -> Callable:
+    return lambda check, deadline: wait(check, deadline, 0.0)
+
+
+class Values:
+    """A deploy repo that restores, and says whether it held a tunnel."""
+
+    def __init__(self, tunnel: str | None) -> None:
+        self._tunnel = tunnel
+
+    def original(self, path: str) -> str | None:
+        return self._tunnel if path == overlay.TUNNEL else "exposure: {}\n"
+
+    def change(self, path: str, _text: str, _message: str) -> None:
+        if path == overlay.TUNNEL:
+            raise DeployRepoError("far enough")
+
+    def restore(self) -> tuple[bool, list[str]]:
+        return True, ["restored"]
+
+
+@pytest.mark.parametrize(
+    ("tunnel", "namespace", "applications", "deleted", "held"),
+    [
+        (None, (0, "", ""), (0, "", ""), True, True),
+        (None, (0, "namespace/culvert", ""), (0, "", ""), False, None),
+        (None, (1, "", "refused"), (0, "", ""), False, None),
+        ("pki: {}\n", (0, "", ""), (0, "", ""), False, None),
+        (None, (0, "", ""), (1, "", "no route to host"), False, False),
+    ],
+    ids=["ours", "already there", "unread", "theirs", "applications unread"],
+)
+def test_the_tunnels_namespace_goes_only_when_the_run_made_it(
+    tunnel: str | None,
+    namespace: tuple,
+    applications: tuple,
+    deleted: bool,
+    held: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def kubectl(_kube: list[str], *argv: str) -> tuple[int, str, str]:
+        calls.append(argv)
+        if argv[:2] == ("get", "namespace"):
+            return namespace
+        return applications if "applications" in argv else (0, "", "")
+
+    monkeypatch.setattr(run.edge, "kubectl", kubectl)
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.argo_sync, "hard_refresh", lambda *_: None)
+    monkeypatch.setattr(run, "CLOSE_DEADLINE", 0.0)
+    args = types.SimpleNamespace(
+        kubectl="kubectl", argocd_namespace="argocd", allow=[SENDER], keep=False
+    )
+    suite = run.Suite(args, Values(tunnel), None)
+    with pytest.raises(DeployRepoError, match="far enough"):
+        suite.open()
+    suite.close()
+    assert any(argv[0] == "delete" for argv in calls) is deleted
+    removed = [one for one in suite.results if one.slug == "tunnel-removed"]
+    assert [one.status == "done" for one in removed] == ([] if held is None else [held])
 
 
 # --- what it writes ---------------------------------------------------------------
@@ -313,13 +381,20 @@ def test_the_kill_switch_leaves_no_route_and_takes_no_send(
     [
         ((DROPPED,), (TAKEN,), True, "other appliance still sends"),
         ((TAKEN,), (TAKEN,), False, "still sends after"),
+        ((DROPPED, TAKEN), (TAKEN,), False, "still sends after"),
         ((DROPPED,), (DROPPED,), False, "stopped too"),
     ],
-    ids=["revoked", "not revoked", "everything stopped"],
+    ids=["revoked", "not revoked", "one send lost", "everything stopped"],
 )
 def test_a_revocation_stops_one_appliance_and_not_the_other(
-    gone: tuple, kept: tuple, held: bool, said: str
+    gone: tuple,
+    kept: tuple,
+    held: bool,
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(steps, "REVOKED_DEADLINE", 0.2)
+    monkeypatch.setattr(steps, "wait_until", _quick(steps.wait_until))
     verdict, detail = steps.revoked(
         TUNNEL, Box(sends=gone), Box("100.64.2.3", sends=kept), [{}]
     )

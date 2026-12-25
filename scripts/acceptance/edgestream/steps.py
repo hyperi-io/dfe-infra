@@ -96,6 +96,19 @@ def wait_until(
         time.sleep(interval)
 
 
+def steady(check: Callable[[], str], times: int = 3) -> Callable[[], str]:
+    """Return *check*, passing only once it has passed *times* calls in a row."""
+    passed = 0
+
+    def steadied() -> str:
+        nonlocal passed
+        problem = check()
+        passed = 0 if problem else passed + 1
+        return problem or ("" if passed >= times else "it stopped only just now")
+
+    return steadied
+
+
 # --- the tunnel -------------------------------------------------------------------
 
 
@@ -337,7 +350,7 @@ def revoked(
         sent = gone.post(tunnel.ingest_url, events)
         return "the revoked appliance still sends" if sent.accepted else ""
 
-    problem = wait_until(check, REVOKED_DEADLINE)
+    problem = wait_until(steady(check), REVOKED_DEADLINE)
     if problem:
         return False, f"{problem} after {REVOKED_DEADLINE:.0f}s"
     elapsed = time.monotonic() - started

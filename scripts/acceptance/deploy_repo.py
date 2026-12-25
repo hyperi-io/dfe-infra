@@ -122,6 +122,7 @@ class DeployRepo:
         self._run = run
         self._env = env
         self._found: dict[str, str | None] = {}
+        self._changed: list[str] = []
 
     @staticmethod
     def _refusal(code: int, out: str, err: str) -> str:
@@ -162,6 +163,9 @@ class DeployRepo:
             DeployRepoError: The repo refused the read or the write.
         """
         self.original(path)
+        # Listed before the write, because one whose answer is lost may still have landed.
+        if path not in self._changed:
+            self._changed.append(path)
         refused = self._put(path, text, message)
         if refused:
             raise DeployRepoError(
@@ -169,9 +173,10 @@ class DeployRepo:
             )
 
     def restore(self) -> tuple[bool, list[str]]:
-        """Put every file back as it was found, last changed first, and say how each went."""
+        """Put every changed file back, last changed first, and say how each went."""
         restored, said = True, []
-        for path, text in reversed(self._found.items()):
+        for path in reversed(self._changed):
+            text = self._found[path]
             if text is None:
                 argv = [*self._argv, "delete", path, "-m", f"acceptance: remove {path}"]
                 code, out, err = self._run(argv, env=self._env)

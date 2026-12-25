@@ -81,6 +81,7 @@ class Suite:
         self.clients: list[str] = []
         self.allow: list[str] = []
         self.pod = ""
+        self.made_namespace = False
 
     def row(self, slug: str, verdict: tuple[bool, str]) -> bool:
         """Record one row and return whether it held."""
@@ -121,7 +122,9 @@ class Suite:
     def open(self) -> tuple[steps.Tunnel | None, edge.Endpoint | None]:
         """Open the VPN and the internet door at once, and wait for both."""
         self.set_doors("tunnel", "loadbalancer")
-        text = overlay.tunnel(self.repo.original(overlay.TUNNEL))
+        original = self.repo.original(overlay.TUNNEL)
+        self.made_namespace = original is None and self.no_namespace()
+        text = overlay.tunnel(original)
         self.repo.change(overlay.TUNNEL, text, "acceptance: an EdgeStream VPN")
         _, serving = steps.cluster_ip(
             self.kube, self.args.namespace, steps.RECEIVER_SERVICE
@@ -163,8 +166,8 @@ class Suite:
     ) -> hub.Appliance:
         """Issue a client and boot an appliance on its file."""
         client = f"{self.run_id}-{name}"
-        text = steps.issue_client(self.kube, tunnel.pod, client, protocol)
         self.clients.append(client)
+        text = steps.issue_client(self.kube, tunnel.pod, client, protocol)
         one = hub.Appliance(self.run_id, name, protocol)
         hosts = {tunnel.server: tunnel.address}
         one.start(self.args.appliance_network, text, tunnel.destination, hosts)
@@ -261,7 +264,7 @@ class Suite:
             sent = one.post(endpoint.ingest_url, probe)
             return "the public door still answers" if sent.exit == 0 else ""
 
-        problem = self.nudged(check, CLOSE_DEADLINE)
+        problem = self.nudged(steps.steady(check), CLOSE_DEADLINE)
         if problem or tunnelled is None:
             why = problem or "no tunnel is up to show the receiver still answers"
             self.row("internet-shut", (False, why))
@@ -413,14 +416,19 @@ class Suite:
             try:
                 steps.in_pod(self.kube, self.pod, "revoke-client", client)
             except steps.SuiteError as exc:
-                self.row("clients", (False, f"{client} is still valid: {exc}"))
-        ours = self.repo.original(overlay.TUNNEL) is None
+                self.row("clients", (False, f"{client} may still be valid: {exc}"))
         restored, said = self.repo.restore()
         self.row("restored", (restored, "; ".join(said)))
         if restored:
             self.nudge()
-        if restored and ours:
+        if restored and self.made_namespace:
             self.row("tunnel-removed", self.remove_tunnel())
+
+    def no_namespace(self) -> bool:
+        """Whether the cluster is known to hold no tunnel namespace yet."""
+        read = ["get", "namespace", steps.NAMESPACE, "--ignore-not-found"]
+        code, out, _ = edge.kubectl(self.kube, *read, "-o", "name")
+        return code == 0 and not out.strip()
 
     def remove_tunnel(self) -> tuple[bool, str]:
         """Remove the tunnel's namespace once Argo no longer owns anything in it."""
@@ -434,7 +442,9 @@ class Suite:
         ]
 
         def check() -> str:
-            _, out, _ = edge.kubectl(self.kube, *listing)
+            code, out, err = edge.kubectl(self.kube, *listing)
+            if code:
+                return f"its Application can't be read: {hub.last_line(err)}"
             return "its Application is still there" if "/culvert-" in out else ""
 
         problem = self.nudged(check, CLOSE_DEADLINE)

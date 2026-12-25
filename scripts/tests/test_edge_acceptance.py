@@ -405,6 +405,7 @@ def test_files_go_back_in_the_reverse_of_the_order_they_changed() -> None:
     ours = deploy_repo.DeployRepo(DEPLOY_VALUES, repo)
     for path in ("first.yaml", "second.yaml"):
         ours.change(path, "a: 1\n", "acceptance: change it")
+    ours.original("only-read.yaml")
     before = len(repo.calls)
     ours.restore()
     paths = [cmd[cmd.index("put") + 1] for cmd in repo.calls[before:]]
