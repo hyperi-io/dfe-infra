@@ -1193,6 +1193,11 @@ HELM_WORKFLOWS = (
     Path(".github/workflows/helm-lint.yml"),
     Path(".github/workflows/release.yml"),
 )
+# A command that renders a chart (no comment, no name:), and the job header a workflow's text splits on.
+HELM_RUN_PATTERN = (
+    r"^(?!\s*(?:#|(?:- )?name:)).*\b(?:lint-iac|helm (?:template|lint|package))\b"
+)
+JOB_PATTERN = r"^  [\w-]+:\n"
 HELM_INSTALL_PATTERN = (
     r"uses: azure/setup-helm@[^\n]*\n\s*with:\n\s*version:[ \t]*([^\n]*)"
 )
@@ -1207,8 +1212,9 @@ def helm_install_problems(action: str, workflows: dict[Path, str]) -> list[str]:
 
     Returns:
         One line for each way the action misses toolbox.helm, each workflow
-        that runs azure/setup-helm itself and each HELM_WORKFLOWS file that
-        skips the action; empty when every install is the pin.
+        that runs azure/setup-helm itself, each HELM_WORKFLOWS file that
+        skips the action and each of its jobs that renders a chart before it.
+        Empty when every install is the pin.
     """
     problems: list[str] = []
     versions = re.findall(HELM_INSTALL_PATTERN, action)
@@ -1227,8 +1233,17 @@ def helm_install_problems(action: str, workflows: dict[Path, str]) -> list[str]:
             problems.append(
                 f"  [DRIFT]  {path}: runs azure/setup-helm itself, not {HELM_ACTION}"
             )
-        if path in HELM_WORKFLOWS and HELM_ACTION_USE not in text:
+        if path not in HELM_WORKFLOWS:
+            continue
+        if HELM_ACTION_USE not in text:
             problems.append(f"  [missing] {path}: never installs {HELM_ACTION}")
+            continue
+        for job in re.split(JOB_PATTERN, text, flags=re.MULTILINE):
+            before = job.split(HELM_ACTION_USE)[0]
+            if re.search(HELM_RUN_PATTERN, before, re.MULTILINE):
+                problems.append(
+                    f"  [missing] {path}: renders a chart before {HELM_ACTION}"
+                )
     return problems
 
 

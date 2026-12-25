@@ -92,17 +92,15 @@ Subcommands:
                pins fresh" gate. Kills the hand look-up-a-sha-and-paste loop. The
                tag->digest core (scripts/registry_pins.py) is what dfe-deploy
                reuses to resolve an overlay's image.tag.
-  bastion      up/join/peers/hub/shell/forward/down/status for the on-demand
+  bastion      up/peers/hub/shell/forward/down/status for the on-demand
                SSM-managed toolbox instance on a cloud-provisioned deployment
                (terraform/modules/toolbox/aws). up flips toolbox.enabled in
                the dial, re-resolves the newest AL2023 AMI and applies just
                that target; forward is NOT recorded
                by Session Manager (toolbox/aws/CONTRACT.md); down proves
                nothing remains rather than trusting the apply alone. hub
-               routes the fleet tunnel's client range at the culvert pod and
-               opens the logged shell onto one appliance; join, which makes
-               the instance a PEER instead, is refused until
-               hyperi-io/culvert#40 lands.
+               serves one appliance's port on 127.0.0.1, through the
+               culvert pod.
   edge-probe   What an unauthenticated caller OUTSIDE the cluster actually
                reaches: the TLS floor and HSTS on the public listener, the rate
                limit answering 429, the CIDR filter refusing an off-list

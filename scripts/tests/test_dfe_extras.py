@@ -73,9 +73,6 @@ COMPONENTS = (
     "dfe-engine",
 )
 
-# The components whose env dfe-extras carries in a <fullname>-env ConfigMap.
-ENV_CONFIGMAP = ("dfe-engine", "dfe-hyperdx", "dfe-receiver", "dfe-loader", "culvert")
-
 # Each component's object name prefix where it is not its deploy.service.
 FULLNAMES = {"culvert": "dfe-culvert"}
 

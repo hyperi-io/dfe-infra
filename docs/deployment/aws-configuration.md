@@ -263,7 +263,7 @@ All five `kafka.provider` tokens validate on both the resolver and the OpenTofu 
 
 The five `kafka.provider` tokens:
 
-- `strimzi` runs brokers in the cluster, the default. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. DFE authenticates with SCRAM-SHA-512 over the 9093 TLS listener the apps dial, with a plaintext 9092 listener beside it. `tofu` needs no credential.
+- `strimzi` runs brokers in the cluster, the default. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. DFE authenticates with SCRAM-SHA-512 on 9093, over TLS. The brokers add a plaintext 9092 only where a deployment clears `kafka.tls.bootstrapServers`. `tofu` needs no credential.
 - `redpanda` runs brokers in the cluster, opt-in, under the BSL. DFE authenticates with SCRAM-SHA-512 on 9093, over TLS once `kafka.tls` names it. `tofu` needs no credential.
 - `msk` is MSK Standard by default (TLS 1.3), or Express on `kafka.msk.broker_type: express` (TLS 1.2). Every DFE app authenticates with SASL/SCRAM, and the in-cluster bootstrap Job alone uses SASL/IAM. `tofu` needs no credential.
 - `confluent-cloud` is Confluent's AWS instance. Its default tier, Freight, is a Private Network Interface, not PrivateLink. DFE authenticates with SASL/PLAIN, using the key and secret Confluent mints. `tofu` needs `CONFLUENT_CLOUD_API_KEY` and `CONFLUENT_CLOUD_API_SECRET`. The message size is checked against the tier: Freight and Enterprise cap a topic's `max.message.bytes` at 20 MiB and take the chain's 16 MiB, and Basic caps it at 8,388,608.

@@ -28,13 +28,17 @@ reload:
   configmaps:
     - dfe-culvert-env
 
+# OTLP over HTTP, so an otel.endpoint must name the collector's HTTP port.
+otel:
+  protocol: http/protobuf
+
 extraEnv:
   CULVERT_OTEL_ENABLED: '{{ ternary "true" "false" (not (empty ((.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpEndpointTemplate .)))) }}'
   # The collector's HTTP port, unless otel.endpoint names another.
-  CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318") }}'
+  CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpHttpEndpointTemplate .) }}'
   CULVERT_OTEL_PROTOCOL: http/protobuf
   # scalo reads these over culvert's own, and _common.yaml's is the gRPC port.
-  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpHttpEndpointTemplate . }}'
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   # Serves /metrics, or the scrape gets a 404.
   CULVERT_METRICS_ENABLED: "true"

@@ -91,7 +91,7 @@ telemetry:
 # versionCheck is unset, so the apps default to on. See docs/deployment/values-shared.md#telemetry.
 
 otel:
-  # Overrides the resolved endpoint. Needs a scheme, https://host:4317.
+  # Overrides the resolved endpoint. Needs a scheme, https://host:4317. The four OTLP/HTTP apps need https://host:4318 in their own overlays.
   endpoint: ""
   tls: false
   # OTLP ingest from outside the cluster, off by default. See docs/deployment/values-shared.md#telemetry.

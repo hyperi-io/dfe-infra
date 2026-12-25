@@ -894,6 +894,20 @@ def test_a_helm_install_off_the_toolbox_pin_is_reported() -> None:
             "[missing]",
             f"{_RELEASE}: never installs",
         ),
+        (
+            "a job rendering before the action",
+            action,
+            {_HELM_LINT: f"jobs:\n  lint:\n      - run: hyperi-ci lint-iac .\n{uses}"},
+            "[missing]",
+            f"{_HELM_LINT}: renders a chart before",
+        ),
+        (
+            "a second job rendering with no action",
+            action,
+            {_HELM_LINT: f"jobs:\n  a:\n{uses}  b:\n      - run: helm template .\n"},
+            "[missing]",
+            f"{_HELM_LINT}: renders a chart before",
+        ),
     ]
     expect(
         "the clean inputs report nothing",

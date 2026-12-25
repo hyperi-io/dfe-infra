@@ -27,9 +27,12 @@ readinessProbe:
   httpGet:
     scheme: HTTPS
 
+# The image exports OTLP over HTTP, so an otel.endpoint must name the collector's HTTP port.
+otel:
+  protocol: http/protobuf
+
 extraEnv:
-  # The collector's OTLP/HTTP port, which the image exports to with no protocol set.
-  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpHttpEndpointTemplate . }}'
   MONGO_PASSWORD:
     valueFrom:
       secretKeyRef:
