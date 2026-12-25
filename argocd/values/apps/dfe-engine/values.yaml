@@ -66,10 +66,6 @@ initContainers:
       capabilities:
         drop:
           - ALL
-    # Empty reads as unset: the image names a file under /tmp, which the app can't write on a read-only root.
-    env: &init-env
-      - name: OPENSSL_CONF
-        value: ""
     command:
       - /bin/sh
       - -c
@@ -101,7 +97,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-loader-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
@@ -131,7 +126,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
@@ -161,7 +155,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
@@ -191,7 +184,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
@@ -221,7 +213,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
@@ -251,7 +242,6 @@ initContainers:
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
-    env: *init-env
     command:
       - /bin/sh
       - -c
