@@ -59,8 +59,9 @@ log lines as about a MiB.
 
 {{/*
 An exporter's sending_queue, which also batches, from (dict "batching" .Values.batching
-"records" <queue depth> "minRecords" <batch size>). Depth and batch count records, so the
-depth bounds memory whatever size of request arrives.
+"records" <queue depth>) with "minRecords" <batch size>, or without it for an OTLP hop. The
+depth counts records, so it bounds memory whatever size of request arrives. An OTLP batch
+counts bytes, because the receiving end rejects a gRPC message over 4 MiB for good.
 */}}
 {{- define "otel-collector.sendingQueue" -}}
 sending_queue:
@@ -68,7 +69,13 @@ sending_queue:
   queue_size: {{ .records }}
   batch:
     flush_timeout: {{ .batching.flushTimeout }}
+    {{- if .minRecords }}
     min_size: {{ .minRecords }}
+    {{- else }}
+    sizer: bytes
+    min_size: {{ int64 .batching.otlpMinBytes }}
+    max_size: {{ int64 .batching.otlpMaxBytes }}
+    {{- end }}
 {{- end -}}
 
 {{/*

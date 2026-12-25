@@ -27,7 +27,7 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
 
-Each exporter batches in its own queue. ClickHouse takes an insert of 8,192 records or more and an OTLP hop 1,024 or more, because a gRPC message is capped at 4 MiB. A smaller batch goes 5 seconds after its first record. `batching` in the chart's values sets all three.
+Each exporter batches in its own queue. ClickHouse takes an insert of 8,192 records or more. An OTLP hop sends 1 MiB or more and splits anything over 3 MiB, because a gRPC message is capped at 4 MiB. A smaller batch goes 5 seconds after its first record. `batching` in the chart's values sets all four.
 
 Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 

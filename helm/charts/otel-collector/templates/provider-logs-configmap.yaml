@@ -107,7 +107,7 @@ data:
       otlp/gateway:
         endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
         {{- include "otel-collector.gatewayClientTls" . | nindent 8 }}
-        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.providerLogsMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.providerLogsMemory" .))) | nindent 8 }}
         # A gateway refusing data or gone drops after this, rather than the queue filling the container.
         retry_on_failure:
           enabled: true
