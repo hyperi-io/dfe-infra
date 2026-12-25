@@ -163,7 +163,7 @@ Deployment tier: **${PROFILE:-unknown}**   |   Domain: **${DOMAIN}**   |   App n
 All interactive UIs sit behind the Envoy Gateway on \`*.${DOMAIN}\` (wildcard TLS),
 programmed at **${GATEWAY_ADDR:-<no gateway address yet>}**; DNS for that wildcard
 must resolve there. Auth is the standard pattern: OIDC at the edge when configured,
-otherwise the per-app local **break-glass** account from the secret store.
+otherwise each app's own local login from the secret store.
 
 ## Endpoints
 
@@ -191,6 +191,9 @@ Off unless the deployment sets \`otel.ingress.enabled\` in its deploy repo's
   \`breakglass\`; neither is a shipped default, so fetch them from the store:
 
 $(creds_block)
+
+Sign in as \`admin\`. Signing in as \`breakglass\` does one thing: it makes or resets
+one local admin, then signs out.
 
 Read both with the access you deployed with -- the kubeconfig for the two Secrets
 here, the host \`.env\` on docker. Rotate the admin password through that same
@@ -250,6 +253,8 @@ kubectl -n ${NS} get pods                              # everything Running
    rebuild does not bring it back.
 3. Keep the break-glass password offline, delete its plaintext, and delete this
    file -- the engine keeps only the hash.
+4. Issue a set of recovery tokens from Security accounts in the console's
+   settings. Each signs in once and does what \`breakglass\` does.
 EOF
 
 printf '%s\n' "$BODY" | tee "$OUT"

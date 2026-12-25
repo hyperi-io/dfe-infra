@@ -34,7 +34,7 @@ The deploy mints both passwords. Outside a dev setup the engine won't start on a
 
 Sign in as `admin`. The engine forces a password change at the first login. The console then takes you through a setup wizard: an organisation, a sign-in step for your IdP that you can skip and do later, and your own account. The `admin` account stays after that as your local way in, and you reset its password under Settings.
 
-`breakglass` is the recovery admin for when the IdP, the secret store or the engine's own state is gone. Its bcrypt hash is committed to your deploy repo at `governance/settings/auth.yaml`, so it survives a rebuild. Keep its password somewhere safe. With gitops off there is nowhere durable for the hash, and no `breakglass` account. Once your IdP sign-in works, `enabled: false` in that file switches it off, and a login attempt then says why it was refused.
+`breakglass` is the recovery admin for when the IdP, the secret store or the engine's own state is gone. Its bcrypt hash is committed to your deploy repo at `governance/settings/auth.yaml`, so it survives a rebuild. Signing in as `breakglass` does one thing: it makes or resets a local admin, then signs out. An admin can also issue a set of recovery tokens from Security accounts in the console's settings, each of which signs in once and does the same. Keep its password somewhere safe. With gitops off there is nowhere durable for the hash, and no `breakglass` account. Once your IdP sign-in works, `enabled: false` in that file switches it off, and a login attempt then says why it was refused.
 
 ## 3. Connect the IdP
 
@@ -51,7 +51,7 @@ A link takes two fields on the DFE group, set together:
 - `source_provider`, the provider name from step 3.
 - `source_id`, the identifier from the table above.
 
-Set them in the console's Group Management tab, through `POST` or `PUT /api/v1/auth/groups`, or in the group's file. A linked group with no role admits nobody. The sign-in returns `401 no_role_granted`. So link your first group while signed in as `admin` or `breakglass`, and give it a role.
+Set them in the console's Group Management tab, through `POST` or `PUT /api/v1/auth/groups`, or in the group's file. A linked group with no role admits nobody. The sign-in returns `401 no_role_granted`. So link your first group while signed in as `admin`, and give it a role.
 
 A fresh install seeds four groups:
 

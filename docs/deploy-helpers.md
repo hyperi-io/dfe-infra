@@ -40,6 +40,8 @@ This prints one fetch command per login the deploy has: `admin` and `breakglass`
 
 Both Secret names are helm values (`auth.adminSecretName`, `auth.breakglassSecretName`), and `creds` reads the names the live engine Deployment uses, so a renamed Secret still prints a fetch line that works.
 
+Sign in as `admin`. Signing in as `breakglass` does one thing: it makes or resets a local admin, then signs out. An admin can also issue a set of recovery tokens from Security accounts in the console's settings, each of which signs in once and does the same.
+
 Read both with the access you deployed with: the kubeconfig for the two Secrets on Kubernetes, the host `.env` on docker. Rotate the admin password through that same Secret or `.env` key. As long as the account is live the engine reasserts that value on every boot, so deleting it just puts the shipped default back. Retiring the admin is what ends that. You may delete the break-glass plaintext once you've recorded it offline, because the engine hashed it into the deploy repo on first boot and reconciles the account from that hash.
 
 ### First login: the summary on your machine

@@ -37,7 +37,10 @@ NEXT_STEPS = (
     "Log in at the console URL above and finish the setup wizard.",
     "Optional: once your own admin exists, retire the bootstrap admin with "
     "`POST /api/v1/auth/setup/retire-admin`. The console keeps it otherwise.",
-    "Keep the break-glass password somewhere safe, then delete this file.",
+    "Keep the break-glass password somewhere safe, then delete this file. Signing in "
+    "as `breakglass` makes or resets one local admin, then signs out.",
+    "Issue a set of recovery tokens, which do the same, from Security accounts in "
+    "the console's settings.",
 )
 
 

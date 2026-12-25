@@ -79,6 +79,10 @@ fetch(e.PROBE_URL, {
   signal: AbortSignal.timeout(10000),
 })
   .then(async (r) => {
+    if (e.PROBE_STATUS_ONLY) {
+      process.stdout.write(String(r.status));
+      return;
+    }
     if (r.status >= 400) {
       process.exitCode = 1;
       return;
@@ -115,17 +119,26 @@ hdx_env() {
     node -e 'process.stdout.write(process.env[process.argv[1]] || "")' "$1" 2>/dev/null
 }
 
-# hdx_probe_bearer URL: GET with the bearer token read from stdin.
+# hdx_probe_bearer URL [VAR=value ...]: GET with the bearer token read from stdin.
 hdx_probe_bearer() {
+  local url="$1"
+  shift
   kubectl -n "$NS_HYPERDX" exec -i "deploy/${HYPERDX_DEPLOY}" -c "$HYPERDX_CONTAINER" -- \
-    env "PROBE_METHOD=GET" "PROBE_URL=$1" "PROBE_BEARER_STDIN=1" node -e "$JS_PROBE" 2>/dev/null
+    env "PROBE_METHOD=GET" "PROBE_URL=$url" "PROBE_BEARER_STDIN=1" "$@" node -e "$JS_PROBE" 2>/dev/null
+}
+
+# hdx_status URL TOKEN: the status HyperDX answers that bearer token with.
+hdx_status() {
+  printf '%s' "$2" | hdx_probe_bearer "$1" PROBE_STATUS_ONLY=1
 }
 
 # engine_signin_token: a JWT from the engine's own sign-in. The local admin first,
 # then the break-glass account when the admin is refused (a fresh deploy's admin
 # must change its issued password before anything else, and a used one has changed
 # it). Each credential is read from the engine pod's environment inside the pod and
-# never leaves it. Prints "<account>" then the token on the next line, or nothing.
+# never leaves it. Prints "<account>", the token and the session's kind on three
+# lines, or nothing. The kind is "recovery" for a session that holds no roles and
+# reaches nothing but the recovery route, else "full".
 engine_signin_token() {
   kubectl -n "$NS_APP" exec "deploy/${ENGINE_DEPLOY}" -c "$ENGINE_CONTAINER" -- python3 -c '
 import json, os, ssl, sys, urllib.request
@@ -153,6 +166,7 @@ for account, user_env, pass_env, default in (
     if reply.get("access_token") and not reply.get("password_change_required"):
         print(account)
         print(reply["access_token"])
+        print("recovery" if reply.get("recovery_session") else "full")
         break
 ' "$ENGINE_PORT" 2>/dev/null
 }
@@ -222,14 +236,26 @@ else
 
   # End to end: mint a token AT the engine and present it TO HyperDX. This is the
   # only check that proves the two halves agree; the ones above prove config only.
-  # The token comes from signing in as the engine's local admin through its own
-  # API, read from the pod's environment inside the pod, and reaches HyperDX on
-  # stdin. HyperDX answering with the signed-in user is the pass.
+  # The token comes from the engine's own sign-in, its password read from the pod's
+  # environment inside the pod, and reaches HyperDX on stdin. For a full session
+  # HyperDX answering with the signed-in user is the pass. A recovery session holds
+  # no roles, so there the pass is HyperDX answering it 403, having verified it and
+  # asked the engine, where a token the engine never signed gets 401.
   if kubectl -n "$NS_APP" get deploy "$ENGINE_DEPLOY" >/dev/null 2>&1; then
     SIGNIN="$(engine_signin_token)"
     TOKEN="$(printf '%s\n' "$SIGNIN" | sed -n 2p)"
-    if [ -n "$TOKEN" ]; then
-      note "signed in to ${ENGINE_DEPLOY} as $(printf '%s\n' "$SIGNIN" | sed -n 1p)"
+    SESSION="$(printf '%s\n' "$SIGNIN" | sed -n 3p)"
+    [ -n "$TOKEN" ] && note "signed in to ${ENGINE_DEPLOY} as $(printf '%s\n' "$SIGNIN" | sed -n 1p)"
+    if [ -n "$TOKEN" ] && [ "$SESSION" = "recovery" ]; then
+      check "HyperDX verifies an engine-issued token (403 for a recovery session)" \
+        "[ \"\$(hdx_status '${HDX_URL}/api/me' \"\$TOKEN\")\" = 403 ]"
+      check "HyperDX answers a token the engine never signed with 401" \
+        "[ \"\$(hdx_status '${HDX_URL}/api/me' 'not.a.jwt')\" = 401 ]"
+      skip "${ENGINE_DEPLOY} reads its sources back from HyperDX's API -- only a recovery session"
+      note "signed in, which the engine gives no routes to. The source acceptance suite reads them"
+      note "back as an admin of its own. It runs here when the admin's Secret holds a password the"
+      note "engine takes without asking for a change."
+    elif [ -n "$TOKEN" ]; then
       check "HyperDX accepts an engine-issued token" \
         "printf '%s' \"\$TOKEN\" | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
       check "HyperDX refuses a token it did not issue and the engine did not sign" \
