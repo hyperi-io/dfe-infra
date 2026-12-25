@@ -32,7 +32,7 @@ import pytest
 import yaml
 
 from _charts import chart_dir
-from _gate import APPSETS, CLOUDS, PROFILES, golden, object_id
+from _gate import CLOUDS, PROFILES, golden, object_id
 from _weave import render_app, weave
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -378,9 +378,7 @@ def test_the_gateway_renders_under_every_flavour_cascade(flavour: str) -> None:
 
 def tunnel(cloud: str, overlay: dict) -> list[dict]:
     """culvert on scale through the edge appset, whose cloud fact picks the flavour file."""
-    return render_app(
-        "culvert", "scale", cloud, appset=APPSETS["culvert"], overlay=overlay
-    )
+    return render_app("culvert", "scale", cloud, overlay=overlay)
 
 
 @pytest.mark.parametrize("flavour", sorted(FLAVOURS))

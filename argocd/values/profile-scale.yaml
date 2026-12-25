@@ -32,7 +32,7 @@ kafka:
   provider: strimzi
   replicas: 3
   bootstrapServers: "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092"
-  # What the engine creates each source's topics at. topicPartitions is the count the kafka chart works out from kafka.sizing, so change them together.
+  # What the engine creates each source's topics at. resolve_sizing.py writes the count for a resolved throughput, and a deployment that sets kafka.sizing by hand sets this with it.
   topicPartitions: 12
   topicReplicationFactor: 3
   # The 9093 listener, verified against the internal CA, which the kafka chart copies into the app namespace as caSecretName.

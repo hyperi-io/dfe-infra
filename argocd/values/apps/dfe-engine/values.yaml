@@ -56,9 +56,10 @@ extraEnv:
         fieldPath: metadata.namespace
 
 # One init container per content pin. dfe-extras rejects an entry with no container here, so an overlay that adds one restates this list.
+# A pin on our own registry is pulled from global.registry, so a mirror serves it too.
 initContainers:
   - name: content-dfe-receiver-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-receiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-receiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: &pull-policy '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
     securityContext: &init-security
       allowPrivilegeEscalation: false
@@ -71,7 +72,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-receiver-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-receiver-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-receiver-contract is not in content.entries; nothing to materialise"
@@ -94,7 +95,7 @@ initContainers:
       - name: content
         mountPath: '{{ .Values.content.mountPath }}'
   - name: content-dfe-loader-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-loader-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-loader-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -102,7 +103,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-loader-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-loader-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-loader-contract is not in content.entries; nothing to materialise"
@@ -123,7 +124,7 @@ initContainers:
         fi
     volumeMounts: *content-mounts
   - name: content-dfe-archiver-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -131,7 +132,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-archiver-contract is not in content.entries; nothing to materialise"
@@ -152,7 +153,7 @@ initContainers:
         fi
     volumeMounts: *content-mounts
   - name: content-dfe-fetcher-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -160,7 +161,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-fetcher-contract is not in content.entries; nothing to materialise"
@@ -181,7 +182,7 @@ initContainers:
         fi
     volumeMounts: *content-mounts
   - name: content-dfe-transform-vrl-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -189,7 +190,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-transform-vrl-contract is not in content.entries; nothing to materialise"
@@ -210,7 +211,7 @@ initContainers:
         fi
     volumeMounts: *content-mounts
   - name: content-dfe-transform-vector-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -218,7 +219,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-transform-vector-contract is not in content.entries; nothing to materialise"
@@ -239,7 +240,7 @@ initContainers:
         fi
     volumeMounts: *content-mounts
   - name: content-dfe-transform-elastic-contract
-    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ $ref | default (include "scalo-service.image" .) }}'
+    image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
     imagePullPolicy: *pull-policy
     securityContext: *init-security
     command:
@@ -247,7 +248,7 @@ initContainers:
       - -c
       - |
         set -u
-        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ .ref }}{{ end }}{{ end }}"
+        ref="{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) .ref }}{{ end }}{{ end }}"
         # Its entry is gone from content.entries: this pod runs the engine image.
         if [ -z "$ref" ]; then
           echo "content: dfe-transform-elastic-contract is not in content.entries; nothing to materialise"

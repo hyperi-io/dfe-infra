@@ -420,7 +420,8 @@ def test_contract_keeps_an_old_key_whose_new_key_is_missing(deploy: Path) -> Non
         (
             "culvert",
             "default",
-            "local-dfe",
+            # Elsewhere layer2-edge sets the new key itself.
+            "rancher",
             "persistence.enabled is set and writablePaths.pki.persistence.enabled",
         ),
     ],

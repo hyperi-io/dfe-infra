@@ -15,8 +15,9 @@ The render is the thin chart the scalo-service library renders from the app's
 deployment contract, with the per-app integration values under
 ``argocd/values/apps``, beside ``helm/charts/dfe-extras`` as the Application's
 second source (chartName the thin chart's name). Both take their value files,
-parameters, inline values, release name and namespace from the appset itself
-(``argocd/appsets/layer2-apps.yaml``), expanded by helm against the cluster facts
+parameters, inline values, release name and namespace from the appset that
+generates the app (``argocd/appsets/layer2-edge.yaml`` for culvert,
+``layer2-apps.yaml`` for the rest), expanded by helm against the cluster facts
 given here, so an appset change moves the render with it. ``--appset`` names
 another file. Of a file holding several ApplicationSets (``layer2-edge.yaml``),
 the one whose git-files generator matches the app's instance file is read.
@@ -76,6 +77,8 @@ except ModuleNotFoundError:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APPSET = Path("argocd/appsets/layer2-apps.yaml")
+EDGE_APPSET = Path("argocd/appsets/layer2-edge.yaml")
+EDGE_SERVICES = ("culvert",)
 VALUES_DIR = Path("argocd/values")
 APPS_DIR = VALUES_DIR / "apps"
 # The DFE-only objects beside every thin chart, the Application's second source.
@@ -708,6 +711,11 @@ def generates(appset: dict, instance_path: str) -> bool:
     )
 
 
+def appset_for(service: str) -> Path:
+    """The appset file that generates ``service``'s Applications."""
+    return EDGE_APPSET if service in EDGE_SERVICES else APPSET
+
+
 def load_appset(tree: Path, appset: Path, target: Target | None = None) -> dict:
     """The ApplicationSet at ``tree/appset``, or of several there the one generating ``target``.
 
@@ -763,7 +771,8 @@ class Inputs:
 
     Attributes:
         repo: The dfe-infra checkout the render reads.
-        appset: The appset file, relative to ``repo``.
+        appset: The appset file, relative to ``repo``, or None for the one that
+            generates the app.
         deploy_repo: A directory laid out like a deploy repo, or None for none.
         apps_dir: A directory replacing ``argocd/values/apps``, or None.
         contract: The app's deployment contract, for a thin chart assembled here.
@@ -780,7 +789,7 @@ class Inputs:
     """
 
     repo: Path = REPO_ROOT
-    appset: Path = APPSET
+    appset: Path | None = None
     deploy_repo: Path | None = None
     apps_dir: Path | None = None
     contract: Path | None = None
@@ -1004,7 +1013,8 @@ def render_app(target: Target, inputs: Inputs) -> Rendered:
         )
     tree = inputs.repo
     with contextlib.ExitStack() as scope:
-        app = application(tree, inputs.appset, target, inputs.deploy_repo, inputs.helm)
+        appset = inputs.appset or appset_for(target.service)
+        app = application(tree, appset, target, inputs.deploy_repo, inputs.helm)
         spec = app["spec"]
         sources = spec.get("sources") or [spec["source"]]
         annotations = target.cluster_annotations()
@@ -1107,7 +1117,7 @@ def _path(value: str | None) -> Path | None:
 def _inputs(args: argparse.Namespace) -> Inputs:
     return Inputs(
         repo=Path(args.repo).resolve(),
-        appset=Path(args.appset),
+        appset=Path(args.appset) if args.appset else None,
         deploy_repo=_path(args.deploy_repo),
         apps_dir=_path(getattr(args, "apps_dir", None)),
         contract=_path(getattr(args, "contract", None)),
@@ -1175,8 +1185,7 @@ def _add_target(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--appset",
-        default=str(APPSET),
-        help=f"appset, relative to the repo (default: {APPSET})",
+        help="appset, relative to the repo (default: the one that generates the app)",
     )
     parser.add_argument(
         "--deploy-repo", help="a directory laid out like a deploy repo (default: none)"
@@ -1242,9 +1251,9 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
 
 def _cmd_application(args: argparse.Namespace) -> int:
     inputs = _inputs(args)
-    app = application(
-        inputs.repo, inputs.appset, _target(args), inputs.deploy_repo, inputs.helm
-    )
+    target = _target(args)
+    appset = inputs.appset or appset_for(target.service)
+    app = application(inputs.repo, appset, target, inputs.deploy_repo, inputs.helm)
     sys.stdout.write(yaml.safe_dump(app, sort_keys=False))
     return 0
 

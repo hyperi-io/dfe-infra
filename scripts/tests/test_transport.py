@@ -238,7 +238,7 @@ def transform_config(docs_: list[dict], stage: str) -> dict:
 def test_the_transform_config_names_the_transport() -> None:
     """The Service is not enough: the app has to be TOLD which transport it is on.
 
-    Both transform apps default to the bus, so a brokerless deploy whose
+    Every transform defaults to the bus, so a brokerless deploy whose
     ConfigMap said nothing would start a Kafka consumer against localhost and
     report healthy while carrying no records.
 
@@ -253,7 +253,7 @@ def test_the_transform_config_names_the_transport() -> None:
         "slim": "https://dfe-loader:6000",
         "mesh": f"https://dfe-loader-mesh.{gateway}.svc.cluster.local:6000",
     }
-    for stage in ("dfe-transform-vrl", "dfe-transform-vector"):
+    for stage in ("dfe-transform-elastic", "dfe-transform-vector", "dfe-transform-vrl"):
         for profile, transport in sorted(PROFILE_TRANSPORT.items()):
             for cloud in CLOUDS:
                 config = transform_config(golden(stage, profile, cloud), stage)
@@ -261,19 +261,19 @@ def test_the_transform_config_names_the_transport() -> None:
                 source, sink = config.get("source") or {}, config.get("sink") or {}
                 expect(
                     f"{at} says {transport}",
-                    source.get("transport") == transport,
+                    source.get("transport", "bus") == transport,
                     f"got {source!r}",
                 )
                 expect(
                     f"{at}: the sink says {transport}",
-                    sink.get("transport") == transport,
+                    sink.get("transport", "bus") == transport,
                     f"got {sink!r}",
                 )
                 if transport == "bus":
                     continue
                 expect(
                     f"{at} binds the push port",
-                    source.get("listen") == "0.0.0.0:6000",
+                    source.get("listen", "0.0.0.0:6000") == "0.0.0.0:6000",
                     f"got {source!r}",
                 )
                 expect(

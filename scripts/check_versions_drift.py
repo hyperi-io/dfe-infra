@@ -925,14 +925,12 @@ CHECKS += [
 
 # Each DFE component's thin chart, by digest. An appset cannot read versions.yaml,
 # so each layer 2 appset carries a literal map in its chart source's targetRevision:
-# layer2-apps generates every component, culvert too on a cluster the edge module
-# does not reach, and layer2-edge generates culvert alone (None = every key).
+# layer2-edge generates culvert, and layer2-apps every other component.
 CHART_PIN_MAP = re.compile(r"\$pins := dict(?P<body>[^}]*)")
 CHART_PIN_ENTRY = re.compile(r'"(?P<service>[^"\s]+)"\s+"(?P<pin>[^"]*)"')
-CHART_PIN_APPSETS: dict[Path, tuple[str, ...] | None] = {
-    Path("argocd/appsets/layer2-apps.yaml"): None,
-    Path("argocd/appsets/layer2-edge.yaml"): ("culvert",),
-}
+EDGE_SERVICES = ("culvert",)
+EDGE_APPSET = Path("argocd/appsets/layer2-edge.yaml")
+CHART_PIN_APPSETS = (Path("argocd/appsets/layer2-apps.yaml"), EDGE_APPSET)
 
 
 def chart_pin_map(text: str) -> dict[str, str]:
@@ -955,6 +953,12 @@ def chart_digest_keys(versions: dict[str, str]) -> set[str]:
     }
 
 
+def deployed_services(path: Path, pinned: set[str]) -> set[str]:
+    """The services of ``pinned`` one layer 2 appset generates."""
+    edge = pinned & set(EDGE_SERVICES)
+    return edge if path == EDGE_APPSET else pinned - edge
+
+
 CHECKS += [
     Check(
         f"{service} chart digest ({path.name})",
@@ -962,8 +966,8 @@ CHECKS += [
         path,
         chart_pin_pattern(service),
     )
-    for path, services in CHART_PIN_APPSETS.items()
-    for service in (services or sorted(chart_digest_keys(load_versions())))
+    for path in CHART_PIN_APPSETS
+    for service in sorted(deployed_services(path, chart_digest_keys(load_versions())))
 ]
 
 
@@ -983,8 +987,8 @@ def chart_pin_problems(versions: dict[str, str], texts: dict[Path, str]) -> list
     """
     pinned = chart_digest_keys(versions)
     problems: list[str] = []
-    for path, services in CHART_PIN_APPSETS.items():
-        wanted = set(services) if services is not None else pinned
+    for path in CHART_PIN_APPSETS:
+        wanted = deployed_services(path, pinned)
         found = set(chart_pin_map(texts[path]))
         if wanted - found:
             problems.append(

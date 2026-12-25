@@ -41,7 +41,7 @@ import yaml
 
 from _charts import chart_dir
 from _expect import expect, standalone, summary
-from _gate import APPSETS, CLOUDS, INSTANCE, PROFILES, effective_env, golden
+from _gate import CLOUDS, INSTANCE, PROFILES, effective_env, golden
 from _weave import CONTRACTS, render_app, weave
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -89,9 +89,7 @@ def default() -> list[dict]:
 def render(overlay: dict, **options: object) -> list[dict]:
     """culvert on slim, on-prem, with ``overlay`` over the instance values it needs there."""
     body = {**INSTANCE["culvert"]["local"], **overlay}
-    return render_app(
-        "culvert", "slim", "local", appset=APPSETS["culvert"], overlay=body, **options
-    )
+    return render_app("culvert", "slim", "local", overlay=body, **options)
 
 
 @functools.cache
@@ -228,7 +226,6 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
         "culvert",
         "slim",
         "aws",
-        appset=APPSETS["culvert"],
         overlay=overlay,
         annotations=fact,
     )
@@ -716,7 +713,7 @@ def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
 
 def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
     """The scale profile sets two replicas for every app, and WireGuard can't take them."""
-    options = {"appset": APPSETS["culvert"], "contract": _scalable()[1]}
+    options = {"contract": _scalable()[1]}
     for cloud in CLOUDS:
         alone = INSTANCE["culvert"].get(cloud, {})
         still = render_app("culvert", "scale", cloud, overlay=alone, **options)
@@ -743,6 +740,15 @@ def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
             and "PodDisruptionBudget" in kinds
             and "PersistentVolumeClaim" not in kinds,
             f"got {strategy}, {sorted(kinds)}",
+        )
+        fixed = {**SEVERAL_PODS, "keda": {}, "replicaCount": 2}
+        docs = render_app("culvert", "scale", cloud, overlay=fixed, **options)
+        kinds = {doc["kind"] for doc in docs}
+        expect(
+            f"scale/{cloud}: two fixed pods hold no claim",
+            one(docs, "Deployment", "dfe-culvert")["spec"]["replicas"] == 2
+            and "PersistentVolumeClaim" not in kinds,
+            f"got {sorted(kinds)}",
         )
 
 

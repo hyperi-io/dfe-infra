@@ -117,7 +117,7 @@ The cluster secret's `dfe.hyperi.io/profile` picks the tier. Values merge in thi
 | 3 | dfe-infra | `argocd/values/<cloud or site>.yaml` | per-target overrides |
 | 4 | dfe-infra | `argocd/values/profile-<tier>.yaml` | tier composition |
 | 5 | dfe-infra | `argocd/values/apps/` (`_common.yaml`, `<app>/`) | per-app defaults, Layer 2 apps |
-| 6 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data |
+| 6 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data and the engine's `kafka.topicPartitions` |
 | 7 | deploy repo | `infra/common.yaml` | deployment-wide, data, platform, edge, apps |
 | 8 | deploy repo | `infra/<chart>.yaml` | one data-layer or platform chart |
 | 9 | deploy repo | `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |

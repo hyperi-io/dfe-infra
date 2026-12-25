@@ -56,7 +56,7 @@ spec:
         argocd.argoproj.io/sync-wave: '{{ .wave }}'
     spec:
       project: '{{ .appProject }}'
-      # Two sources: the base chart, then the deploy repo as ref values, layered last so a deployer's
+      # The base chart, then the deploy repo as ref values, layered last so a deployer's
       # clickhouse.mode, kafka.mode and storage model beat the tier defaults.
       # A cluster secret naming a ClickHouse bucket locks the bucket, region, storage model and cache placement in the inline values below.
       # On a bundled deploy these report ComparisonError until layer2-deploy-repo's Forgejo is up.

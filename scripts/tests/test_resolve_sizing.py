@@ -1638,7 +1638,7 @@ def test_the_values_overlay_names_only_keys_the_charts_declare(tmp_path: Path) -
         (REPO_ROOT / "helm" / "charts" / chart / "values.yaml").read_text(
             encoding="utf-8"
         )
-        for chart in ("kafka", "clickhouse-cluster")
+        for chart in ("kafka", "clickhouse-cluster", "dfe-extras")
     )
     declared = set(re.findall(r"^\s*([A-Za-z][A-Za-z0-9]*):", charts, re.M))
     for line in emitted.splitlines():

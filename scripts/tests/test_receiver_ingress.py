@@ -31,7 +31,7 @@ which needs the scalo-service library (_weave.library).
 import sys
 
 from _expect import expect, standalone, summary
-from _gate import APPSETS, INSTANCE, SCENARIOS, effective_env, golden, rendered_twice
+from _gate import INSTANCE, SCENARIOS, effective_env, golden, rendered_twice
 from _weave import render_app, weave
 
 # The controller annotations argocd/values/apps/dfe-receiver/aws.yaml sets.
@@ -69,9 +69,7 @@ def ingest(**fields: object) -> dict:
 def culvert(overlay: dict) -> list[dict]:
     """culvert on scale/aws through the edge appset, with ``overlay`` over its instance values."""
     body = {**INSTANCE["culvert"]["aws"], **overlay}
-    return render_app(
-        "culvert", "scale", "aws", appset=APPSETS["culvert"], overlay=body
-    )
+    return render_app("culvert", "scale", "aws", overlay=body)
 
 
 def refusal(fn, *args: object) -> str:

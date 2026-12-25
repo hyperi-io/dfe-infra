@@ -43,7 +43,6 @@ spec:
           # A service with no entry fails the render and its Application keeps its current spec.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:d4cc3c57609c7c47a7bba16b0f86e0c25b25472ec0dbc699ea602250af7a55da"
                 "dfe-archiver" "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
                 "dfe-engine" "sha256:f39d5493fb369f5683fc02f7534fc558edf5a6f2a0eab1bc53c9140e9cfa7a6f"
                 "dfe-fetcher" "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
@@ -75,6 +74,8 @@ spec:
               - "$infra/argocd/values/apps/{{ .deploy.service }}/values.yaml"
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+              # The resolver's kafka.topicPartitions, below the deployer's files.
+              - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               # The deployer's common.yaml, below the instance file, which has the last word.
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
@@ -314,6 +315,7 @@ spec:
               - "$infra/argocd/values/apps/{{ .deploy.service }}/values.yaml"
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+              - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
             parameters:

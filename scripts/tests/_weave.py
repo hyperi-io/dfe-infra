@@ -10,7 +10,7 @@
 """render_app and render_extras -- scripts/dfe-weave, called from a test.
 
 render_app is the thin chart assembled from the app's contract beside
-helm/charts/dfe-extras, layered as argocd/appsets/layer2-apps.yaml layers it, with
+helm/charts/dfe-extras, layered as the appset that generates it layers it, with
 the per-app integration values from argocd/values/apps. render_extras is the
 dfe-extras source alone, which needs no contract or library. A test turning a
 dial hands the deployer's instance values as ``overlay`` and the deploy repo's
@@ -320,9 +320,9 @@ def appset(name: str | Path = "layer2-apps.yaml") -> Path:
     return _pinned_appsets()[1] / Path(name).name
 
 
-def _routed(given: Path | None) -> Path:
+def _routed(service: str, given: Path | None) -> Path:
     """The appset a render reads: one under argocd/appsets goes to its pinned copy."""
-    path = Path(given) if given is not None else weave().APPSET
+    path = Path(given) if given is not None else weave().appset_for(service)
     if path.is_absolute() or path.parent != APPSETS:
         return path
     return appset(path)
@@ -368,7 +368,7 @@ def _inputs(service: str, options: dict) -> object:
         chart_library = chart_library or library(service)
     return weave().Inputs(
         repo=options.pop("repo", REPO_ROOT),
-        appset=_routed(options.pop("appset", None)),
+        appset=_routed(service, options.pop("appset", None)),
         deploy_repo=options.pop("deploy_repo", None),
         apps_dir=options.pop("apps_dir", None),
         contract=given_contract,

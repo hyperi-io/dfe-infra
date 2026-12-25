@@ -43,7 +43,6 @@ import pytest
 import yaml
 
 from _gate import (
-    APPSETS,
     CLOUDS,
     INSTANCE,
     PROFILES,
@@ -96,16 +95,6 @@ THIN_SUFFIXES: dict[str, tuple[str, ...]] = {
 # which fails the render when a layer switches the thin chart's copy on.
 GUARDED_KINDS = {"culvert": {"NetworkPolicy"}}
 
-# argocd/values/local.yaml restates `listeners` for the receiver, and culvert reads
-# the same key, so a culvert on local restates its own in its instance file.
-CULVERT_LISTENERS = {
-    "listeners": [
-        {"name": "wireguard", "port": 51820, "protocol": "UDP", "exposed": True},
-        {"name": "openvpn-udp", "port": 1194, "protocol": "UDP", "exposed": True},
-        {"name": "metrics", "port": 9090, "protocol": "TCP", "exposed": False},
-    ]
-}
-
 # What helm refuses a render with, as dfe-weave raises it.
 RenderError = weave().WeaveError
 
@@ -127,7 +116,7 @@ def thin_ids(name: str) -> set[ObjectId]:
 
 def base_overlay(service: str, cloud: str) -> dict | None:
     """The instance values a component needs before it renders at all."""
-    return CULVERT_LISTENERS if (service, cloud) == ("culvert", "local") else None
+    return INSTANCE.get(service, {}).get(cloud)
 
 
 # ----------------------------------------------------------------- the renders
@@ -204,10 +193,8 @@ def collisions(extras: list[dict], service: str) -> list[ObjectId]:
 def test_dfe_extras_renders_its_part_of_each_golden(
     service: str, profile: str, cloud: str
 ) -> None:
-    """Rendered with the instance values and appset the golden's cell takes."""
-    options = {"appset": APPSETS[service]} if service in APPSETS else {}
-    overlay = INSTANCE.get(service, {}).get(cloud)
-    extras = render(service, profile, cloud, overlay=overlay, **options)
+    """Rendered with the instance values the golden's cell takes."""
+    extras = render(service, profile, cloud, overlay=base_overlay(service, cloud))
     whole = golden(service, profile, cloud)
     guarded = {k for k in keyed(whole) if k[0] in GUARDED_KINDS.get(service, set())}
     thin = thin_ids(fullname(service)) - guarded
@@ -593,7 +580,7 @@ SCENARIOS = [
         "local",
         {
             "listeners": [
-                *CULVERT_LISTENERS["listeners"],
+                *INSTANCE["culvert"]["local"]["listeners"],
                 {
                     "name": "openvpn-tcp",
                     "port": 1194,
@@ -1122,7 +1109,9 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
 def test_culverts_refusals(overlay: dict, message: str) -> None:
     """The thin chart cannot refuse a value, so dfe-extras makes each refusal culvert needs."""
     with pytest.raises(RenderError, match=re.escape(message)):
-        render("culvert", "scale", "aws", overlay=overlay)
+        render(
+            "culvert", "scale", "aws", overlay={**INSTANCE["culvert"]["aws"], **overlay}
+        )
 
 
 @pytest.mark.parametrize(
@@ -1153,9 +1142,8 @@ def test_a_culvert_protocol_in_its_profile_is_refused(
 
 def test_an_openvpn_profile_protocol_renders() -> None:
     """The control: a protocol that opens no gated port is left alone."""
-    assert render(
-        "culvert", "scale", "aws", overlay={"config": {"protocol": "openvpn"}}
-    )
+    overlay = {**INSTANCE["culvert"]["aws"], "config": {"protocol": "openvpn"}}
+    assert render("culvert", "scale", "aws", overlay=overlay)
 
 
 @pytest.mark.parametrize(
@@ -1371,7 +1359,13 @@ def test_receiver_mode_renders_once_something_listens(
 def test_culvert_in_receiver_mode_reaches_the_receivers_otlp_port_not_the_collector() -> (
     None
 ):
-    docs = render("culvert", "scale", "aws", infra={"telemetry": {"mode": "receiver"}})
+    docs = render(
+        "culvert",
+        "scale",
+        "aws",
+        overlay=INSTANCE["culvert"]["aws"],
+        infra={"telemetry": {"mode": "receiver"}},
+    )
     (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
     otlp = [
         rule
@@ -1379,7 +1373,8 @@ def test_culvert_in_receiver_mode_reaches_the_receivers_otlp_port_not_the_collec
         if {"port": 4318, "protocol": "TCP"} in rule.get("ports", [])
     ]
     receiver = {
-        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "dfe-receiver"}}
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dfe"}},
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "dfe-receiver"}},
     }
     assert [rule["to"] for rule in otlp] == [[receiver]]
 

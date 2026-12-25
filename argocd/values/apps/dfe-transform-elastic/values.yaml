@@ -6,7 +6,6 @@ secrets:
   kafka:
     existingSecret: '{{ .Values.kafka.saslSecretName }}'
 
-# Optional: dfe-extras issues it only where the gRPC hops run TLS.
 # dfe-extras' app-env.yaml.
 extraEnvFrom:
   - configMapRef:
@@ -17,6 +16,7 @@ reload:
     - dfe-transform-elastic-env
 
 extraVolumes:
+  # Optional: dfe-extras issues it only where the Push or OTLP hop runs TLS.
   - name: dfe-tls
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'

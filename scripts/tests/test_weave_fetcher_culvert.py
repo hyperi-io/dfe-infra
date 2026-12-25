@@ -38,7 +38,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from _gate import APPSETS, INSTANCE, PROFILES, configmap_files, golden
+from _gate import INSTANCE, PROFILES, configmap_files, golden
 from _weave import CONTRACTS, REPO_ROOT, appset, helm, library, render_app, weave
 
 APPS = REPO_ROOT / "argocd" / "values" / "apps"
@@ -63,8 +63,6 @@ def _render(
     """
     body = {**INSTANCE.get(service, {}).get(cloud, {}), **overlay}
     options: dict = {"instance": instance, **facts}
-    if service in APPSETS:
-        options["appset"] = APPSETS[service]
     return render_app(service, profile, cloud, overlay=body, **options)
 
 
@@ -245,7 +243,7 @@ def test_culvert_renders_from_the_edge_appset_with_its_flavour_file() -> None:
     """layer2-edge.yaml holds two ApplicationSets, and the tunnel's is the one read."""
     w = weave()
     target = w.Target("culvert", "single", "aws")
-    app = w.application(REPO_ROOT, appset(APPSETS["culvert"]), target, None, helm())
+    app = w.application(REPO_ROOT, appset(w.EDGE_APPSET), target, None, helm())
     source = app["spec"]["sources"][0]
     assert app["metadata"]["name"] == "culvert-default-in-cluster"
     assert (source["repoURL"].rsplit("/", 1)[-1], source["path"]) == ("culvert", ".")

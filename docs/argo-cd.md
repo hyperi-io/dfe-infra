@@ -125,7 +125,7 @@ flowchart LR
 
 Layer 2 apps make one Application per `values/<service>-<instance>-values.yaml` in the deploy repo. Add a file and the app appears. Remove it and the app goes. dfe-engine turns the dials and this repo decides which dials exist, so every dial has to be a chart value.
 
-Each app's Application has four sources. Two Helm charts render side by side, and two refs supply the value files both charts read, last one winning:
+Each app's Application has several sources. Two Helm charts render side by side, and two refs supply the value files both charts read, last one winning:
 
 - the app's thin chart over OCI, pinned by `chart-digests` in `versions.yaml`
 - `helm/charts/dfe-extras`, a second chart that renders the app's DFE objects

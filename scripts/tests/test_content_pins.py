@@ -52,8 +52,10 @@ ENGINE = "dfe-engine"
 ENGINE_VALUES = REPO_ROOT / "argocd" / "values" / "apps" / ENGINE / "values.yaml"
 CONTENT_PREFIX = "content-"
 DROPPED_ENTRY = "dfe-transform-elastic-contract"
+# global.registry in every render here (_weave.py), which is not the pins' own registry.
+REGISTRY = "registry.example.com/dfe"
 # A pin no release carries, so a container running it can only have read it here.
-MOVED_REF = "registry.example.com/dfe/dfe-loader:v0.0.1@sha256:" + "1" * 64
+MOVED_REF = f"{REGISTRY}/dfe-loader:v0.0.1@sha256:" + "1" * 64
 
 
 def content_values() -> dict:
@@ -63,6 +65,11 @@ def content_values() -> dict:
 
 def entries() -> list[dict]:
     return content_values()["entries"]
+
+
+def pulled(entry: dict) -> str:
+    """The image an entry's pin runs in a render, from the deployment's registry."""
+    return entry["ref"].replace("ghcr.io/hyperi-io/", f"{REGISTRY}/")
 
 
 def engine(docs: list[dict]) -> dict:
@@ -140,8 +147,8 @@ def test_each_pin_renders_its_own_init_container() -> None:
     for entry in entries():
         init = inits.get(f"{CONTENT_PREFIX}{entry['name']}", {})
         expect(
-            f"{entry['name']} runs the PINNED app image, digest and all",
-            init.get("image") == entry["ref"],
+            f"{entry['name']} runs the PINNED app image from global.registry, digest and all",
+            init.get("image") == pulled(entry),
             f"{init.get('image')}",
         )
         if entry["role"] != "contract":
@@ -156,7 +163,7 @@ def test_each_pin_renders_its_own_init_container() -> None:
         )
         expect(
             f"{entry['name']} records the pin that wrote it, which the contract does not name",
-            "source.json" in script and entry["ref"] in script,
+            "source.json" in script and pulled(entry) in script,
             f"{script}",
         )
 
@@ -177,7 +184,7 @@ def test_each_pin_renders_its_own_init_container() -> None:
     expect(
         "and no other container's",
         all(
-            c["image"] == e["ref"]
+            c["image"] == pulled(e)
             for c, e in zip(content_inits(doc), entries(), strict=True)
             if e["name"] != "dfe-loader-contract"
         ),

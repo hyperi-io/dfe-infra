@@ -3475,6 +3475,8 @@ def build_values(
         kafka["replicas"] = broker.count
         kafka["messageMaxBytes"] = core.message_chain_bytes
         kafka["sizing"] = {"peakMbS": round(core.peak_mb_s, 1)}
+        # The apps read this one. The kafka chart derives the same count from sizing.
+        kafka["topicPartitions"] = core.partitions
         kafka["retention"] = {
             # Two SEPARATE fields, matching the chart's own
             # (assumedConsumerDowntimeH + archiverLagH) x 3600000 formula --

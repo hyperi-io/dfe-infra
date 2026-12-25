@@ -53,8 +53,8 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ . }}
     {{- end }}
-    # Allow from operator namespaces (Strimzi, ClickHouse operators)
-    {{- range $operator, $operatorNamespace := $.Values.operatorNamespaces }}
+    # The operators' namespaces, bar Redpanda's: redpanda-ingress.yaml opens the broker ports it uses.
+    {{- range $operator, $operatorNamespace := omit $.Values.operatorNamespaces "redpanda" }}
     - from:
         - namespaceSelector:
             matchLabels:

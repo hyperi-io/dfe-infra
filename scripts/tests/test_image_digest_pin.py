@@ -55,8 +55,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHARTS = REPO_ROOT / "helm" / "charts"
 # The registry a deployed render pulls every DFE image from: the cluster secret's.
 REGISTRY = weave().Target("", "", "").registry
-# The registry the engine's content entries name, whatever the deployment's is.
-CONTENT_REGISTRY = "ghcr.io/hyperi-io"
 
 # Containers in a DFE chart running an upstream image: their pin is a
 # services-digests key, not the chart's own app digest, so the app-wide
@@ -230,7 +228,7 @@ def test_each_content_entry_runs_the_pin_of_the_app_it_speaks_for() -> None:
     )
     for name, image in sorted(entries.items()):
         app = name[len(CONTENT_PREFIX) :].removesuffix("-contract")
-        want = f"{CONTENT_REGISTRY}/{app}:{app_pin(app)}"
+        want = f"{REGISTRY}/{app}:{app_pin(app)}"
         expect(
             f"{name} runs {app}'s own tag@sha256 from the SSoT",
             image == want,

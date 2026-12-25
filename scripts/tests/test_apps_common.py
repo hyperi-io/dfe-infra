@@ -267,7 +267,11 @@ def _render(
 ) -> list[dict]:
     target = w.Target(service, "slim", cloud, namespace=namespace, env=env)
     inputs = w.Inputs(
-        appset=appset(), chart=chart, deploy_repo=deploy, extras=False, helm=helm()
+        appset=appset(w.appset_for(service)),
+        chart=chart,
+        deploy_repo=deploy,
+        extras=False,
+        helm=helm(),
     )
     return w.render_app(target, inputs).docs
 

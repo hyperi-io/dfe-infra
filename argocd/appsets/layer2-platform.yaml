@@ -67,7 +67,7 @@ spec:
         argocd.argoproj.io/sync-wave: '{{ .wave }}'
     spec:
       project: '{{ .appProject }}'
-      # Two sources: the base chart, then the deploy repo as ref values, layered last.
+      # The base chart, then the deploy repo as ref values, layered last.
       sources:
         - repoURL: '{{ index .metadata.annotations "dfe.hyperi.io/repo_url" }}'
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'

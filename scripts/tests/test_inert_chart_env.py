@@ -46,7 +46,6 @@ import yaml
 
 from _expect import expect, standalone, summary
 from _gate import (
-    APPSETS,
     INSTANCE,
     WORKLOAD_KINDS,
     effective_env,
@@ -260,10 +259,10 @@ def reads_kafka_credential(app: str) -> bool:
     return any(group.get("group_name") == "kafka" for group in groups)
 
 
-def refusal(app: str, overlay: dict, options: dict) -> str:
+def refusal(app: str, overlay: dict) -> str:
     """The message of a render expected to fail, or "" when it rendered."""
     try:
-        render_app(app, "single", "local", overlay=overlay, **options)
+        render_app(app, "single", "local", overlay=overlay)
     except weave().WeaveError as refused:
         return str(refused)
     return ""
@@ -279,18 +278,17 @@ def test_a_cleared_kafka_secret_name_renders_no_unnamed_reference() -> None:
         {"kafka": {"saslSecretName": "", "securityProtocol": "SASL_PLAINTEXT"}},
     )
     for app in manifest()["apps"]:
-        options = {"appset": APPSETS[app]} if app in APPSETS else {}
         for clearing in clearings:
             overlay = {**INSTANCE.get(app, {}).get("local", {}), **clearing}
             if reads_kafka_credential(app):
-                refused = refusal(app, overlay, options)
+                refused = refusal(app, overlay)
                 expect(
                     f"{app} refuses {clearing} and names the switch",
                     "secrets.kafka.enabled: false" in refused,
                     f"refusal={refused[-300:]!r}",
                 )
                 overlay = {**overlay, "secrets": {"kafka": {"enabled": False}}}
-            docs = render_app(app, "single", "local", overlay=overlay, **options)
+            docs = render_app(app, "single", "local", overlay=overlay)
             offenders = unnamed_refs(docs)
             expect(
                 f"{app} names every Secret it reads {clearing}",
