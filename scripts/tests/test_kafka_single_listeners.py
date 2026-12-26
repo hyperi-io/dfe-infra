@@ -212,7 +212,7 @@ def test_only_redpandas_client_listener_leaves_loopback(sets: tuple[str, ...]) -
 
 @pytest.mark.parametrize("sets", BROKER_TLS)
 def test_every_redpanda_cluster_port_asks_for_a_login(sets: tuple[str, ...]) -> None:
-    """A disabled listener is still bound by the broker, so off isn't enough."""
+    """A disabled listener is still bound by the broker so off isn't enough."""
     docs = single("redpanda", ("kafka.mode=cluster", *sets))
     (cluster,) = [d for d in docs if d["kind"] == "Redpanda"]
     spec = cluster["spec"]["clusterSpec"]

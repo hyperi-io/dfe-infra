@@ -111,7 +111,7 @@ def _bootstrap_block() -> str:
 
 
 def _run_block(**env: str) -> subprocess.CompletedProcess:
-    # A shell function wins over PATH, so no test reaches a kubectl on this host unless it brings its own.
+    # A shell function wins over PATH so no test reaches a kubectl on this host unless it brings its own.
     offline = "" if "PATH" in env else "kubectl() { return 1; }\n"
     script = (
         offline

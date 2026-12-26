@@ -35,7 +35,7 @@ def tunnel(original: str | None) -> str:
         for port in SENT_TO:
             if port not in have:
                 ports.append(CommentedMap(port=port, protocol="TCP"))
-        # An empty list opens every port, and one that names some has to name these too.
+        # An empty list opens every port and one that names some has to name these too.
         named = (doc.get("routes") or {}).get("allowedPorts")
         if named:
             wanted = [f"{port}/tcp" for port in SENT_TO]

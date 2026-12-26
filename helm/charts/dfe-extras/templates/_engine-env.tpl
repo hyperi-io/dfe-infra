@@ -355,7 +355,7 @@ thin chart's env.
             - name: DFE_ENGINE_HYPERDX_BASE_URL
               value: {{ include "dfe-engine.hyperdxBaseUrl" . | quote }}
             {{- if and (not .Values.hyperdx.baseUrl) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) }}
-            # Trusted in place of the system store, so a baseUrl the deployment names keeps the store.
+            # Trusted in place of the system store so a baseUrl the deployment names keeps the store.
             - name: DFE_ENGINE_HYPERDX_CA_CERT
               value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
             {{- end }}

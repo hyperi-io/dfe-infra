@@ -702,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     # A finding with no build (the copy files, a named file) holds for every build.
     in_scope = [f for f in findings if scope is None or not f.build or f.build in scope]
     if scope is not None:
-        # A library release changes these with no commit here, and the report still lists them.
+        # A library release changes these with no commit here and the report still lists them.
         moving = library_pages(args.content)
         in_scope = [
             f for f in in_scope if not f.page.startswith(moving.get(f.build, ()))

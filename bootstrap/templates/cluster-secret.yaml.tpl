@@ -137,7 +137,7 @@ metadata:
     # Bare broker hosts (no port), for the otel-collector chart's MSK
     # open_monitoring scrape. Empty on every provider but msk.
     dfe.hyperi.io/kafka_broker_hosts: "${DFE_KAFKA_BROKER_HOSTS}"
-    # The SASL/IAM endpoint the in-cluster MSK bootstrap Job connects to, and the
+    # The SASL/IAM endpoint the in-cluster MSK bootstrap Job connects to and the
     # broker's own SCRAM credential reference. layer2-data.yaml reads both into
     # kafka.external.msk. Empty on every provider but msk.
     dfe.hyperi.io/kafka_bootstrap_iam: "${DFE_KAFKA_BOOTSTRAP_IAM}"

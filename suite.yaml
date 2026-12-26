@@ -50,7 +50,7 @@
 #
 # A cited line range must hold the producer's `package` or node name, or the
 # edge's `token` where the lines say something else. A citation of the whole file
-# is searched for the `token` too, so a file that moves often needs no line.
+# is searched for the `token` too so a file that moves often needs no line.
 #
 # The cycle table the tooling walks is `edges` grouped by `from`, joined to
 # `edge_kinds` for the check text and the gates: `dfe-stack suite --cycles`.

@@ -240,7 +240,7 @@ operatorNamespaces:
   strimzi: strimzi
   cnpg: cnpg-system
 
-# Read-only here, owned by argocd/values/common.yaml: whether 4317 and dfe-hyperdx serve TLS, and the CA that signs for them.
+# Read-only here, owned by argocd/values/common.yaml: whether 4317 and dfe-hyperdx serve TLS and the CA that signs for them.
 inClusterTls:
   enabled: false
   issuerRef:

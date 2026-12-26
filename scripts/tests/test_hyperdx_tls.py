@@ -35,7 +35,7 @@ def _probe_schemes(docs: list[dict]) -> set[str]:
 
 
 def _scrape(*sets: str) -> tuple[dict, list[dict]]:
-    """The collector's dfe-services job, and every document of its chart."""
+    """The collector's dfe-services job and every document of its chart."""
     chart = REPO_ROOT / "helm" / "charts" / "otel-collector"
     common = REPO_ROOT / "argocd" / "values" / "common.yaml"
     cmd = ["helm", "template", "dfe-otel-collector", str(chart), "-f", str(common)]

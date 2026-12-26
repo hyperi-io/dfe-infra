@@ -47,7 +47,7 @@ ELSEWHERE = "http://otlp.example.com:4317"
 def test_an_app_trusts_the_in_cluster_ca_only_where_it_dials_our_collector(
     app: str, infra: dict | None, endpoint: str, trusts: bool
 ) -> None:
-    """scalo rejects a tls section beside an http:// endpoint, so the two move together."""
+    """scalo rejects a tls section beside an http:// endpoint so the two move together."""
     cell = ("single", "local")
     docs = render_app(app, *cell, infra=infra) if infra else golden(app, *cell)
     env = effective_env(docs, f"Deployment/{app}")

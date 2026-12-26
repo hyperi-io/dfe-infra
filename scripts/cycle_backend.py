@@ -192,7 +192,7 @@ def name_overlay(dial: Tree, run: str) -> Tree:
         )
     for path in PUBLIC_ZONES:
         zone = text(*path)
-        # The run's zone sits beside this one, so the parent has to be a zone somebody owns.
+        # The run's zone sits beside this one so the parent has to be a zone somebody owns.
         if zone and zone.count(".") < 2:
             raise BackendError(
                 f"{'.'.join(path)} is {zone}, a registered domain, so run {run!r} would get "
@@ -290,7 +290,7 @@ def dump(tree: Tree, under: tuple[str, ...] = (), indent: int = 0) -> str:
 def apply(
     dial_path: Path, backend: str, env: Mapping[str, str], run_name: str = ""
 ) -> list[str]:
-    """Rewrite the dial at `dial_path` for `backend` and `run_name`; return the keys changed."""
+    """Rewrite the dial at `dial_path` for `backend` and `run_name` and return the keys changed."""
     overlay = resolve(load_overlay(backend), env)
     if not overlay and not run_name:
         return []

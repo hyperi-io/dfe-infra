@@ -1,6 +1,6 @@
 # The smallest k8s tier: gRPC, no Kafka. See docs/deployment/values-tiers-apps.md#tier-profiles.
 
-# The deploy repo files this tier can't run without. A missing one fails the sync, and layer2-data.yaml names each.
+# The deploy repo files this tier can't run without. A missing one fails the sync and layer2-data.yaml names each.
 requiredFiles: []
 
 # The 1Gi memory limit is for dfe-hyperdx, which OOMs at 384Mi.

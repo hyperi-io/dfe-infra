@@ -15,7 +15,7 @@ data:
     process.roles=broker,controller
     node.id=1
     controller.quorum.voters=1@localhost:9094
-    # The controller listener is PLAINTEXT with no authorizer, so it binds loopback: the broker in this pod is the only quorum voter.
+    # The controller listener is PLAINTEXT with no authorizer so it binds loopback: the broker in this pod is the only quorum voter.
     listeners={{ $listener.protocol }}://:{{ $listener.port }},CONTROLLER://127.0.0.1:9094
     advertised.listeners={{ $listener.protocol }}://{{ $fqdn }}:{{ $listener.port }}
     listener.security.protocol.map=CONTROLLER:PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT,SASL_SSL:SASL_SSL
@@ -27,7 +27,7 @@ data:
     {{- if $tls }}
     listener.name.sasl_ssl.ssl.keystore.type=PEM
     listener.name.sasl_ssl.ssl.keystore.location=/tmp/kafka-tls/keystore.pem
-    # The broker dials itself on this listener too, so it needs the CA that signed it.
+    # The broker dials itself on this listener too so it needs the CA that signed it.
     listener.name.sasl_ssl.ssl.truststore.type=PEM
     listener.name.sasl_ssl.ssl.truststore.location=/mnt/tls/ca.crt
     {{- end }}

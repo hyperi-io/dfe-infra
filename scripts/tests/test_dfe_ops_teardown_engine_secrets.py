@@ -2,7 +2,7 @@
 #  Project:      dfe-infra
 #  File:         test_dfe_ops_teardown_engine_secrets.py
 #  Purpose:      Prove `dfe-ops teardown --with-terraform` force-deletes the
-#                secrets dfe-engine minted under its prefix, and on an ephemeral
+#                secrets dfe-engine minted under its prefix and on an ephemeral
 #                deployment the internal CA root external-secrets pushed, once
 #                tofu destroy succeeds, keeps them when it does not, and touches
 #                nothing outside those prefixes.
@@ -263,7 +263,7 @@ def test_an_ephemeral_teardown_clears_the_pushed_ca_root(
     outputs: dict,
     deleted: list[str],
 ) -> None:
-    """A persistent root outlives the destroy, and another deployment's name is never touched."""
+    """A persistent root outlives the destroy and another deployment's name is never touched."""
     calls = Calls()
     assert _teardown(monkeypatch, calls, outputs, "--force") == 0
     engine = [f"{PREFIX}/ch/orgs/acme", f"{PREFIX}/jwt/signing-key"]
@@ -276,7 +276,7 @@ def test_expected_fail_a_pushed_root_that_cannot_be_cleared_fails_the_teardown(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
 ) -> None:
-    """The engine's prefix is still cleared, and the error names the pki path, never its value."""
+    """The engine's prefix is still cleared and the error names the pki path, never its value."""
     calls = Calls()
     real = calls.aws
 
@@ -297,7 +297,7 @@ def test_expected_fail_a_pushed_root_that_cannot_be_cleared_fails_the_teardown(
 def test_expected_fail_a_failed_ephemeral_destroy_keeps_the_pushed_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The deployment is still up, and its cert-manager still signs with that root."""
+    """The deployment is still up and its cert-manager still signs with that root."""
     calls = Calls(destroy=1)
     assert _teardown(monkeypatch, calls, EPHEMERAL_OUTPUTS, "--force") == 1
     assert calls.deleted() == []

@@ -5,7 +5,7 @@
 #                container runs it reads, the file each lands in, the byte caps, that a
 #                pod deleted or a container restarted mid-stage still leaves its log,
 #                that every way it is stopped leaves no process behind, that no path
-#                but pods and pod logs is asked for, and that a stopped one
+#                but pods and pod logs is asked for and that a stopped one
 #                keeps every file.
 #  Language:     Python
 #

@@ -126,7 +126,7 @@ def _argocd(tmp_path: Path, status: dict | None, *args: str) -> str:
     }
     if status is not None:
         app["status"] = status
-    # The CLI parses a kubeconfig before it reads the files, and dials nothing.
+    # The CLI parses a kubeconfig before it reads the files and dials nothing.
     nowhere = {
         "apiVersion": "v1",
         "kind": "Config",
@@ -199,7 +199,7 @@ def test_the_message_names_the_app_its_state_and_revision_and_no_error_text(
     assert body["revision"] == revision
     for named in ("dfe-loader", body["health"], body["sync"], revision, body["url"]):
         assert named in body["text"]
-    # A render error can quote a value, and whoever reads the channel would see it.
+    # A render error can quote a value and whoever reads the channel would see it.
     said = [c["message"] for c in status.get("conditions", [])]
     if "operationState" in status:
         said.append(status["operationState"]["message"])
@@ -220,7 +220,7 @@ def _dial(environment: str, backend: str, ref: str) -> dict[str, object]:
     [
         ("prod", "aws-sm", "", "tells nobody"),
         ("prod", "openbao", "", "tells nobody"),
-        # Blank lets stack-deploy choose, so the refusal has to offer none.
+        # Blank lets stack-deploy choose so the refusal has to offer none.
         ("prod", "", "", "or set secrets.backend none"),
         ("prod", "", "notify/deploy", None),
         ("prod", "openbao", "notify/deploy", None),

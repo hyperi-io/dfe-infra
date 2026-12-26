@@ -10,7 +10,7 @@ metadata:
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
 spec:
-  # By reference, so the operator syncs the user again once the brokers are up. Dialled by address, a user made before them waits out its retry backoff, 11 minutes on kind.
+  # By reference so the operator syncs the user again once the brokers are up. Dialled by address, a user made before them waits out its retry backoff, 11 minutes on kind.
   cluster:
     clusterRef:
       name: {{ .Values.kafka.name }}

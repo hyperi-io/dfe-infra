@@ -198,7 +198,7 @@ def over_tls(
     context.load_cert_chain(cert, key)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
     server.cfg, server.seen = frontend.cfg, frontend.seen
-    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    # The handshake runs on the handler's thread so a client that stalls in it can't hold up accept().
     server.socket = context.wrap_socket(
         server.socket, server_side=True, do_handshake_on_connect=False
     )

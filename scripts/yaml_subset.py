@@ -180,7 +180,7 @@ def load_values(text: str) -> object:
         text: The values file's body.
 
     Returns:
-        The document; an empty string for a file with nothing in it.
+        The document, or an empty string for a file with nothing in it.
 
     Raises:
         YamlSubsetError: The text is not YAML.

@@ -137,7 +137,7 @@ spec:
                   provider: {{ $kafkaProvider | quote }}
                 {{- end }}
               {{- else if and (eq $kafkaProvider "redpanda") (eq (index .metadata.annotations "dfe.hyperi.io/profile" | default "") "scale") }}
-              # The apps dial this listener whatever the deploy repo says, so the egress opens the same port.
+              # The apps dial this listener whatever the deploy repo says so the egress opens the same port.
               kafka:
                 tls:
                   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
@@ -226,7 +226,7 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
-            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            # Fixed so an Application name past Helm's 53 character cap still renders.
             releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"

@@ -230,7 +230,7 @@ def test_openbao_is_required_only_when_the_backend_is_openbao() -> None:
 def test_the_clickhouse_host_is_required_only_for_an_external_server(
     mode: str, needs_host: bool
 ) -> None:
-    """An in-cluster deploy from the wizard's dial leaves the host blank, and nothing reads it."""
+    """An in-cluster deploy from the wizard's dial leaves the host blank and nothing reads it."""
     sys.path.insert(0, str(REPO_ROOT / "bootstrap"))
     import bridge
 
@@ -570,7 +570,7 @@ def test_the_store_consumers_follow_the_charts() -> None:
     # aws.yaml turns the gateway's OIDC on, and its client secret lives in the store.
     aws = dfeops._store_consumers("single", {"DFE_CLOUD": "aws"})
     assert any("OIDC" in use for use in aws), aws
-    # A webhook the dial names lives in the store, so a blank backend picks one.
+    # A webhook the dial names lives in the store so a blank backend picks one.
     webhook = {**on_prem, "DFE_NOTIFICATIONS_WEBHOOK_REF": "notify/deploy"}
     backend, uses = dfeops._resolve_store_backend(webhook, "single")
     assert backend == "openbao"

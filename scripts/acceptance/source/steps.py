@@ -78,7 +78,7 @@ DATA_STREAM_NAMESPACE = "default"
 # each branch of the bundled filebeat program replaces `.tags` but keeps root fields.
 MARKER = "_e2e"
 
-#: Longer than any run, so a count never misses its own rows.
+#: Longer than any run so a count never misses its own rows.
 MARKED_WITHIN_HOURS = 6
 CORPUS = "corpus"
 PROBE = "probe"

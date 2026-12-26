@@ -455,7 +455,7 @@ def test_the_render_refuses_an_overlay_nothing_carried_naming_the_fix(
 
 
 def test_the_guard_asks_for_both_placement_keys_and_names_no_migration() -> None:
-    """The data charts read nodeScheduling still, so an overlay with it alone is new, not old."""
+    """The data charts read nodeScheduling still so an overlay with it alone is new, not old."""
     pool = {"dfe.example.com/pool": "dfe"}
     infra = {"nodeScheduling": {"nodeSelector": pool}}
     with pytest.raises(weave().WeaveError) as raised:

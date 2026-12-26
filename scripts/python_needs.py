@@ -6,7 +6,7 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""The Python that dfe-ops and bootstrap.sh need, and what this one lacks.
+"""The Python that dfe-ops and bootstrap.sh need and what this one lacks.
 
 ruff.toml holds this file, scripts/dfe-ops and bootstrap/check_tools.py to
 Python 3.9 syntax, because a SyntaxError in any of them would reach the operator
@@ -19,7 +19,7 @@ import importlib.util
 import sys
 
 MINIMUM = (3, 14)
-# Each package's name on PyPI, and what a script imports.
+# Each package's name on PyPI and what a script imports.
 PACKAGES = (("PyYAML", "yaml"), ("ruamel.yaml", "ruamel.yaml"))
 
 

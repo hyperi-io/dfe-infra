@@ -82,7 +82,7 @@ def _server(
 
 @pytest.fixture
 def serve() -> Iterator[Serve]:
-    """Start a TLS server on a chain and key, and return its https address."""
+    """Start a TLS server on a chain and key and return its https address."""
     listeners: list[socket.socket] = []
 
     def start(chain: Path, key: Path) -> str:
@@ -157,7 +157,7 @@ def test_a_named_ca_is_the_only_one_trusted(
 def test_sending_the_named_ca_without_chaining_to_it_is_refused(
     tmp_path: Path, serve: Serve, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A CA certificate is public, so anyone can append it to a chain of their own."""
+    """A CA certificate is public so anyone can append it to a chain of their own."""
     real, attacker = _authority(tmp_path, "real"), _authority(tmp_path, "attacker")
     addr = serve(*_server(tmp_path, attacker, real[0].read_text(encoding="ascii")))
     assert vault_ca.main(["--addr", addr, "--fingerprint", _fingerprint(real[0])]) == 1
@@ -183,7 +183,7 @@ def test_a_ca_this_host_trusts_is_stored_as_its_root(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Servers send their intermediate alone, and a renewal may come from another one."""
+    """Servers send their intermediate alone and a renewal may come from another one."""
     root = _authority(tmp_path, "root")
     issuer = _authority(tmp_path, "issuer", "-CA", str(root[0]), "-CAkey", str(root[1]))
     monkeypatch.setenv("SSL_CERT_FILE", str(root[0]))

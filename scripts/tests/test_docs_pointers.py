@@ -7,7 +7,7 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""Every `docs/<page>.md` pointer outside docs/ names a real page, and a real section when it gives one.
+"""Every `docs/<page>.md` pointer outside docs/ names a real page and a real section when it gives one.
 
 A section is written `docs/page.md#anchor`, or `docs/page.md, Section name.` in the
 older comments. Another repo's page is written with the repo in front, as in
@@ -26,7 +26,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
-# docs/ and docs-site/ links are the docs build's to check, and a test may name a page that is not there.
+# docs/ and docs-site/ links are the docs build's to check and a test may name a page that is not there.
 SKIPPED = ("docs/", "docs-site/", "scripts/tests/", "bootstrap/tests/")
 POINTER = re.compile(
     r"(?<![\w/-])(?P<page>docs/[\w./-]+?\.md)"
@@ -88,7 +88,7 @@ def test_every_docs_pointer_names_a_real_page_and_section() -> None:
     bad = []
     for name in tracked():
         path = REPO_ROOT / name
-        # A page's own links are relative to it, and the docs build checks them.
+        # A page's own links are relative to it and the docs build checks them.
         if path.suffix == ".md" or not path.is_file():
             continue
         try:

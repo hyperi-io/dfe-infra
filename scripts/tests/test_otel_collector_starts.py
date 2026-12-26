@@ -67,7 +67,7 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def render(sets: list[str]) -> list[dict]:
-    # Every deploy layers this file, and it turns the in-cluster TLS on.
+    # Every deploy layers this file and it turns the in-cluster TLS on.
     common = REPO_ROOT / "argocd" / "values" / "common.yaml"
     cmd = ["helm", "template", "otel", str(CHART), "-f", str(common)]
     for value in sets:

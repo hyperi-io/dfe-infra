@@ -4,7 +4,7 @@
 {{- end -}}
 {{- end -}}
 {{- define "dfe-extras.tls.engine" -}}
-{{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles, and the hyperdx hop for its API calls. */ -}}
+{{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles and the hyperdx hop for its API calls. */ -}}
 {{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) (include "dfe-extras.pushTls" .) -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}

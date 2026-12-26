@@ -52,7 +52,7 @@ def test_each_appset_carries_the_source_and_hands_it_every_fact(name: str) -> No
     assert len(sources) == SOURCES[name]
     for source in sources:
         assert "ignoreMissingValueFiles" not in source["helm"]
-        # Helm refuses a release name past 53, and Argo CD would use the Application's
+        # Helm refuses a release name past 53 and Argo CD would use the Application's
         assert source["helm"]["releaseName"] == "required-values"
         handed = dict(
             re.findall(

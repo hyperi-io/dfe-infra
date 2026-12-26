@@ -170,7 +170,7 @@ data:
           {{- range splitList "," (include "otel-collector.kafkaBrokers" .) }}
           - {{ trim . | quote }}
           {{- end }}
-        # No protocol_version: the receiver takes it as a floor too, and Redpanda's ListOffsets is older than Kafka 3.6's.
+        # No protocol_version: the receiver takes it as a floor too and Redpanda's ListOffsets is older than Kafka 3.6's.
         collection_interval: {{ .Values.clusterTelemetry.kafka.collectionInterval }}
         scrapers:
           {{- toYaml .Values.clusterTelemetry.kafka.scrapers | nindent 10 }}
@@ -208,7 +208,7 @@ data:
             - job_name: dfe-services
               scrape_interval: {{ .Values.clusterTelemetry.dfeServices.collectionInterval }}
               {{- if include "otel-collector.hyperdxTls" . }}
-              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address, so the name comes from here.
+              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address so the name comes from here.
               tls_config:
                 ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
                 server_name: dfe-hyperdx
@@ -257,8 +257,8 @@ data:
             {{- if .Values.clusterTelemetry.platformComponents.enabled }}
             # The data operators' controller metrics. Endpoint discovery, so an
             # operator joins by exposing a metrics Service and needs no edit here.
-            # controller-runtime serves HTTPS on a port named `https`, and the port
-            # number carries no scheme, so the name picks the job. The other job
+            # controller-runtime serves HTTPS on a port named `https` and the port
+            # number carries no scheme so the name picks the job. The other job
             # speaks plain HTTP and never sends the token.
             {{- range $scheme := list "https" "http" }}
             - job_name: platform-components{{ ternary "" "-http" (eq $scheme "https") }}

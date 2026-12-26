@@ -41,7 +41,7 @@ import dfe_ops_bastion as bastion  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _own_scratch_kubeconfig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`down` deletes the file, and the real one may serve a live `forward eks-api`."""
+    """`down` deletes the file and the real one may serve a live `forward eks-api`."""
     monkeypatch.setattr(bastion, "SCRATCH_KUBECONFIG", tmp_path / "eks-api.kubeconfig")
 
 
@@ -438,7 +438,7 @@ def _interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bastion.socketserver.BaseServer, "serve_forever", stop)
 
 
-# Pods on one key each list every peer, and an old holder keeps its handshake.
+# Pods on one key each list every peer and an old holder keeps its handshake.
 SHARED = {
     "dfe-culvert-a": {APPLIANCE_KEY: "1789000000", UNNAMED_KEY: "0"},
     "dfe-culvert-b": {APPLIANCE_KEY: "1789000100", UNNAMED_KEY: "0"},
@@ -565,7 +565,7 @@ def test_the_relay_joins_a_local_port_to_the_appliance(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     peer = {"name": "hub-1", "address": "127.0.0.1", "pod": "p"}
     command = bastion._relay([], peer, appliance)
-    # Larger than one read, and not text.
+    # Larger than one read and not text.
     sent = bytes(range(256)) * 1024
 
     with bastion._relay_server(command, 0) as server:

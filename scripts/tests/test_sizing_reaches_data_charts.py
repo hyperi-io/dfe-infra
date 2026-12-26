@@ -236,7 +236,7 @@ def test_the_base_carries_the_sizing_and_none_of_the_first_sync_keys(
 
 
 def test_the_engine_and_the_broker_get_one_partition_count(tmp_path: Path) -> None:
-    """At the default throughput both read 12, so this resolves one that needs more."""
+    """At the default throughput both read 12 so this resolves one that needs more."""
     assert _resolve(tmp_path, estimate=20_000) == 0
     deploy = tmp_path / "deploy"
     (deploy / "sizing").mkdir(parents=True)
@@ -405,7 +405,7 @@ def test_bootstrap_carries_the_resolve_into_the_configmap(resolved: Path) -> Non
 def test_bootstrap_seeds_an_empty_sizing_when_nothing_was_resolved(
     tmp_path: Path,
 ) -> None:
-    """An earlier resolve's file can't seed, and the scale profile requires the file."""
+    """An earlier resolve's file can't seed and the scale profile requires the file."""
     configmap = _run_configmap_block(tmp_path / "sizing" / BASE)
     assert configmap["data"] == {BASE: "{}"}
 

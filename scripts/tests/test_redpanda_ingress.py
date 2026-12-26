@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 #  Project:      dfe-infra
 #  File:         test_redpanda_ingress.py
-#  Purpose:      Prove who reaches the Redpanda operator's brokers, and on which port.
+#  Purpose:      Prove who reaches the Redpanda operator's brokers and on which port.
 #  Language:     Python
 #
 #  License:      BUSL-1.1

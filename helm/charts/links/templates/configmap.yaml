@@ -54,7 +54,7 @@
 {{- $fwd := printf "kubectl -n %s port-forward svc/" $appNs }}
 {{- $tls := include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine") }}
 {{- $engine := printf "%s://localhost:18000" (ternary "https" "http" (eq $tls "true")) }}
-{{- /* A browser refuses the internal CA's certificate, so the status dot can't tell that from a dead forward. */}}
+{{- /* A browser refuses the internal CA's certificate so the status dot can't tell that from a dead forward. */}}
 {{- $engineNote := printf "%s%s-engine 18000:8000%s" $fwd $p (ternary " -- its dot stays red until this browser trusts the internal CA" "" (eq $tls "true")) }}
 {{- $desc = $desc | default "Every web surface this deployment exposes. Links default to the standard kubectl port-forward layout; each note is the forward that serves its link, and a grey/red dot means that target is not answering." }}
 {{- $apps := list

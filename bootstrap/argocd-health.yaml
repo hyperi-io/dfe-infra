@@ -1,9 +1,9 @@
 # Helm values for Argo CD's health of the kinds it ships no check for, passed by bootstrap/helm_releases.py on every install.
-# Without one Argo CD counts the resource Healthy as soon as it exists. Argo CD waits on health only between sync waves, so a check
+# Without one Argo CD counts the resource Healthy as soon as it exists. Argo CD waits on health only between sync waves so a check
 # never stops a git fix from syncing into a chart with one wave.
 configs:
   cm:
-    # Ready stays True once the brokers have been up, so a broker lost later is Ready with Healthy False.
+    # Ready stays True once the brokers have been up so a broker lost later is Ready with Healthy False.
     resource.customizations.health.cluster.redpanda.com_Redpanda: |
       local hs = {status = "Progressing", message = "Waiting for the Redpanda operator"}
       local met = {}

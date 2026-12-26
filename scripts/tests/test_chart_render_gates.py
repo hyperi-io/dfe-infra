@@ -399,7 +399,7 @@ def test_the_kafka_provider_is_untouched_by_the_gate() -> None:
 
 
 def test_every_packaged_dfe_common_matches_its_source() -> None:
-    """A chart renders the archive committed under charts/, so a stale one ships old templates."""
+    """A chart renders the archive committed under charts/ so a stale one ships old templates."""
     source = REPO_ROOT / "helm" / "library" / "dfe-common" / "templates"
     want = {f.name: f.read_bytes() for f in source.iterdir()}
     archives = sorted(REPO_ROOT.glob("helm/*/*/charts/dfe-common-*.tgz"))

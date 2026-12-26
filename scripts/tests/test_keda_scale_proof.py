@@ -738,7 +738,7 @@ def test_a_real_app_that_does_not_scale_back_in_fails_by_name() -> None:
 
 
 def test_only_a_cpu_reading_the_hpa_waits_out_makes_scale_in_unproven() -> None:
-    """A busy node holds an idle app at 2, and pressure that never falls is still the shim's fault."""
+    """A busy node holds an idle app at 2 and pressure that never falls is still the shim's fault."""
     stabilised = "ScaleDownStabilized"
     rows = (
         ("cpu over half its target", "46", stabilised, UNPROVEN),

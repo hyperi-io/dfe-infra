@@ -110,7 +110,7 @@ extras:
       env: local
       cloud: local
       tlsCertificate:
-        # The fetcher reads only ca.crt from its certificate's Secret, so a renewed leaf never needs a restart.
+        # The fetcher reads only ca.crt from its certificate's Secret so a renewed leaf never needs a restart.
         restartOnRenewal: false
     dfe-transform-vrl:
       project: dfe

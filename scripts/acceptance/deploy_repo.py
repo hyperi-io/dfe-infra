@@ -89,7 +89,7 @@ def listed(path: str, node: CommentedMap, key: str) -> CommentedSeq:
 def admitting(
     original: str | None, cidrs: Sequence[str], doors: Sequence[str] = ()
 ) -> tuple[str, list[str]]:
-    """Return infra/common.yaml admitting *cidrs* too, and the allow list it now has.
+    """Return infra/common.yaml admitting *cidrs* too and the allow list it now has.
 
     Args:
         original: The file as the deploy repo holds it, None when it holds none.

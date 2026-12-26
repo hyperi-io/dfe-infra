@@ -1966,7 +1966,7 @@ SCOPED = ["--report-only", "--fail-on", "register", "--fail-on-build", "next,new
         ("2.2.1", SCOPED, 0),
         ("2.2.2", SCOPED, 1),
         ("next", SCOPED, 1),
-        # A library is read at its newest tag, so its words come with no commit here.
+        # A library is read at its newest tag so its words come with no commit here.
         ("2.2.2/scalo-rs", SCOPED, 0),
         ("next/scalo-rs", SCOPED, 1),
         ("2.2.1", ["--report-only", "--fail-on", "register"], 1),

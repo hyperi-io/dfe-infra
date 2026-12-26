@@ -1,6 +1,6 @@
 # HA: Strimzi Kafka, ClickHouse cluster, KEDA. See docs/deployment/values-tiers-apps.md#scale-and-mesh-profiles.
 
-# The deploy repo files this tier can't run without. A missing one fails the sync, and layer2-data.yaml names each.
+# The deploy repo files this tier can't run without. A missing one fails the sync and layer2-data.yaml names each.
 requiredFiles: [sizing/scale.data-charts.values.yaml]
 
 replicaCount: 2
@@ -32,7 +32,7 @@ kafka:
   provider: strimzi
   replicas: 3
   bootstrapServers: "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092"
-  # What the engine creates each source's topics at. resolve_sizing.py writes the count for a resolved throughput, and a deployment that sets kafka.sizing by hand sets this with it.
+  # What the engine creates each source's topics at. resolve_sizing.py writes the count for a resolved throughput and a deployment that sets kafka.sizing by hand sets this with it.
   topicPartitions: 12
   topicReplicationFactor: 3
   # The 9093 listener, verified against the internal CA, which the kafka chart copies into the app namespace as caSecretName.

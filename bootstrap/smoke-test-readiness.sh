@@ -31,7 +31,7 @@
 #                                history, not live churn, whatever the count.
 #         READINESS_WATCH_NS  -- space-separated namespace globs the gate judges
 #                                (default: the namespaces destroy.sh removes,
-#                                which is what this deploy creates, and culvert
+#                                which is what this deploy creates and culvert
 #                                when the edge module is on).
 #         READINESS_ADMIN_UI_WAIT (default 120s) -- how long an admin UI that
 #                                loops or 5xxs through the gateway is re-probed.
@@ -320,7 +320,7 @@ while :; do
     check_default_credentials || exit 1
     # So a production deploy really runs scalo's production refusals.
     check_dfe_ops app-env "an app pod does not run the posture the deployment names" || exit 1
-    # dfe-engine stays Ready with its Kubernetes API calls failing, and a revoked ingest token keeps working.
+    # dfe-engine stays Ready with its Kubernetes API calls failing and a revoked ingest token keeps working.
     check_dfe_ops engine-kube-api "dfe-engine cannot use the Kubernetes API" || exit 1
     # Past 1 MiB the API server refuses an app's ConfigMap and the app keeps its old config.
     check_dfe_ops config-size "an app's ConfigMap is over half the size Kubernetes takes" || exit 1

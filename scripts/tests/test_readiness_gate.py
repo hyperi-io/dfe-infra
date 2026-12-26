@@ -346,7 +346,7 @@ def test_a_namespace_the_deploy_does_own_is_judged() -> None:
 
 
 def test_the_tunnel_is_judged_with_the_edge_on() -> None:
-    """culvert comes with the edge module alone, and a READINESS_WATCH_NS is taken as written."""
+    """culvert comes with the edge module alone and a READINESS_WATCH_NS is taken as written."""
     crashing = {"pods": ["culvert dfe-culvert-0 0/1 CrashLoopBackOff 9 (30s ago) 5d"]}
 
     def judged(edge: str | None, **env: str) -> bool:
@@ -814,7 +814,7 @@ def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
         (mirror, "process_open_fds 9", 1, "no kubernetes_api_up for bearer_token"),
         (mirror, _kube_api_up(argo_applications=1), 1, "no kubernetes_api_up for"),
         (mirror, None, 1, "cannot read dfe-engine-abc's metrics"),
-        # A Secrets Manager store: no mirror, so no call until a config changes.
+        # A Secrets Manager store: no mirror so no call until a config changes.
         ([], "process_open_fds 9", 0, "has made no Kubernetes API call"),
         ([], _kube_api_up(argo_applications=1), 0, "reaches the"),
         ([], _kube_api_up(argo_applications=0), 1, "argo_applications failed"),

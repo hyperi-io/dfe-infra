@@ -145,7 +145,7 @@ def test_a_transform_dials_the_loader_as_the_switch_says(
     plain = f"http://{LOADER[profile]}"
     for overlay, wanted in (
         (None, plain),
-        # What dfe-engine compiles with the switch off, and an instance's own loader.
+        # What dfe-engine compiles with the switch off and an instance's own loader.
         (plain, plain),
         (ELSEWHERE, ELSEWHERE),
     ):
@@ -163,7 +163,7 @@ def test_a_transform_dials_the_loader_as_the_switch_says(
 def test_the_push_hop_alone_gives_the_engine_a_certificate(
     profile: str, certificates: int
 ) -> None:
-    """On the bus no Push listener runs, so the engine has no endpoint to verify."""
+    """On the bus no Push listener runs so the engine has no endpoint to verify."""
     docs = render_app("dfe-engine", profile, "local", infra=GRPC_ALONE)
     env = effective_env(docs, "Deployment/dfe-engine")
     assert len(_of(docs, "Certificate")) == certificates
@@ -172,6 +172,6 @@ def test_the_push_hop_alone_gives_the_engine_a_certificate(
 
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS}))
 def test_the_mesh_proxy_verifies_each_pool_but_the_receivers(app: str) -> None:
-    """The edge gateway dials the receiver's Service over HTTP, so no policy may cover it."""
+    """The edge gateway dials the receiver's Service over HTTP so no policy may cover it."""
     policies = _of(golden(app, "mesh", "local"), "BackendTLSPolicy")
     assert len(policies) == (app in LISTENERS)

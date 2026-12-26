@@ -40,7 +40,7 @@ _USE = re.compile(r'(?:^|,)\s*use="(?P<use>[^"]*)"')
 
 
 def readings(exposition: str) -> dict[str, bool]:
-    """Return each use the engine reports, and whether its last call worked."""
+    """Return each use the engine reports and whether its last call worked."""
     found = {}
     for line in exposition.splitlines():
         series = _SERIES.match(line)
@@ -71,7 +71,7 @@ def writes_mirror(pod: dict, configmaps: dict[str, dict[str, str]]) -> bool:
 def findings(
     pods: dict[str, dict[str, bool]], mirroring: set[str]
 ) -> tuple[list[str], str]:
-    """Return a line for each fault, and the line for a pass.
+    """Return a line for each fault and the line for a pass.
 
     Args:
         pods: What each pod reports, from `readings`.
@@ -115,7 +115,7 @@ def kubectl(kube: list[str], *argv: str) -> tuple[int, str, str]:
 
 
 def check(kube: list[str], namespace: str) -> int:
-    """Print the verdict on every running dfe-engine pod, and return the exit code.
+    """Print the verdict on every running dfe-engine pod and return the exit code.
 
     Args:
         kube: kubectl and the flags naming the cluster.

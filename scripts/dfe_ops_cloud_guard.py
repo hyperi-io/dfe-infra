@@ -1327,7 +1327,7 @@ def _run_resource_checks(
         report.add("(c) expired run resources", True, "none in this region")
 
     # (d) no other run that shares a name with this one is still up, since the apply would stop on AlreadyExists
-    # after paying for part of a deployment. A run tag with no readable expiry is never swept, so it counts here.
+    # after paying for part of a deployment. A run tag with no readable expiry is never swept so it counts here.
     live = [
         (
             r,
@@ -1377,7 +1377,7 @@ def _run_resource_checks(
 def _runs_apart(
     config: GuardConfig, guard, records: list[str]
 ) -> tuple[list[str], set[str]]:
-    """Why each unfinished run holds this one up, and the ids of those that share no name with it.
+    """Why each unfinished run holds this one up and the ids of those that share no name with it.
 
     A record that cannot be read or trusted says nothing about its run's names, so
     it holds this one up.

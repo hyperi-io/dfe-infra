@@ -1,4 +1,4 @@
-{{- /* Not dfe-receiver: its gRPC port takes a customer's Vector agents, and the edge dials the same Service over HTTP. */}}
+{{- /* Not dfe-receiver: its gRPC port takes a customer's Vector agents and the edge dials the same Service over HTTP. */}}
 {{- define "dfe-extras.poolBackendTls" -}}
 {{- if and (include "dfe-common.meshEnabled" .) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc")) -}}
 {{- $name := include "dfe-common.fullname" . -}}

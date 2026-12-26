@@ -73,7 +73,7 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
 }
 
 # Env vars that render empty, or not at all, once the overlay sets the config path they
-# supply, so the overlay's value is the one the app reads and the path stays writable.
+# supply so the overlay's value is the one the app reads and the path stays writable.
 # A transform's goes by the address: test_push_tls.py holds that another loader's is kept.
 YIELDS_TO_THE_OVERLAY: dict[str, dict[str, str]] = {
     "dfe-fetcher": {"DFE_FETCHER_KAFKA_BROKERS": "config.kafka.brokers"},
@@ -85,7 +85,7 @@ YIELDS_TO_THE_OVERLAY: dict[str, dict[str, str]] = {
     },
 }
 
-# The env ConfigMaps carry some variables only on a TLS broker listener, and others only off TLS.
+# The env ConfigMaps carry some variables only on a TLS broker listener and others only off TLS.
 INFRA_VARIANTS = (
     None,
     {"kafka": {"securityProtocol": "SASL_SSL"}},

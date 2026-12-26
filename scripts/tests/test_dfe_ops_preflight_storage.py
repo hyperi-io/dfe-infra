@@ -88,7 +88,7 @@ def test_preflight_counts_the_nodes_when_redpanda_is_chosen(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """stack-deploy takes the provider from either place, so preflight has to."""
+    """stack-deploy takes the provider from either place so preflight has to."""
     ready = {"conditions": [{"type": "Ready", "status": "True"}]}
     node = {
         "metadata": {"name": "one"},

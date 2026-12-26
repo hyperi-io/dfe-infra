@@ -758,7 +758,7 @@ def spawn(
 
 
 def finish(owned: Owned) -> None:
-    """Close the follower's input, and wait for it to write its tails.
+    """Close the follower's input and wait for it to write its tails.
 
     A follower that has not exited after FOLLOWER_STOP is sent SIGTERM, then killed.
     """

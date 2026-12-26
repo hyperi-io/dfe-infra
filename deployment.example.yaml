@@ -285,7 +285,7 @@ edge:
       ## family, its source ranges `allow` -- tier 2, billed per GB processed,
       ## bucket L against terabytes a day. gateway: receiver.<domain> on the
       ## gateway, http only, the on-prem default. tunnel: no public door.
-      ## A list opens several, so [tunnel, loadbalancer] takes senders over
+      ## A list opens several so [tunnel, loadbalancer] takes senders over
       ## the VPN and the internet.
       door: loadbalancer       # loadbalancer | gateway | tunnel, or a list
       ## CIDRs. EMPTY IS CLOSED on door loadbalancer (no load balancer renders)
@@ -793,7 +793,7 @@ secrets:
 
 ## NOTIFICATIONS -- where Argo CD posts a JSON notice when an app is Degraded, its
 ## sync failed or its chart will not render. webhook_ref is the secrets-store path
-## of the webhook URL, held under the key url. Empty sends nothing, and is refused
+## of the webhook URL, held under the key url. Empty sends nothing and is refused
 ## when tags.environment is prod and secrets.backend is not none.
 notifications:
   webhook_ref: ""

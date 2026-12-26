@@ -229,7 +229,7 @@ def test_git_calls_carry_the_session_environment_only_while_it_is_open(
     assert seen[-1] is None
 
 
-# A forward that serves one pod. It answers 503 while that pod's file reads `starting`, and drops
+# A forward that serves one pod. It answers 503 while that pod's file reads `starting` and drops
 # every request once the file is gone.
 FORWARD_TO_ONE_POD = """#!/usr/bin/env python3
 import base64, http.server, json, os, sys

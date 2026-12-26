@@ -1,4 +1,4 @@
-{{- /* The namespaces the copy below lands in, and the only ones the store serves. Never the broker's own, because kafka-single-user.yaml already has an ExternalSecret of this name there. */}}
+{{- /* The namespaces the copy below lands in and the only ones the store serves. Never the broker's own, because kafka-single-user.yaml already has an ExternalSecret of this name there. */}}
 {{- $consumers := without (concat (list .Values.appNamespace) (.Values.user.password.extraAppNamespaces | default list) | uniq) .Release.Namespace }}
 {{- if and (eq .Values.kafka.mode "single") .Values.appNamespace $consumers }}
 # The single tier's SCRAM credential, copied into the APP namespace. Single mode has no store to read, and a second generator ExternalSecret would mint a different password,

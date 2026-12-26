@@ -1,7 +1,7 @@
 #  Project:      dfe-infra
 #  File:         acceptance/edgestream/hub.py
 #  Purpose:      A container that stands in for an EdgeStream Hub appliance: it
-#                dials with culvert's client file, and sends as the Hub sends.
+#                dials with culvert's client file and sends as the Hub sends.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -189,7 +189,7 @@ class Appliance:
         return last_line(err) or last_line(out)
 
     def down(self) -> tuple[bool, str]:
-        """Stop the tunnel, and say whether it stopped."""
+        """Stop the tunnel and say whether it stopped."""
         code, _, err = self.run("appliance", "down")
         return code == 0, last_line(err)
 

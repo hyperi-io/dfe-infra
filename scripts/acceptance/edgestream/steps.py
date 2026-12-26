@@ -50,11 +50,11 @@ DFE_OPS = Path(__file__).resolve().parents[2] / "dfe-ops"
 LISTENING = re.compile(r"127\.0\.0\.1:(\d+) reaches ")
 HUB_DEADLINE = 60.0
 HANDSHAKE_SECONDS = 15
-# The landing table, and the one the engine's edgestream-hub preset routes to.
+# The landing table and the one the engine's edgestream-hub preset routes to.
 TABLES = ("main", "edgestream-hub-syslog")
 DIAL_DEADLINE = 120.0
 LANDED_DEADLINE = 180.0
-# culvert rereads its revocations each minute, and several pods first wait on the kubelet's
+# culvert rereads its revocations each minute and several pods first wait on the kubelet's
 # refresh of the Secret that holds them.
 REVOKED_DEADLINE = 300.0
 POLL = 5.0
@@ -66,7 +66,7 @@ class SuiteError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Tunnel:
-    """The VPN an appliance dials, and what it sends to down it."""
+    """The VPN an appliance dials and what it sends to down it."""
 
     pod: str
     server: str
@@ -89,7 +89,7 @@ class Tunnel:
 def wait_until(
     check: Callable[[], str], deadline: float, interval: float = POLL
 ) -> str:
-    """Call *check* until it returns nothing or *deadline* passes, and return its last complaint."""
+    """Call *check* until it returns nothing or *deadline* passes and return its last complaint."""
     until = time.monotonic() + deadline
     while True:
         problem = check()
@@ -246,7 +246,7 @@ def in_pod(kube: list[str], pod: str, *argv: str) -> str:
 
 
 def issue_client(kube: list[str], pod: str, name: str, protocol: str) -> str:
-    """Have culvert issue *name* a client file, and return its text."""
+    """Have culvert issue *name* a client file and return its text."""
     in_pod(kube, pod, "generate-client", "--protocol", protocol, "--name", name)
     path = (
         f"{name}/wg-split.conf"
@@ -377,7 +377,7 @@ def revoked(
 
 @contextlib.contextmanager
 def bastion_hub(kube: list[str], client: str, port: int) -> Iterator[int]:
-    """Run `dfe-ops bastion hub`, and yield the local port it listens on.
+    """Run `dfe-ops bastion hub` and yield the local port it listens on.
 
     Raises:
         SuiteError: It never listened. The message is the last thing it said.
@@ -460,7 +460,7 @@ def administered(kube: list[str], appliance: hub.Appliance) -> tuple[bool, str]:
 def cut_off(
     kube: list[str], gone: hub.Appliance, kept: hub.Appliance
 ) -> tuple[bool, str]:
-    """Whether `dfe-ops bastion hub` can't reach a revoked appliance, and reaches another."""
+    """Whether `dfe-ops bastion hub` can't reach a revoked appliance and reaches another."""
     said = ""
 
     def check() -> str:

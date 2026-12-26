@@ -2,11 +2,11 @@
 # one module because they are one job and turn off together. See docs/deployment/edge.md.
 #
 # The off switch is the secret's dfe.hyperi.io/edge label, because a cluster selector matches labels only.
-# Exists AND In: NotIn would match an absent key, so the pair says so out loud. A secret with no label gets neither
-# Application, and `dfe-ops upgrade` preflight fails on one.
+# Exists AND In: NotIn would match an absent key so the pair says so out loud. A secret with no label gets neither
+# Application and `dfe-ops upgrade` preflight fails on one.
 # Per-flavour tier tables are argocd/values/edge-<flavour>.yaml, read by this appset alone.
 # Two ApplicationSets because the gateway is wave 2 and the tunnel wave 7, so they share no template.
-# Turning the edge off has to remove the doors, so nothing sets preserveResourcesOnDeletion.
+# Turning the edge off has to remove the doors so nothing sets preserveResourcesOnDeletion.
 # A renamed or dropped Application therefore takes the Gateway, routes and certificates: test_appset_app_chart_split.py pins the names.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
@@ -117,7 +117,7 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
-            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            # Fixed so an Application name past Helm's 53 character cap still renders.
             releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
@@ -313,7 +313,7 @@ spec:
             values: |
               {{- $serviceCIDR := index .metadata.annotations "dfe.hyperi.io/service_cidr" }}
               {{- if $serviceCIDR }}
-              # The route culvert pushes to its clients, so a wrong range leaves them no way to the receiver.
+              # The route culvert pushes to its clients so a wrong range leaves them no way to the receiver.
               networkModel:
                 serviceCIDR: {{ $serviceCIDR | quote }}
               {{- end }}
@@ -343,7 +343,7 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
-            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            # Fixed so an Application name past Helm's 53 character cap still renders.
             releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"

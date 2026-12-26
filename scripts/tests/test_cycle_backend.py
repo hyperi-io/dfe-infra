@@ -101,7 +101,7 @@ def test_the_merge_keeps_every_key_the_overlay_does_not_name(tmp_path: Path) -> 
     assert after == before
 
 
-# STRIMZI_DIAL leaves these empty, and each is a name an account holds once.
+# STRIMZI_DIAL leaves these empty and each is a name an account holds once.
 OPTIONAL_NAMES = """
 registry_cache:
   namespace: dfe-cache

@@ -3960,7 +3960,7 @@ def test_apply_reports_ok_only_once_every_rollout_has_finished(
 def test_a_finished_upgrade_leaves_no_backup_marker_for_the_next_one(
     monkeypatch: pytest.MonkeyPatch, real_git_deploy: Path, tracked: bool
 ) -> None:
-    """An earlier apply could commit the marker, so both states are covered."""
+    """An earlier apply could commit the marker so both states are covered."""
     marker = real_git_deploy / u.DEFAULT_BACKUP_MARKER
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("taken\n", encoding="utf-8")
@@ -6307,7 +6307,7 @@ def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
 def test_the_wait_takes_an_accepted_app_and_its_rollout_as_they_are(
     monkeypatch: pytest.MonkeyPatch, accept: list[str]
 ) -> None:
-    """Only kubectl is faked, so the flag has to reach both real checks."""
+    """Only kubectl is faked so the flag has to reach both real checks."""
     app = _reconciled_app("loader", None, "Synced", "Degraded")
     app["spec"] = {"sources": [THIN_CHART]}
     broken = _deployment("dfe-loader", available=0)

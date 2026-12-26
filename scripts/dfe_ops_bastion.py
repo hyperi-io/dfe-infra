@@ -10,7 +10,7 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""dfe-ops bastion -- the on-demand toolbox, and the way to one appliance.
+"""dfe-ops bastion -- the on-demand toolbox and the way to one appliance.
 
     dfe-ops bastion up [--ttl MIN]     flip toolbox.enabled on in the dial,
                                        re-resolve the newest AL2023 AMI,
@@ -102,7 +102,7 @@ HUB_INTERFACE = "wg0"
 # The /24 each tunnel takes out of vpn.clientCIDR, as the pod runs with it
 # rather than recomputed here (dfe-extras culvert-env.yaml).
 WG_NETWORK_ENV = "CULVERT_WG_NETWORK"
-# Each OpenVPN listener's network, and the status file listing its clients.
+# Each OpenVPN listener's network and the status file listing its clients.
 OPENVPN_LISTENERS = {
     "CULVERT_UDP_NETWORK": "/var/log/vpn/status.log",
     "CULVERT_TCP_NETWORK": "/var/log/vpn/status-tcp.log",
@@ -468,7 +468,7 @@ def _fleet(kube: list[str]) -> list[dict[str, str]]:
         try:
             held = _pod_clients(kube, pod)
         except BastionError as error:
-            # A pod on a lost node still reads as Running, and the others hold clients.
+            # A pod on a lost node still reads as Running and the others hold clients.
             silent += 1
             if silent == len(pods):
                 raise
@@ -621,7 +621,7 @@ def _refusal(peer: dict[str, str], port: int, stderr: str) -> str:
 def _relay_server(
     command: list[str], local_port: int
 ) -> socketserver.ThreadingTCPServer:
-    """Listen on this machine alone, and run one relay for each connection."""
+    """Listen on this machine alone and run one relay for each connection."""
 
     class Relay(socketserver.BaseRequestHandler):
         def handle(self) -> None:

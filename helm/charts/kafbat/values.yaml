@@ -51,7 +51,7 @@ service:
 # see templates/_helpers.tpl kafbat.jaasModule).
 #
 # A broker this repo deploys takes `strimzi` or `redpanda` on 9093 with `caSecretName` (a
-# Secret holding `ca.crt`) as a PEM truststore, and the `-no-tls` one where kafka.tls is cleared.
+# Secret holding `ca.crt`) as a PEM truststore and the `-no-tls` one where kafka.tls is cleared.
 #
 # `credentialsSecretName` names a K8s Secret with keys `username`/`password`
 # (the SASL user or the Confluent Cloud API key/secret pair). Omit for

@@ -8,7 +8,7 @@
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 
-"""Check that every command bootstrap.sh and destroy.sh run is on PATH, and this Python.
+"""Check that every command bootstrap.sh and destroy.sh run is on PATH and this Python.
 
 A deploy that finds a tool missing halfway has already built what came before
 it, and on a cloud that is a whole cluster. bootstrap.sh runs this before its

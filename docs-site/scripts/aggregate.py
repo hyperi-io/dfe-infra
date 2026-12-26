@@ -156,7 +156,7 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _MDX_SPECIAL = re.compile(r"(?<!\\)([{}]|<(?=[A-Za-z/!]))")
 _MDX_REFERENCE = {"{": "&#123;", "}": "&#125;", "<": "&lt;"}
 _FRONT_MATTER = re.compile(r"\A---\r?\n.*?\r?\n---[ \t]*\r?\n", re.DOTALL)
-# Docusaurus counts an anchor by its id only, so a link to an <a name> fails the build.
+# Docusaurus counts an anchor by its id only so a link to an <a name> fails the build.
 _NAMED_ANCHOR = re.compile(r"(<a\s+)name(?=\s*=)")
 _LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->[ \t]*(?:\r?\n)*", re.DOTALL)
 _TITLE_FIELD = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
@@ -1327,7 +1327,7 @@ def copy_docs(
         A LINK finding for each link that escaped the repository.
     """
     findings: list[Finding] = []
-    # A subdirectory with no landing page is a 404 on the site, so a link to it goes to GitHub.
+    # A subdirectory with no landing page is a 404 on the site so a link to it goes to GitHub.
     unlanded = frozenset(
         f"docs/{path.relative_to(docs).as_posix()}"
         for path in docs.rglob("*/")

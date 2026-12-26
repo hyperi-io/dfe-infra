@@ -24,7 +24,7 @@ notifications:
         send: [deploy-problem]
         when: any(app.status?.conditions ?? [], {.type == 'ComparisonError' and .lastTransitionTime != nil and time.Now().Sub(time.Parse(.lastTransitionTime)).Minutes() >= 10})
   templates:
-    # An error message can quote a value from the render, so the notice links to Argo CD for it.
+    # An error message can quote a value from the render so the notice links to Argo CD for it.
     template.deploy-problem: |
       webhook:
         deploy:

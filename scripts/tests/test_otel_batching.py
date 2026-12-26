@@ -15,7 +15,7 @@ import pytest
 import yaml
 from test_otel_collector_starts import CASES, render
 
-# A log line of about 1 KiB, so 1024 records are about a MiB.
+# A log line of about 1 KiB so 1024 records are about a MiB.
 RECORDS_PER_MIB = 1024
 OTLP = {"sizer": "bytes", "min_size": 1024**2, "max_size": 3 * 1024**2}
 QUEUED = {"clickhouse": {"min_size": 8192}, "otlp/hyperdx": OTLP, "otlp/gateway": OTLP}

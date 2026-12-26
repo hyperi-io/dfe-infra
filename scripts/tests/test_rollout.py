@@ -120,7 +120,7 @@ def cursor_volume(docs: list[dict], name: str) -> dict:
 
 
 def test_the_fetcher_keeps_its_cursor_on_a_claim_above_slim() -> None:
-    """A replaced pod with no cursor reads the last hour alone, and skips what is older."""
+    """A replaced pod with no cursor reads the last hour alone and skips what is older."""
     for where, docs in goldens(FETCHER):
         claims = {
             d["metadata"]["name"]
@@ -316,7 +316,7 @@ def test_a_budget_never_blocks_a_drain_the_autoscaler_can_cause() -> None:
 
 
 def test_only_the_fetcher_sits_out_a_certificate_renewal() -> None:
-    """Reloader hashes the whole Secret, and the fetcher reads its ca.crt alone."""
+    """Reloader hashes the whole Secret and the fetcher reads its ca.crt alone."""
     ignored = {"annotations": {"reloader.stakater.com/ignore": "true"}}
     for where in CELLS:
         for doc in golden(*where):

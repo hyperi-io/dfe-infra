@@ -198,7 +198,7 @@ def test_the_source_range_dial_reaches_the_load_balancer() -> None:
 
 
 def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
-    """MetalLB hands out only the pool's own addresses, and only to a Service that asks for one."""
+    """MetalLB hands out only the pool's own addresses and only to a Service that asks for one."""
     fact = {"dfe.hyperi.io/tunnel_address": "192.0.2.12"}
     for docs, wanted in (
         (render({}, annotations=fact), "192.0.2.12"),
@@ -221,7 +221,7 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
 
 
 def test_the_tunnel_names_the_pull_secret_a_private_mirror_needs() -> None:
-    """bootstrap.sh records the name only where it created the secret, so without one the pod names none."""
+    """bootstrap.sh records the name only where it created the secret so without one the pod names none."""
     fact = {"dfe.hyperi.io/image_pull_secret": "ghcr-pull-secret"}
     for facts, wanted in ((fact, [{"name": "ghcr-pull-secret"}]), ({}, [])):
         pod = one(render({}, annotations=facts), "Deployment", "dfe-culvert")["spec"]
@@ -232,7 +232,7 @@ def test_the_tunnel_names_the_pull_secret_a_private_mirror_needs() -> None:
 
 
 def test_clients_are_routed_at_the_clusters_own_service_range() -> None:
-    """The receiver's ClusterIP sits in that range, so the default routes a client nowhere on another."""
+    """The receiver's ClusterIP sits in that range so the default routes a client nowhere on another."""
     fact = {"dfe.hyperi.io/service_cidr": "198.51.100.0/24"}
     stale = {"networkModel": {"serviceCIDR": "203.0.113.0/24"}}
     chosen = {"routes": {"destinations": ["192.0.2.0/24"]}}
@@ -525,7 +525,7 @@ def test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart() -> None:
 
 
 def test_no_flavour_admits_an_admin_range() -> None:
-    """A source range culvert admits reaches every appliance, so a deployment asks for it."""
+    """A source range culvert admits reaches every appliance so a deployment asks for it."""
     for flavour in ("aws", "gcp", "azure", "onprem"):
         tree = yaml.safe_load(
             (VALUES / f"edge-{flavour}.yaml").read_text(encoding="utf-8")
@@ -708,7 +708,7 @@ def test_several_pods_are_refused_where_only_one_can_work() -> None:
 
 
 def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
-    """The Secret carries the key and the peer list, so every pod is one server."""
+    """The Secret carries the key and the peer list so every pod is one server."""
     listeners = INSTANCE["culvert"]["local"]["listeners"]
     shared = {**SEVERAL_PODS["pki"], "sharedWireguard": True}
     overlay = {**SEVERAL_PODS, "listeners": listeners, "pki": shared}
@@ -729,7 +729,7 @@ def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
 
 
 def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
-    """The scale profile sets two replicas for every app, and WireGuard can't take them."""
+    """The scale profile sets two replicas for every app and WireGuard can't take them."""
     for cloud in CLOUDS:
         alone = INSTANCE["culvert"].get(cloud, {})
         still = render_app("culvert", "scale", cloud, overlay=alone)
@@ -759,7 +759,7 @@ def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
         )
 
 
-# Every way an instance asks for several pods: the guard (culvert-guards.yaml) counts each, so the appset has to as well.
+# Every way an instance asks for several pods: the guard (culvert-guards.yaml) counts each so the appset has to as well.
 SCALING = {
     "KEDA": {"keda": {"enabled": True}},
     "an HPA": {"keda": {}, "autoscaling": {"enabled": True}},
@@ -768,7 +768,7 @@ SCALING = {
 
 
 def test_a_scaled_tunnel_on_a_cloud_mounts_no_claim() -> None:
-    """One node at a time mounts it, so the appset turns it off for every way of scaling."""
+    """One node at a time mounts it so the appset turns it off for every way of scaling."""
     for case, scaling in SCALING.items():
         for profile in ("slim", "scale"):
             docs = render_app(
@@ -776,7 +776,7 @@ def test_a_scaled_tunnel_on_a_cloud_mounts_no_claim() -> None:
             )
             claims = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
             expect(f"{profile}/aws: {case} holds no claim", claims == [], str(claims))
-    # Scaling set for every app reaches the guard and not the appset, so the refusal says where to put it.
+    # Scaling set for every app reaches the guard and not the appset so the refusal says where to put it.
     try:
         render_app(
             "culvert",
@@ -796,7 +796,7 @@ def test_a_scaled_tunnel_on_a_cloud_mounts_no_claim() -> None:
 
 
 def test_it_replaces_in_place_and_rolls_on_a_config_change() -> None:
-    """One pod holding its volume can't run beside its replacement, and a config
+    """One pod holding its volume can't run beside its replacement and a config
     change checksums into the pod template."""
     for profile in PROFILES:
         for cloud in CLOUDS:

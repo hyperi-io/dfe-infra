@@ -119,7 +119,7 @@ def test_the_tunnel_goes_only_when_asked_for(
         (("--cloud", "aws"), "false"),
         (("--with-terraform", "--cloud", "aws"), "true"),
         (("--with-terraform", "--tf-dir", "terraform/environments/aws"), "true"),
-        # The local root holds the secrets backend, and its cluster stays up.
+        # The local root holds the secrets backend and its cluster stays up.
         (("--with-terraform",), "false"),
         (("--with-terraform", "--tf-dir", "terraform/environments/local/"), "false"),
     ],

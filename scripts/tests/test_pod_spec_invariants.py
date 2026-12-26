@@ -67,7 +67,7 @@ UNRENDERABLE = {
     # culvert's objects fail its own listeners guard: the cascade's listeners are
     # the receiver's, and a server accepting no tunnel is a deliberate render error.
     "dfe-extras/culvert",
-    # Emits no object, and refuses to render without a cluster secret's facts.
+    # Emits no object and refuses to render without a cluster secret's facts.
     "required-values",
 }
 

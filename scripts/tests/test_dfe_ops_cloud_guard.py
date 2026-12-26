@@ -2335,7 +2335,7 @@ def test_sigterm_during_the_cycle_removes_workloads_then_destroys(
     # The cluster secret may not exist yet, so destroy.sh gets the root's facts to sweep a test run by.
     teardown = runner.commands[runner.words().index("teardown")]
     assert teardown[teardown.index("--from-terraform") + 1] == str(root.resolve())
-    # tofu destroy takes the cluster next, so a kept tunnel would orphan its disk.
+    # tofu destroy takes the cluster next so a kept tunnel would orphan its disk.
     assert "--with-tunnel" in teardown
 
 
@@ -3180,7 +3180,7 @@ def test_an_edgestream_cycle_needs_a_dial_that_gives_the_tunnel_an_address(
     edge: dict[str, object] | None,
     why: str,
 ) -> None:
-    """Its appliances dial the VPN from outside, and the apply builds no address on byo."""
+    """Its appliances dial the VPN from outside and the apply builds no address on byo."""
     _ingest_allow(monkeypatch, INGEST_SENDER)
     dial = {**TFVARS, "edge": edge} if edge is not None else TFVARS
     (root / "dial.auto.tfvars.json").write_text(json.dumps(dial), encoding="utf-8")

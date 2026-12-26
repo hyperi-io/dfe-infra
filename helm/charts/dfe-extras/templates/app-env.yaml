@@ -22,7 +22,7 @@
 {{- end -}}
 {{- end -}}
 {{- if and (eq (include "dfe-common.transport" .) "direct") (ne .Chart.Name "dfe-fetcher") -}}
-{{- /* The Push listener's TLS, and a transform's CA for the loader it pushes to. */ -}}
+{{- /* The Push listener's TLS and a transform's CA for the loader it pushes to. */ -}}
 {{- $push := printf "%s_%s" $prefix (ternary "SOURCE" "GRPC" $transform) -}}
 {{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc") -}}
 {{- $mount := include "dfe-extras.tlsMountPath" . -}}
@@ -36,7 +36,7 @@
 {{- else -}}
 {{- /* Production refuses a plaintext listener without this. */ -}}
 {{- $_ := set $env (printf "%s__ALLOW_INSECURE_TRANSPORT" $push) "true" -}}
-{{- /* The profile's own sink.endpoint is https, and a values file can't follow the switch. Any other loader's is left alone. */ -}}
+{{- /* The profile's own sink.endpoint is https and a values file can't follow the switch. Any other loader's is left alone. */ -}}
 {{- $endpoint := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) | dig "sink" "endpoint" "" | toString -}}
 {{- if and $transform (regexMatch "^https://dfe-loader(-mesh)?[.:]" $endpoint) -}}
 {{- $_ := set $env (printf "%s_SINK__ENDPOINT" $prefix) (replace "https://" "http://" $endpoint) -}}

@@ -197,7 +197,7 @@ def _java_options(profile: str) -> dict[str, dict[str, str]]:
 
 @pytest.mark.parametrize(("profile", "jvms"), [("scale", 2), ("single", 1)])
 def test_every_kafka_jvm_names_the_hybrid_group_first(profile: str, jvms: int) -> None:
-    """Java 25 leaves SecP384r1MLKEM1024 off by default, and has no MLKEM1024 for TLS."""
+    """Java 25 leaves SecP384r1MLKEM1024 off by default and has no MLKEM1024 for TLS."""
     found = _java_options(profile)
     java_has = [g for g in CNSA2_GROUPS.split(":") if g != "MLKEM1024"]
     expect(f"{profile}: {jvms} Kafka JVMs render", len(found) == jvms, sorted(found))

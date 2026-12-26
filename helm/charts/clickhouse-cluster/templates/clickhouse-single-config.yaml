@@ -83,7 +83,7 @@ data:
     {{- . | nindent 4 }}
   {{- end }}
   {{- if $tls }}
-  # https_port would bind loopback only (dfe-listen.xml), so HTTPS and native TLS are protocols with their own host.
+  # https_port would bind loopback only (dfe-listen.xml) so HTTPS and native TLS are protocols with their own host.
   dfe-tls.xml: |
     <clickhouse>
       <protocols>

@@ -441,7 +441,7 @@ def test_the_single_tier_still_carries_the_same_shape() -> None:
 
 
 def test_the_single_credential_is_never_copied_into_the_brokers_namespace() -> None:
-    """The chart's own ExternalSecret has that name there, so the copy never turns Ready."""
+    """The chart's own ExternalSecret has that name there so the copy never turns Ready."""
     cases: tuple[tuple[str, tuple[str, ...], set[str]], ...] = (
         ("apps", (), {"apps"}),
         ("broker", (), set()),

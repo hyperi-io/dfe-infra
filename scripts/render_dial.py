@@ -2032,7 +2032,7 @@ def _tags(dial: dict[str, object], cloud: str) -> dict[str, str]:
 
 
 def _notification_refusals(dial: dict[str, object]) -> None:
-    """Refuse a webhook no store can hold, and a production deployment that names none."""
+    """Refuse a webhook no store can hold and a production deployment that names none."""
     ref = _scalar(dial, WEBHOOK_AT)
     stored = _scalar(dial, ("secrets", "backend")) != "none"
     if ref and not stored:

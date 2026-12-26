@@ -1,8 +1,8 @@
 #!/bin/bash
-# Boots the tunnel forwarder. The instance holds the deployment's Elastic IP, and forwarder-rules.sh sends each tunnel
+# Boots the tunnel forwarder. The instance holds the deployment's Elastic IP and forwarder-rules.sh sends each tunnel
 # listener on to culvert's nodePort.
 #
-# AL2023 ships the SSM Agent preinstalled (AWS's own agent-install-al2.html), so nothing here installs or starts it, and
+# AL2023 ships the SSM Agent preinstalled (AWS's own agent-install-al2.html) so nothing here installs or starts it, and
 # there is no ssh path of any kind.
 set -euo pipefail
 

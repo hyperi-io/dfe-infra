@@ -422,7 +422,7 @@ kafka_ca() {
   kubectl -n "$NS_APP" get secret "${DFE_KAFKA_CA:-dfe-kafka-ca}" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 --decode 2>/dev/null
 }
 
-# Strimzi names its own bootstrap Service, and the single broker's is the chart's name.
+# Strimzi names its own bootstrap Service and the single broker's is the chart's name.
 kafka_bootstrap_service() {
   if kubectl -n "$NS_KAFKA" get service dfe-kafka-kafka-bootstrap >/dev/null 2>&1; then
     echo dfe-kafka-kafka-bootstrap
@@ -899,24 +899,11 @@ if [ -n "$KPOD" ]; then
     rpk_produced_check
     loader_group_check "rpk group describe" rpk_group_read
   else
-    # Kafka, single mode or Strimzi's. Two things the first cut got wrong, both
-    # live-proven broken on Strimzi 2026-07-17 (see scripts/deploy_matrix.py
-    # _accept_kafka_strimzi, which already had this right):
-    #   1. the kafka-*.sh tools are NOT on PATH -- they live in /opt/kafka/bin
-    #      (bare `kafka-topics.sh` -> "not found").
-    #   2. DFE brokers require SASL/SCRAM-SHA-512 on EVERY listener, so an
-    #      unauthenticated client just hangs until "Timed out waiting for a node
-    #      assignment" -- every check would fail for the wrong reason.
-    # SCRAM creds: the operator mints them into the broker's own namespace. The props
-    # file is written INSIDE the pod so the password never lands in a host-side
-    # process arg. Empty password -> the checks fail loudly (correct: no credential
-    # means the kafka path cannot be proven).
-    #
-    # kafka_cli() exists because the previous form inlined the JAAS string -- which
-    # itself contains double quotes -- through `check`'s eval and a nested sh -c. The
-    # quoting did not survive, so every CORE 3 check failed on mangled args while the
-    # kafka path underneath was fine (live-proven 2026-07-17: the same commands run by hand
-    # listed main_land immediately). One layer of quoting, one place to get right.
+    # Kafka, single mode or Strimzi's. The kafka-*.sh tools are in /opt/kafka/bin and off PATH, and every
+    # listener takes a SCRAM login, so a client without one hangs until it times out.
+    # The operator mints the login into the broker's own namespace. The props file is written inside the pod
+    # so the password never reaches a process argument here, and an empty password fails the checks.
+    # kafka_cli() leaves one layer of quoting, because a JAAS string has quotes of its own.
     #
     # A managed broker serves SASL_SSL only, and its client reads dfe-kafka-user's
     # mechanism, username and password from the Secret mounted in its own pod, so

@@ -42,7 +42,7 @@ TOOLS = {
 def run(
     tmp_path: Path, nodes: str, held: str = "", aws_rc: int = 0, restore_rc: int = 0
 ) -> tuple[int, list[str]]:
-    """Run the script with EC2 answering *nodes*, and return its exit code and what the tools were given."""
+    """Run the script with EC2 answering *nodes* and return its exit code and what the tools were given."""
     log = tmp_path / "log"
     for name, body in TOOLS.items():
         tool = tmp_path / name
@@ -84,7 +84,7 @@ def dnat(lines: Sequence[str]) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("name", ["forwarder-rules.sh", "forwarder.sh.tftpl"])
 def test_each_script_parses_and_leaves_no_doubled_dollar(name: str) -> None:
-    """OpenTofu unescapes `$${` in a template alone, and bash reads `$$` as its process id."""
+    """OpenTofu unescapes `$${` in a template alone and bash reads `$$` as its process id."""
     text = (TEMPLATES / name).read_text(encoding="utf-8")
     assert not re.search(r"\$\$(?!\{)" if name.endswith(".tftpl") else r"\$\$", text)
     done = subprocess.run(
@@ -136,7 +136,7 @@ def test_every_listener_is_shared_evenly_over_the_running_nodes(
 def test_the_rest_of_the_rules_load_before_a_node_is_known(
     tmp_path: Path, answer: str, aws_rc: int, want: int
 ) -> None:
-    """A listener with no node drops what reaches it, and the nodes a last run found stay."""
+    """A listener with no node drops what reaches it and the nodes a last run found stay."""
     rc, lines = run(tmp_path, answer, aws_rc=aws_rc)
     assert rc == want
     assert ":DFE_TUNNEL - [0:0]" not in lines

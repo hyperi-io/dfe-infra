@@ -72,7 +72,7 @@ class Sizes:
         self.sample()
 
     def report(self) -> int:
-        """Print the verdict, and return 1 for a ConfigMap over the gate or a last read that failed.
+        """Print the verdict and return 1 for a ConfigMap over the gate or a last read that failed.
 
         Call it once `watch` has returned.
         """

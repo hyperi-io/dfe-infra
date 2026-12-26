@@ -136,7 +136,7 @@ resource "aws_vpc_security_group_egress_rule" "forwarder_nodes" {
 // instance rather than the public subnet it shares with anything else the
 // deployer launches, and it goes away with the forwarder on a return to `byo`.
 // One rule covers a Karpenter node too: kubernetes-cluster/aws/karpenter.tf
-// tags this same group for node discovery, and forwarder-rules.sh targets any
+// tags this same group for node discovery and forwarder-rules.sh targets any
 // instance carrying the cluster tag.
 // UDP alone: every listener in tunnel_ports is UDP and forwarder-rules.sh's DNAT
 // chain is `-p udp` throughout, so a TCP rule here would admit a port nothing
@@ -159,7 +159,7 @@ resource "aws_vpc_security_group_ingress_rule" "node_port" {
 
 // ---------------------------------------------------------------------------
 // Identity -- AmazonSSMManagedInstanceCore, plus ec2:DescribeInstances and
-// nothing else. forwarder-rules.sh reads the node list and writes nothing, so a
+// nothing else. forwarder-rules.sh reads the node list and writes nothing so a
 // broader grant would buy the forwarder no capability it uses.
 // ---------------------------------------------------------------------------
 
@@ -279,7 +279,7 @@ resource "aws_instance" "forwarder" {
     vpc_cidr     = var.network.cidr
     vpc_id       = var.network.vpc_id
     port_map     = local.forwarder_port_map
-    // file(), so the script has no template escapes and the tests run it as it is.
+    // file() so the script has no template escapes and the tests run it as it is.
     rules_script = file("${path.module}/templates/forwarder-rules.sh")
   })
 

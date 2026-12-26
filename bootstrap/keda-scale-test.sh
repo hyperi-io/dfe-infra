@@ -205,7 +205,7 @@ deploy_exists() {
 
 note_cpu_hold() {
     # Keep set entry ${1}'s latest cpu reading high enough to hold its ${2} replicas above the floor.
-    # The HPA wants ceil(replicas * reading / target), so an idle app on a busy node can sit over that line.
+    # The HPA wants ceil(replicas * reading / target) so an idle app on a busy node can sit over that line.
     local i="$1" have="$2" waited="$3" kind name value cpu="" cpu_target="" floor
     while IFS='|' read -r kind name value; do
         case "${kind}|${name}" in

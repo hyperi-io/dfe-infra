@@ -28,7 +28,7 @@ telemetry:
     {{- $ep = printf "%s://%s" (ternary "https" "http" ((.Values.otel | default dict).tls | default false)) $ep -}}
     {{- end -}}
     {{- $ep -}}
-  # That endpoint for an OTLP/HTTP exporter, on 4318. The collector DFE deploys serves that port in plaintext, so otel.tls never applies to it.
+  # That endpoint for an OTLP/HTTP exporter, on 4318. The collector DFE deploys serves that port in plaintext so otel.tls never applies to it.
   otlpHttpEndpointTemplate: |-
     {{- $t := .Values.telemetry | default dict -}}
     {{- $ep := regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" -}}
@@ -45,7 +45,7 @@ telemetry:
     {{- if and $ours $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
 
 kafkaCa:
-  # "true" where the app dials the in-cluster TLS listener, so its CA Secret has to exist.
+  # "true" where the app dials the in-cluster TLS listener so its CA Secret has to exist.
   requiredTemplate: |-
     {{- $kafka := .Values.kafka | default dict -}}
     {{- if and (dig "tls" "bootstrapServers" "" $kafka) (not (has (toString $kafka.mode) (list "external" "disabled"))) -}}true{{- end -}}

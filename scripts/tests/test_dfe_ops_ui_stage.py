@@ -222,7 +222,7 @@ def test_a_non_numeric_budget_is_refused_at_parse_time(capsys) -> None:
 
 
 def test_the_suite_trusts_an_engine_that_serves_https(monkeypatch, tmp_path) -> None:
-    """Its CA is the cluster's own, so without it every seed call fails verification."""
+    """Its CA is the cluster's own so without it every seed call fails verification."""
     ca, _key = _authority(tmp_path, "in-cluster-ca")
     seen = _stub_cluster(monkeypatch, "minted")
     # A host whose Python finds no public roots has to name them.

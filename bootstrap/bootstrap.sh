@@ -12,8 +12,8 @@
 #   - helm 3.x installed
 #   - tofu is not needed here: its outputs arrive as DFE_* env vars
 #   - Python 3.14 or later with PyYAML and ruamel.yaml as python3
-#   - openssl, and the aws CLI on DFE_CLOUD=aws for destroy.sh's sweep.
-#     bootstrap/check_tools.py holds the list and runs first, so a missing tool
+#   - openssl and the aws CLI on DFE_CLOUD=aws for destroy.sh's sweep.
+#     bootstrap/check_tools.py holds the list and runs first so a missing tool
 #     stops the deploy before any cluster call.
 #
 # Required environment variables (export from Terraform outputs):
@@ -86,7 +86,7 @@
 #   DFE_VAULT_CA_FINGERPRINT SHA-384 of the CA OpenBao's certificate chains to
 #                            (openssl x509 -fingerprint -sha384). Unset, the
 #                            first run trusts the chain OpenBao sends and prints
-#                            its fingerprints, and later runs hold it to that CA
+#                            its fingerprints and later runs hold it to that CA
 #   DFE_VAULT_CA_BUNDLE      that CA as base64 PEM, used as given
 #   DFE_SECRETS_BACKEND      which body the ESO ClusterSecretStore gets: openbao
 #                            (needs DFE_VAULT_ADDR + DFE_VAULT_ROLE_ID and an
@@ -1236,7 +1236,7 @@ else
   python3 "${SCRIPT_DIR}/render_env.py" < "${ESO_STORE_TEMPLATE}" | kubectl apply -f -
   # ESO's vault provider cannot skip TLS verify (the env's VAULT_SKIP_VERIFY is for
   # terraform, which ESO ignores), so a private CA goes into the store. A CA already
-  # there stays, and vault_ca.py stops the run when OpenBao no longer matches it.
+  # there stays and vault_ca.py stops the run when OpenBao no longer matches it.
   if [[ -z "${DFE_VAULT_CA_BUNDLE:-}" ]] && [[ -n "${DFE_VAULT_ADDR:-}" ]]; then
     stored_ca=$(kubectl get clustersecretstore dfe-secret-store -o jsonpath='{.spec.provider.vault.caBundle}')
     DFE_VAULT_CA_BUNDLE=$(python3 "${SCRIPT_DIR}/vault_ca.py" --addr "${DFE_VAULT_ADDR}" \
@@ -1597,7 +1597,7 @@ fi
 
 echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
-# Argo CD runs a hook on a sync alone, so a Forgejo with nothing out of sync is asked for one.
+# Argo CD runs a hook on a sync alone so a Forgejo with nothing out of sync is asked for one.
 dfe_resync_forgejo() {
   local app apps state
   apps="$(kubectl -n argocd get applications -o name)"
@@ -1702,7 +1702,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   fi
   echo "  [ok] chart repo readable"
 
-  # The setup Job reads the sizing seed after a sync, and a Forgejo already Synced has none due.
+  # The setup Job reads the sizing seed after a sync and a Forgejo already Synced has none due.
   if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]]; then
     dfe_resync_forgejo
   fi

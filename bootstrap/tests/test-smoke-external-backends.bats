@@ -113,7 +113,7 @@ fi
 printf '%s' "${query}" | exec "${STUB_DIR}/bin/ch-answer"
 STUB
 
-    # The receiver pod's curl, so the script the smoke sends there runs as the pod would run it.
+    # The receiver pod's curl so the script the smoke sends there runs as the pod would run it.
     mkdir -p "${STUB_DIR}/rx-bin"
     cat > "${STUB_DIR}/rx-bin/curl" <<'STUB'
 #!/usr/bin/env bash

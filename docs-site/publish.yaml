@@ -73,7 +73,7 @@ sidebar_groups:
 
 # Members no DFE stack pins, because each app builds against its own version: member
 # -> "". Every listed build reads their docs/ at the newest vX.Y.Z tag at build time.
-# Each has its own search index, so a search from another section leaves it out.
+# Each has its own search index so a search from another section leaves it out.
 latest_release:
   grippo-rs: ""
   scalo-rs: ""

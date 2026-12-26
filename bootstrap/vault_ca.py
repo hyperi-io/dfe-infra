@@ -161,7 +161,7 @@ def choose_bundle(
     seen = "\n".join(f"    {fingerprint(der)}" for der in authorities)
 
     if expected:
-        # Servers leave their root out, so it may be in this host's trust store alone.
+        # Servers leave their root out so it may be in this host's trust store alone.
         candidates = [*authorities, *trusted_chain(host, port, timeout)[1:]]
         named = [der for der in candidates if normalized(fingerprint(der)) == expected]
         if not named:
@@ -170,7 +170,7 @@ def choose_bundle(
                 "trust store does not hold it. Set DFE_VAULT_CA_BUNDLE to it as base64 PEM. "
                 f"The server sent:\n{seen}"
             )
-        # The rest of the chain is the server's claim, so only the named CA is trusted.
+        # The rest of the chain is the server's claim so only the named CA is trusted.
         pem = bundle_pem(named[:1])
         if problem := verify_problem(host, port, timeout, pem):
             raise UntrustedServerError(

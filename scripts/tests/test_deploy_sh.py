@@ -79,7 +79,7 @@ def _deploy(
         # The shipped env example leaves it empty, which leaves the root to resolve it.
         ('DFE_SECRETS_BACKEND=""\n', {}, "<unset>"),
         (None, {}, "<unset>"),
-        # A variable already set wins over the file, and an empty one is unset.
+        # A variable already set wins over the file and an empty one is unset.
         ('DFE_SECRETS_BACKEND="none"\n', {"DFE_SECRETS_BACKEND": "openbao"}, "openbao"),
         ('DFE_SECRETS_BACKEND="none"\n', {"DFE_SECRETS_BACKEND": ""}, "none"),
         # The file is read, never run.

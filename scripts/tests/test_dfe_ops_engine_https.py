@@ -66,7 +66,7 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(chain, key)
     server = http.server.ThreadingHTTPServer(("localhost", 0), _Answers)
-    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    # The handshake runs on the handler's thread so a client that stalls in it can't hold up accept().
     server.socket = context.wrap_socket(
         server.socket, server_side=True, do_handshake_on_connect=False
     )
@@ -77,7 +77,7 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
 
 
 def _cluster(monkeypatch: pytest.MonkeyPatch, cert_file: str, ca: str) -> list[str]:
-    """Answer the engine's config with *cert_file* and its Secret with *ca*, and return the names read."""
+    """Answer the engine's config with *cert_file* and its Secret with *ca* and return the names read."""
     read: list[str] = []
 
     def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -149,7 +149,7 @@ def test_a_refused_config_read_is_not_a_plain_engine(
 
 
 def test_a_callers_own_node_ca_is_kept(tmp_path: Path) -> None:
-    """NODE_EXTRA_CA_CERTS names one file, and an inspecting proxy's CA may be in it."""
+    """NODE_EXTRA_CA_CERTS names one file and an inspecting proxy's CA may be in it."""
     files = {}
     for name in ("roots", "proxy", "ca"):
         files[name] = tmp_path / f"{name}.pem"
@@ -173,7 +173,7 @@ def test_expected_fail_a_stale_ca_path_is_named(tmp_path: Path, variable: str) -
 
 
 def test_the_suites_keep_the_public_roots(tmp_path: Path) -> None:
-    """SSL_CERT_FILE replaces a client's roots, so the bundle has to hold both."""
+    """SSL_CERT_FILE replaces a client's roots so the bundle has to hold both."""
     roots, ca = tmp_path / "roots.pem", tmp_path / "ca.pem"
     roots.write_text("public roots", encoding="utf-8")
     ca.write_text("in-cluster CA", encoding="utf-8")

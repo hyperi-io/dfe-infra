@@ -900,7 +900,7 @@ CHECKS += [
 
 # Each DFE component's thin chart, by digest. An appset cannot read versions.yaml,
 # so each layer 2 appset carries a literal map in its chart source's targetRevision:
-# layer2-edge generates culvert, and layer2-apps every other component.
+# layer2-edge generates culvert and layer2-apps every other component.
 CHART_PIN_MAP = re.compile(r"\$pins := dict(?P<body>[^}]*)")
 CHART_PIN_ENTRY = re.compile(r'"(?P<service>[^"\s]+)"\s+"(?P<pin>[^"]*)"')
 EDGE_SERVICES = ("culvert",)

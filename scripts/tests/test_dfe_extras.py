@@ -410,7 +410,7 @@ SCENARIOS = [
         {"present": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-tunnel",
     ),
-    # No public door renders no tunnel policy either, and a group that's off may name no door.
+    # No public door renders no tunnel policy either and a group that's off may name no door.
     *(
         pytest.param(
             "dfe-receiver",

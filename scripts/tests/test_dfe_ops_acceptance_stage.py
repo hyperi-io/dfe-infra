@@ -583,7 +583,7 @@ def test_a_failed_acceptance_stage_fails_the_cycle(
 def test_expected_fail_no_engine_checkout_refuses_before_anything_deploys(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, suite: str, why: str
 ) -> None:
-    """Every suite but edgestream needs one, and finding that out after the deploy costs the deploy."""
+    """Every suite but edgestream needs one and finding that out after the deploy costs the deploy."""
     monkeypatch.setattr(
         dfeops, "edge_inputs_problem", lambda *_args: "no senders named"
     )
@@ -706,7 +706,7 @@ def test_a_config_map_over_the_gate_fails_a_run_whose_suites_passed(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A suite deletes the sources it deploys, so a read after it would miss them."""
+    """A suite deletes the sources it deploys so a read after it would miss them."""
     big = {"metadata": {"name": "dfe-loader-config"}, "data": {"k": "x" * 600_000}}
     _forwards, env = _acceptance(monkeypatch, tmp_path, expect=1, config_maps=(big,))
     assert env, "the suite never ran"
