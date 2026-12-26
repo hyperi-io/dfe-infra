@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 
-from kubectl_cli import kubectl_json
+from kubectl_cli import READ_TIMEOUT, kubectl_json
 
 # Set to "hard", Argo CD compares the Application against its repo now, and the controller removes it afterwards.
 REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
@@ -49,16 +49,20 @@ def last_line(text: str) -> str:
 def _kubectl(
     kube: list[str], argv: list[str], env: dict[str, str] | None
 ) -> tuple[int, str, str]:
-    """Run ``kube argv`` and return (exit code, stdout, stderr)."""
-    done = subprocess.run(
-        [*kube, *argv],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        check=False,
-    )
+    """Run ``kube argv`` and return (exit code, stdout, stderr), a hang reading as exit 1."""
+    try:
+        done = subprocess.run(
+            [*kube, *argv],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=READ_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "", f"kubectl gave no answer in {READ_TIMEOUT}s"
     return done.returncode, done.stdout, done.stderr
 
 
@@ -190,7 +194,8 @@ def wait_until_settled(
         kube: kubectl and the flags that aim it at the cluster.
         namespace: The Argo CD namespace holding the Applications.
         repos: The repos to wait on, from `tracked_repos`.
-        timeout: Seconds to wait. One reading is always taken.
+        timeout: Seconds to wait. One reading is always taken, and one under way at
+            the end gets up to READ_TIMEOUT.
         env: The environment kubectl runs in, or None to inherit.
 
     Returns:

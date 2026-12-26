@@ -69,6 +69,20 @@ def test_kubectl_json_returns_the_document_or_why_there_is_none(
     assert bool(error) == bool(expected[2])
 
 
+def test_kubectl_json_gives_up_on_an_api_server_that_never_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8", newline="\n")
+    kubectl.chmod(0o755)
+    monkeypatch.setattr(kubectl_cli, "READ_TIMEOUT", 0.2)
+    assert kubectl_cli.kubectl_json([str(kubectl)], "get", "pods") == (
+        1,
+        {},
+        "kubectl gave no answer in 0.2s",
+    )
+
+
 @pytest.mark.parametrize(
     ("kubeconfig", "context", "prefix"),
     [

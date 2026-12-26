@@ -32,6 +32,9 @@ import json
 import subprocess
 from collections.abc import Mapping
 
+# Seconds a read of the API server gets. kubectl itself waits forever on one that accepts and never answers.
+READ_TIMEOUT = 60
+
 
 def run_kubectl(
     args: list[str], *, timeout: float | None = None, check: bool = False
@@ -94,17 +97,21 @@ def kubectl_json(
 
     Returns:
         (0, the document, "") on success, else (a non-zero code, {}, the whole of
-        stderr or why the output did not parse).
+        stderr, why the output did not parse, or that READ_TIMEOUT passed).
     """
-    done = subprocess.run(
-        [*kube, *argv, "-o", "json"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        check=False,
-    )
+    try:
+        done = subprocess.run(
+            [*kube, *argv, "-o", "json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=READ_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, {}, f"kubectl gave no answer in {READ_TIMEOUT}s"
     if done.returncode != 0:
         return done.returncode, {}, done.stderr.strip()
     try:

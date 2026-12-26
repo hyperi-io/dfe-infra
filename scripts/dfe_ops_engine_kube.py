@@ -20,12 +20,11 @@ status or changes a config.
 """
 
 import argparse
-import json
 import os
 import re
 import subprocess
 
-from kubectl_cli import kubectl_prefix
+from kubectl_cli import kubectl_json, kubectl_prefix
 
 METRIC = "kubernetes_api_up"
 ENGINE_SELECTOR = "app.kubernetes.io/name=dfe-engine"
@@ -124,13 +123,13 @@ def check(kube: list[str], namespace: str) -> int:
     """
     kube = [*kube, "-n", namespace]
     selector = ("-l", ENGINE_SELECTOR, "--field-selector=status.phase=Running")
-    rc, out, err = kubectl(kube, "get", "pods", *selector, "-o", "json")
+    rc, listed, err = kubectl_json(kube, "get", "pods", *selector)
     if rc != 0:
         print(f"  [FAIL] cannot list dfe-engine's pods in {namespace}: {err}")
         return 1
     running = {
         item["metadata"]["name"]: item
-        for item in json.loads(out)["items"]
+        for item in listed.get("items") or []
         if "deletionTimestamp" not in item["metadata"]
     }
     if not running:
@@ -143,13 +142,13 @@ def check(kube: list[str], namespace: str) -> int:
             print(f"  [FAIL] cannot read {name}'s metrics on port 9090: {err}")
             return 1
         pods[name] = readings(out)
-    rc, out, err = kubectl(kube, "get", "configmaps", "-o", "json")
+    rc, listed, err = kubectl_json(kube, "get", "configmaps")
     if rc != 0:
         print(f"  [FAIL] cannot read the ConfigMaps in {namespace}: {err}")
         return 1
     configmaps = {
         item["metadata"]["name"]: item.get("data") or {}
-        for item in json.loads(out)["items"]
+        for item in listed.get("items") or []
     }
     mirroring = {
         name for name, pod in running.items() if writes_mirror(pod, configmaps)
