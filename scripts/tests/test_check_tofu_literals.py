@@ -17,6 +17,7 @@ python3 -m pytest scripts/tests/test_check_tofu_literals.py -q
 import re
 import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,12 @@ EC2_DESCRIPTION = re.compile(r"[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{0,255}")
 SECURITY_GROUP_RESOURCE = re.compile(r"aws_(vpc_)?security_group(_\w+)?")
 
 
+def _nested(block: check.Block) -> Iterator[check.Block]:
+    yield block
+    for inner in block.blocks:
+        yield from _nested(inner)
+
+
 def refused_descriptions(text: str) -> list[str]:
     """The security group descriptions in one .tf file that EC2 would refuse."""
     return [
@@ -70,7 +77,7 @@ def refused_descriptions(text: str) -> list[str]:
         for resource in check.parse(text)
         if resource.kind == "resource"
         and SECURITY_GROUP_RESOURCE.fullmatch(resource.labels[0])
-        for block in (resource, *resource.blocks)
+        for block in _nested(resource)
         for attribute in block.attributes
         if attribute.name == "description"
         for token in attribute.tokens

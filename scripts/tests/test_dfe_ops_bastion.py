@@ -447,7 +447,7 @@ SHARED = {
 # A client that moved is still listed on the pod it left.
 MOVED = {
     "dfe-culvert-a": [("hub-1", "100.64.0.2", 100), ("hub-2", "100.64.0.3", 90)],
-    "dfe-culvert-b": [("hub-1", "100.64.0.4", 200)],
+    "dfe-culvert-b": [("hub-1", "100.64.0.4", 200), ("hub-2", "100.64.0.5", 80)],
 }
 
 
@@ -457,6 +457,7 @@ MOVED = {
     [
         ("wireguard", "hub-appliance-1", 22, "100.64.2.2"),
         ("openvpn", "hub-1", 443, "100.64.0.4"),
+        ("openvpn", "hub-2", 443, "100.64.0.3"),
         ("openvpn-beside-a-silent-pod", "hub-1", 443, "100.64.0.4"),
         ("openvpn-beside-an-idle-wireguard-peer", "hub-1", 443, "100.64.0.4"),
     ],
@@ -481,7 +482,8 @@ def test_hub_relays_through_the_pod_holding_the_newest_connection(
 
     assert bastion.cmd_bastion_hub(_args(peer=peer, port=port, local_port=0)) == 0
     asked = hub.relayed
-    assert asked[asked.index("--") - 1] == "dfe-culvert-b"
+    holder = "dfe-culvert-a" if peer == "hub-2" else "dfe-culvert-b"
+    assert asked[asked.index("--") - 1] == holder
     after = asked[asked.index(bastion.RELAY) + 1 :]
     assert after[:2] == [address, str(port)], "it goes to that one client and port"
     said = capsys.readouterr().err
@@ -534,6 +536,8 @@ def test_hub_says_why_an_appliance_cannot_be_reached(
 
 class _Echo(socketserver.StreamRequestHandler):
     """Answers once its caller has stopped sending, as a request and reply do."""
+
+    timeout = 10
 
     def handle(self) -> None:
         self.wfile.write(self.rfile.read()[::-1])
@@ -620,7 +624,10 @@ def test_up_sets_enabled_applies_and_waits_for_online(
     assert '  enabled: "true"' in dial.read_text(encoding="utf-8")
     assert any("render_dial.py" in str(part) for part in tofu_calls[0])
     assert "apply" in tofu_calls[2]
-    assert "-target=module.toolbox" in tofu_calls[2]
+    # Any other target could fail the apply with the instance created and billing.
+    assert [part for part in tofu_calls[2] if str(part).startswith("-target=")] == [
+        "-target=module.toolbox"
+    ]
     assert any("describe-instance-information" in call for call in aws_calls)
 
 
@@ -732,28 +739,6 @@ def test_up_on_a_pinned_dial_leaves_terraform_tfvars_in_charge(
 
     assert bastion._resolve_toolbox_image() is True
     assert json.loads(path.read_text(encoding="utf-8")) == {}
-
-
-def test_up_targets_the_toolbox_module_and_nothing_else(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every extra target is one more resource whose failure aborts the apply
-    with the instance already created and billing, and before the toolbox's own
-    forward documents exist."""
-    _dial_file(tmp_path, monkeypatch)
-    tofu_calls = _mock_run(
-        monkeypatch,
-        subprocess.CompletedProcess(args=[], returncode=0),
-        subprocess.CompletedProcess(args=[], returncode=0),
-        subprocess.CompletedProcess(args=[], returncode=0),
-    )
-    _mock_outputs(monkeypatch)
-    _mock_aws(monkeypatch, _ok({"InstanceInformationList": [{"PingStatus": "Online"}]}))
-
-    assert bastion.cmd_bastion_up(_args()) == 0
-    assert [part for part in tofu_calls[2] if str(part).startswith("-target=")] == [
-        "-target=module.toolbox"
-    ]
 
 
 def test_up_with_ttl_overrides_ttl_minutes(

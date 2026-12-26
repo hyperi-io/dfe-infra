@@ -30,6 +30,7 @@ import types
 from pathlib import Path
 
 import pytest
+from test_vault_ca import _authority
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "dfe-ops"
@@ -710,6 +711,23 @@ def test_a_config_map_over_the_gate_fails_a_run_whose_suites_passed(
     _forwards, env = _acceptance(monkeypatch, tmp_path, expect=1, config_maps=(big,))
     assert env, "the suite never ran"
     assert "[FAIL] ConfigMap dfe-loader-config holds" in capsys.readouterr().out
+
+
+def test_the_suite_trusts_an_engine_that_serves_https(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ca, _key = _authority(tmp_path, "in-cluster-ca")
+    # A host whose Python finds no public roots has to name them.
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    monkeypatch.setattr(
+        dfeops, "_engine_api", lambda *a: (f"https://localhost:{a[3]}", str(ca))
+    )
+    _forwards, env = _acceptance(monkeypatch, tmp_path)
+    assert env["DFE_E2E_ENGINE_URL"].startswith("https://")
+    assert env["NODE_EXTRA_CA_CERTS"] == str(ca)
+    assert ca.read_text(encoding="utf-8") in Path(env["SSL_CERT_FILE"]).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_with_no_password_given_the_suite_moves_the_admin_to_the_one_ui_would(

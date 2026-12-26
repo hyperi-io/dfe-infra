@@ -376,6 +376,11 @@ def test_the_collector_waits_as_the_apps_do() -> None:
     )
     gateway = _wait(_gateway(_chart("otel-collector", "aws", "scale", "otel")))
     assert _wait_shape(gateway) == _wait_shape(_wait(shim))
+    # The thin charts can't call the library, so theirs is a copy.
+    loader = next(
+        d for d in golden("dfe-loader", "scale", "aws") if d["kind"] == "Deployment"
+    )
+    assert _wait_shape(gateway) == _wait_shape(_wait(loader))
     assert (
         f"http://dfe-engine.{APP_NAMESPACE}.svc.cluster.local:9090/readyz"
         in gateway["command"][-1]

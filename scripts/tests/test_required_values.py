@@ -12,7 +12,6 @@ python3 -m pytest scripts/tests/test_required_values.py -q
 """
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -76,18 +75,19 @@ def test_layer2_data_names_each_file_its_profile_requires(path: Path) -> None:
         file
         for entry in source["helm"]["valueFiles"]
         for file in re.findall(
-            rf'"dfe\.hyperi\.io/profile"\) "{profile}" }}}}\$values/([^{{]+){{{{',
+            r'if eq \(index \.metadata\.annotations "dfe\.hyperi\.io/profile"\) '
+            rf'"{profile}" }}}}\$values/([^{{]+){{{{',
             entry,
         )
     ]
     assert named == required
 
 
+@pytest.mark.requires_tool("helm")
 @pytest.mark.parametrize("blank", [None, *FACTS])
 def test_the_chart_emits_nothing_and_names_a_blank_fact(blank: str | None) -> None:
-    if shutil.which("helm") is None:
-        pytest.skip("helm is not on PATH")
-    facts = {fact: "x" for fact in FACTS if fact != blank}
+    # An annotation the cluster secret lacks reaches the chart as an empty string.
+    facts = {fact: "" if fact == blank else "x" for fact in FACTS}
     done = subprocess.run(
         ["helm", "template", "x", str(CHART), "-f", "-"],
         input=yaml.safe_dump({"facts": facts}),

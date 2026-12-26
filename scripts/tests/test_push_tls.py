@@ -33,6 +33,7 @@ SENDERS = {
 ALL_PLAIN = {
     "inClusterTls": {"grpc": False, "otlp": False, "engine": False, "hyperdx": False}
 }
+GRPC_PLAIN = {"inClusterTls": {"grpc": False}}
 GRPC_ALONE = {"inClusterTls": {**ALL_PLAIN["inClusterTls"], "grpc": True}}
 
 
@@ -71,6 +72,23 @@ def test_each_end_reads_files_its_certificate_mounts(app: str, cell: tuple) -> N
         assert env[f"{sender}CA_PATHS"] in files
 
 
+@pytest.mark.parametrize("profile", ["slim", "mesh"])
+def test_the_receiver_sees_no_key_only_the_ca_it_checks_the_loader_with(
+    profile: str,
+) -> None:
+    docs = golden("dfe-receiver", profile, "local")
+    assert _files(docs, "dfe-receiver") == {"/etc/dfe-tls/ca.crt"}
+
+
+@pytest.mark.parametrize("profile", ["single", "scale"])
+def test_the_receiver_waits_for_the_kafka_ca_to_be_copied(profile: str) -> None:
+    (deployment,) = _of(golden("dfe-receiver", profile, "local"), "Deployment")
+    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    (ca,) = [v for v in volumes if v["name"] == "dfe-kafka-ca"]
+    assert ca["secret"]["secretName"] == "dfe-kafka-ca"
+    assert not ca["secret"].get("optional")
+
+
 @pytest.mark.parametrize("app", sorted(SENDERS))
 def test_slim_senders_dial_a_name_on_the_loader_certificate(app: str) -> None:
     (config,) = [
@@ -85,13 +103,15 @@ def test_slim_senders_dial_a_name_on_the_loader_certificate(app: str) -> None:
     assert urlsplit(endpoint).hostname in cert["spec"]["dnsNames"]
 
 
+@pytest.mark.parametrize("infra", [ALL_PLAIN, GRPC_PLAIN], ids=["every-hop", "grpc"])
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS, "dfe-engine"}))
-def test_the_switch_off_leaves_no_end_on_tls(app: str) -> None:
-    docs = render_app(app, "mesh", "local", infra=ALL_PLAIN)
+def test_the_switch_off_leaves_no_end_on_tls(app: str, infra: dict) -> None:
+    docs = render_app(app, "mesh", "local", infra=infra)
     env = effective_env(docs, f"Deployment/{app}")
     assert not [n for n in env if "GRPC_TLS" in n or "LISTEN_TLS" in n]
     assert not [n for n in env if "ENDPOINT_TLS" in n or "DIRECT_TLS_CA" in n]
-    assert not _of(docs, "Certificate")
+    # The other hops may still need one.
+    assert infra is GRPC_PLAIN or not _of(docs, "Certificate")
     assert not _of(docs, "BackendTLSPolicy")
     if listener := LISTENERS.get(app):
         assert env[f"{listener}ALLOW_INSECURE_TRANSPORT"] == "true"

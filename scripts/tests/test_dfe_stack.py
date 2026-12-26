@@ -3772,7 +3772,7 @@ def test_a_cert_manager_bump_rechecks_the_gateway_api_crds_it_starts_on() -> Non
     ships, so a cert-manager lift must not ship until that pairing is re-checked."""
     rule = _committed_rule("cert-manager-gateway-api-pairing")
     rc, out = _compat_check_over(
-        rule, _cert_manager_pins("v1.22.0", "v1.9.2"), strict=True
+        rule, _cert_manager_pins("v0.0.0", "v1.9.2"), strict=True
     )
     expect("strict exits non-zero", rc == 1, f"exit {rc}\n{out}")
     expect("because the pairing's guard went dead", "DEAD" in out, out)

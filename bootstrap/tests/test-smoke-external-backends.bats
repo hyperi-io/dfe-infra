@@ -113,6 +113,29 @@ fi
 printf '%s' "${query}" | exec "${STUB_DIR}/bin/ch-answer"
 STUB
 
+    # The receiver pod's curl, so the script the smoke sends there runs as the pod would run it.
+    mkdir -p "${STUB_DIR}/rx-bin"
+    cat > "${STUB_DIR}/rx-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${STUB_DIR}/receiver-curl.log"
+auth=
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    [[ "${args[i]}" == -H && "${args[i + 1]}" == @* ]] && auth="$(cat "${args[i + 1]#@}")"
+done
+body="$(cat)"
+[[ -f "${STUB_DIR}/receiver-down" ]] && exit 1
+if [[ -f "${STUB_DIR}/ingest-token" && "${auth}" != "Authorization: Bearer $(cat "${STUB_DIR}/ingest-token")" ]]; then
+    echo "curl: (22) The requested URL returned error: 401" >&2
+    exit 22
+fi
+echo $(( $(cat "${STUB_DIR}/posted") + 1 )) > "${STUB_DIR}/posted"
+if [[ "${body}" == *'"_raw"'* ]]; then
+    echo $(( $(cat "${STUB_DIR}/posted_raw") + 1 )) > "${STUB_DIR}/posted_raw"
+fi
+STUB
+    chmod +x "${STUB_DIR}/rx-bin/curl"
+
     # Every Kafka CLI the smoke runs, by the name it was called under.
     cat > "${STUB_DIR}/kafka-bin/tool" <<'STUB'
 #!/usr/bin/env bash
@@ -206,20 +229,7 @@ case "$*" in
             [[ "${args[i]}" == -- ]] && break
         done
         exec env -i PATH="${STUB_DIR}/pod-bin:/usr/bin:/bin" STUB_DIR="${STUB_DIR}" "${pod_env[@]}" "${args[@]:i+1}" ;;
-    *" exec -i deploy/dfe-receiver -c dfe-receiver -- "*)
-        auth=
-        [[ "$*" == *" -- sh -c "* ]] && IFS= read -r auth
-        body="$(cat)"
-        [[ -f "${STUB_DIR}/receiver-down" ]] && exit 1
-        if [[ -f "${STUB_DIR}/ingest-token" && "${auth}" != "Authorization: Bearer $(cat "${STUB_DIR}/ingest-token")" ]]; then
-            echo "curl: (22) The requested URL returned error: 401" >&2
-            exit 22
-        fi
-        echo $(( $(cat "${STUB_DIR}/posted") + 1 )) > "${STUB_DIR}/posted"
-        if [[ "${body}" == *'"_raw"'* ]]; then
-            echo $(( $(cat "${STUB_DIR}/posted_raw") + 1 )) > "${STUB_DIR}/posted_raw"
-        fi
-        exit 0 ;;
+    *" exec -i deploy/dfe-receiver -c dfe-receiver -- "*) run_in_pod "${STUB_DIR}/rx-bin" ;;
     "-n clickhouse get pods "*) echo dfe-clickhouse-0; exit 0 ;;
     "-n clickhouse get secret "*)
         [[ -f "${STUB_DIR}/ch-secret" ]] && base64 < "${STUB_DIR}/ch-secret"
@@ -361,6 +371,8 @@ managed_kafka() {
     [[ "${output}" == *"Vertical integration verified."* ]]
     [[ "${output}" != *"fake-ingest-tok"* ]]
     [[ "$(cat "${STUB_DIR}/kubectl.log")" != *"fake-ingest-tok"* ]]
+    [ -s "${STUB_DIR}/receiver-curl.log" ]
+    [[ "$(cat "${STUB_DIR}/receiver-curl.log")" != *"fake-ingest-tok"* ]]
 }
 
 @test "expected failure: a receiver that wants a token names the answer and the setting" {

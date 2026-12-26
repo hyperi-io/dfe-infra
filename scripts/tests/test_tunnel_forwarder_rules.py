@@ -82,9 +82,9 @@ def dnat(lines: Sequence[str]) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("name", ["forwarder-rules.sh", "forwarder.sh.tftpl"])
 def test_each_script_parses_and_leaves_no_doubled_dollar(name: str) -> None:
-    """OpenTofu unescapes `$${` alone, and bash reads any other `$$` as its process id."""
+    """OpenTofu unescapes `$${` in a template alone, and bash reads `$$` as its process id."""
     text = (TEMPLATES / name).read_text(encoding="utf-8")
-    assert not re.search(r"\$\$(?!\{)", text)
+    assert not re.search(r"\$\$(?!\{)" if name.endswith(".tftpl") else r"\$\$", text)
     done = subprocess.run(
         ["bash", "-n"],
         input=text,
@@ -138,12 +138,22 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
     rc, lines = run(tmp_path, answer, aws_rc=aws_rc)
     assert rc == want
     assert ":DFE_TUNNEL - [0:0]" not in lines
-    for listen, node_port in LISTENERS.items():
-        assert f"-A DFE_TUNNEL_IN -p udp --dport {listen} -j DROP" in lines
-        to_node = f"-p udp -d {VPC} --dport {node_port}"
-        assert f"-A DFE_TUNNEL_FWD {to_node} -j ACCEPT" in lines
-        assert f"-A DFE_TUNNEL_POST {to_node} -j MASQUERADE" in lines
-    assert "-A DFE_TUNNEL_FWD -j DROP" in lines
+    to_node = [f"-p udp -d {VPC} --dport {port}" for port in LISTENERS.values()]
+    # In order: the last rule drops what the ones before it did not take.
+    for chain, rules in (
+        ("DFE_TUNNEL_IN", [f"-p udp --dport {port} -j DROP" for port in LISTENERS]),
+        (
+            "DFE_TUNNEL_FWD",
+            [
+                "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+                *(f"{rule} -j ACCEPT" for rule in to_node),
+                "-j DROP",
+            ],
+        ),
+        ("DFE_TUNNEL_POST", [f"{rule} -j MASQUERADE" for rule in to_node]),
+    ):
+        loaded = [line for line in lines if line.startswith(f"-A {chain} ")]
+        assert loaded == [f"-A {chain} {rule}" for rule in rules]
     assert "sysctl -qw net.ipv4.ip_forward=1" in lines
     for table, chain, ours in (
         ("filter", "INPUT", "DFE_TUNNEL_IN"),

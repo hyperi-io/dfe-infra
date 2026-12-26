@@ -12,7 +12,6 @@ The chart writes configs.cm into argocd-cm unchanged, so the ConfigMap is built 
 with no cluster. The engine cases skip where the argocd CLI is absent.
 """
 
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -73,7 +72,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
     return done.stdout
 
 
-@pytest.mark.skipif(shutil.which("argocd") is None, reason="argocd is not installed")
+@pytest.mark.requires_tool("argocd")
 @pytest.mark.parametrize(
     ("kind", "conditions", "want"),
     [

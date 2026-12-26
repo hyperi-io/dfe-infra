@@ -37,6 +37,7 @@ Needs `helm` on PATH. No test runner, matching the other checks here.
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -338,6 +339,29 @@ def test_the_gateway_the_listeners_attach_to() -> None:
             == [("mesh", 6000)],
             f"got {listeners!r}",
         )
+        (cert,) = of_kind(docs, "Certificate")
+        refs = [
+            r["name"] for r in listeners[0].get("tls", {}).get("certificateRefs", [])
+        ]
+        expect(
+            "it serves TLS on the certificate issued beside it",
+            listeners[0]["protocol"] == "HTTPS"
+            and refs == [cert["spec"]["secretName"]],
+            f"got {listeners[0]!r}",
+        )
+        (config,) = [
+            yaml.safe_load(next(iter(configmap_files(d).values())))
+            for d in of_kind(golden("dfe-receiver", MESH_PROFILE, "local"), "ConfigMap")
+            if d["metadata"]["name"] == "dfe-receiver-config"
+        ]
+        _, _, domain = urlsplit(f"//{config['loader']['address']}").hostname.partition(
+            "."
+        )
+        expect(
+            "and that certificate names the pool a sender dials",
+            f"*.{domain}" in cert["spec"]["dnsNames"],
+            f"*.{domain} not in {cert['spec']['dnsNames']}",
+        )
         expect(
             "its proxy parameters are its own, not the edge's",
             mesh[0]["spec"]["infrastructure"]["parametersRef"]["name"]
@@ -385,6 +409,50 @@ def test_the_gateway_the_listeners_attach_to() -> None:
         bool(senders) and "connectionKeepalive" in senders[0]["spec"]["http2"],
         f"got {senders!r}",
     )
+
+    curves = yaml.safe_load(
+        (chart_dir("envoy-gateway-config") / "values.yaml").read_text(encoding="utf-8")
+    )["tls"]["backend"]["ecdhCurves"]
+    dialled = f"dfe-loader-mesh.{mesh[0]['metadata']['namespace']}.svc.cluster.local"
+    for case, extra, on in (
+        ("by default", (), True),
+        ("with the hop off", ("--set", "inClusterTls.grpc=false"), False),
+    ):
+        docs = render("envoy-gateway-config", MESH_PROFILE, *extra)
+        (gateway,) = [
+            g for g in of_kind(docs, "Gateway") if g["metadata"]["name"] == MESH_GATEWAY
+        ]
+        (listener,) = gateway["spec"]["listeners"]
+        expect(
+            f"{case} the mesh listener's protocol follows it",
+            listener["protocol"] == ("HTTPS" if on else "HTTP"),
+            f"got {listener!r}",
+        )
+        (policy,) = [
+            p
+            for p in of_kind(docs, "ClientTrafficPolicy")
+            if p["metadata"]["name"] == f"{MESH_GATEWAY}-senders"
+        ]
+        wanted = {"minVersion": "1.3", "maxVersion": "1.3", "ecdhCurves": curves}
+        expect(
+            f"{case} the listener offers the senders' own curves",
+            policy["spec"].get("tls") == (wanted if on else None),
+            f"got {policy['spec'].get('tls')!r}",
+        )
+        if not on:
+            continue
+        served = {ref["name"] for ref in listener["tls"]["certificateRefs"]}
+        covers = [
+            name
+            for cert in of_kind(docs, "Certificate")
+            if cert["spec"]["secretName"] in served
+            for name in cert["spec"]["dnsNames"]
+        ]
+        expect(
+            "its certificate covers the name a sender dials",
+            dialled in covers or f"*.{dialled.partition('.')[2]}" in covers,
+            f"got {covers!r} for {dialled}",
+        )
 
     for profile in QUIET_PROFILES:
         quiet = render("envoy-gateway-config", profile)

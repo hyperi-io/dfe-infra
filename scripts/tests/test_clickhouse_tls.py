@@ -918,34 +918,35 @@ def test_hyperdx_names_the_clickhouse_host_as_a_url() -> None:
 
 
 def test_app_egress_reaches_the_tls_ports() -> None:
-    policy = one(
-        render(
-            "network-policies",
-            "-f",
-            str(VALUES / "common.yaml"),
-            "--set",
-            "dfeNamespaces={dfe}",
-        ),
-        "NetworkPolicy",
-        "allow-dfe-backing-egress",
-    )
-    rule = next(
-        (
-            r
-            for r in (policy or {}).get("spec", {}).get("egress", [])
-            if r["to"][0]["namespaceSelector"]["matchLabels"].get(
+    """Kafka's own port is one or the other: the listener kafka.tls names, else plaintext."""
+    for case, sets, kafka in (
+        ("by default", (), {9092}),
+        ("with kafka.tls", ("kafka.tls.bootstrapServers=b.example.com:9093",), {9093}),
+    ):
+        flags = [
+            flag for item in ("dfeNamespaces={dfe}", *sets) for flag in ("--set", item)
+        ]
+        policy = one(
+            render("network-policies", "-f", str(VALUES / "common.yaml"), *flags),
+            "NetworkPolicy",
+            "allow-dfe-backing-egress",
+        )
+        ports = {
+            rule["to"][0]["namespaceSelector"]["matchLabels"][
                 "kubernetes.io/metadata.name"
-            )
-            == DATA_NS
-        ),
-        None,
-    )
-    ports = {p["port"] for p in (rule or {}).get("ports", [])}
-    expect(
-        "apps may reach ClickHouse on 8443 and 9440",
-        {8443, 9440} <= ports,
-        f"got {ports}",
-    )
+            ]: {p["port"] for p in rule["ports"]}
+            for rule in (policy or {}).get("spec", {}).get("egress", [])
+        }
+        expect(
+            f"{case} apps may reach ClickHouse on 8443 and 9440",
+            {8443, 9440} <= ports.get(DATA_NS, set()),
+            f"got {ports}",
+        )
+        expect(
+            f"{case} apps may reach Kafka on {kafka} alone",
+            ports.get("strimzi") == kafka,
+            f"got {ports}",
+        )
 
 
 # --- edge on, edge off, no CA, and a named issuer ------------------------------

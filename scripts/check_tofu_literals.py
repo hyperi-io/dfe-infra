@@ -128,7 +128,6 @@ _SECRET_WINDOW = (
 )
 ALLOWED: dict[str, str] = {
     f"{_AWS_ROOT}/main.tf:locals:secret_recovery_window_days": _SECRET_WINDOW,
-    f"{_AWS_ROOT}/main.tf:locals:kafka_secret_recovery_window_days": _SECRET_WINDOW,
     "terraform/environments/local/main.tf:locals:region": (
         "On-prem has no cloud region, so the region tag carries the cloud token."
     ),

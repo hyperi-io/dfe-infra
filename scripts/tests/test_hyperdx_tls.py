@@ -15,7 +15,7 @@ import subprocess
 import pytest
 import yaml
 
-from _charts import REPO_ROOT
+from _charts import REPO_ROOT, chart_dir
 from _gate import effective_env, golden, render_app
 from _weave import weave
 
@@ -100,12 +100,17 @@ def test_the_switch_off_leaves_no_end_on_tls() -> None:
 
 
 @pytest.mark.parametrize(
-    ("infra", "overlay"), [(OFF, None), (None, PROBES_OFF)], ids=["switch", "probes"]
+    ("infra", "overlay", "probe"),
+    [
+        (OFF, None, "startupProbe"),
+        *((None, {p: PROBES_OFF[p]}, p) for p in PROBES),
+    ],
+    ids=["switch", *PROBES],
 )
 def test_a_probe_on_the_other_scheme_fails_the_render(
-    infra: dict | None, overlay: dict | None
+    infra: dict | None, overlay: dict | None, probe: str
 ) -> None:
-    with pytest.raises(weave().WeaveError, match="startupProbe dials"):
+    with pytest.raises(weave().WeaveError, match=f"{probe} dials"):
         render_app(APP, *CELL, infra=infra, overlay=overlay)
 
 
@@ -139,3 +144,35 @@ def test_the_scrape_has_its_ca_with_otlp_tls_off() -> None:
         if m["name"] == volume
     ]
     assert job["tls_config"]["ca_file"] == f"{mount}/ca.crt"
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_edge_gateway_verifies_hyperdx_as_its_other_callers_do(on: bool) -> None:
+    """Plain HTTP to a TLS port, or the reverse, and the console's search never loads."""
+    (cert,) = [d for d in golden(APP, *CELL) if d["kind"] == "Certificate"]
+    (served,) = [n for n in cert["spec"]["dnsNames"] if n.endswith(".cluster.local")]
+    values = REPO_ROOT / "argocd" / "values"
+    cmd = ["helm", "template", "edge", str(chart_dir("envoy-gateway-config"))]
+    for name in ("common", "local", "edge-onprem", "profile-single"):
+        cmd += ["-f", str(values / f"{name}.yaml")]
+    for item in (
+        f"appNamespace={served.split('.')[1]}",
+        "domain=dfe.example.com",
+        f"inClusterTls.hyperdx={str(on).lower()}",
+    ):
+        cmd += ["--set", item]
+    done = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=True)
+    policies = [
+        d["spec"]
+        for d in yaml.safe_load_all(done.stdout)
+        if d
+        and d["kind"] == "BackendTLSPolicy"
+        and [t["name"] for t in d["spec"]["targetRefs"]] == [APP]
+    ]
+    if not on:
+        assert policies == []
+        return
+    (policy,) = policies
+    (ca,) = policy["validation"]["caCertificateRefs"]
+    assert (ca["kind"], ca["name"]) == ("Secret", cert["spec"]["secretName"])
+    assert policy["validation"]["hostname"] == served

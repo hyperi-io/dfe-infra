@@ -406,7 +406,7 @@ def bare_culvert(tmp_path_factory: pytest.TempPathFactory) -> Path:
     w = weave()
     chart = w.assemble(
         (CONTRACTS / "culvert.json").read_bytes(),
-        library(),
+        library("culvert"),
         tmp_path_factory.mktemp("bare-culvert"),
         version="0.0.0",
         tag="v0.0.0",

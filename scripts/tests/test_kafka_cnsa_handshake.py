@@ -64,7 +64,7 @@ def _openssl_has_cnsa2() -> bool:
     return bool(found) and (int(found[1]), int(found[2])) >= (3, 5)
 
 
-pytestmark = pytest.mark.skipif(
+needs_cnsa2 = pytest.mark.skipif(
     not _openssl_has_cnsa2(), reason="needs OpenSSL 3.5+ for ML-KEM and ML-DSA"
 )
 
@@ -142,6 +142,7 @@ def _handshakes(work: Path, names: tuple[str, ...]) -> dict[str, str]:
         server.wait(timeout=10)
 
 
+@needs_cnsa2
 @pytest.mark.parametrize("profile", sorted(CELLS))
 def test_a_cnsa2_client_handshakes_with_the_rendered_certificate(profile: str) -> None:
     spec = _certificate(profile)
@@ -155,6 +156,7 @@ def test_a_cnsa2_client_handshakes_with_the_rendered_certificate(profile: str) -
     )
 
 
+@needs_cnsa2
 def test_an_rsa_leaf_fails_the_cnsa2_handshake() -> None:
     """Strimzi's own leaf: RSA 2048 under any cluster CA."""
     spec = _certificate("scale") | {
@@ -185,7 +187,11 @@ def _java_options(profile: str) -> dict[str, dict[str, str]]:
             (broker,) = doc["spec"]["template"]["spec"]["containers"]
             env = {e["name"]: e.get("value", "") for e in broker["env"]}
             options = env.get("KAFKA_OPTS", "").split()
-            found[name] = dict(o.removeprefix("-D").split("=", 1) for o in options)
+            found[name] = dict(
+                o.removeprefix("-D").split("=", 1)
+                for o in options
+                if o.startswith("-D")
+            )
     return found
 
 

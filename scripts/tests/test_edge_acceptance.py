@@ -528,13 +528,13 @@ def _acceptance(
     seen: dict[str, object] = {}
 
     def fake_run(cmd, *, env=None, **_kwargs):
+        rc = 0
         if "run.py" in str(cmd[1]):
+            rc = runner_rc
             seen["argv"] = list(cmd)
             seen["env"] = dict(env or {})
             seen["repo_while_running"] = repo.content
-        return types.SimpleNamespace(
-            returncode=runner_rc, stdout='{"items": []}', stderr=""
-        )
+        return types.SimpleNamespace(returncode=rc, stdout='{"items": []}', stderr="")
 
     monkeypatch.setattr(dfeops, "_forward", lambda *args, **_k: forwards.append(args))
     monkeypatch.setattr(dfeops, "_forward_ready", lambda *_a, **_k: True)

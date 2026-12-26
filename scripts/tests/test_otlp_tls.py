@@ -100,6 +100,63 @@ def test_the_collector_serves_a_certificate_its_agents_verify() -> None:
     assert gnmic["tls"] == {"ca-file": "/etc/otel-tls/ca.crt"}
 
 
+FLAVOUR = "clusterTelemetry.providerLogs"
+SENDERS = {
+    "aws": (
+        f"{FLAVOUR}.flavour=aws",
+        f"{FLAVOUR}.aws.region=us-west-2",
+        f"{FLAVOUR}.aws.eksAuditLogGroup=/aws/eks/example/cluster",
+    ),
+    "rancher": (f"{FLAVOUR}.flavour=rancher",),
+}
+
+
+@pytest.mark.parametrize("flavour", sorted(SENDERS))
+def test_every_pod_mounts_the_ca_its_config_names(flavour: str) -> None:
+    """The gateway, the node agent, gnmic and the provider's own log reader."""
+    docs = _collector(*SENDERS[flavour])
+    configs = {
+        d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap"
+    }
+    (cert,) = [d for d in docs if d["kind"] == "Certificate"]
+    named = {}
+    for doc in docs:
+        if doc["kind"] not in ("Deployment", "DaemonSet"):
+            continue
+        pod = doc["spec"]["template"]["spec"]
+        text = json.dumps(
+            [
+                configs[v["configMap"]["name"]]
+                for v in pod["volumes"]
+                if v.get("configMap", {}).get("name") in configs
+            ]
+        )
+        if "/etc/otel-tls/" not in text:
+            continue
+        holding = [
+            v["name"]
+            for v in pod["volumes"]
+            if (v.get("secret") or {}).get("secretName") == cert["spec"]["secretName"]
+        ]
+        mounts = {
+            m["mountPath"]
+            for c in pod["containers"]
+            for m in c["volumeMounts"]
+            if m["name"] in holding
+        }
+        named[doc["metadata"]["name"]] = mounts
+    assert len(named) == 4, sorted(named)
+    assert set(map(frozenset, named.values())) == {frozenset({"/etc/otel-tls"})}, named
+    # An unverified sender would never notice a lost mount.
+    senders = [
+        tree["exporters"]["otlp/gateway"]["tls"]
+        for tree in _configs(docs).values()
+        if "otlp/gateway" in tree.get("exporters", {})
+    ]
+    assert len(senders) == 2, senders
+    assert {tls.get("ca_file") for tls in senders} == {"/etc/otel-tls/ca.crt"}
+
+
 def test_the_switch_off_leaves_no_end_on_tls() -> None:
     docs = _collector("inClusterTls.otlp=false", "inClusterTls.hyperdx=false")
     assert "otel-tls" not in json.dumps(docs)

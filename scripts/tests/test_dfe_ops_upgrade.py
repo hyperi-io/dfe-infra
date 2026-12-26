@@ -31,7 +31,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -5658,6 +5658,46 @@ def test_preflight_runs_the_conversion_check_with_the_operator_move(
     assert seen == [move]
 
 
+def test_preflight_names_each_check_and_hands_argo_what_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, deploy: Path
+) -> None:
+    handed: dict[str, object] = {}
+
+    def argo(*_a: object, **kwargs: object) -> tuple[bool, str]:
+        handed.update(kwargs)
+        return True, "ok"
+
+    failing = {"check_edge_label": "no label", "check_required_files": "no file"}
+    for name in (
+        "check_deploy_clean",
+        "check_cluster_reachable",
+        "check_no_kafka_rebalance",
+        "check_clickhouse_merges",
+        "check_schema_lock_quorum",
+        "check_node_capacity",
+    ):
+        monkeypatch.setattr(u, name, lambda *_a, **_k: (True, "ok"))
+    for name, why in failing.items():
+        monkeypatch.setattr(u, name, lambda *_a, why=why, **_k: (False, why))
+    monkeypatch.setattr(u, "check_argo_apps", argo)
+    checks = u.run_preflight(
+        deploy,
+        [LOADER_MOVE],
+        from_stack="1.0.0",
+        to_stack="1.1.0",
+        kubeconfig="kc",
+        accept_unhealthy=["loader"],
+    )
+    assert ("edge label set", False, "no label") in checks
+    assert (
+        "deploy repo holds the profile's required files",
+        False,
+        "no file",
+    ) in checks
+    assert handed["accept_unhealthy"] == ["loader"]
+    assert handed["moves"] == [LOADER_MOVE]
+
+
 def test_real_upgrade_order_names_the_conversion_commands() -> None:
     steps = {s.key: s for s in u.load_steps()}
     before = steps[u.STRIMZI_OPERATOR_KEY].before
@@ -6225,14 +6265,25 @@ def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
         {"target_revision": current, "kafka": "4.2.0", "metadata": "4.2-IV1"},
     )
     accepted: list[list[str]] = []
+    moved: list[Sequence[u.Move]] = []
 
     def wait(
-        *_a: object, accept_unhealthy: Collection[str] = (), **_k: object
+        *_a: object,
+        accept_unhealthy: Collection[str] = (),
+        moves: Sequence[u.Move] = (),
+        **_k: object,
     ) -> tuple[bool, str]:
         accepted.append(list(accept_unhealthy))
+        moved.append(moves)
         return True, "ok"
 
     monkeypatch.setattr(u, "wait_for_argo", wait)
+    preflight: list[object] = []
+    monkeypatch.setattr(
+        u,
+        "run_preflight",
+        lambda *_a, **kwargs: preflight.append(kwargs["accept_unhealthy"]) or [],
+    )
 
     rc = u.cmd_upgrade_apply(
         _apply_args(
@@ -6247,6 +6298,42 @@ def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
 
     assert rc == u.EXIT_OK, capsys.readouterr().err
     assert accepted == wanted
+    assert preflight == [["loader"]]
+    # An accepted app passes only on a move that replaces it.
+    assert all(moves for named, moves in zip(accepted, moved, strict=True) if named)
+
+
+@pytest.mark.parametrize("accept", [["loader"], []], ids=["accepted", "not-accepted"])
+def test_the_wait_takes_an_accepted_app_and_its_rollout_as_they_are(
+    monkeypatch: pytest.MonkeyPatch, accept: list[str]
+) -> None:
+    """Only kubectl is faked, so the flag has to reach both real checks."""
+    app = _reconciled_app("loader", None, "Synced", "Degraded")
+    app["spec"] = {"sources": [THIN_CHART]}
+    broken = _deployment("dfe-loader", available=0)
+    broken["metadata"]["annotations"] = {
+        u.TRACKING_ANNOTATION: "loader:apps/Deployment:dfe/dfe-loader"
+    }
+    rollouts = json.dumps({"items": [broken, _deployment("dfe-engine")]})
+
+    def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess:
+        if "applications.argoproj.io" in cmd:
+            return _apps(app, _reconciled_app("engine", None))
+        return _proc(0, stdout=rollouts)
+
+    monkeypatch.setattr(u, "_run", run)
+    clock = iter(range(100))
+    ok, detail = u.wait_for_argo(
+        "kc",
+        argocd_namespace="argocd",
+        timeout=3,
+        rollout_namespace="dfe",
+        accept_unhealthy=accept,
+        moves=[LOADER_MOVE],
+        sleep=lambda _seconds: None,
+        now=lambda: next(clock),
+    )
+    assert ok is bool(accept), detail
 
 
 # ---------------------------------------------------------------------------

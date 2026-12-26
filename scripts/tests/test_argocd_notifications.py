@@ -14,7 +14,6 @@ and no chart download. The engine cases skip where the argocd CLI is absent.
 """
 
 import json
-import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -32,9 +31,7 @@ TRIGGERS = ("on-health-degraded", "on-sync-failed", "on-comparison-error")
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import render_dial  # noqa: E402
 
-needs_argocd = pytest.mark.skipif(
-    shutil.which("argocd") is None, reason="argocd is not installed"
-)
+needs_argocd = pytest.mark.requires_tool("argocd")
 
 
 def _finished(minutes_ago: int) -> str:

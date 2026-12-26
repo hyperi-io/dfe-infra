@@ -561,7 +561,7 @@ def _peers(kube: list[str], pod: str) -> list[dict[str, str]]:
                 "since": handshakes.get(pubkey, "0"),
             }
         )
-    return sorted(peers, key=lambda peer: peer["name"])
+    return peers
 
 
 # --- peers --------------------------------------------------------------------

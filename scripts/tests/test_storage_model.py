@@ -782,6 +782,18 @@ def test_wait_for_async_insert_guard_catches_every_falsy_spelling() -> None:
     )
 
 
+def test_json_dates_keep_the_text_they_were_sent_as() -> None:
+    """ClickHouse's best_effort default reads an RFC 3339 string in a JSON column as a date."""
+    for mode, where in (
+        ("cluster", "date_time_input_format: basic"),
+        ("single", "<date_time_input_format>basic</"),
+    ):
+        text = yaml.safe_dump_all(
+            render("clickhouse-cluster", f"clickhouse.mode={mode}"), width=4096
+        )
+        expect(f"{mode} mode parses dates the basic way", where in text, where)
+
+
 def test_clickhouse_storage_model_guards() -> None:
     expect(
         "an unknown model is refused",

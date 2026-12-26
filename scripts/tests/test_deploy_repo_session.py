@@ -323,7 +323,7 @@ def test_a_forgejo_that_never_answers_fails_the_push_with_the_reason(
     why: str,
 ) -> None:
     checkout = tmp_path / "checkout"
-    with _route(restart_timeout=2).open(checkout) as session:
+    with _route(restart_timeout=6).open(checkout) as session:
         monkeypatch.setattr(u, "_session", session)
         (pods / "forgejo-old").unlink()
         if starting:

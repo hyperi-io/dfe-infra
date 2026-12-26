@@ -123,6 +123,8 @@ def test_only_sasl_listeners_bind_beyond_loopback(sets: tuple[str, ...]) -> None
     assert all(protocol.startswith("SASL_") for protocol in reachable.values()), (
         reachable
     )
+    # A listener named for TLS and mapped to plaintext would still take a login.
+    assert all(protocols[name] == name for name in reachable), protocols
 
 
 @pytest.mark.parametrize("provider", ["strimzi", "redpanda"])
@@ -152,6 +154,14 @@ def test_the_broker_serves_clients_on_one_port(
         ]
         named = [[(one["name"], one["port"]) for one in api] for api in apis]
         assert named == [[(protocol, port)], [(protocol, port)]]
+        # rpk turns TLS on in a line of its own, whatever the listener is called.
+        tls = [
+            json.loads(line.split("'")[1])
+            for line in container["args"][0].splitlines()
+            if "kafka_api_tls '" in line
+        ]
+        on = [[(one["name"], one["enabled"]) for one in entry] for entry in tls]
+        assert on == ([[(protocol, True)]] if sets else []), tls
     else:
         properties = kafka_properties(sets)
         assert set(listeners(properties)) == {protocol, "CONTROLLER"}
@@ -166,7 +176,17 @@ def test_strimzi_drops_its_plain_listener_with_a_ca(
 ) -> None:
     docs = single("strimzi", ("kafka.mode=cluster", *sets))
     (kafka,) = [d for d in docs if d["kind"] == "Kafka"]
-    assert [one["name"] for one in kafka["spec"]["kafka"]["listeners"]] == names
+    served = kafka["spec"]["kafka"]["listeners"]
+    assert [one["name"] for one in served] == names
+    assert {one["name"]: one["tls"] for one in served}["tls"] is True
+
+
+def test_a_redpanda_cluster_serves_clients_over_tls_with_a_ca() -> None:
+    docs = single("redpanda", ("kafka.mode=cluster", *TLS))
+    (cluster,) = [d for d in docs if d["kind"] == "Redpanda"]
+    assert (
+        cluster["spec"]["clusterSpec"]["listeners"]["kafka"]["tls"]["enabled"] is True
+    )
 
 
 @pytest.mark.parametrize("sets", BROKER_TLS)
