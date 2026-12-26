@@ -138,7 +138,9 @@ flowchart LR
 
 Change the deploy repo, never the live object. Argo CD puts a hand edit back.
 
-- An app's own setting goes under `config:` in its values file, such as `values/dfe-loader-default-values.yaml`. That file has the last word and becomes the app's config file.
+- An app's own setting goes under `config:` in its values file, such as `values/dfe-loader-default-values.yaml`. That file is the last one read and becomes the app's config file.
+- `configOverrides:` beats `config:` key by key, whichever file each is in. The platform's own files use it for the keys that go with a tier, such as the receiver's `loader.transport`, so put your value for one of those under `configOverrides:` too.
+- The few values Argo CD takes from the cluster secret beat every file, an external ClickHouse's `host` and `port` among them. Change those in the dial or the bootstrap settings.
 - Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file, so a `config:` entry for one does nothing. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
 - An engine setting goes under `extraEnv:` in the engine's values file.
 
@@ -334,4 +336,4 @@ Four kinds of edit don't last:
 | The engine's rendered file on Compose | Rewritten by the engine |
 | `env/*.custom.env` on Compose | Rewritten by the engine |
 
-Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits, and [state and repositories](https://github.com/hyperi-io/dfe-infra/blob/main/docs/deployment/state-and-repos.md) says who writes what.
+Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits, and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.

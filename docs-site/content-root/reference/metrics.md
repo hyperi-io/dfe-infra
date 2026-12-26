@@ -38,6 +38,8 @@ FROM (
   SELECT ServiceName, MetricName, MetricDescription, TimeUnix FROM dfe.otel_metrics_gauge
   UNION ALL
   SELECT ServiceName, MetricName, MetricDescription, TimeUnix FROM dfe.otel_metrics_sum
+  UNION ALL
+  SELECT ServiceName, MetricName, MetricDescription, TimeUnix FROM dfe.otel_metrics_histogram
 )
 WHERE TimeUnix > now() - INTERVAL 1 HOUR
 GROUP BY ServiceName, MetricName

@@ -614,6 +614,27 @@ def fail_scope(content: Path, named: Iterable[str]) -> set[str]:
     return scope
 
 
+def library_pages(content: Path) -> dict[str, tuple[str, ...]]:
+    """Each listed build's directories read at a library's newest release, which no stack pins.
+
+    Args:
+        content: A tree aggregate.py wrote, holding site.json.
+
+    Returns:
+        build -> the page prefixes.
+    """
+    site = json.loads((content / aggregate.SITE_FILE).read_text(encoding="utf-8"))
+    return {
+        build["name"]: tuple(
+            f"{member['path']}/"
+            for member in build["members"]
+            if member["name"] in site.get("own_search", [])
+        )
+        for build in site["builds"]
+        if build["listed"]
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Gate the assembled pages, or the files named.
 
@@ -680,6 +701,12 @@ def main(argv: list[str] | None = None) -> int:
             handle.write("\n".join(summary) + "\n")
     # A finding with no build (the copy files, a named file) holds for every build.
     in_scope = [f for f in findings if scope is None or not f.build or f.build in scope]
+    if scope is not None:
+        # A library release changes these with no commit here, and the report still lists them.
+        moving = library_pages(args.content)
+        in_scope = [
+            f for f in in_scope if not f.page.startswith(moving.get(f.build, ()))
+        ]
     if any(finding.rule in fail_on for finding in in_scope):
         return 1
     return 1 if new and not args.report_only else 0
