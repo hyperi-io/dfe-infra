@@ -21,7 +21,7 @@ a map keyed by name, or as a comma-separated scalar ``split_list`` splits.
 
 Two values a line can carry: quoted, where only what is inside the quotes counts
 (so ``key: "" # note`` is empty), and unquoted, where a trailing `` # comment``
-is stripped.
+is stripped. A key with a comment and no value opens a map, as a bare ``key:`` does.
 
 Duplicate keys inside one map RAISE rather than silently overwrite. These files
 are sizing tables, and a second ``value:`` quietly winning is how a wrong number
@@ -29,8 +29,8 @@ ships -- dfe-core carried a duplicated ``max_replica_memory_gb`` for exactly tha
 reason. Callers that must tolerate one pass ``allow_duplicate_keys=True``.
 
 A Helm values file is outside the subset: it carries lists and flow
-collections. ``walk_keys`` reads one by indentation instead, and ``keys_under``
-and ``value_at`` answer the two questions the ops scripts ask of it.
+collections. ``walk_keys`` reads one by indentation instead. ``keys_under``,
+``value_at`` and ``values_tree`` answer what the ops scripts ask of it.
 
     door = value_at(text, ("exposure", "groups", "ingest", "door"))
 """
@@ -82,6 +82,9 @@ def parse(
         while len(stack) > 1 and stack[-1][1] >= indent:
             stack.pop()
         parent = stack[-1][0]
+        bare_key, _, rest = line.partition(": ")
+        if rest.lstrip().startswith("#"):
+            line = f"{bare_key}:"
         if ": " in line:
             key, value = line.split(": ", 1)
             _place(
@@ -212,6 +215,28 @@ def value_at(text: str, path: Sequence[str]) -> str | None:
     )
 
 
+def values_tree(text: str) -> dict[str, object]:
+    """Nest what `walk_keys` reads, for a caller that asks many questions of one file.
+
+    Args:
+        text: The values file's body.
+
+    Returns:
+        A dict for each key with keys under it, and an empty string for a key
+        with neither a value nor keys.
+    """
+    root: dict[str, object] = {}
+    for path, value in walk_keys(text):
+        node = root
+        for step in path[:-1]:
+            child = node.get(step)
+            if not isinstance(child, dict):
+                child = node[step] = {}
+            node = child
+        node[path[-1]] = value
+    return root
+
+
 def _scalar(raw: str) -> str:
     """One inline value: inside the quotes when quoted, else up to a `` #`` comment."""
     value = raw.strip()
@@ -219,7 +244,7 @@ def _scalar(raw: str) -> str:
         quote = value[0]
         end = value.find(quote, 1)
         return value[1:end] if end != -1 else value[1:]
-    return value.split(" #", 1)[0].strip()
+    return "" if value.startswith("#") else value.split(" #", 1)[0].strip()
 
 
 def _place(

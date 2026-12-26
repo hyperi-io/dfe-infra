@@ -93,7 +93,7 @@ def test_every_recorded_digest_has_an_annotation() -> None:
     leaves a pin that refresh-digests silently never checks.
     """
     text = (REPO_ROOT / "versions.yaml").read_text(encoding="utf-8")
-    _, pins = stack.stack_pins(stack.parse_simple_yaml(text), None)
+    _, pins = stack.stack_pins(stack.yaml_subset.parse(text), None)
     recorded = set(pins.get("services-digests", {}))
     annotated = set(stack.annotated_images(text))
     missing = sorted(recorded - annotated)
@@ -111,7 +111,7 @@ def test_every_app_digest_has_a_tag_verify_can_resolve() -> None:
     called a correct pin "(tag not found)".
     """
     text = (REPO_ROOT / "versions.yaml").read_text(encoding="utf-8")
-    _, pins = stack.stack_pins(stack.parse_simple_yaml(text), None)
+    _, pins = stack.stack_pins(stack.yaml_subset.parse(text), None)
     missing = stack.untagged_digests(pins)
     expect(
         "every digests: key has a tag to resolve", not missing, f"missing: {missing}"
@@ -1936,7 +1936,7 @@ def test_a_cut_stamps_the_git_ref_that_ran_it() -> None:
         tmp = Path(td)
         rc = _cut_into(tmp, lambda org, repo, ref="main": _NEW_SHA)
         expect("the cut writes the file", rc == 0, f"exit {rc}")
-        root = stack.parse_simple_yaml(
+        root = stack.yaml_subset.parse(
             (tmp / "versions.yaml").read_text(encoding="utf-8")
         )
         content = root["stacks"]["9.9.0-rc.3"]["content"]
@@ -2193,7 +2193,7 @@ def test_cut_repoints_previous_at_the_stack_it_was_cut_from() -> None:
         rc = _cut_into(tmp, lambda org, repo, ref="main": _OLD_SHA)
 
         expect("the cut writes the file", rc == 0, f"exit {rc}")
-        root = stack.parse_simple_yaml(
+        root = stack.yaml_subset.parse(
             (tmp / "versions.yaml").read_text(encoding="utf-8")
         )
         cut = root["stacks"].get("9.9.0-rc.3", {}).get("stack", {})
@@ -2273,7 +2273,7 @@ def test_a_cut_names_the_release_a_recut_source_sits_beside() -> None:
             label = f"a cut from {source} as {version}"
             expect(f"{label} writes the file", rc == 0, f"exit {rc}")
             text = (tmp / "versions.yaml").read_text(encoding="utf-8")
-            stacks = stack.parse_simple_yaml(text)["stacks"]
+            stacks = stack.yaml_subset.parse(text)["stacks"]
             cut = stacks.get(version, {}).get("stack", {})
             expect(
                 f"{label} declares previous {want}",
@@ -2301,7 +2301,7 @@ def _edge_root(gates: str = "") -> dict:
         + _stack_block("9.9.1", "release", "9.9.1-rc.1,9.9.0")
         + ("    gates:\n" + gates if gates else "")
     )
-    return stack.parse_simple_yaml(text)
+    return stack.yaml_subset.parse(text)
 
 
 def _with_root(root: dict, call, refuse: bool = False) -> tuple[int, str]:
@@ -2357,7 +2357,7 @@ def test_a_release_cut_through_its_candidates_derives_an_edge_from_the_last_rele
     import argparse
     import json
 
-    root = stack.parse_simple_yaml(
+    root = stack.yaml_subset.parse(
         'current: "9.9.2-rc.1"\nstacks:\n'
         + _stack_block("9.9.0", "release", "")
         + _stack_block("9.9.1-rc.1", "rc", "9.9.0")
@@ -2507,7 +2507,7 @@ def test_a_cut_keeps_the_name_within_its_version() -> None:
         rc = _cut_into(tmp, lambda org, repo, ref="main": _OLD_SHA, fixture=named)
         expect("the cut writes the file", rc == 0, f"exit {rc}")
         text = (tmp / "versions.yaml").read_text(encoding="utf-8")
-        stacks = stack.parse_simple_yaml(text)["stacks"]
+        stacks = stack.yaml_subset.parse(text)["stacks"]
         source, cut = stacks["9.9.0-rc.2"], stacks["9.9.0-rc.3"]
         expect("the source keeps its name", source.get("name") == "Richie Benaud", "")
         expect(
@@ -2671,7 +2671,7 @@ def test_a_cut_repins_each_thin_chart_at_the_version_its_tag_names() -> None:
         {("charts/an-app", "3.0.0"): "sha256:chart-three"}
     )
     expect("the cut writes the file", refusal is None, f"{refusal}")
-    cut = stack.parse_simple_yaml(text)["stacks"]["9.9.0-rc.3"]
+    cut = stack.yaml_subset.parse(text)["stacks"]["9.9.0-rc.3"]
     expect("the app tag moved", cut["apps"]["an-app"] == "v3.0.0", f"{cut['apps']}")
     expect(
         "its chart digest moved with it",
@@ -2696,7 +2696,7 @@ def test_a_cut_repins_each_thin_chart_at_the_version_its_tag_names() -> None:
     )
     expect(
         "the source stack keeps the chart it shipped",
-        stack.parse_simple_yaml(text)["stacks"]["9.9.0-rc.2"]["chart-digests"]["an-app"]
+        stack.yaml_subset.parse(text)["stacks"]["9.9.0-rc.2"]["chart-digests"]["an-app"]
         == "sha256:chart-two",
         text,
     )
@@ -2791,7 +2791,7 @@ def test_a_withdrawn_stack_is_a_source_and_never_a_target() -> None:
     import io
     import json
 
-    root = stack.parse_simple_yaml(_WITHDRAWN_FIXTURE)
+    root = stack.yaml_subset.parse(_WITHDRAWN_FIXTURE)
     expect(
         "the chain leaves the withdrawn stack out",
         stack.upgrade_targets(root) == ["9.9.1-rc.1", "9.9.1-rc.2"],
@@ -2967,7 +2967,7 @@ def _graph_of(text: str) -> dict:
     import json
 
     original = stack.load_root
-    stack.load_root = lambda tag=None: stack.parse_simple_yaml(text)
+    stack.load_root = lambda tag=None: stack.yaml_subset.parse(text)
     try:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -3034,8 +3034,8 @@ def test_a_cut_from_a_withdrawn_stack_is_standard_support() -> None:
         )
         expect(
             f"with {label} the new stack is an upgrade target",
-            "9.9.1-rc.3" in stack.upgrade_targets(stack.parse_simple_yaml(text)),
-            f"{stack.upgrade_targets(stack.parse_simple_yaml(text))}",
+            "9.9.1-rc.3" in stack.upgrade_targets(stack.yaml_subset.parse(text)),
+            f"{stack.upgrade_targets(stack.yaml_subset.parse(text))}",
         )
         expect(
             f"with {label} the withdrawn stack keeps its own record",
@@ -3081,7 +3081,7 @@ def test_replace_withdrawn_recuts_the_release_under_its_own_name() -> None:
     expect("the cut writes the file", refusal is None, f"{refusal}")
     if refusal is not None:
         return
-    root = stack.parse_simple_yaml(text)
+    root = stack.yaml_subset.parse(text)
     blocks = re.findall(r"^  ([0-9][A-Za-z0-9_.-]*):\s*$", text, re.MULTILINE)
     expect(
         "one 9.9.1 block, the new one, last in the file",
@@ -3715,7 +3715,7 @@ def _committed_rule(rule_id: str) -> str:
     """One rule from the current stack's constraints file, as constraints text."""
     _, pins = stack.stack_pins(stack.load_root(), None)
     text = (REPO_ROOT / pins["constraints"]).read_text(encoding="utf-8")
-    body = stack.parse_simple_yaml(text)["rules"][rule_id]
+    body = stack.yaml_subset.parse(text)["rules"][rule_id]
     return f"  {rule_id}:\n" + "".join(
         f'    {key}: "{value}"\n' for key, value in body.items()
     )
@@ -4066,7 +4066,7 @@ def test_record_gate_writes_an_entry_release_gate_then_accepts() -> None:
     )
     refusal, after = _record_gate(text, "hotfix-minimum")
     expect("the gate is recorded", refusal is None, f"{refusal}")
-    entry = stack.parse_simple_yaml(after)["stacks"]["9.9.9"]["gates"][
+    entry = stack.yaml_subset.parse(after)["stacks"]["9.9.9"]["gates"][
         "hotfix-minimum-1"
     ]
     expect(
@@ -4077,14 +4077,14 @@ def test_record_gate_writes_an_entry_release_gate_then_accepts() -> None:
     )
     expect(
         "and the next stack is untouched",
-        "gates" not in stack.parse_simple_yaml(after)["stacks"]["9.9.8"],
+        "gates" not in stack.yaml_subset.parse(after)["stacks"]["9.9.8"],
         after,
     )
     block = after.split("  9.9.9:\n", 1)[1].split("\n  9.9.8:", 1)[0]
     rc, out = _run_release_gate(block, _BOTH_ARCHES)
     expect("release-gate accepts the recorded gate", rc == 0, f"exit {rc}\n{out}")
     refusal, again = _record_gate(after, "hotfix-minimum", result="fail")
-    gates = stack.parse_simple_yaml(again)["stacks"]["9.9.9"]["gates"]
+    gates = stack.yaml_subset.parse(again)["stacks"]["9.9.9"]["gates"]
     expect(
         "a second run gets its own entry",
         refusal is None and set(gates) == {"hotfix-minimum-1", "hotfix-minimum-2"},
@@ -4100,7 +4100,7 @@ def test_record_gate_writes_an_entry_release_gate_then_accepts() -> None:
         ),
     )
     refusal, appended = _record_gate(commented, "hotfix-minimum")
-    gates = stack.parse_simple_yaml(appended)["stacks"]["9.9.9"]["gates"]
+    gates = stack.yaml_subset.parse(appended)["stacks"]["9.9.9"]["gates"]
     expect(
         "a commented gates header still takes the next entry",
         refusal is None and set(gates) == {"hotfix-minimum-1", "hotfix-minimum-2"},
@@ -4131,7 +4131,7 @@ def test_record_gate_writes_an_upgrade_gate_for_a_declared_edge_only() -> None:
             f"{label}: refused", refusal is not None and says in refusal, f"{refusal}"
         )
     refusal, after = _record_gate(text, "upgrade", frm="9.9.8")
-    v = stack.parse_simple_yaml(after)["stacks"]["9.9.9"]
+    v = stack.yaml_subset.parse(after)["stacks"]["9.9.9"]
     expect(
         "a declared edge is recorded with its FROM",
         refusal is None and v["gates"]["upgrade-1"]["from"] == "9.9.8",
@@ -4240,7 +4240,7 @@ def _hotfix_cut(
 def test_a_hotfix_cut_moves_only_the_hotfix_and_records_why() -> None:
     refusal, text = _hotfix_cut(["app-a=v1.1.1"], "CVE-2026-0001")
     expect("the hotfix cut writes", refusal is None, f"{refusal}")
-    cut = stack.parse_simple_yaml(text)["stacks"].get("9.9.2", {})
+    cut = stack.yaml_subset.parse(text)["stacks"].get("9.9.2", {})
     expect(
         "app-a moves to the hotfix and its digest",
         cut.get("apps", {}).get("app-a") == "v1.1.1"
@@ -4385,7 +4385,7 @@ def _cloud_root(
         + block(name, app, ami, "sha256:new")
         + charts
     )
-    return stack.parse_simple_yaml(text)
+    return stack.yaml_subset.parse(text)
 
 
 _DEPLOYING = {
@@ -4848,7 +4848,7 @@ def test_cloud_baseline_is_the_newest_passing_cloud_gate_at_or_below_the_stack()
             "9.9.9-rc.1",
         ),
     ):
-        root = stack.parse_simple_yaml("schema: 2\nstacks:\n" + "".join(stacks))
+        root = stack.yaml_subset.parse("schema: 2\nstacks:\n" + "".join(stacks))
         got = stack.cloud_baseline(root, "9.9.9")
         expect(f"{label}: {want}", got == want, f"got {got}")
     expect(
@@ -4912,7 +4912,7 @@ def test_release_gate_finds_its_cloud_baseline_when_given_none() -> None:
 def test_record_gate_writes_a_cloud_gate_the_baseline_then_finds() -> None:
     text = 'schema: 2\ncurrent: "9.9.9"\nstacks:\n' + _cloud_stack("9.9.9")
     refusal, after = _record_gate(text, "cloud")
-    root = stack.parse_simple_yaml(after)
+    root = stack.yaml_subset.parse(after)
     entry = root["stacks"]["9.9.9"]["gates"].get("cloud-1", {})
     expect(
         "the cloud gate names every pinned digest",

@@ -461,7 +461,7 @@ def test_expected_fail_a_rendered_image_missing_from_the_tables_is_caught() -> N
 
 
 def test_default_image_ref_reads_repository_and_tag() -> None:
-    values = arch.dfe_stack.parse_simple_yaml(
+    values = arch.yaml_subset.values_tree(
         "dex:\n  enabled: true\n  image:\n    repository: ghcr.io/dexidp/dex\n    tag: v2.45.1\n"
     )
     ref = arch.default_image_ref([values], ("dex", "image"), None)
@@ -474,7 +474,7 @@ def test_default_image_ref_reads_repository_and_tag() -> None:
 
 def test_an_unset_tag_takes_the_app_version_where_the_template_does() -> None:
     # An empty `tag:` parses as a map, not a string, so it must read as unset.
-    values = arch.dfe_stack.parse_simple_yaml(
+    values = arch.yaml_subset.values_tree(
         "frrk8s:\n  image:\n    repository: quay.io/metallb/frr-k8s\n    tag:\n    pullPolicy:\n"
     )
     ref = arch.default_image_ref([values], ("frrk8s", "image"), "v0.0.25")

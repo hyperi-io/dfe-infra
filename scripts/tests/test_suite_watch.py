@@ -119,7 +119,7 @@ def build_graph() -> dict:
 
 
 def build_versions() -> dict:
-    return suite_watch.parse_simple_yaml(VERSIONS)
+    return suite_watch.yaml_subset.parse(VERSIONS)
 
 
 class Args:

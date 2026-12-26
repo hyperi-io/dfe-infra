@@ -32,9 +32,8 @@ CI installs Helm only through .github/actions/helm, which reads toolbox.helm at
 run time, so the check fails a literal Helm version there and a workflow that
 installs Helm any other way.
 
-No third-party deps required: versions.yaml and the structured files are parsed
-with a tiny purpose-built reader (the values we check are all simple
-`key: "value"` lines), so this runs on a bare CI image without PyYAML.
+scripts/yaml_subset.py reads versions.yaml and the constraints file, so this runs
+on a bare CI image without PyYAML.
 """
 
 from __future__ import annotations
@@ -54,37 +53,13 @@ VERSIONS_FILE = REPO_ROOT / "versions.yaml"
 # Imported by path so `python3 scripts/check_versions_drift.py` works from any cwd.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import version_range  # noqa: E402
+import yaml_subset  # noqa: E402
 
 
-def _parse_nested(text: str) -> dict:
-    """Indent-aware parse of the versions.yaml subset (nested maps of scalars).
-
-    Same reader as scripts/dfe-stack -- handles the nested `stacks:` shape to
-    arbitrary depth. No PyYAML (runs on a bare CI image).
-    """
-    root: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, root)]
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        m = re.match(
-            r'^([A-Za-z0-9_.-]+):\s*(?:"([^"]*)"|([^#]*?))?\s*(?:#.*)?$', raw.strip()
-        )
-        if not m:
-            continue
-        key, quoted = m.group(1), m.group(2)
-        value = quoted if quoted is not None else (m.group(3) or "").strip()
-        while stack and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if value == "" and quoted is None:
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = value
-    return root
+def _versions() -> dict:
+    """versions.yaml, parsed."""
+    text = VERSIONS_FILE.read_text(encoding="utf-8")
+    return yaml_subset.parse(text, source=VERSIONS_FILE.name)
 
 
 def load_versions(stack: str | None = None) -> dict[str, str]:
@@ -103,7 +78,7 @@ def load_versions(stack: str | None = None) -> dict[str, str]:
     deployment.example.yaml already reads that key, and what that file SHOULD
     say is exactly "the stack being audited", default or overridden.
     """
-    root = _parse_nested(VERSIONS_FILE.read_text())
+    root = _versions()
     current = root.get("current")
     stacks = root.get("stacks", {})
     selected = stack or current
@@ -1346,7 +1321,7 @@ def stacks_needing_pending_mirrors() -> list[str]:
     Each one would start failing its own check the moment the list is deleted,
     which is exactly what PENDING_MIRRORS exists to stop.
     """
-    stacks = _parse_nested(VERSIONS_FILE.read_text()).get("stacks", {})
+    stacks = _versions().get("stacks", {})
     needing = []
     for stack in stacks:
         versions = load_versions(stack)
@@ -1563,7 +1538,7 @@ def dead_guards(versions: dict[str, str], stack: str) -> list[str]:
     SELECTED stack id (from `load_versions`'s `pointers.current`), so this
     follows `--stack` rather than always reading the block `current` points at.
     """
-    root = _parse_nested(VERSIONS_FILE.read_text())
+    root = _versions()
     block = root.get("stacks", {}).get(stack, {})
     rel = block.get("constraints") if isinstance(block, dict) else None
     if not rel:
@@ -1573,7 +1548,8 @@ def dead_guards(versions: dict[str, str], stack: str) -> list[str]:
         return [f"  [config]  constraints file not found: {rel}"]
 
     problems = []
-    rules = _parse_nested(path.read_text()).get("rules", {})
+    text = path.read_text(encoding="utf-8")
+    rules = yaml_subset.parse(text, source=rel).get("rules", {})
     for rule_id, body in rules.items():
         if not isinstance(body, dict):
             continue
@@ -1716,11 +1692,7 @@ def main(argv: list[str] | None = None) -> int:
     versions = load_versions(args.stack)
     stack = versions["pointers.current"]
 
-    if (
-        fix
-        and args.stack
-        and args.stack != _parse_nested(VERSIONS_FILE.read_text()).get("current")
-    ):
+    if fix and args.stack and args.stack != _versions().get("current"):
         raise SystemExit(
             f"--fix WRITES the tree, and the tree mirrors `current`; refusing to "
             f"propagate stack {args.stack!r} over it. Audit another stack read-only "

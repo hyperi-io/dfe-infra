@@ -49,10 +49,7 @@ network. The ``gh`` transport and the label manifest read are the only code that
 outside world.
 """
 
-import functools
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import re
 import time
@@ -63,14 +60,13 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from itertools import chain, groupby
 from pathlib import Path
-from types import ModuleType
 from urllib.parse import quote
+
+import yaml_subset
 
 from dfe_suite.graph import in_edges
 from dfe_suite.proc import CommandTimeoutError, FleetError
 from dfe_suite.proc import run as run_command
-
-DFE_STACK = Path(__file__).resolve().parent.parent / "dfe-stack"
 
 # Seconds one gh call may take when the caller sets none; the cascade's gh_timeout_seconds
 # sets it for a run.
@@ -529,20 +525,8 @@ class BridgeAlert:
 # ---------------------------------------------------------------------------
 
 
-@functools.cache
-def _dfe_stack() -> ModuleType:
-    """Import the extensionless scripts/dfe-stack, for its versions.yaml reader."""
-    loader = importlib.machinery.SourceFileLoader("dfe_stack", str(DFE_STACK))
-    spec = importlib.util.spec_from_loader("dfe_stack", loader)
-    if spec is None:
-        raise FleetError(f"cannot load {DFE_STACK}")
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
 def read_versions(path: Path) -> dict:
-    """Parse versions.yaml with dfe-stack's own reader, so the two never disagree.
+    """Parse versions.yaml.
 
     Args:
         path: The versions.yaml to read.
@@ -551,13 +535,12 @@ def read_versions(path: Path) -> dict:
         The parsed tree: top-level pointers plus ``stacks``.
 
     Raises:
-        FleetError: If the file cannot be read.
+        FleetError: If the file cannot be read or parsed.
     """
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+        return yaml_subset.parse(path.read_text(encoding="utf-8"))
+    except (OSError, yaml_subset.YamlSubsetError) as exc:
         raise FleetError(f"cannot read {path}: {exc}") from exc
-    return _dfe_stack().parse_simple_yaml(text)
 
 
 def stack_name(root: dict, pointer: str) -> str:

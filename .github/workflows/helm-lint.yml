@@ -127,6 +127,7 @@ jobs:
             scripts/dfe-weave
             scripts/check_versions_drift.py
             scripts/version_range.py
+            scripts/yaml_subset.py
             argocd/appsets/layer2-apps.yaml
             argocd/appsets/layer2-edge.yaml
             argocd/values/**

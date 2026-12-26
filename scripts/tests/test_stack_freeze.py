@@ -94,7 +94,7 @@ def _block(text: str, stack: str) -> str | None:
 
 def _stacks() -> list[str]:
     text = (REPO_ROOT / "versions.yaml").read_text(encoding="utf-8")
-    return list(dfe.parse_simple_yaml(text).get("stacks", {}))
+    return list(dfe.yaml_subset.parse(text).get("stacks", {}))
 
 
 def _released() -> list[str]:
@@ -196,7 +196,7 @@ def _equals_tag_bar_recut(stack: str, at_tag: str, now: str) -> bool:
         return False
     declared = [version.strip() for version in old[2].split(",") if version.strip()]
     allowed = _recut_rewrites(
-        declared, stack, dfe.parse_simple_yaml(at_tag), dfe.parse_simple_yaml(now)
+        declared, stack, dfe.yaml_subset.parse(at_tag), dfe.yaml_subset.parse(now)
     )
     return new[2] in allowed
 
@@ -304,7 +304,7 @@ def _versions(previous: str, support: str = "withdrawn", rc1: str = "standard") 
 def _after_recut(text: str, gone: str) -> str:
     """`text` as dfe-stack's own `_drop_withdrawn` leaves it, with `gone` cut again as standard."""
     lines = text.splitlines(keepends=True)
-    dfe._drop_withdrawn(lines, dfe.parse_simple_yaml(text), gone)
+    dfe._drop_withdrawn(lines, dfe.yaml_subset.parse(text), gone)
     return "".join(lines) + _RECUT.replace("9.9.0:", f"{gone}:", 1)
 
 
