@@ -209,7 +209,7 @@ def find_tunnel(
         in_pod(kube, pod, "printenv", f"CULVERT_{name}").strip()
         for name in ("SERVER_CN", "PUSH_ROUTES", "ALLOWED_DESTINATIONS")
     )
-    if f":{overlay.GRPC_PORT}/tcp" not in allowed:
+    if not reaches(allowed, overlay.GRPC_PORT):
         raise SuiteError(f"{pod} started before its clients could reach 6000")
     destination = destination_for(receiver, routes) if receiver else ""
     if not destination:
@@ -220,6 +220,15 @@ def find_tunnel(
         if where:
             closed[label] = (where, port)
     return Tunnel(pod, server, address, destination, receiver, closed)
+
+
+def reaches(allowed: str, port: int) -> bool:
+    """Whether culvert's allowed destinations open *port* over TCP, a bare CIDR opening every one."""
+    entries = [entry.strip() for entry in allowed.split(",") if entry.strip()]
+    return any(
+        entry.endswith(f":{port}/tcp") or not entry.endswith(("/tcp", "/udp"))
+        for entry in entries
+    )
 
 
 def in_pod(kube: list[str], pod: str, *argv: str) -> str:
@@ -319,7 +328,8 @@ def isolated(one: hub.Appliance, other: hub.Appliance) -> tuple[bool, str]:
         )
     if other.connects(address, CONSOLE_PORT):
         return False, f"{other.name} reached {address}:{CONSOLE_PORT}"
-    return True, f"{address}:{CONSOLE_PORT} is closed to the other appliance"
+    route = other.route(address)
+    return True, f"{address}:{CONSOLE_PORT} is closed to the other, sent by {route}"
 
 
 def killed(

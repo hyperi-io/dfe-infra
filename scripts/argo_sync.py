@@ -39,8 +39,9 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr)
 
 
-def _last_line(text: str) -> str:
-    lines = [line for line in text.splitlines() if line.strip()]
+def last_line(text: str) -> str:
+    """Return the last line of *text* that says anything."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
 
 
@@ -101,7 +102,7 @@ def tracked_repos(
         kube, ["-n", namespace, "get", "secret", CLUSTER_SECRET], env
     )
     if rc != 0:
-        return [], _last_line(err) or f"kubectl exited {rc}"
+        return [], last_line(err) or f"kubectl exited {rc}"
     annotations = (doc.get("metadata") or {}).get("annotations") or {}
     return [
         normalise_repo(annotations[key])
@@ -181,7 +182,7 @@ def hard_refresh(
         env,
     )
     if rc != 0:
-        return rc, 0, _last_line(err) or _last_line(out)
+        return rc, 0, last_line(err) or last_line(out)
     return 0, len([line for line in out.splitlines() if line.strip()]), ""
 
 

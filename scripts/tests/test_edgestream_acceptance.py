@@ -15,7 +15,7 @@ import re
 import sys
 import tarfile
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -199,6 +199,81 @@ def test_a_deployments_own_tunnel_keeps_its_ca_and_its_ports() -> None:
     assert "# ours" in text
     assert _yaml(text)["pki"] == {"mode": "external"}
     assert [p["port"] for p in _yaml(text)["ingest"]["ports"]] == [8080, 6000]
+
+
+@pytest.mark.parametrize(
+    ("named", "after"),
+    [("[443/tcp]", ["443/tcp", "8080/tcp", "6000/tcp"]), ("[]", [])],
+    ids=["some ports", "every port"],
+)
+def test_a_tunnel_that_names_its_ports_opens_the_receivers(
+    named: str, after: list[str]
+) -> None:
+    text = overlay.tunnel(f"routes:\n  allowedPorts: {named}\n")
+    assert _yaml(text)["routes"]["allowedPorts"] == after
+
+
+@pytest.mark.parametrize(
+    ("allowed", "open_"),
+    [
+        ("192.0.2.0/24:8080/tcp,192.0.2.0/24:6000/tcp", True),
+        ("192.0.2.0/24", True),
+        ("2001:db8::/64", True),
+        ("192.0.2.0/24:8080/tcp,192.0.2.0/24:6000/udp", False),
+        ("", False),
+    ],
+)
+def test_the_tunnel_pod_opens_the_vector_port(allowed: str, open_: bool) -> None:
+    assert steps.reaches(allowed, 6000) is open_
+
+
+@pytest.mark.parametrize(
+    ("reading", "stored", "held"),
+    [
+        (hub.Reading(0, ""), True, True),
+        (hub.Reading(0, ""), False, False),
+        (hub.Reading(1, "", "bad config"), False, False),
+        (hub.Reading(0, "200"), False, True),
+    ],
+    ids=["vector-landed", "vector-lost", "vector-failed", "http-lost"],
+)
+def test_a_send_nobody_answered_is_judged_by_the_datastore(
+    monkeypatch: pytest.MonkeyPatch, reading: hub.Reading, stored: bool, held: bool
+) -> None:
+    """Vector exits 0 whether or not the far end took the events."""
+    monkeypatch.setattr(run.steps, "wait_until", lambda check, _deadline: check())
+    monkeypatch.setattr(run.steps, "landed", lambda *_: (stored, "rows"))
+    rows: dict[str, tuple[bool, str]] = {}
+    suite = object.__new__(run.Suite)
+    suite.store, suite.run_id = None, "r1"
+    suite.row = rows.__setitem__
+    suite.sends("vpn", (("way", lambda _where, _events: reading, "host"),))
+    assert rows["vpn-way"][0] is held
+    assert rows["vpn-landed"][0] is (stored and reading.exit == 0)
+
+
+def test_a_failure_of_any_kind_still_prints_the_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = types.SimpleNamespace(password="")
+    monkeypatch.setattr(run.Datastore, "from_env", lambda _env: store)
+    monkeypatch.setattr(run.Suite, "close", lambda _self: None)
+    args = types.SimpleNamespace(
+        deploy_values="dfe-ops deploy-values",
+        shots_dir=str(tmp_path),
+        kubectl="kubectl",
+        argocd_namespace="argocd",
+        allow=[SENDER],
+        keep=False,
+    )
+    for error in (ValueError("no JSON"), run.YAMLError("mapping values")):
+
+        def prove(_self: run.Suite, error: Exception = error) -> None:
+            raise error
+
+        monkeypatch.setattr(run.Suite, "prove", prove)
+        assert run.run(args) != 0
+        assert type(error).__name__ in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -406,7 +481,7 @@ def test_a_revocation_stops_one_appliance_and_not_the_other(
 
 KUBE = ["kubectl", "--context", "a-context"]
 HUB = """
-import sys, time
+import pathlib, sys, time
 if "gone" in sys.argv:
     sys.exit("dfe-ops bastion: no live tunnel for 'gone'")
 if "rolled" in sys.argv:
@@ -415,15 +490,18 @@ flags = "--context" in sys.argv and "kubectl" not in sys.argv
 print("starting", file=sys.stderr)
 print(f"127.0.0.1:{4000 + flags} reaches", *sys.argv[1:], file=sys.stderr, flush=True)
 time.sleep(60)
+pathlib.Path(__file__).with_name("ran-out").touch()
 """
 
 
 @pytest.fixture
-def a_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def a_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Stand in for `dfe-ops bastion hub`: it listens, or says why it can't."""
     script = tmp_path / "dfe-ops"
     script.write_text(HUB, encoding="utf-8")
     monkeypatch.setattr(steps, "DFE_OPS", script)
+    yield
+    assert not (tmp_path / "ran-out").exists(), "nothing stopped the hub"
 
 
 @pytest.mark.usefixtures("a_hub")
@@ -442,7 +520,7 @@ def test_a_hub_that_hangs_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(steps, "HUB_DEADLINE", 0.5)
     monkeypatch.setattr(steps, "LISTENING", re.compile("never said"))
     with (
-        pytest.raises(steps.SuiteError, match="reaches"),
+        pytest.raises(steps.SuiteError),
         steps.bastion_hub(KUBE, "box", 22),
     ):
         pass

@@ -21,7 +21,6 @@ so the table can't be read as green. What each decides is in ``steps``.
 import argparse
 import os
 import shlex
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -30,9 +29,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import argo_sync
+from ruamel.yaml.error import YAMLError
 
 from acceptance.clients import Datastore
-from acceptance.deploy_repo import COMMON, DeployRepo, DeployRepoError, admitting
+from acceptance.deploy_repo import COMMON, DeployRepo, admitting
 from acceptance.edge import steps as edge
 from acceptance.edgestream import hub, overlay, pods, steps
 from acceptance.onboarding import wizard
@@ -223,14 +223,15 @@ class Suite:
 
             # A new load balancer drops connections until its targets are healthy.
             problem = steps.wait_until(check, edge.ACCEPT_DEADLINE)
-            self.row(
-                kind, (not problem, f"{len(events)} event(s) to {where}: {reading}")
-            )
-            landed.append(
+            arrived = (
                 (False, f"{kind}: not sent")
                 if problem
                 else steps.landed(self.store, self.run_id, kind, len(events))
             )
+            # A sender that hears no answer has sent only what the datastore holds.
+            held = not problem and (reading.answered or arrived[0])
+            self.row(kind, (held, f"{len(events)} event(s) to {where}: {reading}"))
+            landed.append(arrived)
         held = all(ok for ok, _ in landed)
         self.row(f"{slug}-landed", (held, "; ".join(detail for _, detail in landed)))
 
@@ -455,37 +456,16 @@ class Suite:
         return code == 0, hub.last_line(err) or f"namespace {steps.NAMESPACE} removed"
 
 
-def deploy_values(
-    argv: list[str], env: dict[str, str] | None = None
-) -> tuple[int, str, str]:
-    """Run one `dfe-ops deploy-values` command."""
-    done = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        env=env,
-    )
-    return done.returncode, done.stdout, done.stderr
-
-
 def run(args: argparse.Namespace) -> int:
     """Run the suite and return 0 only when every row held."""
     store = Datastore.from_env(os.environ)
-    repo = DeployRepo(shlex.split(args.deploy_values), deploy_values)
+    repo = DeployRepo(shlex.split(args.deploy_values))
     suite = Suite(args, repo, store)
     print(f"  edgestream run {suite.run_id}", file=sys.stderr)
     try:
         suite.prove()
-    except (
-        DeployRepoError,
-        hub.ApplianceError,
-        steps.SuiteError,
-        RuntimeError,
-        OSError,
-    ) as exc:
+    # Datastore.query raises the first three, and a values file that is no YAML the last.
+    except (RuntimeError, OSError, ValueError, YAMLError) as exc:
         suite.row("run", (False, source_steps.failure_line(exc)))
     finally:
         suite.close()

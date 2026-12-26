@@ -21,6 +21,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from argo_sync import last_line
+
 CONTEXT = Path(__file__).resolve().parent / "appliance"
 IMAGE = "dfe-acceptance-appliance"
 LABEL = "dfe.hyperi.io/acceptance"
@@ -41,20 +43,29 @@ class ApplianceError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Reading:
-    """What a sender said: its exit code, the HTTP status, and its last line of complaint."""
+    """What a sender said: its exit code, the HTTP status, and its last line of complaint.
+
+    The status is empty for a sender that hears no answer, as Vector's is.
+    """
 
     exit: int
     status: str = "000"
     detail: str = ""
 
     @property
+    def answered(self) -> bool:
+        """Whether the sender hears what the far end made of a send."""
+        return bool(self.status)
+
+    @property
     def accepted(self) -> bool:
-        """Whether the far end answered 2xx."""
-        return self.exit == 0 and self.status.startswith("2")
+        """Whether the far end answered 2xx, or the sender that hears nothing raised no error."""
+        return self.exit == 0 and self.status[:1] in ("", "2")
 
     def __str__(self) -> str:
         said = f" ({self.detail})" if self.detail else ""
-        return f"HTTP {self.status}, exit {self.exit}{said}"
+        status = f"HTTP {self.status}" if self.answered else "no answer to read"
+        return f"{status}, exit {self.exit}{said}"
 
 
 def docker(
@@ -82,12 +93,6 @@ def docker(
         done.stdout.decode("utf-8", "replace"),
         done.stderr.decode("utf-8", "replace"),
     )
-
-
-def last_line(text: str) -> str:
-    """Return the last line of *text* that says anything."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return lines[-1] if lines else ""
 
 
 def build() -> None:
@@ -218,8 +223,7 @@ class Appliance:
         fill = "--dangerously-allow-env-var-interpolation"
         argv = ["vector", "--quiet", fill, "--config", "/etc/vector/hub.yaml"]
         code, out, err = self.run(*argv, stdin=body, env=[f"RECEIVER={target}"])
-        status = "000" if code else "200"
-        return Reading(code, status, last_line(err) or last_line(out))
+        return Reading(code, "", last_line(err) or last_line(out))
 
     def connects(self, address: str, port: int) -> bool:
         """Return whether a TCP connection to *address* opens."""
