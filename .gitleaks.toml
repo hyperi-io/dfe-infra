@@ -1,0 +1,7 @@
+# Read by gitleaks, which `hyperi-ci check` runs over the git history.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up credentials, public key fingerprints and secret paths in test data"
+paths = ['''^scripts/tests/''']
