@@ -1225,6 +1225,10 @@ class Kube:
             return 0, self.logs, ""
         return 0, "", ""
 
+    def read(self, kube: list[str], *argv: str) -> tuple[int, dict, str]:
+        rc, out, err = self(kube, *argv)
+        return rc, json.loads(out), err
+
     def verbs(self) -> list[str]:
         return [
             " ".join(a for a in argv if not a.startswith("edge"))
@@ -1241,6 +1245,7 @@ def _refused(
     console_url: str = CONSOLE_URL,
 ) -> list[wizard.StepResult]:
     monkeypatch.setattr(edge, "kubectl", kube)
+    monkeypatch.setattr(edge, "kubectl_json", kube.read)
     monkeypatch.setattr(edge.time, "sleep", lambda _s: None)
     results: list[wizard.StepResult] = []
     edge.record_refused(

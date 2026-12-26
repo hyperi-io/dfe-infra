@@ -17,7 +17,9 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 
-from acceptance.edge.steps import kubectl, kubectl_json
+from kubectl_cli import kubectl_json
+
+from acceptance.edge.steps import kubectl
 from acceptance.edgestream import hub, overlay, steps
 
 SECRET = "acceptance-culvert-pki"

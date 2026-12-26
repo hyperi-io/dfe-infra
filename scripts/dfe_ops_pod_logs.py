@@ -67,8 +67,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 import dfe_ops_failure_evidence as fe
-from dfe_ops_readiness_report import kubectl_prefix
 from dfe_ops_redact import redact_stream
+from kubectl_cli import kubectl_prefix
 
 HEAD_BYTES = 1024 * 1024  # bytes of a run kept from its start, written as they arrive
 TAIL_BYTES = (

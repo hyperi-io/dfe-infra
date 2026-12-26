@@ -44,7 +44,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import capacity
-from kubectl_cli import run_kubectl
+from kubectl_cli import kubectl_prefix, run_kubectl
 
 # Karpenter, the load balancer controller and CoreDNS run here, outside the deploy's namespaces.
 ALWAYS_READ = ("kube-system",)
@@ -467,16 +467,6 @@ def application_lines(apps: list[dict]) -> list[str]:
 
 
 # --- reading the cluster ----------------------------------------------------------
-
-
-def kubectl_prefix(args: argparse.Namespace) -> list[str]:
-    """The `--kubeconfig` and `--context` flags `args` names, ahead of every kubectl verb."""
-    prefix = []
-    if args.kubeconfig:
-        prefix += ["--kubeconfig", args.kubeconfig]
-    if args.context:
-        prefix += ["--context", args.context]
-    return prefix
 
 
 def _last_line(text: str) -> str:

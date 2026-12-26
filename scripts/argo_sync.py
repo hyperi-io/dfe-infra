@@ -20,10 +20,11 @@ finished any sync operation, and reports Synced and Healthy.
     ok, detail = argo_sync.settle(["kubectl"], "argocd", timeout=600)
 """
 
-import json
 import subprocess
 import sys
 import time
+
+from kubectl_cli import kubectl_json
 
 # Set to "hard", Argo CD compares the Application against its repo now, and the controller removes it afterwards.
 REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
@@ -61,19 +62,6 @@ def _kubectl(
     return done.returncode, done.stdout, done.stderr
 
 
-def _kubectl_json(
-    kube: list[str], argv: list[str], env: dict[str, str] | None
-) -> tuple[int, dict, str]:
-    """Run ``kube argv -o json`` and return (exit code, parsed output or {}, error)."""
-    rc, out, err = _kubectl(kube, [*argv, "-o", "json"], env)
-    if rc != 0:
-        return rc, {}, err.strip()
-    try:
-        return 0, json.loads(out), ""
-    except json.JSONDecodeError as exc:
-        return 1, {}, f"unparseable kubectl output: {exc}"
-
-
 def normalise_repo(url: str) -> str:
     """A repo URL reduced to what two spellings of the same repo share."""
     url = url.strip().rstrip("/")
@@ -98,8 +86,8 @@ def tracked_repos(
     Returns:
         The normalised repo URLs and an empty error, or no repos and why the secret was not read.
     """
-    rc, doc, err = _kubectl_json(
-        kube, ["-n", namespace, "get", "secret", CLUSTER_SECRET], env
+    rc, doc, err = kubectl_json(
+        kube, "-n", namespace, "get", "secret", CLUSTER_SECRET, env=env
     )
     if rc != 0:
         return [], last_line(err) or f"kubectl exited {rc}"
@@ -210,7 +198,7 @@ def wait_until_settled(
     """
     deadline = time.monotonic() + timeout
     while True:
-        rc, doc, err = _kubectl_json(kube, ["-n", namespace, "get", APPLICATIONS], env)
+        rc, doc, err = kubectl_json(kube, "-n", namespace, "get", APPLICATIONS, env=env)
         if rc == 0:
             apps = doc.get("items") or []
             pending = converging(apps, repos)

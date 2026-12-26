@@ -372,6 +372,7 @@ from dfe_ops_upgrade import (  # noqa: E402
     add_upgrade_subparser,
     stale_strimzi_crds,
 )
+from kubectl_cli import kubectl_json as _kubectl_json  # noqa: E402
 from profiles import DEFAULT_MODE, SELECTABLE_MODES, selectable_mode  # noqa: E402
 from resolve_pins import add_pin_subparser  # noqa: E402
 from tester_idp import add_idp_subparser  # noqa: E402
@@ -5166,19 +5167,6 @@ def _strimzi_stored_versions(crds: list[dict], base: list[str]) -> tuple[bool, s
         "(bootstrap/destroy.sh removes them on teardown). Still carrying a live Kafka "
         "cluster: `dfe-ops upgrade preflight` names the conversion to run instead."
     )
-
-
-def _kubectl_json(
-    base: list[str], *argv: str, env: dict | None = None
-) -> tuple[int, dict, str]:
-    """Run kubectl ... -o json and parse. Returns (rc, parsed-or-{}, stderr)."""
-    rc, out, err = _run_text([*base, *argv, "-o", "json"], env=env)
-    if rc != 0:
-        return rc, {}, err.strip()
-    try:
-        return 0, json.loads(out), ""
-    except json.JSONDecodeError as exc:
-        return 1, {}, f"unparseable kubectl output: {exc}"
 
 
 def _strimzi_deploy_gate(kubeconfig: str) -> bool:

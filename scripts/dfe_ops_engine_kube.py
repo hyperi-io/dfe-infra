@@ -25,7 +25,7 @@ import os
 import re
 import subprocess
 
-from dfe_ops_readiness_report import kubectl_prefix
+from kubectl_cli import kubectl_prefix
 
 METRIC = "kubernetes_api_up"
 ENGINE_SELECTOR = "app.kubernetes.io/name=dfe-engine"

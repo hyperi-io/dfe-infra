@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 #  Project:      dfe-infra
 #  File:         test_kubectl_cli.py
-#  Purpose:      Prove run_kubectl decodes kubectl's output as UTF-8 and survives
-#                a byte that is not UTF-8.
+#  Purpose:      Prove kubectl's JSON and flags are read once, and run_kubectl survives
+#                a byte that is not UTF-8
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -16,6 +16,7 @@ A fake `kubectl` first on PATH writes fixed bytes, so no cluster is involved.
 
 import os
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,49 @@ def fake_kubectl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     kubectl.write_text(FAKE_KUBECTL, encoding="utf-8", newline="\n")
     kubectl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        (
+            'echo "{\\"argv\\": \\"$*\\"}"',
+            (0, {"argv": "--context c get pods -o json"}, ""),
+        ),
+        ("echo one >&2; echo two >&2; exit 3", (3, {}, "one\ntwo")),
+        ("exit 1", (1, {}, "")),
+        ("echo oops", (1, {}, "unparseable kubectl output: Expecting value")),
+        ('echo "{\\"argv\\": \\"$DFE_TEST\\"}"', (0, {"argv": "set"}, "")),
+    ],
+    ids=["a document", "a failure", "a silent failure", "not JSON", "its environment"],
+)
+def test_kubectl_json_returns_the_document_or_why_there_is_none(
+    tmp_path: Path, script: str, expected: tuple[int, dict, str]
+) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8", newline="\n")
+    kubectl.chmod(0o755)
+    rc, document, error = kubectl_cli.kubectl_json(
+        [str(kubectl), "--context", "c"], "get", "pods", env={"DFE_TEST": "set"}
+    )
+    assert (rc, document) == expected[:2]
+    assert error.startswith(expected[2])
+    assert bool(error) == bool(expected[2])
+
+
+@pytest.mark.parametrize(
+    ("kubeconfig", "context", "prefix"),
+    [
+        (None, None, []),
+        ("k.yaml", None, ["--kubeconfig", "k.yaml"]),
+        ("k.yaml", "c", ["--kubeconfig", "k.yaml", "--context", "c"]),
+    ],
+)
+def test_kubectl_prefix_names_only_what_is_set(
+    kubeconfig: str | None, context: str | None, prefix: list[str]
+) -> None:
+    args = Namespace(kubeconfig=kubeconfig, context=context)
+    assert kubectl_cli.kubectl_prefix(args) == prefix
 
 
 @pytest.mark.usefixtures("fake_kubectl")

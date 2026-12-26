@@ -123,6 +123,18 @@ def _cluster(crds: list[dict]) -> Callable[..., tuple[int, str, str]]:
     return run_text
 
 
+def json_reader(run_text):
+    """The `_kubectl_json` that reads the cluster `run_text` stands in for."""
+
+    def kubectl_json(
+        kube: list[str], *argv: str, env: dict | None = None
+    ) -> tuple[int, dict, str]:
+        rc, out, err = run_text([*kube, *argv, "-o", "json"], env)
+        return rc, json.loads(out) if rc == 0 else {}, err
+
+    return kubectl_json
+
+
 def run_preflight(crds: list[dict], *flags: str) -> tuple[int, str]:
     """(exit code, stderr) of `dfe-ops preflight` against a cluster carrying `crds`."""
     args = dfeops.build_parser().parse_args(
@@ -142,6 +154,7 @@ def run_preflight(crds: list[dict], *flags: str) -> tuple[int, str]:
     err = io.StringIO()
     with (
         mock.patch.object(dfeops, "_run_text", _cluster(crds)),
+        mock.patch.object(dfeops, "_kubectl_json", json_reader(_cluster(crds))),
         mock.patch.object(dfeops.shutil, "which", return_value="/usr/bin/kubectl"),
         mock.patch.object(argocd_release, "read", return_value=(False, "no release")),
         mock.patch.object(
@@ -277,6 +290,7 @@ def run_stack_deploy(
             ),
             mock.patch.object(dfeops, "_run_streaming", bootstrap),
             mock.patch.object(dfeops, "_run_text", run_text),
+            mock.patch.object(dfeops, "_kubectl_json", json_reader(run_text)),
             mock.patch.object(dfeops, "_strimzi_deploy_gate", gate),
             mock.patch.object(
                 dfeops.shutil,

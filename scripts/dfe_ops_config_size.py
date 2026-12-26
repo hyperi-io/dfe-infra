@@ -20,7 +20,7 @@ import os
 import threading
 
 from dfe_ops_engine_kube import kubectl
-from dfe_ops_readiness_report import kubectl_prefix
+from kubectl_cli import kubectl_prefix
 
 # Kubernetes' own cap on a ConfigMap's decoded data (MaxSecretSize in core/v1).
 CAP_KIB = 1024

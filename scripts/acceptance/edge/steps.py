@@ -29,6 +29,8 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from kubectl_cli import kubectl_json
+
 from acceptance.clients import Datastore, tls_context
 from acceptance.onboarding import wizard
 from acceptance.source import steps as source_steps
@@ -134,17 +136,6 @@ def kubectl(kube: list[str], *argv: str, stdin: str = "") -> tuple[int, str, str
     return done.returncode, done.stdout, done.stderr
 
 
-def kubectl_json(kube: list[str], *argv: str) -> tuple[int, dict, str]:
-    """kubectl ... -o json, parsed; (exit code, document or {}, first stderr line)."""
-    rc, out, err = kubectl(kube, *argv, "-o", "json")
-    if rc != 0:
-        return rc, {}, _first_line(err)
-    try:
-        return 0, json.loads(out), ""
-    except json.JSONDecodeError as exc:
-        return 1, {}, f"unparseable kubectl output: {exc}"
-
-
 # --- the public endpoint ----------------------------------------------------------
 
 
@@ -246,7 +237,7 @@ def wait_endpoint(
         )
         endpoint = public_endpoint(doc) if rc == 0 else None
         if rc != 0:
-            last = f"could not list the receiver's Services: {err}"
+            last = f"could not list the receiver's Services: {_first_line(err)}"
         elif endpoint is None:
             last = f"no LoadBalancer Service labelled {EXPOSURE_SELECTOR} has an address and an http port"
         else:
@@ -664,7 +655,7 @@ def record_refused(
             results,
             "refused",
             "failed",
-            f"could not read deployment/{receiver_deployment} for the probe's image: {err}",
+            f"could not read deployment/{receiver_deployment} for the probe's image: {_first_line(err)}",
         )
         return
     probe_ns = f"{run_id}-probe"

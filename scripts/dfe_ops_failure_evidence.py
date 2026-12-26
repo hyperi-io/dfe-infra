@@ -109,7 +109,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
-from dfe_ops_readiness_report import kubectl_prefix, pod_ready
+from dfe_ops_readiness_report import pod_ready
+from kubectl_cli import kubectl_prefix
 
 CAPTURE_TIMEOUT = 30.0  # seconds one kubectl call may take
 BUDGET = (

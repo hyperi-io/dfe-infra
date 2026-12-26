@@ -24,8 +24,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from kubectl_cli import kubectl_json
+
 from acceptance.clients import Datastore, table_ref
-from acceptance.edge.steps import kubectl, kubectl_json
+from acceptance.edge.steps import kubectl
 from acceptance.edgestream import hub, overlay
 from acceptance.source import edgestream
 from acceptance.source import steps as source_steps

@@ -63,7 +63,7 @@ import argocd_release  # noqa: E402
 import check_platform  # noqa: E402
 
 # Answers every cluster read `dfe-ops preflight` makes of a healthy cluster.
-from test_strimzi_stored_versions import _cluster  # noqa: E402
+from test_strimzi_stored_versions import _cluster, json_reader  # noqa: E402
 
 FIXTURE = """\
 current: "test-stack"
@@ -239,6 +239,7 @@ def _preflight(versions: Path, minor: str, *argv: str) -> tuple[int, str]:
     with (
         mock.patch.object(dfeops, "REPO_ROOT", versions.parent),
         mock.patch.object(dfeops, "_run_text", run_text),
+        mock.patch.object(dfeops, "_kubectl_json", json_reader(run_text)),
         mock.patch.object(argocd_release, "read", return_value=(False, "no release")),
         mock.patch.object(
             urllib.request, "urlopen", side_effect=urllib.error.URLError("offline")
