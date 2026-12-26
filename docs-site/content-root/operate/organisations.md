@@ -21,7 +21,7 @@ Every common header a source table starts from defines `_org_id` as a non-null, 
 
 - For pushed data, dfe-receiver reads the bearer token a sender presents. Each ingest credential belongs to an organisation and binds the orgs its records may land in, one of them its default. By default the receiver drops an `_org_id` the sender put in the record, and the record takes the default org's tenant id. Where the deployment lets senders set it, or a routing rule picks one, an org outside the binding is replaced by the default.
 - For fetched data, the source the fetcher polls names its org, and every record it fetches gets that org's tenant id. A source that names none fetches into your org.
-- A bearer listener no credential lists runs without auth, and its records land in your org. Create an ingest credential per organisation when you host others, so their senders land in their own org.
+- Until an ingest credential lists a bearer listener, it runs without auth, and its records land in your org. The ingest edge page for your release says what deleting that credential does. Create an ingest credential per organisation when you host others, so their senders land in their own org.
 
 dfe-engine compiles your org's first tenant id into the receiver, the fetcher and the loader as the tenant for a record that names no org, so a record that reaches the loader without an `_org_id` takes it there too. Naming a different org as yours recompiles all three. A topic your own pipeline writes takes the org of the source the topic belongs to, and your org when that source names none.
 
