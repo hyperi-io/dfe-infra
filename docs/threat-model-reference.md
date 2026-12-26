@@ -92,7 +92,7 @@ Closed. The single and scale tiers serve clients on 9093 alone, and the single b
 
 The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext. dfe-engine compiles each transform's `sink.endpoint` to match, and an instance written by hand sets its own `http://` one.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext. dfe-engine compiles each transform's `sink.endpoint` to match, and the chart turns the profile's default to `http://`. An instance that names a loader of its own sets its own scheme.
 
 ### Vector agent or EdgeStream Hub to dfe-receiver
 

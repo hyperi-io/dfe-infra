@@ -117,6 +117,48 @@ def test_the_switch_off_leaves_no_end_on_tls(app: str, infra: dict) -> None:
         assert env[f"{listener}ALLOW_INSECURE_TRANSPORT"] == "true"
 
 
+def _endpoint(docs: list[dict], app: str) -> str:
+    """The address the app dials: its config file's, unless its environment names one."""
+    (config,) = [
+        yaml.safe_load(next(iter(configmap_files(d).values())))
+        for d in _of(docs, "ConfigMap")
+        if d["metadata"]["name"] == f"{app}-config"
+    ]
+    name = SENDERS[app].removesuffix("_TLS__")
+    env = effective_env(docs, f"Deployment/{app}")
+    return env.get(name, config["sink"]["endpoint"])
+
+
+LOADER = {
+    "slim": "dfe-loader:6000",
+    "mesh": "dfe-loader-mesh.envoy-gateway-system.svc.cluster.local:6000",
+}
+ELSEWHERE = "https://loader.example.com:6000"
+
+
+@pytest.mark.parametrize("profile", sorted(LOADER))
+@pytest.mark.parametrize("app", sorted(set(SENDERS) - {"dfe-receiver"}))
+def test_a_transform_dials_the_loader_as_the_switch_says(
+    app: str, profile: str
+) -> None:
+    assert _endpoint(golden(app, profile, "local"), app) == f"https://{LOADER[profile]}"
+    plain = f"http://{LOADER[profile]}"
+    for overlay, wanted in (
+        (None, plain),
+        # What dfe-engine compiles with the switch off, and an instance's own loader.
+        (plain, plain),
+        (ELSEWHERE, ELSEWHERE),
+    ):
+        docs = render_app(
+            app,
+            profile,
+            "local",
+            infra=GRPC_PLAIN,
+            overlay={"config": {"sink": {"endpoint": overlay}}} if overlay else None,
+        )
+        assert _endpoint(docs, app) == wanted
+
+
 @pytest.mark.parametrize(("profile", "certificates"), [("mesh", 1), ("scale", 0)])
 def test_the_push_hop_alone_gives_the_engine_a_certificate(
     profile: str, certificates: int

@@ -36,6 +36,11 @@
 {{- else -}}
 {{- /* Production refuses a plaintext listener without this. */ -}}
 {{- $_ := set $env (printf "%s__ALLOW_INSECURE_TRANSPORT" $push) "true" -}}
+{{- /* The profile's own sink.endpoint is https, and a values file can't follow the switch. Any other loader's is left alone. */ -}}
+{{- $endpoint := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) | dig "sink" "endpoint" "" | toString -}}
+{{- if and $transform (regexMatch "^https://dfe-loader(-mesh)?[.:]" $endpoint) -}}
+{{- $_ := set $env (printf "%s_SINK__ENDPOINT" $prefix) (replace "https://" "http://" $endpoint) -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 apiVersion: v1
