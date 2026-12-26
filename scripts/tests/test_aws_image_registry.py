@@ -34,6 +34,7 @@ which needs the scalo-service library (_weave.library). No test runner, matching
 the other checks here.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -361,7 +362,11 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
     private registry pulls anonymously and fails with ImagePullBackOff."""
     script = BOOTSTRAP.read_text(encoding="utf-8")
     line = re.search(r"^DFE_PULL_SECRET_SERVER=.*$", script, re.M)
-    expect("bootstrap.sh derives DFE_PULL_SECRET_SERVER", line is not None)
+    config = re.search(r"^dfe_docker_config\(\) \{.*?^\}$", script, re.M | re.S)
+    expect(
+        "bootstrap.sh derives DFE_PULL_SECRET_SERVER and writes the config for it",
+        line is not None and config is not None,
+    )
     cases = (
         ("ghcr.io/hyperi-io", None, "ghcr.io"),
         ("registry.example.com:5000/dfe/images", None, "registry.example.com:5000"),
@@ -371,6 +376,7 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
     )
     for registry, server, want in cases:
         env = ["env", "-u", "DFE_PULL_SECRET_SERVER", f"DFE_REGISTRY={registry}"]
+        env.append("DFE_PULL_SECRET_TOKEN=example")
         if server is not None:
             env.append(f"DFE_PULL_SECRET_SERVER={server}")
         out = subprocess.run(
@@ -378,7 +384,7 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
                 *env,
                 "bash",
                 "-c",
-                f'{line.group(0) if line else ""}\nprintf %s "$DFE_PULL_SECRET_SERVER"',
+                f"{line.group(0)}\n{config.group(0)}\ndfe_docker_config",
             ],
             capture_output=True,
             text=True,
@@ -388,12 +394,12 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
         )
         expect(
             f"registry {registry!r}, server {server!r} -> {want!r}",
-            out.stdout == want,
-            f"got {out.stdout!r}",
+            out.returncode == 0 and list(json.loads(out.stdout)["auths"]) == [want],
+            f"got {out.stdout!r} {out.stderr!r}",
         )
     expect(
-        "the pull secret is created for DFE_PULL_SECRET_SERVER",
-        '--docker-server="${DFE_PULL_SECRET_SERVER}"' in script,
+        "the pull secret takes that config",
+        "--from-file=.dockerconfigjson=<(dfe_docker_config)" in script,
         "the created secret does not use the derived server",
     )
 

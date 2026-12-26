@@ -457,7 +457,9 @@ def test_bootstrap_registers_a_pull_credential_for_every_chart() -> None:
     loop = text[listed.end() : text.index("done", listed.end())]
     assert "--from-literal=type=oci" in loop
     assert '--from-literal=url="oci://${DFE_REGISTRY}/charts/${chart}"' in loop
-    assert '--from-literal=password="${DFE_PULL_SECRET_TOKEN}"' in loop
+    assert "--from-file=password=<(printf '%s' \"${DFE_PULL_SECRET_TOKEN}\")" in loop, (
+        "the token must never be an argument"
+    )
     assert "argocd.argoproj.io/secret-type=repository" in loop
     assert text.index("DFE_THIN_CHARTS=") < text.index("==> [7/7]"), (
         "the credentials must exist before the ApplicationSets are applied"
