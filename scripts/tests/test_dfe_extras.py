@@ -410,14 +410,17 @@ SCENARIOS = [
         {"present": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-tunnel",
     ),
-    # No public door renders no tunnel policy either.
-    pytest.param(
-        "dfe-receiver",
-        "single",
-        "local",
-        {"exposure": {"groups": {"ingest": {"enabled": False, "door": "tunnel"}}}},
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
-        id="receiver-ingest-off",
+    # No public door renders no tunnel policy either, and a group that's off may name no door.
+    *(
+        pytest.param(
+            "dfe-receiver",
+            "single",
+            "local",
+            {"exposure": {"groups": {"ingest": {"enabled": False, "door": door}}}},
+            {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
+            id=f"receiver-ingest-off-{case}",
+        )
+        for case, door in (("tunnel", "tunnel"), ("no-door", []))
     ),
     pytest.param(
         "dfe-receiver",

@@ -56,7 +56,7 @@ image:
 # the ones its NetworkPolicy may reach besides cluster DNS. appNamespace
 # arrives from the appset (the dfe.hyperi.io/dfe_namespace annotation every
 # chart in layer2-platform.yaml's parameters block receives, whether it reads
-# it or not). dataNamespaces/otelNamespace mirror the network-policies
+# it or not). dataNamespaces and telemetry.collectorNamespace mirror the network-policies
 # chart's own defaults; SSoT for both is argocd/values/common.yaml, and these
 # are chart defaults for a standalone render only.
 appNamespace: ""
@@ -64,7 +64,8 @@ dataNamespaces:
   - cnpg
   - strimzi
   - clickhouse
-otelNamespace: otel
+telemetry:
+  collectorNamespace: otel
 
 # Node placement dial (overlay-settable; dfe-common.scheduling reads this).
 nodeScheduling: {}

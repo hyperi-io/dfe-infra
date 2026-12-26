@@ -16,7 +16,7 @@ secrets:
   clickhouse:
     enabled: false
 
-# With inClusterTls.hyperdx off, each goes back to HTTP.
+# With inClusterTls.hyperdx off, each goes back to HTTP, and so does prometheus.io/scheme below.
 startupProbe:
   httpGet:
     scheme: HTTPS
@@ -26,6 +26,10 @@ livenessProbe:
 readinessProbe:
   httpGet:
     scheme: HTTPS
+
+# The metrics port is the API's, so a scraper has to dial it the way the API is served.
+podAnnotations:
+  prometheus.io/scheme: https
 
 # The image exports OTLP over HTTP, so an otel.endpoint must name the collector's HTTP port.
 otel:

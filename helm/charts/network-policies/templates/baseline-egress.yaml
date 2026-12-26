@@ -85,7 +85,7 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.otelNamespace }}
+              kubernetes.io/metadata.name: {{ $.Values.telemetry.collectorNamespace }}
       ports:
         - port: {{ $.Values.otelPort }}
           protocol: TCP

@@ -106,3 +106,46 @@ def test_the_switch_off_leaves_no_end_on_tls() -> None:
     assert not [d for d in docs if d["kind"] == "Certificate"]
     agent = _configs(docs)["daemonset-config.yaml"]["exporters"]["otlp/gateway"]
     assert agent["tls"] == {"insecure": True}
+
+
+@pytest.mark.parametrize(
+    ("sets", "insecure"), [((), False), (("exporters.hyperdx.insecure=true",), True)]
+)
+def test_the_hyperdx_exporter_is_plaintext_only_when_asked(
+    sets: tuple[str, ...], insecure: bool
+) -> None:
+    on = ("exporters.hyperdx.enabled=true", "exporters.hyperdx.endpoint=x:4317")
+    gateway = _configs(_collector(*on, *sets))["gateway-config.yaml"]
+    assert gateway["exporters"]["otlp/hyperdx"]["tls"] == {"insecure": insecure}
+
+
+def test_the_agents_dial_the_port_the_gateway_service_serves() -> None:
+    configs = _configs(_collector("gateway.service.grpcPort=14317"))
+    ends = {
+        name: tree["exporters"]["otlp/gateway"]["endpoint"]
+        for name, tree in configs.items()
+        if "otlp/gateway" in tree.get("exporters", {})
+    }
+    assert ends
+    assert {end.rsplit(":", 1)[1] for end in ends.values()} == {"14317"}, ends
+
+
+def test_the_collectors_token_goes_to_https_operator_ports_alone() -> None:
+    gateway = _configs(_collector())["gateway-config.yaml"]
+    jobs = {
+        j["scheme"]: j
+        for j in gateway["receivers"]["prometheus"]["config"]["scrape_configs"]
+        if j["job_name"].startswith("platform-components")
+    }
+    port = "__meta_kubernetes_endpoint_port_name"
+    picks = {
+        scheme: [
+            r["action"]
+            for r in job["relabel_configs"]
+            if r["source_labels"] == [port] and r["regex"] == "https"
+        ]
+        for scheme, job in jobs.items()
+    }
+    assert picks == {"https": ["keep"], "http": ["drop"]}
+    assert "authorization" in jobs["https"]
+    assert "authorization" not in jobs["http"]

@@ -741,6 +741,12 @@ def test_expected_fail_a_door_list_the_gateway_chart_refuses(
     assert message in " ".join(out.stderr.split())
 
 
+def test_an_ingest_group_that_is_off_may_name_no_door() -> None:
+    off = 'exposure.groups.ingest={"enabled":false,"door":[]}'
+    docs = render("onprem", "--set-json", off)
+    assert not INGEST & {r["metadata"]["name"] for r in of_kind(docs, "HTTPRoute")}
+
+
 def test_an_on_prem_ingest_deny_list_refuses_only_its_own_addresses() -> None:
     docs = render("onprem", *OTEL_ON, *deny("ingest", [f"{DENIED_SENDER}/32"]))
     assert not passes(docs, "receiver", DENIED_SENDER)

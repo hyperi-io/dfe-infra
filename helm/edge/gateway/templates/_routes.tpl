@@ -22,8 +22,6 @@ otelIngress  -- is the otel-collector chart serving its bearer-token OTLP
 validateOtelIngress -- the switch's render guards, which templates/validate.yaml runs.
 validateReceiver -- refuses the receiver route on an internet-facing Service
   unless routes.receiver.authMode names a mode that checks every caller.
-ingestDoors  -- the receiver's doors, exposure.groups.ingest.door, comma joined,
-  or "" while the ingest group is off.
 routeHost    -- subdomain label, from the route's hostname or hostnames[hostnameKey].
 routeNs      -- namespace of the route and of any SecurityPolicy targeting it.
 infraPolicyRoutes -- JSON array of the keys that render AND take the infra edge
@@ -115,13 +113,6 @@ true
 {{- end -}}
 {{- if and .ctx.Values.envoyGateway.service.internetFacing (include "envoy-gateway-config.routeEnabled" (dict "ctx" .ctx "key" "receiver")) (not (has $mode (list "header" "bearer"))) -}}
 {{- fail (printf "exposure.groups.ingest.door is gateway on an internet-facing Service and routes.receiver.authMode is %q -- the route would take ingest from every address exposure.groups.ingest.allow names, with no check on who sends it. Set the receiver's own config.server.auth.mode to header or bearer and restate it here as routes.receiver.authMode (mtls and both need the client certificate, which Envoy terminates), or set exposure.groups.ingest.door: loadbalancer to give the receiver its own load balancer" $mode) -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "envoy-gateway-config.ingestDoors" -}}
-{{- $ingest := index (.ctx.Values.exposure.groups | default dict) "ingest" | default dict -}}
-{{- if $ingest.enabled -}}
-{{- join "," (ternary $ingest.door (list (toString $ingest.door)) (kindIs "slice" $ingest.door)) -}}
 {{- end -}}
 {{- end -}}
 
@@ -262,7 +253,7 @@ true
 {{- else if and (eq .key "otel") (not (include "envoy-gateway-config.otelIngress" (dict "ctx" .ctx))) -}}
 {{- /* Without the switch the collector has no authenticated receiver, and the
        only port left to route to takes OTLP from anyone. */ -}}
-{{- else if and (eq .key "receiver") (not (has "gateway" (splitList "," (include "envoy-gateway-config.ingestDoors" (dict "ctx" .ctx))))) -}}
+{{- else if and (eq .key "receiver") (not (and .ctx.Values.exposure.groups.ingest.enabled (has "gateway" (include "dfe-common.ingestDoors" .ctx | fromJson).items))) -}}
 {{- /* Any other door is the receiver's own Service or none, and this route
        would be a second door around it. */ -}}
 {{- else if $r.enabled -}}
@@ -759,7 +750,7 @@ true
 {{- if hasKey $doors $g -}}
 {{- /* Only the ingest group opens several doors at once. */ -}}
 {{- $several := and (eq $g "ingest") (kindIs "slice" $spec.door) -}}
-{{- if and $several (not $spec.door) -}}
+{{- if and $several $spec.enabled (not $spec.door) -}}
 {{- fail (printf "exposure.groups.%s.door is an empty list -- it takes %s, or a list of them. Set enabled: false for no door" $g (join ", " (index $doors $g))) -}}
 {{- end -}}
 {{- range $door := ternary $spec.door (list $spec.door) $several -}}

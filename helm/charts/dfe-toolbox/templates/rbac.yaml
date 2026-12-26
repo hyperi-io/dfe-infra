@@ -27,7 +27,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods/portforward"]
     verbs: ["get", "create"]
-{{- $namespaces := concat (list .Values.appNamespace) .Values.dataNamespaces (list .Values.otelNamespace) }}
+{{- $namespaces := concat (list .Values.appNamespace) .Values.dataNamespaces (list .Values.telemetry.collectorNamespace) }}
 {{- range $ns := $namespaces }}
 {{- if $ns }}
 ---

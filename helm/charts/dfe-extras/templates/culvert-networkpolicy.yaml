@@ -14,6 +14,7 @@
   which the listener-port rule above does not admit.
 */}}
 {{- $admin := .Values.peers.classes.admin }}
+{{- $collector := dig "collectorNamespace" "otel" (.Values.telemetry | default dict) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -35,14 +36,14 @@ spec:
           port: {{ .port }}
         {{- end }}
         {{- end }}
-    # The collector scrapes /metrics; discovery is by pod annotation, so the
-    # source is the namespace and the port is this chart's own.
-    {{- if .Values.networkPolicy.otelNamespace }}
+    # The collector scrapes /metrics, on the port culvert's contract fixes.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.networkPolicy.otelNamespace }}
-    {{- end }}
+              kubernetes.io/metadata.name: {{ $collector }}
+      ports:
+        - protocol: TCP
+          port: 9090
     {{- if and $admin.enabled $admin.adminCIDRs }}
     # The reach-back is forwarded, not terminated, so the admitted port is the
     # appliance's own rather than any listener this pod carries.
@@ -73,8 +74,8 @@ spec:
         - protocol: {{ .protocol | default "TCP" }}
           port: {{ .port }}
         {{- end }}
-    # Cluster DNS. The tunnel pushes public resolvers to its clients, so this
-    # is the server's own resolution only.
+    # DNS for the server's own lookups. Port 53 to any address, because a node-local DNS cache answers on a link-local
+    # address no selector matches. culvert's routing keeps a client off it.
     - to: []
       ports:
         - port: 53
@@ -101,7 +102,7 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.otelNamespace }}
+              kubernetes.io/metadata.name: {{ $collector }}
       ports:
         - port: {{ regexFind ":[0-9]+(/|$)" . | trimAll ":/" | default (toString $.Values.networkPolicy.otelPort) | int }}
           protocol: TCP

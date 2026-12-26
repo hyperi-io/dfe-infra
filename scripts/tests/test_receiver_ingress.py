@@ -441,18 +441,9 @@ def test_the_ingest_policy_admits_every_port_the_public_load_balancer_serves() -
 
 def main() -> int:
     with standalone():
-        test_expected_fail_the_aws_cascade_renders_no_load_balancer_until_senders_are_named()
-        test_the_aws_cascade_renders_culvert_with_no_load_balancer()
-        test_the_tunnels_allow_list_is_refused_where_it_would_not_filter()
-        test_the_aws_cascades_edge_oidc_switch_renders_culvert_with_no_tunnel_login()
-        test_the_old_oidc_path_still_fails_under_the_aws_cascade()
-        test_named_senders_on_aws_render_the_nlb_on_its_elastic_ips()
-        test_expected_fail_the_udp_load_balancer_takes_no_elastic_ip()
-        test_expected_fail_gcp_and_azure_keep_the_senders_address_and_carry_no_aws_annotation()
-        test_expected_fail_every_address_renders_and_is_marked()
-        test_expected_fail_no_door_renders_on_tunnel_or_with_the_group_off()
-        test_the_tunnel_door_policy_admits_culvert_not_the_internet()
-        test_the_ingest_policy_admits_every_port_the_public_load_balancer_serves()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

@@ -421,23 +421,9 @@ def test_every_packaged_dfe_common_matches_its_source() -> None:
 
 def main() -> int:
     with standalone():
-        test_every_packaged_dfe_common_matches_its_source()
-        test_two_providers_render_one_policy_per_route()
-        test_the_designated_provider_owns_the_login()
-        test_an_unset_designation_takes_the_first_provider()
-        test_a_designation_naming_nothing_fails_the_render()
-        test_every_provider_still_validates_on_the_infra_policy()
-        test_external_mode_renders_with_a_leftover_redpanda_provider()
-        test_cluster_mode_still_refuses_without_the_licence()
-        test_single_mode_still_refuses_without_the_licence()
-        test_accepting_the_licence_renders_the_redpanda_cluster()
-        test_the_redpanda_cluster_turns_off_both_enterprise_balancers()
-        test_the_redpanda_cluster_asks_for_no_privileged_container()
-        test_continuous_partition_balancing_is_refused()
-        test_single_redpanda_turns_both_off_on_every_start_and_checks()
-        test_a_licensed_cluster_keeps_redpandas_enterprise_defaults()
-        test_a_licensed_single_broker_applies_the_licence_and_checks_for_a_violation()
-        test_the_kafka_provider_is_untouched_by_the_gate()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

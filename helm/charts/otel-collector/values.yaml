@@ -291,6 +291,8 @@ exporters:
   hyperdx:
     enabled: false
     endpoint: ""
+    # Off, the endpoint's certificate is verified against the image's public roots.
+    insecure: false
   # Writes the otel_logs, otel_traces and otel_metrics tables HyperDX reads. The default sink.
   clickhouse:
     enabled: true

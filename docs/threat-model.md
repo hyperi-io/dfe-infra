@@ -120,6 +120,8 @@ These hops stay plain:
 | Edge gateway -> dfe-ui, Argo CD, receiver | Plain HTTP |
 | Edge gateway -> OTel collector, where `otel.ingress` is on | OTLP/HTTP 4319, plaintext, with a bearer token |
 | dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
+| KEDA -> keda shim | The scaling score over HTTP 8080, plaintext |
+| Each app's `wait-for-engine` init container -> dfe-engine | `/readyz` over HTTP 9090, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
 | Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |
 
@@ -133,7 +135,7 @@ The server keypair (`dfe-clickhouse-tls`, with `tls.key`) is readable from the c
 
 ## Secrets dfe-engine mints
 
-The engine alone reaches the engine's JWT signing key, its ClickHouse service and tenant passwords, and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key, and the engine's Pod Identity role alone can read or write that prefix. external-secrets is denied it. Elsewhere they're files on the engine's volume. On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token, so none of the engine's grants reaches them. Grade a flaw that exposes them as an engine compromise.
+The engine alone reaches its ClickHouse service and tenant passwords, and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key, and the engine's Pod Identity role alone can read or write that prefix. external-secrets is denied it. Elsewhere they're files on the engine's volume. On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token, so none of the engine's grants reaches them. Both do hold the engine's JWT signing key, from the `dfe-engine-jwt` Secret, so either one can sign a token the engine accepts. Grade a flaw that exposes any of these secrets, or that takes over the hunt runner or the shim, as an engine compromise.
 
 dfe-receiver's ingest bearer tokens follow the same store. Off AWS the engine writes them into the `dfe-ingest-bearer-tokens` Secret as well, through a Role granting its service account `get` and `update` on that one Secret and nothing else, and the receiver mounts it read-only. A flaw that reads that Secret yields every ingest credential, so grade it as a receiver authentication bypass.
 

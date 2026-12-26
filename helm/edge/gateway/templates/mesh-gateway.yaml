@@ -1,7 +1,7 @@
 {{- if and .Values.mesh .Values.mesh.enabled }}
 {{- $mesh := .Values.mesh }}
 {{- $gw := $mesh.gateway }}
-{{- $tls := include "envoy-gateway-config.inClusterTls" (dict "ctx" . "hop" "grpc") }}
+{{- $tls := include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc") }}
 {{- if $tls }}
 # Every pool alias is <name>.<namespace>, so one wildcard covers them in each in-cluster spelling.
 apiVersion: cert-manager.io/v1
@@ -26,7 +26,7 @@ spec:
     - digital signature
     - server auth
   issuerRef:
-    {{- include "envoy-gateway-config.inClusterIssuer" . | nindent 4 }}
+    {{- include "dfe-common.tlsIssuer" . | nindent 4 }}
 ---
 {{- end }}
 # The INTERNAL Gateway the stage pools sit behind on the direct transport, apart

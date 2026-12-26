@@ -102,11 +102,10 @@ def app_cells(app: str) -> list[tuple[str, str, str, str]]:
 
 
 def test_every_app_deployment_replaces_surge_first() -> None:
-    """All but the fetcher above slim, whose cursor claim one pod holds at a time."""
+    """All but the fetcher, where two pods would read one source twice."""
     for app in sorted(APPS):
         for where, docs in goldens(app):
-            in_place = app == FETCHER and where[1] != "slim"
-            wanted = RECREATE if in_place else EXPECTED
+            wanted = RECREATE if app == FETCHER else EXPECTED
             for name, dep in sorted(deployments(docs).items()):
                 expect(
                     f"{name} on {label(where)} rolls {wanted['type']}",
@@ -183,27 +182,9 @@ def test_the_engine_chart_replaces_in_place_where_it_must() -> None:
         )
 
 
-def test_a_claim_is_what_makes_a_workload_replace_in_place() -> None:
-    """Recreate follows the claim, not the app; the engine's contract pins it on top.
-
-    dfe-fetcher's cursor path is a claim that slim turns off. Turned on, the pod
-    holds it and replaces in place. The engine is a singleton in its
-    contract, so it keeps Recreate even with its config volume off the claim.
-    """
+def test_the_engine_replaces_in_place_with_no_claim() -> None:
+    """The contract's singleton holds Recreate, not the config volume's claim."""
     profile, cloud = DIAL_CELL
-    cursor = {"writablePaths": {"cursor": {"persistence": {"enabled": True}}}}
-    held = deployments(render_app("dfe-fetcher", profile, cloud, overlay=cursor))
-    expect(
-        "dfe-fetcher replaces in place once its cursor is a claim",
-        held["dfe-fetcher"]["spec"].get("strategy") == RECREATE,
-        f"got {held['dfe-fetcher']['spec'].get('strategy')!r}",
-    )
-    shared = deployments(golden("dfe-fetcher", profile, cloud))
-    expect(
-        "and surges while it is not",
-        shared["dfe-fetcher"]["spec"].get("strategy") == EXPECTED,
-        f"got {shared['dfe-fetcher']['spec'].get('strategy')!r}",
-    )
     no_claim = {"writablePaths": {"config": {"persistence": {"enabled": False}}}}
     engine = render_app(ENGINE, profile, cloud, overlay=no_claim)
     expect(
@@ -334,16 +315,26 @@ def test_a_budget_never_blocks_a_drain_the_autoscaler_can_cause() -> None:
         )
 
 
+def test_only_the_fetcher_sits_out_a_certificate_renewal() -> None:
+    """Reloader hashes the whole Secret, and the fetcher reads its ca.crt alone."""
+    ignored = {"annotations": {"reloader.stakater.com/ignore": "true"}}
+    for where in CELLS:
+        for doc in golden(*where):
+            if doc.get("kind") != "Certificate":
+                continue
+            got = doc["spec"].get("secretTemplate")
+            expect(
+                f"{doc['metadata']['name']} on {label(where)}",
+                got == (ignored if where[0] == FETCHER else None),
+                f"got {got!r}",
+            )
+
+
 def main() -> int:
     with standalone():
-        test_every_app_deployment_replaces_surge_first()
-        test_the_engine_chart_replaces_in_place_where_it_must()
-        test_a_claim_is_what_makes_a_workload_replace_in_place()
-        test_a_config_change_rolls_the_pods()
-        test_a_transport_change_rolls_the_pods()
-        test_a_single_replica_workload_carries_no_budget()
-        test_a_multi_replica_workload_carries_a_budget()
-        test_a_budget_never_blocks_a_drain_the_autoscaler_can_cause()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

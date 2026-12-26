@@ -101,7 +101,11 @@ if path == "api/healthz":
 elif path == "api/v1/user/repos":
     code, body = 409, {"message": "repository already exists"}
 elif "/raw/" in path:
-    sys.exit(0)
+    refused = (state / "refuse-raw").read_text(encoding="utf-8")
+    if refused and refused in path:
+        code, body = 500, {"message": "internal server error"}
+    else:
+        sys.exit(0)
 elif "/contents/" in path:
     code, body = 200, {"name": ".seeded-apps", "sha": "sha-marker"}
 elif path.endswith("/hooks") and method == "GET":
@@ -154,14 +158,17 @@ def _rendered_job() -> dict:
     return yaml.safe_load(out.stdout)
 
 
-def _forgejo(tmp_path: Path, hooks: list[str]) -> Path:
-    """A fake Forgejo whose deploy repo carries a hook at each of these URLs."""
+def _forgejo(tmp_path: Path, hooks: list[str], refuse_raw: str = "") -> Path:
+    """A fake Forgejo whose deploy repo carries a hook at each of these URLs.
+
+    ``refuse_raw`` is a file it lists and then fails to serve."""
     state = tmp_path / "forgejo"
     state.mkdir()
     listed = [{"id": n, "url": url} for n, url in enumerate(hooks, start=1)]
     (state / "hooks.json").write_text(json.dumps(listed), encoding="utf-8")
     # Forgejo never reuses a hook id, so the next one follows the highest issued.
     (state / "last_id").write_text(str(len(hooks)), encoding="utf-8")
+    (state / "refuse-raw").write_text(refuse_raw, encoding="utf-8")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     curl = bindir / "curl"
@@ -246,6 +253,16 @@ def test_the_second_run_on_an_upgraded_repo_changes_nothing(tmp_path: Path) -> N
     assert writes == []
     assert _hook_urls(state) == [HTTP_HOOK]
     assert "Argo webhook already registered" in output
+
+
+def test_a_marker_it_cannot_read_stops_the_job(tmp_path: Path) -> None:
+    """Read as empty, it would seed again every app an operator had removed."""
+    state = _forgejo(tmp_path, [], refuse_raw=".seeded-apps")
+    rc, output, writes = _run_job(tmp_path, state)
+
+    assert rc == 1, output
+    assert "FAILED to read" in output
+    assert writes == []
 
 
 def test_a_hook_at_any_other_url_is_left_alone(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@
 */ -}}
 {{- with .Values.redpandaAccess }}
 {{- if has .namespace $.Values.dataNamespaces }}
-{{- $clients := concat $.Values.dfeNamespaces (list $.Values.otelNamespace .uiNamespace $.Values.operatorNamespaces.redpanda) }}
+{{- $clients := concat $.Values.dfeNamespaces (list $.Values.telemetry.collectorNamespace .uiNamespace $.Values.operatorNamespaces.redpanda) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

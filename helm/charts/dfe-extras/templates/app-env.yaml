@@ -24,7 +24,7 @@
 {{- if and (eq (include "dfe-common.transport" .) "direct") (ne .Chart.Name "dfe-fetcher") -}}
 {{- /* The Push listener's TLS, and a transform's CA for the loader it pushes to. */ -}}
 {{- $push := printf "%s_%s" $prefix (ternary "SOURCE" "GRPC" $transform) -}}
-{{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc") -}}
+{{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc") -}}
 {{- $mount := include "dfe-extras.tlsMountPath" . -}}
 {{- $_ := set $env (printf "%s__LISTEN_TLS__PROFILE" $push) (include "dfe-extras.tlsProfile" .) -}}
 {{- $_ := set $env (printf "%s__LISTEN_TLS__CERT_FILE" $push) (printf "%s/tls.crt" $mount) -}}

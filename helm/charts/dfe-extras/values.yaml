@@ -109,6 +109,9 @@ extras:
       component: fetcher
       env: local
       cloud: local
+      tlsCertificate:
+        # The fetcher reads only ca.crt from its certificate's Secret, so a renewed leaf never needs a restart.
+        restartOnRenewal: false
     dfe-transform-vrl:
       project: dfe
       component: transform-vrl
@@ -162,7 +165,6 @@ extras:
       # true, which also switches on the culvert chart's own policy of the same name.
       networkPolicy:
         enabled: true
-        otelNamespace: otel
         # Opened when otel.endpoint names no port of its own.
         otelPort: 4318
         # Extra egress rules in NetworkPolicy's own shape: an external PKI or OIDC issuer.

@@ -792,38 +792,9 @@ def test_every_profile_still_renders_with_the_real_overlays() -> None:
 
 def main() -> int:
     with standalone():
-        test_the_profile_reaches_the_engine()
-        test_an_unset_profile_renders_no_variable()
-        test_the_profile_comes_from_the_annotation_that_picks_the_values_file()
-        test_the_ui_pin_reaches_the_engine()
-        test_the_ui_pin_is_the_one_the_ui_chart_deploys()
-        test_the_manifest_reaches_the_engine()
-        test_the_engine_reads_the_manifest_off_that_configmap()
-        test_a_manifest_edit_rolls_the_engine()
-        test_an_auth_configmap_edit_can_reach_the_engine()
-        test_an_unset_auth_configmap_is_not_mounted()
-        test_the_engine_gets_a_boot_budget()
-        test_the_keda_shim_gets_a_boot_budget()
-        test_the_keda_shim_has_room_for_the_engine_image()
-        test_an_external_tls_clickhouse_is_expressible()
-        test_the_token_lifetime_is_a_dial()
-        test_an_unset_auth_dial_renders_no_variable()
-        test_each_auth_dial_reaches_the_engine()
-        test_a_zero_key_lifetime_is_rendered_not_dropped()
-        test_a_count_from_a_values_file_renders_whole()
-        test_a_value_the_engine_cannot_take_fails_the_render()
-        test_the_proxy_hops_default_to_the_deployments_pod_range()
-        test_a_named_hop_list_beats_the_pod_range()
-        test_a_render_with_no_pod_range_keeps_the_engines_default()
-        test_the_topic_size_reaches_the_engine_only_when_set()
-        test_a_topic_size_that_is_not_bytes_fails_the_render()
-        test_the_scale_tier_creates_source_topics_at_its_brokers_factor()
-        test_a_single_broker_leaves_the_factor_to_the_engine()
-        test_a_replication_factor_from_a_values_file_renders_whole()
-        test_a_replication_factor_the_engine_cannot_take_fails_the_render()
-        test_the_boot_topic_pass_is_turned_on_only_on_the_bus()
-        test_each_profile_sets_the_boot_topic_pass_by_its_transport()
-        test_every_profile_still_renders_with_the_real_overlays()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

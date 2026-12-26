@@ -144,7 +144,8 @@ kedaShimPort: 8080
 # the collector scrapes /metrics back in. Without the ingress half every DFE
 # scrape target reports up=0 while pushed metrics keep arriving, so the gap
 # looks like a slow endpoint rather than a blocked one.
-otelNamespace: otel
+telemetry:
+  collectorNamespace: otel
 otelPort: 4317
 # The collector's OTLP/HTTP port, for the apps that push OTLP over HTTP
 # (dfe-engine, dfe-ui and dfe-hyperdx).

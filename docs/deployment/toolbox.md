@@ -76,7 +76,7 @@ The dial (`deployment.yaml`'s `toolbox.pod.*`) turns it on. It reaches the chart
 
 `kubeApiAccess: true` (rejected unless `enabled` is true as well) adds a dedicated ServiceAccount and ClusterRole, bound into the DFE app namespace, the data namespaces (`cnpg`, `strimzi`, `clickhouse`) and `otel`. It is never cluster-wide and never grants `pods/exec`, because exec is how an operator gets INTO a pod, on the operator's identity and never the toolbox pod's.
 
-The chart's `NetworkPolicy` limits egress to cluster DNS and those same namespaces, but it is a request to the CNI and doesn't enforce itself. On EKS, the `vpc-cni` add-on sets `enableNetworkPolicy` so it is enforced. On-prem it depends on the CNI supporting `NetworkPolicy` at all. Confirm which applies before relying on the fence, especially with `kubeApiAccess: true`.
+The chart's `NetworkPolicy` limits egress to those same namespaces and to DNS on port 53, which it leaves open to any address because a node-local DNS cache answers on one no selector matches. The policy is a request to the CNI and doesn't enforce itself. On EKS, the `vpc-cni` add-on sets `enableNetworkPolicy` so it is enforced. On-prem it depends on the CNI supporting `NetworkPolicy` at all. Confirm which applies before relying on the fence, especially with `kubeApiAccess: true`.
 
 ## Idle scale-down
 

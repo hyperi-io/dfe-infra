@@ -56,7 +56,7 @@ spec:
       {{- $selector := include "dfe-kafka.poolSelector" (dict "root" $ "pool" "kafka-broker") | fromYaml }}
       {{- $tolerations := dig "tolerations" list (.Values.nodeScheduling | default dict) }}
       {{- $image := .Values.kafka.redpanda.image }}
-      {{- $pinned := printf "%s:%s@%s" $image.repository $image.tag $image.digest }}
+      {{- $pinned := printf "%s:%s%s" $image.repository $image.tag (empty $image.digest | ternary "" (printf "@%s" $image.digest)) }}
       # The operator's chart merges this into its own pod spec by container name. It refuses scheduling at the top of clusterSpec, and a digest in image.tag.
       podTemplate:
         spec:

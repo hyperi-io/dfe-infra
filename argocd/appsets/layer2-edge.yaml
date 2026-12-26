@@ -254,7 +254,7 @@ spec:
                 loadBalancerIP: {{ $tunnelAddress | quote }}
               {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
-              {{- $scaled := or (dig "enabled" false (get . "keda" | default dict)) (gt (int (dig "replicaCount" 1 .)) 1) }}
+              {{- $scaled := or (dig "enabled" false (get . "keda" | default dict)) (dig "enabled" false (get . "autoscaling" | default dict)) (gt (int (dig "replicaCount" 1 .)) 1) }}
               {{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}
               # culvert writes its revocations and its WireGuard peer
               # allocations into the pod's PKI directory, so a restart without a
@@ -317,7 +317,7 @@ spec:
                 topology.kubernetes.io/zone: {{ $tunnelZone | quote }}
               {{- end }}
               {{- $cloud := index .metadata.annotations "dfe.hyperi.io/cloud" }}
-              {{- $scaled := or (dig "enabled" false (get . "keda" | default dict)) (gt (int (dig "replicaCount" 1 .)) 1) }}
+              {{- $scaled := or (dig "enabled" false (get . "keda" | default dict)) (dig "enabled" false (get . "autoscaling" | default dict)) (gt (int (dig "replicaCount" 1 .)) 1) }}
               {{- if not (or (eq $cloud "local") (eq $cloud "rancher")) }}
               writablePaths:
                 pki:

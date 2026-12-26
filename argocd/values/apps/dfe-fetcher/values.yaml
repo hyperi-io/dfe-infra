@@ -6,6 +6,9 @@ versionCheck:
 
 # One pod per fetcher config: N replicas of one config poll the same source N times.
 replicaCount: 1
+# The old pod stops first, for the same reason.
+strategy:
+  type: Recreate
 keda:
   cpu:
     targetUtilization: 70

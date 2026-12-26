@@ -275,6 +275,13 @@ spec:
         image: registry.example.com/dfe/dfe-receiver:<pin:apps.dfe-receiver>@<pin:digests.dfe-receiver>
         imagePullPolicy: IfNotPresent
         name: content-dfe-receiver-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -291,6 +298,13 @@ spec:
         image: registry.example.com/dfe/dfe-loader:<pin:apps.dfe-loader>@<pin:digests.dfe-loader>
         imagePullPolicy: IfNotPresent
         name: content-dfe-loader-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -307,6 +321,13 @@ spec:
         image: registry.example.com/dfe/dfe-archiver:<pin:apps.dfe-archiver>@<pin:digests.dfe-archiver>
         imagePullPolicy: IfNotPresent
         name: content-dfe-archiver-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -323,6 +344,13 @@ spec:
         image: registry.example.com/dfe/dfe-fetcher:<pin:apps.dfe-fetcher>@<pin:digests.dfe-fetcher>
         imagePullPolicy: IfNotPresent
         name: content-dfe-fetcher-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -339,6 +367,13 @@ spec:
         image: registry.example.com/dfe/dfe-transform-vrl:<pin:apps.dfe-transform-vrl>@<pin:digests.dfe-transform-vrl>
         imagePullPolicy: IfNotPresent
         name: content-dfe-transform-vrl-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -355,6 +390,13 @@ spec:
         image: registry.example.com/dfe/dfe-transform-vector:<pin:apps.dfe-transform-vector>@<pin:digests.dfe-transform-vector>
         imagePullPolicy: IfNotPresent
         name: content-dfe-transform-vector-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -371,6 +413,13 @@ spec:
         image: registry.example.com/dfe/dfe-transform-elastic:<pin:apps.dfe-transform-elastic>@<pin:digests.dfe-transform-elastic>
         imagePullPolicy: IfNotPresent
         name: content-dfe-transform-elastic-contract
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -387,6 +436,13 @@ spec:
         image: registry.example.com/dfe/dfe-engine:<pin:apps.dfe-engine>@<pin:digests.dfe-engine>
         imagePullPolicy: IfNotPresent
         name: auth-config-seed
+        resources:
+          limits:
+            cpu: 200m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

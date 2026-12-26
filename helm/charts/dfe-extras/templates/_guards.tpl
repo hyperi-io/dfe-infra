@@ -63,16 +63,6 @@ template reads it.
 {{- end -}}
 
 {{/*
-dfe-extras.ingestDoors -- the doors exposure.groups.ingest.door names, one or a list, as {"items": [...]}.
-*/}}
-{{- define "dfe-extras.ingestDoors" -}}
-{{- $ingest := .Values.exposure.groups.ingest | default dict -}}
-{{- $doors := list -}}
-{{- range ternary $ingest.door (list (toString $ingest.door)) (kindIs "slice" $ingest.door) }}{{ $doors = append $doors (toString .) }}{{ end -}}
-{{- dict "items" (uniq $doors) | toJson -}}
-{{- end -}}
-
-{{/*
 dfe-extras.receiverExposureGuard -- the receiver's door, refused where it would
 not do what it says.
 
@@ -103,8 +93,8 @@ onto the pod network and it dials the ClusterIP, and the load balancer carries e
 {{- if not (kindIs "bool" $ingest.enabled) }}
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.enabled is %v (a %s), not a bool -- a quoted \"false\" is truthy and would open the door. Write true or false unquoted" $ingest.enabled (kindOf $ingest.enabled)) }}
 {{- end }}
-{{- $doors := (include "dfe-extras.ingestDoors" . | fromJson).items }}
-{{- if not $doors }}
+{{- $doors := (include "dfe-common.ingestDoors" . | fromJson).items }}
+{{- if and $ingest.enabled (not $doors) }}
 {{- fail "dfe-receiver: exposure.groups.ingest.door is an empty list -- name loadbalancer, gateway or tunnel, or set exposure.groups.ingest.enabled: false for no door" }}
 {{- end }}
 {{- range $door := $doors }}

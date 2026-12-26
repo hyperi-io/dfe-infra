@@ -36,7 +36,7 @@ telemetry:
     {{- $ep = replace "https://" "http://" $ep -}}
     {{- end -}}
     {{- $ep -}}
-  # "true" where the collector DFE deploys serves TLS on 4317, by dfe-extras.inClusterTls's rule. An endpoint a deployment names is left alone.
+  # "true" where the collector DFE deploys serves TLS on 4317, by dfe-common.inClusterTls's rule. An endpoint a deployment names is left alone.
   otlpTlsTemplate: |-
     {{- $t := .Values.telemetry | default dict -}}
     {{- $tls := .Values.inClusterTls | default dict -}}

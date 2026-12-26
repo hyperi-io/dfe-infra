@@ -14,8 +14,8 @@ browser actually gets.
     npm run typecheck
 
 Endpoints come from env (defaults match the laptop port-forward layout):
-`HYPERDX_URL` (localhost:18080), `DFE_UI_URL` (localhost:13001), `ENGINE_URL`
-(localhost:8000). Forward first:
+`HYPERDX_URL` (https://localhost:18080), `DFE_UI_URL` (http://localhost:13001), `ENGINE_URL`
+(https://localhost:8000). A deployment with `inClusterTls.hyperdx` or `inClusterTls.engine` off serves that one over plain HTTP, so set its variable. Forward first:
 
     kubectl -n dfe-local port-forward svc/dfe-hyperdx 18080:8080
     kubectl -n dfe-local port-forward svc/dfe-ui 13001:3000

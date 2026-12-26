@@ -10,7 +10,7 @@ co-deployed engine needs no configuration at all. https once the engine serves T
 {{ . }}
 {{- else -}}
 {{- $ns := .Values.dfeAuth.engineNamespace | default .Release.Namespace -}}
-{{- $scheme := ternary "https" "http" (eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) "true") -}}
+{{- $scheme := ternary "https" "http" (eq (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) "true") -}}
 {{- printf "%s://%s.%s.svc.cluster.local:%v/.well-known/jwks.json" $scheme .Values.dfeAuth.engineService $ns .Values.dfeAuth.enginePort -}}
 {{- end -}}
 {{- end -}}
@@ -20,7 +20,7 @@ hyperdx.inClusterCa -- "true" when Node trusts the in-cluster CA from the <fulln
 the fork's own API is on TLS.
 */}}
 {{- define "hyperdx.inClusterCa" -}}
-{{- if or (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) -}}true{{- end -}}
+{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) -}}true{{- end -}}
 {{- end -}}
 
 {{/*
@@ -138,7 +138,7 @@ MONGO_URI, which the kubelet expands, stay in the thin chart's env.
             - name: DFE_LOCAL_AUTH_PAGES
               value: "true"
             {{- end }}
-            {{- $tls := eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true" }}
+            {{- $tls := eq (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true" }}
             {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
             {{- $scheme := dig "httpGet" "scheme" "HTTP" (get $.Values $probe | default dict) }}
             {{- if ne $scheme (ternary "HTTPS" "HTTP" $tls) }}

@@ -22,7 +22,7 @@ on a Service type that does not filter. This file emits no object.
 {{- end }}
 {{- $claim := dig "pki" "persistence" "enabled" false (.Values.writablePaths | default dict) }}
 {{- if $claim }}
-{{- fail "culvert: several pods with writablePaths.pki.persistence.enabled. One node at a time can mount that claim, so the others never start. Turn it off: external PKI reads its files from the Secret." }}
+{{- fail "culvert: several pods with writablePaths.pki.persistence.enabled. One node at a time can mount that claim, so the others never start. Set keda.enabled, autoscaling.enabled or replicaCount in the tunnel's own values file, the one layer2-edge.yaml reads to turn the claim off, or turn it off yourself where that file sets it." }}
 {{- end }}
 {{- end }}
 {{- if and .Values.vpn.oidc.enabled (not (fromYaml (include "dfe-extras.culvert.listener" (dict "ctx" . "name" "oauth2-udp")))) }}

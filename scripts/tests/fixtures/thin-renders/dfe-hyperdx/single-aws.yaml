@@ -62,6 +62,7 @@ spec:
       annotations:
         prometheus.io/path: /metrics
         prometheus.io/port: '8000'
+        prometheus.io/scheme: https
         prometheus.io/scrape: 'true'
       labels:
         app.kubernetes.io/instance: dfe-hyperdx-default-in-cluster

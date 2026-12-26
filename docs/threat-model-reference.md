@@ -86,7 +86,7 @@ SASL_SSL on 9093, the headless Service's Kafka listener, verified against the in
 
 ### Kafka 9092
 
-Closed. The single and scale tiers serve clients on 9093 alone, and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both, and the kafka chart's notes warn it. The Redpanda cluster's listeners are TLS only.
+Closed. The single and scale tiers serve clients on 9093 alone, and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both. The Redpanda cluster stays on 9093 and drops TLS there. The kafka chart's install notes warn of it, but Argo CD never shows them, so check the listener after clearing the key.
 
 ### Sender to Push listener, direct transport
 

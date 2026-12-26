@@ -163,6 +163,7 @@ def test_no_custom_keys_renders_the_env_it_always_did() -> None:
 
 def main() -> int:
     with standalone():
+        # test_a_custom_key_never_replaces_an_integration_value is an expected failure, which only pytest reads.
         test_a_custom_key_becomes_container_env()
         test_a_colliding_custom_key_never_reaches_the_container()
         test_every_app_chart_carries_the_key()

@@ -38,7 +38,7 @@ spec:
         - protocol: TCP
           port: {{ $.Values.kedaShimPort }}
     {{- end }}
-    {{- if $.Values.otelNamespace }}
+    {{- if $.Values.telemetry.collectorNamespace }}
     # The collector SCRAPES /metrics here, which is inbound and needs its own
     # rule -- the otel entry elsewhere is egress, for apps pushing OTLP out.
     # Unported: scrape targets are discovered from pod annotations, so a port
@@ -46,6 +46,6 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $.Values.otelNamespace }}
+              kubernetes.io/metadata.name: {{ $.Values.telemetry.collectorNamespace }}
     {{- end }}
 {{- end }}

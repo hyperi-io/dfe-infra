@@ -267,21 +267,10 @@ that names a source it cannot read fails the render.
 {{- end -}}
 
 {{/*
-otel-collector.inClusterTls -- "true" when hop (dict "ctx" . "hop" "otlp" | "hyperdx") runs TLS: inClusterTls.enabled,
-the hop's own switch, and a CA to sign with (inClusterTls.issuerRef, or the internal CA). dfe-extras applies the same rule.
-*/}}
-{{- define "otel-collector.inClusterTls" -}}
-{{- $values := .ctx.Values -}}
-{{- $tls := $values.inClusterTls | default dict -}}
-{{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false ($values.clickhouse | default dict))) "true") -}}
-{{- if and $ca (eq (toString $tls.enabled) "true") (eq (toString (get $tls .hop)) "true") -}}true{{- end -}}
-{{- end }}
-
-{{/*
 otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS.
 */}}
 {{- define "otel-collector.otlpTls" -}}
-{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
+{{- include "dfe-common.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
 {{- end }}
 
 {{/*
@@ -289,7 +278,7 @@ otel-collector.hyperdxTls -- "true" when the dfe-services job scrapes dfe-hyperd
 */}}
 {{- define "otel-collector.hyperdxTls" -}}
 {{- if .Values.clusterTelemetry.dfeServices.enabled -}}
-{{- include "otel-collector.inClusterTls" (dict "ctx" . "hop" "hyperdx") -}}
+{{- include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx") -}}
 {{- end -}}
 {{- end }}
 

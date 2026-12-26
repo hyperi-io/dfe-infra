@@ -9,7 +9,7 @@
 - `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service under its own ServiceAccount, and a failed receiver restarts only this pod.
 - `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).
 
-The gateway's `exporters.clickhouse` is the default sink. `exporters.hyperdx` pushes OTLP to a dfe-hyperdx collector instead and stays off, because the dfe-hyperdx image has no OTLP listener.
+The gateway's `exporters.clickhouse` is the default sink. `exporters.hyperdx` pushes OTLP to a dfe-hyperdx collector instead and stays off, because the dfe-hyperdx image has no OTLP listener. It dials the endpoint over TLS and verifies it against the public roots, unless `exporters.hyperdx.insecure` is true.
 
 The gateway has an init container that waits for dfe-engine's `/readyz`, up to `waitForEngine.timeoutSeconds`. The engine creates the otel tables, and the exporter's `create_schema` is off, so its only SQL is INSERT. It renders only while the gateway talks to ClickHouse.
 
@@ -23,7 +23,7 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 - `memory_limiter` `limit_mib` is 80% of it, and `spike_limit_mib` is 20%.
 - `GOMEMLIMIT` is the same 80%. The Go runtime otherwise sizes its heap against the node, not the container.
-- The DaemonSet's and provider-logs' export queue holds a quarter of the limit, counted as 1024 records a MiB.
+- The DaemonSet's and provider-logs' export queue holds a quarter of the limit, counted as 1024 records a MiB. The gateway's holds half, shared between its exporters.
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
 

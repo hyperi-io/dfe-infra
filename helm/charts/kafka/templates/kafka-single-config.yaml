@@ -43,7 +43,7 @@ data:
     log.retention.bytes={{ include "dfe-kafka.retentionBytes" . }}
     message.max.bytes={{ include "dfe-kafka.messageMaxBytes" . }}
     replica.fetch.max.bytes={{ include "dfe-kafka.messageMaxBytes" . }}
-    # On: this tier has no topic operator to create the receiver's dynamic {source}_land topics.
+    # Off by default: dfe-engine creates every topic at startup.
     auto.create.topics.enable={{ .Values.kafka.profile.single.autoCreateTopics }}
   entrypoint.sh: |
     #!/bin/sh

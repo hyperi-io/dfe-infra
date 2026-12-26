@@ -395,7 +395,7 @@ so a co-deployed fork needs no configuration at all. https once the fork serves 
 {{ . }}
 {{- else -}}
 {{- $ns := .Values.hyperdx.namespace | default .Release.Namespace -}}
-{{- $scheme := ternary "https" "http" (eq (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true") -}}
+{{- $scheme := ternary "https" "http" (eq (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) "true") -}}
 {{- printf "%s://%s.%s.svc.cluster.local:%v" $scheme .Values.hyperdx.service $ns .Values.hyperdx.apiPort -}}
 {{- end -}}
 {{- end -}}

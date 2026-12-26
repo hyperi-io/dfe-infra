@@ -334,7 +334,7 @@ if [ "${DFE_EMBED_BROWSER_TEST:-0}" = "1" ]; then
   echo "--- browser embed proof (DFE_EMBED_BROWSER_TEST=1) ---"
   if python3 "${SCRIPT_DIR}/../scripts/verify_embed.py" \
        --dfeui "${DFE_UI_URL:-http://localhost:3000}" \
-       --hyperdx "${DFE_HYPERDX_URL:-http://localhost:8080}"; then
+       --hyperdx "${DFE_HYPERDX_URL:-https://localhost:8080}"; then
     echo "  [PASS] browser embed proof"; PASS=$((PASS+1))
   else
     echo "  [FAIL] browser embed proof"; FAIL=$((FAIL+1))

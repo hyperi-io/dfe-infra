@@ -6,10 +6,10 @@ The in-cluster toolbox pod is enabled. Reach it with:
 
 toolbox.pod.kubeApiAccess is true: this pod carries a read-only Kubernetes
 credential -- get/list/watch on pods, services, endpoints and configmaps in
-{{ .Values.appNamespace }}, {{ range $i, $ns := .Values.dataNamespaces }}{{ if $i }}, {{ end }}{{ $ns }}{{ end }} and {{ .Values.otelNamespace }}, plus pods/log and pods/portforward.
+{{ .Values.appNamespace }}, {{ range $i, $ns := .Values.dataNamespaces }}{{ if $i }}, {{ end }}{{ $ns }}{{ end }} and {{ .Values.telemetry.collectorNamespace }}, plus pods/log and pods/portforward.
 It never carries a Secret and cannot exec into another pod.
 
-Its NetworkPolicy fences egress to those namespaces plus cluster DNS, but
+Its NetworkPolicy fences egress to those namespaces plus port 53 anywhere, but
 that fence only holds where the CNI enforces NetworkPolicy: on EKS this needs
 the vpc-cni add-on's enableNetworkPolicy set true, and on-prem it needs a CNI
 that implements NetworkPolicy at all. Confirm that before treating the fence

@@ -91,6 +91,14 @@ initContainers:
         else
           echo "content: dfe-receiver emitted no contract; the mount stays empty" >&2
         fi
+    # The largest contract dump peaks at 36 MiB.
+    resources: &init-resources
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 64Mi
     volumeMounts: &content-mounts
       - name: content
         mountPath: '{{ .Values.content.mountPath }}'
@@ -122,6 +130,7 @@ initContainers:
         else
           echo "content: dfe-loader emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   - name: content-dfe-archiver-contract
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-archiver-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
@@ -151,6 +160,7 @@ initContainers:
         else
           echo "content: dfe-archiver emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   - name: content-dfe-fetcher-contract
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-fetcher-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
@@ -180,6 +190,7 @@ initContainers:
         else
           echo "content: dfe-fetcher emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   - name: content-dfe-transform-vrl-contract
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vrl-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
@@ -209,6 +220,7 @@ initContainers:
         else
           echo "content: dfe-transform-vrl emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   - name: content-dfe-transform-vector-contract
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-vector-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
@@ -238,6 +250,7 @@ initContainers:
         else
           echo "content: dfe-transform-vector emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   - name: content-dfe-transform-elastic-contract
     image: '{{ $ref := "" }}{{ range .Values.content.entries }}{{ if eq .name "dfe-transform-elastic-contract" }}{{ $ref = .ref }}{{ end }}{{ end }}{{ with $ref }}{{ replace "ghcr.io/hyperi-io/" (printf "%s/" $.Values.global.registry) . }}{{ else }}{{ include "scalo-service.image" . }}{{ end }}'
@@ -267,6 +280,7 @@ initContainers:
         else
           echo "content: dfe-transform-elastic emitted no contract; the mount stays empty" >&2
         fi
+    resources: *init-resources
     volumeMounts: *content-mounts
   # Runs on every pod because a list item cannot follow authConfig.
   - name: auth-config-seed
@@ -307,6 +321,7 @@ initContainers:
                 text += "\n" + roots.read_text(encoding="utf-8")
             merged.write_text(text, encoding="utf-8", newline="\n")
             print("merged", merged)
+    resources: *init-resources
     volumeMounts:
       - name: writable-config
         mountPath: '{{ .Values.config.mountPath }}'

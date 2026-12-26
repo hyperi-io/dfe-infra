@@ -31,7 +31,7 @@ The instance sits in one availability zone (`edge.ingest.tunnel.address.zone`, d
 
 ## The receiver and nothing else, in two layers
 
-Two independent layers limit tunnel clients to the receiver: the NetworkPolicy and culvert's routing each deny every other destination. They fail differently, so both are there.
+Two independent layers limit tunnel clients to the receiver: the NetworkPolicy and culvert's routing each deny every other destination. The one difference is DNS: the policy lets the pod itself reach port 53 on any address, because a node-local DNS cache answers on an address no selector matches. They fail differently, so both are there.
 
 ```mermaid
 ---

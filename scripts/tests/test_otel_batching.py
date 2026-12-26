@@ -60,6 +60,27 @@ def test_every_exporter_batches_in_its_own_queue(case: str) -> None:
     assert batched == QUEUED.keys()
 
 
+@pytest.mark.parametrize(
+    "sinks",
+    [
+        ["exporters.hyperdx.enabled=false"],
+        ["exporters.hyperdx.enabled=true", "exporters.hyperdx.endpoint=x:4317"],
+    ],
+    ids=["one", "two"],
+)
+@pytest.mark.parametrize(("limit", "mib"), [("1Gi", 1024), ("8Gi", 8192)])
+def test_the_gateways_queues_share_half_its_memory_limit(
+    sinks: list[str], limit: str, mib: int
+) -> None:
+    tree = configs([*sinks, f"gateway.resources.limits.memory={limit}"])
+    (gateway,) = [t for n, t in tree.items() if n.endswith("gateway-config.yaml")]
+    depths = [
+        gateway["exporters"][name]["sending_queue"]["queue_size"]
+        for name in QUEUED.keys() & gateway["exporters"].keys()
+    ]
+    assert sum(depths) == mib // 2 * RECORDS_PER_MIB, depths
+
+
 def test_the_node_agents_queue_is_a_quarter_of_its_memory_limit() -> None:
     for limit, mib in (("512Mi", 512), ("1Gi", 1024)):
         tree = configs([f"daemonset.resources.limits.memory={limit}"])
