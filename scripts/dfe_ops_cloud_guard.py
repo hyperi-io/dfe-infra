@@ -2110,11 +2110,23 @@ def cmd_cloud_cycle(args: argparse.Namespace) -> int:
     )
     child_env = run_env(config, **probe_source)
     returncode = 1
+    # Outside the teardown, which would remove the overlay of the run that holds this root.
+    try:
+        private_file.write_private(
+            config.tf_dir / OVERLAY_NAME,
+            json.dumps(overlay, indent=2) + "\n",
+            exclusive=True,
+        )
+    except FileExistsError:
+        print(
+            f"cloud-cycle refused: {config.tf_dir / OVERLAY_NAME} exists, so another run is using this "
+            "checkout or a failed one left it. Start a second run from its own checkout. Delete the file "
+            "only once that run's resources are destroyed.",
+            file=sys.stderr,
+        )
+        return 2
     try:
         with teardown_on_exit(teardown):
-            private_file.write_private(
-                config.tf_dir / OVERLAY_NAME, json.dumps(overlay, indent=2) + "\n"
-            )
             guard.put_record(
                 config.state_bucket, config.state_region, record_key, json.dumps(record)
             )

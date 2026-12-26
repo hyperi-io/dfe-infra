@@ -56,7 +56,7 @@ A missing or `/0` allow address is rejected before it costs a cluster: `dfe-ops 
 
 ## Two runs at once
 
-A second run needs names of its own, and a checkout of its own because each writes its tfvars into the root. Name it on its copy of the dial, before the tofu render and the sizing read it:
+A second run needs names of its own, and a checkout of its own because each writes its tfvars into the root. A run stops before it creates anything where the root holds another run's `zz-dfe-run.auto.tfvars.json`, which a failed teardown leaves behind too. Name it on its copy of the dial, before the tofu render and the sizing read it:
 
 ```bash
 python3 scripts/cycle_backend.py --dial "$RUNNER_TEMP/deployment.yaml" --run-name r2

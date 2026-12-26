@@ -27,7 +27,7 @@ from pathlib import Path
 PRIVATE_MODE = 0o600
 
 
-def write_private(path: Path, text: str) -> Path:
+def write_private(path: Path, text: str, *, exclusive: bool = False) -> Path:
     """Write *text* to *path*, readable and writable by this user alone.
 
     A new file is created at 0600 and an existing one is narrowed to 0600 before
@@ -37,12 +37,17 @@ def write_private(path: Path, text: str) -> Path:
     Args:
         path: Where to write.
         text: The content, written as UTF-8 with LF line endings.
+        exclusive: Create the file, never replace one.
 
     Returns:
         The path written.
+
+    Raises:
+        FileExistsError: *exclusive* is set and *path* exists.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, PRIVATE_MODE)
+    mode = os.O_EXCL if exclusive else os.O_TRUNC
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | mode, PRIVATE_MODE)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
         # O_CREAT's mode applies only to a new file, so an existing one is narrowed here.
         os.fchmod(fd, PRIVATE_MODE)

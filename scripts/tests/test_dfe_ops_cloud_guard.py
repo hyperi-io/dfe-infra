@@ -975,7 +975,7 @@ APART = {"name": "dfe-example-r2", "secrets": {"ref": "dfe/dev/r2"}}
     ("other", "shared"),
     [
         ({}, "deployment name dfe-example"),
-        ({"name": "dfe-example-r2"}, "secrets path dfe/"),
+        ({"name": "dfe-example-r2"}, "secrets path dfe"),
         (
             {**APART, "registry_cache": {"namespace": "dfe-example"}},
             "registry cache namespace dfe-example",
@@ -2059,6 +2059,19 @@ def test_a_refused_endpoint_cidr_creates_nothing(
     assert runner.commands == []
     assert guard.records == {}
     assert not (root / guard_mod.OVERLAY_NAME).exists()
+
+
+def test_a_second_run_from_one_checkout_leaves_the_first_ones_overlay(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    held = root / guard_mod.OVERLAY_NAME
+    held.write_text('{"name": "first"}\n', encoding="utf-8")
+    guard, runner = FakeGuard(), FakeRunner()
+    assert _cycle(root, monkeypatch, guard, runner) == 2
+    assert runner.commands == []
+    assert guard.records == {}
+    assert held.read_text(encoding="utf-8") == '{"name": "first"}\n'
+    assert "its own checkout" in capsys.readouterr().err
 
 
 def test_the_run_applies_and_records_the_api_open_to_its_own_address(

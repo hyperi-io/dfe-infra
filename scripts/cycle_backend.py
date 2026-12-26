@@ -170,9 +170,15 @@ def name_overlay(dial: Tree, run: str) -> Tree:
     name = text("metadata", "name")
     if not name:
         raise BackendError("the dial sets no metadata.name")
-    secrets = text("secrets", "ref") or (
-        f"{cloud_run.SECRETS_PROJECT}/{text('k8s', 'env')}"
-    )
+    # Beside the dial's own path, never under it, where that deployment's roles would reach.
+    secrets = text("secrets", "ref") or cloud_run.SECRETS_PROJECT
+    env = text("k8s", "env")
+    if env and cloud_run.secrets_path(f"{secrets}/{run}", env).startswith(
+        f"{cloud_run.secrets_path(text('secrets', 'ref'), env)}/"
+    ):
+        raise BackendError(
+            f"run name {run!r} puts the run's secrets inside the dial's own -- choose another"
+        )
     folder, _, state = text("state", "key").rpartition("/")
     cache = f"{text('registry_cache', 'namespace') or name}-{run}"
     caches = text("registry_cache", "enabled") != "false"

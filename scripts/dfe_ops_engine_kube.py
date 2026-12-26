@@ -49,13 +49,22 @@ def readings(exposition: str) -> dict[str, bool]:
     return found
 
 
-def writes_mirror(pod: dict) -> bool:
-    """Whether the pod is given a Secret to write the receiver's bearer tokens into."""
-    return any(
-        env["name"] == MIRROR_ENV and env.get("value")
-        for container in pod["spec"]["containers"]
-        for env in container.get("env", [])
-    )
+def writes_mirror(pod: dict, configmaps: dict[str, dict[str, str]]) -> bool:
+    """Whether the pod is given a Secret to write the receiver's bearer tokens into.
+
+    Args:
+        pod: The pod, as kubectl reads it.
+        configmaps: The namespace's ConfigMap data by name, for `envFrom`.
+    """
+    for container in pod["spec"]["containers"]:
+        named: dict[str, str] = {}
+        for source in container.get("envFrom") or []:
+            named |= configmaps.get(source.get("configMapRef", {}).get("name", ""), {})
+        for env in container.get("env") or []:
+            named[env["name"]] = env.get("value", "")
+        if named.get(MIRROR_ENV):
+            return True
+    return False
 
 
 def findings(
@@ -132,7 +141,17 @@ def check(kube: list[str], namespace: str) -> int:
             print(f"  [FAIL] cannot read {name}'s metrics on port 9090: {err}")
             return 1
         pods[name] = readings(out)
-    mirroring = {name for name, pod in running.items() if writes_mirror(pod)}
+    rc, out, err = kubectl(kube, "get", "configmaps", "-o", "json")
+    if rc != 0:
+        print(f"  [FAIL] cannot read the ConfigMaps in {namespace}: {err}")
+        return 1
+    configmaps = {
+        item["metadata"]["name"]: item.get("data") or {}
+        for item in json.loads(out)["items"]
+    }
+    mirroring = {
+        name for name, pod in running.items() if writes_mirror(pod, configmaps)
+    }
     broken, passed = findings(pods, mirroring)
     for line in broken:
         print(f"  [FAIL] {line}")

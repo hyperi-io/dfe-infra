@@ -770,7 +770,9 @@ def _kube_api_up(**uses: int) -> str:
 
 
 def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
-    mirror = [{"name": "DFE_ENGINE_INGEST_BEARER_SECRET", "value": "tokens"}]
+    # As the chart renders it: the value is in the ConfigMap the pod takes its env from.
+    mirror = [{"configMapRef": {"name": "dfe-engine-env"}}]
+    data = {"DFE_ENGINE_INGEST_BEARER_SECRET": "tokens"}
     rows = (
         (mirror, _kube_api_up(bearer_token_mirror=0), 1, "bearer_token_mirror failed"),
         (mirror, _kube_api_up(bearer_token_mirror=1), 0, "reaches the"),
@@ -782,16 +784,18 @@ def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
         ([], _kube_api_up(argo_applications=1), 0, "reaches the"),
         ([], _kube_api_up(argo_applications=0), 1, "argo_applications failed"),
     )
-    for env, metrics, wanted, said in rows:
+    for env_from, metrics, wanted, said in rows:
+        engine = {"name": "dfe-engine", "envFrom": env_from}
         pod = {
             "metadata": {"name": "dfe-engine-abc", "namespace": "dfe-local"},
-            "spec": {"containers": [{"name": "dfe-engine", "env": env}, {"name": "x"}]},
+            "spec": {"containers": [engine, {"name": "x"}]},
         }
+        config = {"metadata": {"name": "dfe-engine-env"}, "data": data}
         out = run_gate(
             {
                 **HEALTHY,
                 "setup_status": "False",
-                "json": {"pods": [pod]},
+                "json": {"pods": [pod], "configmaps": [config]},
                 "engine_metrics": metrics,
             },
             DFE_NS="dfe-local",

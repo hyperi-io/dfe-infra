@@ -196,6 +196,32 @@ def test_the_shared_secrets_folders_are_the_secrets_modules_own() -> None:
         assert f'_name_prefix = "${{local.path}}/{folder}"' in text
 
 
+@pytest.mark.parametrize("ref", ["", "team/dfe-secrets"])
+def test_a_runs_secrets_sit_outside_the_dials_own_folder(ref: str) -> None:
+    dial = {
+        "metadata": {"name": "dfe"},
+        "k8s": {"env": "staging"},
+        "secrets": {"ref": ref},
+    }
+    held = cloud_run.secrets_path(ref, "staging")
+    moved = at(cycle_backend.name_overlay(dial, "r1"), ("secrets", "ref"))
+    assert not cloud_run.secrets_path(moved, "staging").startswith(f"{held}/")
+    assert moved.startswith(ref or "dfe/")
+
+
+def test_a_run_named_for_the_environment_is_refused_where_it_would_nest() -> None:
+    dial = {"metadata": {"name": "dfe"}, "k8s": {"env": "dev"}}
+    with pytest.raises(cycle_backend.BackendError, match="inside the dial's own"):
+        cycle_backend.name_overlay(dial, "dev")
+
+
+def test_the_secrets_path_is_joined_as_the_module_joins_it() -> None:
+    module = REPO_ROOT / "terraform/modules/secrets/aws-sm/main.tf"
+    assert 'join("/", compact([var.prefix, var.project, var.env]))' in module.read_text(
+        encoding="utf-8"
+    )
+
+
 def test_the_default_secrets_path_is_the_roots_own() -> None:
     main = (REPO_ROOT / "terraform/environments/aws/main.tf").read_text(
         encoding="utf-8"

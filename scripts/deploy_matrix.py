@@ -459,7 +459,8 @@ def wait_ready(cell: Cell) -> tuple[bool, str]:
     while waited < deadline:
         proc = _run(["kubectl", "get", "pods", "-n", cell.namespace, "--no-headers"])
         lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-        names = " ".join(ln.split()[0] for ln in lines)
+        # A finished Job proves no workload is up: dfe-kafka-topics matches "kafka".
+        names = " ".join(ln.split()[0] for ln in lines if "Completed" not in ln.split())
         present = all(w in names for w in required)
         if lines and present and all(_pod_ready(ln) for ln in lines):
             return True, ""

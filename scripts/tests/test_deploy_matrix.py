@@ -11,6 +11,7 @@
 python3 -m pytest scripts/tests/test_deploy_matrix.py -q
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,3 +52,28 @@ def test_a_kafka_cell_asks_for_no_certificate(cell: deploy_matrix.Cell) -> None:
     out = deploy_matrix._run(["helm", "template", cell.release, str(chart), *flags])
     assert out.returncode == 0, out.stderr
     assert "kind: Certificate" not in out.stdout
+
+
+@pytest.mark.parametrize(
+    ("pods", "ready"),
+    [
+        ("dfe-kafka-topics-x7 0/1 Completed 0 1m", False),
+        ("dfe-kafka-topics-x7 0/1 Completed 0 1m\ndfe-kafka-0 1/1 Running 0 1m", True),
+    ],
+    ids=["a-finished-job-alone", "with-its-broker"],
+)
+def test_a_finished_job_never_stands_in_for_the_broker(
+    monkeypatch: pytest.MonkeyPatch, pods: str, ready: bool
+) -> None:
+    cell = next(
+        c
+        for c in deploy_matrix.default_matrix()
+        if c.chart == "kafka" and c.mode == "single" and c.deploys
+    )
+    monkeypatch.setattr(
+        deploy_matrix,
+        "_run",
+        lambda *_a, **_k: subprocess.CompletedProcess([], 0, pods, ""),
+    )
+    monkeypatch.setattr(deploy_matrix.time, "sleep", lambda _s: None)
+    assert deploy_matrix.wait_ready(cell)[0] is ready

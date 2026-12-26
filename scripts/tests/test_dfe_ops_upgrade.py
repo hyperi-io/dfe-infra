@@ -3956,6 +3956,30 @@ def test_apply_reports_ok_only_once_every_rollout_has_finished(
     assert err.index("2 rollout(s) finished") < err.index("dfe-ops upgrade apply OK")
 
 
+@pytest.mark.parametrize("tracked", [False, True], ids=["untracked", "committed"])
+def test_a_finished_upgrade_leaves_no_backup_marker_for_the_next_one(
+    monkeypatch: pytest.MonkeyPatch, real_git_deploy: Path, tracked: bool
+) -> None:
+    """An earlier apply could commit the marker, so both states are covered."""
+    marker = real_git_deploy / u.DEFAULT_BACKUP_MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("taken\n", encoding="utf-8")
+    if tracked:
+        u._git(real_git_deploy, "add", u.DEFAULT_BACKUP_MARKER)
+        u._git(real_git_deploy, "commit", "-m", "an earlier upgrade")
+    _two_stage(monkeypatch, real_git_deploy)
+    _argo_healthy_while(monkeypatch, [ENGINE_ROLLED])
+
+    rc = u.cmd_upgrade_apply(
+        _apply_args(deploy=str(real_git_deploy), to="2.0.0", yes=True, dry_run=False)
+    )
+
+    assert rc == u.EXIT_OK
+    assert not marker.exists()
+    assert u._git(real_git_deploy, "ls-files", u.DEFAULT_BACKUP_MARKER).stdout == ""
+    assert u.check_deploy_clean(real_git_deploy) == (True, "working tree clean")
+
+
 def test_apply_fails_naming_a_rollout_that_does_not_finish_within_the_timeout(
     monkeypatch: pytest.MonkeyPatch,
     real_git_deploy: Path,

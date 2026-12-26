@@ -507,11 +507,20 @@ STAGED_PATHS = (
 )
 
 
-def _stage(deploy: Path) -> tuple[bool, str]:
+def _stage(
+    deploy: Path, backup_marker: str = DEFAULT_BACKUP_MARKER
+) -> tuple[bool, str]:
+    """Stage the upgrade paths but never the backup marker, which speaks for one upgrade."""
     present = [p for p in STAGED_PATHS if (deploy / p).exists()]
     result = _git(deploy, "add", *present)
     if result.returncode != 0:
         return False, _last_line(result.stderr) or "git add failed"
+    if (deploy / backup_marker).resolve().is_relative_to(deploy.resolve()):
+        unstaged = _git(
+            deploy, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", backup_marker
+        )
+        if unstaged.returncode != 0:
+            return False, _last_line(unstaged.stderr) or "git rm --cached failed"
     return True, " ".join(present)
 
 
@@ -4965,7 +4974,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         emit(f"git -C {deploy} add {' '.join(STAGED_PATHS)} (those present)")
         emit(f"git -C {deploy} commit -m {message!r}")
         if not args.dry_run:
-            added, detail = _stage(deploy)
+            added, detail = _stage(deploy, args.backup_marker)
             if not added:
                 return _stage_failed(
                     from_name, stage_index, f"git add failed: {detail}", stage_moves
@@ -5220,6 +5229,13 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         return EXIT_OK
     if bootstrap_pending:
         return _report_bootstrap_pending(bootstrap_pending, from_name, to_name)
+    marker = deploy / args.backup_marker
+    if marker.is_file():
+        marker.unlink()
+        print(
+            f"  removed {marker}: the next one-way upgrade needs a backup of its own",
+            file=sys.stderr,
+        )
     print(
         f"\ndfe-ops upgrade apply OK: {from_name} -> {to_name} ({len(walk)} stage(s))",
         file=sys.stderr,
