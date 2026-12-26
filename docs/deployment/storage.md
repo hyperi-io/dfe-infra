@@ -40,7 +40,7 @@ A storage model's name is `<family>-<bulk>`, and both halves mean something:
 - `block`: a second volume on a cheaper StorageClass.
 - `object`: an S3-compatible object store.
 
-`local` is the fifth value and the default: one volume, no bulk store, nothing extra rendered. The charts read the two halves through `storageFamily` and `storageBulk` in each chart's `_storage.tpl`, so every template conditional is a single comparison.
+`local` is the fifth value and the default: one volume, no bulk store, nothing extra rendered. A chart reads the half it needs through `storageFamily` or `storageBulk` in its `_storage.tpl`, so every template conditional is a single comparison.
 
 Two cells the vocabulary names have no chart, and asking for either fails the render:
 

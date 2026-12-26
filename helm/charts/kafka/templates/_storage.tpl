@@ -1,10 +1,3 @@
-{{/* The family half of storageModel. `tiered` moves closed segments to the bulk store. Empty for local. */}}
-{{- define "dfe-kafka.storageFamily" -}}
-{{- if ne .Values.kafka.storageModel "local" -}}
-{{- first (splitList "-" .Values.kafka.storageModel) -}}
-{{- end -}}
-{{- end }}
-
 {{/* The bulk half of storageModel: `object` for an object store. Empty for local. */}}
 {{- define "dfe-kafka.storageBulk" -}}
 {{- if ne .Values.kafka.storageModel "local" -}}
