@@ -7,6 +7,12 @@
 variable "name" {
   description = "Name prefix for every resource this module creates: the deployment's own name, which IAM needs to be unique in the account."
   type        = string
+
+  // https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_CreateDocument.html
+  validation {
+    condition     = !var.enabled || !can(regex("^(?i)(aws|amazon|amzn)", var.name))
+    error_message = "name must not start with aws, amazon or amzn while the toolbox is enabled, because Systems Manager reserves those for its own documents."
+  }
 }
 
 variable "env" {

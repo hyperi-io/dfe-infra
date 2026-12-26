@@ -15,6 +15,10 @@ jump() { # table, built-in chain, our chain
 
 sysctl -qw net.ipv4.ip_forward=1
 
+# The nat table turns connection tracking on, so the drop has to be in place before it loads.
+iptables -N DFE_TUNNEL_IN 2>/dev/null || true
+jump filter INPUT DFE_TUNNEL_IN
+
 # Each iptables-restore replaces only the chains it names, in one step, so a client never meets half a rule set.
 {
   echo '*filter'
@@ -39,7 +43,6 @@ sysctl -qw net.ipv4.ip_forward=1
   echo COMMIT
 } | iptables-restore --noflush
 iptables -t nat -N DFE_TUNNEL 2>/dev/null || true
-jump filter INPUT DFE_TUNNEL_IN
 jump filter FORWARD DFE_TUNNEL_FWD
 jump nat PREROUTING DFE_TUNNEL
 jump nat POSTROUTING DFE_TUNNEL_POST

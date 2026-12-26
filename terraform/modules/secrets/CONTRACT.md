@@ -85,13 +85,13 @@ MSK takes no kafka seed at all. MSK requires its SCRAM secret to be named `Amazo
 
 - **The store is the source of truth, and ESO's grant is READ-ONLY except
   under `pki/`.** Two in-cluster writers exist, each fenced to its own prefix:
-  the gateway chart's PushSecret persists the internal CA root under `pki/`,
+  the internal-ca chart's PushSecret persists the internal CA root under `pki/`,
   and dfe-engine writes what it mints under `engine/` with its own identity.
   Nothing else in-cluster writes the store. dfe-receiver reads under
   `engine/ingest/bearer-tokens/` and dfe-hunt-runner under
   `engine/alert-destinations/`, each nowhere else. The engine's secrets sit outside
   tofu state, so a test run's are swept by their run tag and `dfe-ops teardown
-  --with-terraform` force-deletes the rest before `tofu destroy`.
+  --with-terraform` force-deletes the rest once `tofu destroy` has succeeded.
 - **A generated value never leaves the module.** It goes into the store and
   into state; it is not an output.
 - **Seeds are never rotated on re-apply.** Re-running the deploy must not log

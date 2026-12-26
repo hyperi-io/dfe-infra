@@ -147,7 +147,7 @@ run "an_out_of_range_window_is_refused" {
   expect_failures = [var.recovery_window_days]
 }
 
-// The gateway chart's PushSecret creates the internal CA root at
+// The internal-ca chart's PushSecret creates the internal CA root at
 // <project>/<env>/pki/internal-ca-tls. Every other secret stays read-only to ESO.
 run "eso_writes_the_internal_ca_path_and_nothing_else" {
   command = plan

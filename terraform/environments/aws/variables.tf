@@ -512,6 +512,11 @@ variable "tags" {
     ])
     error_message = "tags must carry service-name, service-namespace, environment, owner, cost-center, lifecycle and iac-source, each non-empty."
   }
+
+  validation {
+    condition     = contains(["ephemeral", "persistent", ""], lookup(var.tags, "lifecycle", ""))
+    error_message = "tags.lifecycle must be ephemeral or persistent, because it decides what a destroy keeps."
+  }
 }
 
 // Test runs and account guardrails. Not dial fields: `dfe-ops cloud-cycle` sets them in an overlay tfvars file.

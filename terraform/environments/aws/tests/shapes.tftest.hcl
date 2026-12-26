@@ -316,6 +316,25 @@ run "a_plan_with_no_resolved_node_image_is_refused" {
   expect_failures = [var.node_image]
 }
 
+// Read as persistent, any other word would keep a test run's KMS key and buckets.
+run "an_unknown_lifecycle_is_refused" {
+  command = plan
+
+  variables {
+    tags = {
+      service-name      = "dfe"
+      service-namespace = "example"
+      environment       = "test"
+      owner             = "owner@example.com"
+      cost-center       = "experiments"
+      lifecycle         = "throwaway"
+      iac-source        = "dfe-infra/terraform/environments/aws"
+    }
+  }
+
+  expect_failures = [var.tags]
+}
+
 run "the_mesh_profile_is_refused" {
   command = plan
 

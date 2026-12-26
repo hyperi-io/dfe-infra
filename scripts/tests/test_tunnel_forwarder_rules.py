@@ -152,6 +152,9 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
         ("nat", "POSTROUTING", "DFE_TUNNEL_POST"),
     ):
         assert f"iptables -t {table} -I {chain} 1 -j {ours}" in lines
+    # A packet that meets tracking before the drop pins its client to no node.
+    drop = lines.index("iptables -t filter -I INPUT 1 -j DFE_TUNNEL_IN")
+    assert drop < lines.index("iptables-restore --noflush")
 
 
 def test_clients_of_a_node_that_has_gone_are_let_go(tmp_path: Path) -> None:
