@@ -342,7 +342,6 @@ _OUTSIDER_ENV = {
     "DFE_STORAGE_CLASS": "local-path",
     "DFE_NAMESPACE": "dfe-local",
     "DFE_CLICKHOUSE_HOST": "clickhouse.clickhouse.svc.cluster.local",
-    "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
 }
 
 

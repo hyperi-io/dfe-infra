@@ -81,7 +81,6 @@
 #                            otherwise.
 #   DFE_VAULT_ADDR           OpenBao/Vault address (DFE_SECRETS_BACKEND=openbao)
 #   DFE_VAULT_ROLE_ID        ESO AppRole role_id  (DFE_SECRETS_BACKEND=openbao)
-#   DFE_WORKLOAD_IDENTITY_ANNOTATIONS  JSON map of service → cloud identity annotations
 #
 # Optional:
 #   DFE_VAULT_CA_FINGERPRINT SHA-384 of the CA OpenBao's certificate chains to
@@ -494,7 +493,6 @@ required_vars=(
   DFE_REGISTRY
   DFE_REPO_URL DFE_TARGET_REVISION
   DFE_NAMESPACE
-  DFE_WORKLOAD_IDENTITY_ANNOTATIONS
 )
 # Blank on-prem means the cluster's default StorageClass. AWS names the class it creates (gp3).
 : "${DFE_STORAGE_CLASS:=}"

@@ -29,9 +29,4 @@ run "per_service_outputs" {
     condition     = output.service_approle_names["loader"] == "dfe-loader-local"
     error_message = "loader AppRole name should be dfe-loader-local"
   }
-
-  assert {
-    condition     = length(output.workload_identity_annotations) == 2
-    error_message = "should output workload_identity_annotations per service"
-  }
 }

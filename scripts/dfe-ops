@@ -397,7 +397,6 @@ BOOTSTRAP_REQUIRED = (
     "DFE_TARGET_REVISION",
     "DFE_STORAGE_CLASS",
     "DFE_NAMESPACE",
-    "DFE_WORKLOAD_IDENTITY_ANNOTATIONS",
 )
 # Read only on an external server: an in-cluster ClickHouse is the charts' own service.
 BOOTSTRAP_REQUIRED_EXTERNAL_CLICKHOUSE = ("DFE_CLICKHOUSE_HOST",)

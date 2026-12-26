@@ -840,7 +840,6 @@ k8s:
   storage_class: ""  # DFE_STORAGE_CLASS -- blank = the cluster default (on-prem), gp3 on AWS
   repo_url: ""               # DFE_REPO_URL -- the dfe-infra chart repo Argo reads, with DFE_REPO_TOKEN only if your copy is private
   target_revision: main      # DFE_TARGET_REVISION -- the ref under deployment (versionSet ref)
-  workload_identity_annotations: "{}"  # DFE_WORKLOAD_IDENTITY_ANNOTATIONS -- IRSA / WI, cloud
   ## Cloud-swap dials. Blank = the cluster/chart default (local-path, ClusterIP).
   ## Set per cloud (see the AWS worked example below). These layer onto the
   ## per-cloud argocd/values/<cloud>.yaml the chart already carries.

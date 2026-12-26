@@ -989,7 +989,6 @@ def build_dial_text(a: Answers) -> str:
         f"  storage_class: {'gp3' if is_aws else '""'}\n"
         '  repo_url: ""\n'
         "  target_revision: main\n"
-        '  workload_identity_annotations: "{}"\n'
         f'  load_balancer_type: "{"nlb" if is_aws else ""}"\n'
         f'  config_storage: "{"s3" if is_aws else ""}"\n'
     )

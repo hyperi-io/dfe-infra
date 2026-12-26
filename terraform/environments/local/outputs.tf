@@ -65,7 +65,3 @@ output "DFE_VAULT_SECRET_ID" {
   value     = local.openbao ? module.secrets[0].eso_secret_id : ""
   sensitive = true
 }
-
-output "DFE_WORKLOAD_IDENTITY_ANNOTATIONS" {
-  value = local.openbao ? jsonencode(module.iam[0].workload_identity_annotations) : "{}"
-}

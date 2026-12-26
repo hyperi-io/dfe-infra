@@ -103,7 +103,7 @@ output "clickhouse_object_store_endpoint" {
 }
 
 output "clickhouse_object_store_role_arn" {
-  description = "The Pod Identity role clickhouse_object_store_namespace/clickhouse_object_store_service_account authenticates as. Not consumed by the cluster secret today -- EKS Pod Identity resolves the credential by namespace + service account alone, the same reason the MSK bootstrap Job's role ARN is carried for completeness only (bootstrap.sh, DFE_KAFKA_BOOTSTRAP_ROLE_ARN)."
+  description = "The Pod Identity role clickhouse_object_store_namespace/clickhouse_object_store_service_account authenticates as. The cluster secret doesn't carry it: EKS Pod Identity resolves the credential by namespace + service account alone."
   value       = aws_iam_role.clickhouse_object_store.arn
 }
 

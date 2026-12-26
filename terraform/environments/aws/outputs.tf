@@ -199,11 +199,6 @@ output "DFE_SERVICE_CIDR" {
   value       = module.cluster.service_cidr
 }
 
-output "DFE_WORKLOAD_IDENTITY_ANNOTATIONS" {
-  description = "Empty on this cloud. EKS Pod Identity binds a role to a service account from OUTSIDE the cluster, so no service account carries an annotation -- unlike IRSA, Workload Identity Federation and Entra Workload ID, which all need one."
-  value       = "{}"
-}
-
 output "DFE_SECRETS_BACKEND" {
   value = var.secrets.backend
 }

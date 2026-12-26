@@ -334,7 +334,6 @@ def test_kind_facts_are_forced_over_the_operator_files() -> None:
     assert facts["DFE_DNS_PROVIDER"] == "none"
     assert facts["DFE_CONFIG_REPO_URL"] == ""
     assert facts["DFE_CA_PERSIST"] == "false"
-    assert facts["DFE_WORKLOAD_IDENTITY_ANNOTATIONS"] == "{}"
     assert not set(defaults) & set(facts)
 
 
@@ -392,7 +391,6 @@ def test_in_cluster_service_names_come_from_the_refs_env_template() -> None:
 def test_env_file_round_trips_and_is_private(tmp_path: Path) -> None:
     values = {
         "DFE_CONFIG_REPO_URL": "",
-        "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
         "DFE_ENV": "local",
     }
     path = tmp_path / "facts.env"

@@ -29,11 +29,6 @@ run "slim_runs_with_no_store" {
     condition     = output.DFE_VAULT_ADDR == "" && output.DFE_VAULT_ROLE_ID == "" && output.DFE_VAULT_SECRET_ID == ""
     error_message = "none hands bootstrap no OpenBao inputs"
   }
-
-  assert {
-    condition     = output.DFE_WORKLOAD_IDENTITY_ANNOTATIONS == "{}"
-    error_message = "bootstrap requires the annotations map, empty on-prem"
-  }
 }
 
 run "single_runs_with_no_store" {

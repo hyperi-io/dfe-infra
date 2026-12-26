@@ -367,8 +367,6 @@ def plan_env(
             "DFE_RECEIVER_IP": receiver_ip,
             "DFE_TUNNEL_ADDRESS": tunnel_ip,
             "DFE_KUBE_CONTEXT": f"kind-{args.name}",
-            # No cloud identity exists on a docker node.
-            "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
             # The addresses live on a docker bridge only this host reaches.
             "DFE_DNS_PROVIDER": "none",
             # Empty selects the bundled in-cluster deploy repo, so a throwaway

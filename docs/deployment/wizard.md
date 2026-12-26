@@ -277,7 +277,6 @@ k8s:
   storage_class: ""
   repo_url: ""
   target_revision: main
-  workload_identity_annotations: "{}"
   load_balancer_type: ""
   config_storage: ""
 

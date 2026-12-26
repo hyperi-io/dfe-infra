@@ -102,7 +102,6 @@ def _required_vars(env_vars: dict[str, str]) -> set[str]:
         # which is why its PRESENCE is required here where bootstrap.sh leaves
         # its VALUE optional.
         "DFE_KAFKA_BOOTSTRAP",
-        "DFE_WORKLOAD_IDENTITY_ANNOTATIONS",
     }
     # Read only on an external server: an in-cluster ClickHouse is the charts' own service.
     if env_vars.get("DFE_CLICKHOUSE_MODE") == "external":

@@ -79,7 +79,6 @@ _ENV_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
     (("k8s", "storage_class"), "DFE_STORAGE_CLASS"),
     (("k8s", "repo_url"), "DFE_REPO_URL"),
     (("k8s", "target_revision"), "DFE_TARGET_REVISION"),
-    (("k8s", "workload_identity_annotations"), "DFE_WORKLOAD_IDENTITY_ANNOTATIONS"),
     (("endpoints", "clickhouse_host"), "DFE_CLICKHOUSE_HOST"),
     (("endpoints", "kafka_bootstrap"), "DFE_KAFKA_BOOTSTRAP"),
     (("endpoints", "vault_addr"), "DFE_VAULT_ADDR"),
