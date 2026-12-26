@@ -344,7 +344,6 @@ variables {
   endpoints = {
     clickhouse_host = "dfe-clickhouse.clickhouse.svc.cluster.local"
     kafka_bootstrap = ""
-    otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
   }
 
   repo_url        = "https://github.com/example/dfe-deploy.git"

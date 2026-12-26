@@ -117,7 +117,6 @@ k8s:
 endpoints:
   clickhouse_host: dfe-clickhouse.clickhouse.svc.cluster.local
   kafka_bootstrap: ""
-  otel_endpoint: otel-collector-gateway.otel.svc.cluster.local:4317
 """
 
 ALLOWED_CIDRS_LINE = "allowed_cidrs: 198.51.100.10/32, 203.0.113.0/24"

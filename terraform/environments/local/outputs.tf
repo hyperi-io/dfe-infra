@@ -45,10 +45,6 @@ output "DFE_KAFKA_BOOTSTRAP" {
   value = "dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9092"
 }
 
-output "DFE_OTEL_ENDPOINT" {
-  value = "otel-collector-gateway.otel.svc.cluster.local:4317"
-}
-
 # bootstrap.sh and bridge.py read this before any DFE_VAULT_* key: none asks for none of them.
 output "DFE_SECRETS_BACKEND" {
   value = local.secrets_backend

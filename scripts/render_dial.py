@@ -82,7 +82,6 @@ _ENV_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
     (("k8s", "workload_identity_annotations"), "DFE_WORKLOAD_IDENTITY_ANNOTATIONS"),
     (("endpoints", "clickhouse_host"), "DFE_CLICKHOUSE_HOST"),
     (("endpoints", "kafka_bootstrap"), "DFE_KAFKA_BOOTSTRAP"),
-    (("endpoints", "otel_endpoint"), "DFE_OTEL_ENDPOINT"),
     (("endpoints", "vault_addr"), "DFE_VAULT_ADDR"),
     (("retention", "default_ttl_days"), "DFE_CLICKHOUSE_DEFAULT_TTL_DAYS"),
     # Which store body bootstrap renders, and which variables it then demands:
@@ -2127,7 +2126,6 @@ def _tofu_vars(dial: dict[str, object]) -> tuple[str, dict[str, object]]:
         "endpoints": {
             "clickhouse_host": _clickhouse_host(dial),
             "kafka_bootstrap": _text(dial, ("endpoints", "kafka_bootstrap")),
-            "otel_endpoint": _text(dial, ("endpoints", "otel_endpoint")),
         },
         "repo_url": _required(dial, ("k8s", "repo_url")),
         "target_revision": _required(dial, ("k8s", "target_revision")),

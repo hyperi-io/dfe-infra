@@ -284,7 +284,6 @@ k8s:
 endpoints:
   clickhouse_host: ""
   kafka_bootstrap: ""
-  otel_endpoint: ""
   vault_addr: ""
 ```
 

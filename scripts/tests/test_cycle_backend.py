@@ -419,12 +419,12 @@ def test_an_env_value_is_read_from_the_environment_and_never_committed() -> None
     tree = {
         "endpoints": {
             "clickhouse_host": "env:DFE_CYCLE_TEST_HOST",
-            "otel_endpoint": "x",
+            "kafka_bootstrap": "x",
         }
     }
     resolved = cycle_backend.resolve(tree, {"DFE_CYCLE_TEST_HOST": "ch.example.com"})
     assert resolved == {
-        "endpoints": {"clickhouse_host": "ch.example.com", "otel_endpoint": "x"}
+        "endpoints": {"clickhouse_host": "ch.example.com", "kafka_bootstrap": "x"}
     }
 
 

@@ -380,12 +380,10 @@ def test_no_base_domain_is_added_beside_a_declared_domain() -> None:
 def test_in_cluster_service_names_come_from_the_refs_env_template() -> None:
     template = {
         "DFE_CLICKHOUSE_HOST": "ch.clickhouse.svc.cluster.local",
-        "DFE_OTEL_ENDPOINT": "otel.otel.svc.cluster.local:4317",
         "DFE_VAULT_ADDR": "https://bao.example.com:8200",
     }
     defaults, facts = kind.plan_env(_up_args(), {}, template, "a", "b", "c")
     assert defaults["DFE_CLICKHOUSE_HOST"] == "ch.clickhouse.svc.cluster.local"
-    assert defaults["DFE_OTEL_ENDPOINT"] == "otel.otel.svc.cluster.local:4317"
     # A template placeholder for anything else would reach a real deploy.
     assert "DFE_VAULT_ADDR" not in defaults
     assert "DFE_VAULT_ADDR" not in facts

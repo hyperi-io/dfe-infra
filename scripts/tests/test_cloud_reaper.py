@@ -731,7 +731,6 @@ def _pre_sweep_record(run_id: str = PRE_SWEEP_RUN, **tfvars_overrides: object) -
         "endpoints": {
             "clickhouse_host": "dfe-clickhouse.clickhouse.svc.cluster.local",
             "kafka_bootstrap": "",
-            "otel_endpoint": "otel-collector-gateway.otel.svc.cluster.local:4317",
         },
         "repo_url": "https://github.com/example/dfe-infra.git",
         "target_revision": "main",
@@ -949,7 +948,6 @@ def test_an_external_clickhouse_record_is_filled_for_its_own_server(
         endpoints={
             "clickhouse_host": "ch.example.com",
             "kafka_bootstrap": "",
-            "otel_endpoint": "",
         },
     )
     overlay = _overlay_destroyed_with(monkeypatch, record)

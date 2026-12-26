@@ -425,7 +425,6 @@ variable "endpoints" {
   type = object({
     clickhouse_host = string
     kafka_bootstrap = string
-    otel_endpoint   = string
   })
 }
 

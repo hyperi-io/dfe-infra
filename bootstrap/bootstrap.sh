@@ -49,16 +49,9 @@
 #                            MSK bootstrap Job connects to, from the aws root's
 #                            managed-kafka/msk output. Empty on every provider
 #                            but msk, and on an msk deployment predating this.
-#   DFE_KAFKA_BOOTSTRAP_ROLE_ARN  the role the bootstrap Job's Pod Identity
-#                            association names, from the same output. Carried
-#                            onto the cluster secret for completeness; the Job
-#                            itself needs no role ARN in its own pod spec --
-#                            EKS Pod Identity resolves the credential by
-#                            namespace + service account alone.
 #   DFE_KAFKA_CREDENTIAL_REF where the broker's own copy of the SCRAM
-#                            credential lives, from the same output. Carried
-#                            onto the cluster secret for completeness; no
-#                            current consumer reads it back.
+#                            credential lives, from the same output. The kafka
+#                            chart reads the apps' credential from it.
 #   DFE_KAFKA_MESSAGE_MAX_BYTES  the message size a managed broker was built
 #                            with, from the aws root's output. The engine
 #                            creates its own topics at the same size, and the
@@ -86,8 +79,6 @@
 #                            true|false for TLS on both, and the account the
 #                            apps connect as. Required with external, empty
 #                            otherwise.
-#   DFE_OTEL_ENDPOINT        Optional: recorded on the cluster secret, which no
-#                            chart reads (dfe-common.otelEndpoint derives it)
 #   DFE_VAULT_ADDR           OpenBao/Vault address (DFE_SECRETS_BACKEND=openbao)
 #   DFE_VAULT_ROLE_ID        ESO AppRole role_id  (DFE_SECRETS_BACKEND=openbao)
 #   DFE_WORKLOAD_IDENTITY_ANNOTATIONS  JSON map of service → cloud identity annotations
@@ -540,13 +531,11 @@ if [[ -n "${DFE_KAFKA_BOOTSTRAP}" ]]; then
   unset _dfe_bootstrap_entries _dfe_broker_hosts _dfe_entry
 fi
 export DFE_KAFKA_BROKER_HOSTS
-# The IAM bootstrap endpoint, its Pod Identity role and the broker's own
-# credential reference -- tofu outputs on an msk deployment, empty everywhere
+# The IAM bootstrap endpoint and the broker's own credential reference -- tofu outputs on an msk deployment, empty everywhere
 # else. Defaulted the same way as DFE_KAFKA_BOOTSTRAP/DFE_KAFKA_PROVIDER above,
 # so the cluster-secret annotations below always render rather than reference
 # an unset variable.
 export DFE_KAFKA_BOOTSTRAP_IAM="${DFE_KAFKA_BOOTSTRAP_IAM:-}"
-export DFE_KAFKA_BOOTSTRAP_ROLE_ARN="${DFE_KAFKA_BOOTSTRAP_ROLE_ARN:-}"
 export DFE_KAFKA_CREDENTIAL_REF="${DFE_KAFKA_CREDENTIAL_REF:-}"
 # The managed broker's message size. A managed topic left at the provider
 # default refuses a record above it (2,097,164 bytes on Confluent Cloud).
@@ -606,7 +595,6 @@ export DFE_KAFKA_TLS12
 # reaches the appsets on the cluster secret, empty from a root that emits none.
 export DFE_CLICKHOUSE_MODE="${DFE_CLICKHOUSE_MODE:-}"
 export DFE_CLICKHOUSE_HOST="${DFE_CLICKHOUSE_HOST:-}"
-export DFE_OTEL_ENDPOINT="${DFE_OTEL_ENDPOINT:-}"
 export DFE_CLICKHOUSE_PORT="${DFE_CLICKHOUSE_PORT:-}"
 export DFE_CLICKHOUSE_NATIVE_PORT="${DFE_CLICKHOUSE_NATIVE_PORT:-}"
 export DFE_CLICKHOUSE_SECURE="${DFE_CLICKHOUSE_SECURE:-}"

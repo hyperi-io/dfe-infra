@@ -236,7 +236,6 @@ variables {
   endpoints = {
     clickhouse_host = "dfe-clickhouse.clickhouse.svc.cluster.local"
     kafka_bootstrap = "dfe-kafka.strimzi.svc.cluster.local:9092"
-    otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
   }
 
   repo_url        = "https://github.com/example/dfe-deploy.git"
@@ -294,7 +293,6 @@ run "external_hands_bootstrap_every_fact" {
     endpoints = {
       clickhouse_host = "ch.example.com"
       kafka_bootstrap = "dfe-kafka.strimzi.svc.cluster.local:9092"
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
 
     seeds = {
@@ -334,7 +332,6 @@ run "an_aws_clickhouse_cloud_service_is_the_offered_one" {
     endpoints = {
       clickhouse_host = "abc123.us-west-2.aws.clickhouse.cloud"
       kafka_bootstrap = "dfe-kafka.strimzi.svc.cluster.local:9092"
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
 
     seeds = {
@@ -362,7 +359,6 @@ run "a_byo_server_is_not_a_clickhouse_cloud_service" {
     endpoints = {
       clickhouse_host = "ch.example.com"
       kafka_bootstrap = "dfe-kafka.strimzi.svc.cluster.local:9092"
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
 
     seeds = {
@@ -389,7 +385,6 @@ run "external_carries_the_dials_own_ports_scheme_and_user" {
     endpoints = {
       clickhouse_host = "ch.example.com"
       kafka_bootstrap = ""
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
 
     seeds = {
@@ -419,7 +414,6 @@ run "external_refuses_a_missing_password" {
     endpoints = {
       clickhouse_host = "ch.example.com"
       kafka_bootstrap = ""
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
   }
 
@@ -462,7 +456,6 @@ run "a_port_out_of_range_is_refused" {
     endpoints = {
       clickhouse_host = "ch.example.com"
       kafka_bootstrap = ""
-      otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
     }
 
     clickhouse_external_password = "contract-only-not-a-real-credential"

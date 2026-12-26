@@ -112,9 +112,9 @@ KIND_TOOLS = (
     ("git", "resolves the ref and checks it out"),
 )
 CHECK_TOOLS = REPO_ROOT / "bootstrap" / "check_tools.py"
-# Required by bootstrap, recorded on the cluster secret, and named identically on
-# every cluster, so they are read from the ref's own env template.
-TEMPLATE_KEYS = ("DFE_CLICKHOUSE_HOST", "DFE_OTEL_ENDPOINT")
+# Recorded on the cluster secret and named identically on every cluster, so it is
+# read from the ref's own env template.
+TEMPLATE_KEYS = ("DFE_CLICKHOUSE_HOST",)
 # A subnet this small leaves no room above the node addresses for the front doors.
 MIN_SUBNET_ADDRESSES = 16
 KUBELET_SERVING_PATCH = "kind: KubeletConfiguration\nserverTLSBootstrap: true\n"

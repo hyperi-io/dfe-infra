@@ -882,5 +882,4 @@ k8s:
 endpoints:
   clickhouse_host: ""        # DFE_CLICKHOUSE_HOST
   kafka_bootstrap: ""        # DFE_KAFKA_BOOTSTRAP (empty in slim -- gRPC transport)
-  otel_endpoint: ""          # DFE_OTEL_ENDPOINT
   vault_addr: ""             # DFE_VAULT_ADDR -- the OpenBao address for this estate

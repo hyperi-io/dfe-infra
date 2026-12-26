@@ -1071,7 +1071,6 @@ def build_dial_text(a: Answers) -> str:
             "endpoints:\n",
             '  clickhouse_host: ""\n',
             '  kafka_bootstrap: ""\n',
-            '  otel_endpoint: ""\n',
             '  vault_addr: ""\n',
         ]
     )

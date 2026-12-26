@@ -363,11 +363,6 @@ locals {
       module.confluent[*].credential_ref,
       module.redpanda[*].credential_ref,
     ))
-    bootstrap_role_arn = join("", concat(
-      module.kafka[*].bootstrap_role_arn,
-      module.confluent[*].bootstrap_role_arn,
-      module.redpanda[*].bootstrap_role_arn,
-    ))
   }
 }
 

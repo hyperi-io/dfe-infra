@@ -465,7 +465,6 @@ def test_bootstrap_defaults_the_tofu_outputs_it_carries_forward() -> None:
     body = BOOTSTRAP.read_text(encoding="utf-8")
     for key in (
         "DFE_KAFKA_BOOTSTRAP_IAM",
-        "DFE_KAFKA_BOOTSTRAP_ROLE_ARN",
         "DFE_KAFKA_CREDENTIAL_REF",
     ):
         expect(
@@ -480,7 +479,6 @@ def test_the_cluster_secret_carries_every_new_kafka_annotation() -> None:
     for annotation, env_key in (
         ("dfe.hyperi.io/kafka_mode", "DFE_KAFKA_MODE"),
         ("dfe.hyperi.io/kafka_bootstrap_iam", "DFE_KAFKA_BOOTSTRAP_IAM"),
-        ("dfe.hyperi.io/kafka_bootstrap_role_arn", "DFE_KAFKA_BOOTSTRAP_ROLE_ARN"),
         ("dfe.hyperi.io/kafka_credential_ref", "DFE_KAFKA_CREDENTIAL_REF"),
     ):
         expect(
