@@ -10,7 +10,7 @@
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 """yaml_subset -- the dependency-free reader for dfe-infra's YAML SSoT files.
 
-dfe-infra ships no third-party Python, so every file an ops script reads is
+The CI gates and the suite tools read them with no package installed, so each is
 written in a subset one small parser handles: ``key: value`` scalars, ``key:``
 nesting by indentation, ``#`` comments, and nothing else. A list is expressed as
 a map keyed by name, or as a comma-separated scalar ``split_list`` splits.
@@ -29,8 +29,9 @@ ships -- dfe-core carried a duplicated ``max_replica_memory_gb`` for exactly tha
 reason. Callers that must tolerate one pass ``allow_duplicate_keys=True``.
 
 A Helm values file is outside the subset: it carries lists and flow
-collections. ``walk_keys`` reads one by indentation instead. ``keys_under``,
-``value_at`` and ``values_tree`` answer what the ops scripts ask of it.
+collections. ``keys_under`` and ``value_at`` read one through PyYAML, in any
+spelling Helm takes. ``walk_keys`` and ``values_tree`` read one by indentation,
+for a caller without PyYAML.
 
     door = value_at(text, ("exposure", "groups", "ingest", "door"))
 """
@@ -44,8 +45,6 @@ REPEATED = "duplicate key"
 
 # A block-style mapping key line: indent, an unquoted key, and the rest of the line.
 _VALUES_KEY = re.compile(r"^(\s*)([A-Za-z_][\w.-]*)\s*:(?:\s+(.*?))?\s*$")
-# A key inside a flow mapping, such as `{door: gateway, allow: []}`.
-_FLOW_KEY = re.compile(r"[{,]\s*([A-Za-z_][\w-]*)\s*:")
 
 
 class YamlSubsetError(ValueError):
@@ -173,12 +172,30 @@ def walk_keys(text: str) -> Iterator[tuple[tuple[str, ...], str]]:
         yield tuple(key for _, key in stack), _scalar(match[3] or "")
 
 
+def load_values(text: str) -> object:
+    """Load a values file as Helm reads it, every scalar as the text it was written as.
+
+    Args:
+        text: The values file's body.
+
+    Returns:
+        The document; an empty string for a file with nothing in it.
+
+    Raises:
+        YamlSubsetError: The text is not YAML.
+    """
+    # Here because the CI gates that read only the SSoT files run without PyYAML.
+    import yaml
+
+    try:
+        return yaml.load(text, Loader=yaml.BaseLoader) or ""  # noqa: S506
+    except yaml.YAMLError as exc:
+        why = " ".join(str(exc).split())
+        raise YamlSubsetError(f"not YAML: {why}") from exc
+
+
 def keys_under(text: str, path: Sequence[str]) -> list[str]:
     """List the keys a values file sets directly under `path`, in file order.
-
-    Reads block-style children, and a flow mapping written on the `path` line
-    itself. Any other spelling, such as a flow mapping on an ancestor's line,
-    reads as unset.
 
     Args:
         text: The values file's body.
@@ -186,33 +203,32 @@ def keys_under(text: str, path: Sequence[str]) -> list[str]:
 
     Returns:
         Each key set under `path`; empty when it is absent, null or ``{}``.
+
+    Raises:
+        YamlSubsetError: The text is not YAML.
     """
-    target = tuple(path)
-    keys: list[str] = []
-    for key_path, value in walk_keys(text):
-        if key_path[:-1] == target:
-            keys.append(key_path[-1])
-        elif key_path == target:
-            keys += _FLOW_KEY.findall(value)
-    return keys
+    node = at(load_values(text), path)
+    return list(node) if isinstance(node, dict) else []
 
 
 def value_at(text: str, path: Sequence[str]) -> str | None:
-    """Read the scalar a values file sets at `path`.
+    """Read the scalar, or the list of scalars, a values file sets at `path`.
 
     Args:
         text: The values file's body.
         path: The key's path from the root.
 
     Returns:
-        The first non-empty inline value set at `path`, or None when no line
-        sets one.
+        The scalar's text, a list as ``[a, b]``, or None when `path` is unset,
+        empty or a map.
+
+    Raises:
+        YamlSubsetError: The text is not YAML.
     """
-    target = tuple(path)
-    return next(
-        (value for key_path, value in walk_keys(text) if key_path == target and value),
-        None,
-    )
+    node = at(load_values(text), path)
+    if isinstance(node, list):
+        return f"[{', '.join(str(item) for item in node)}]"
+    return node if isinstance(node, str) and node else None
 
 
 def values_tree(text: str) -> dict[str, object]:

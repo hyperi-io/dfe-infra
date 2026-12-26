@@ -7173,6 +7173,8 @@ INGEST_BLOCKS = (
         "exposure:\n  groups:\n    ingest: {door: gateway, allow: [192.0.2.0/24]}\n",
         ["door", "allow"],
     ),
+    ("exposure: {groups: {ingest: {allow: [10.0.0.0/8]}}}\n", ["allow"]),
+    ('"exposure":\n  groups: {\n    ingest: {allow: [\n    10.0.0.0/8]}}\n', ["allow"]),
     ("exposure:\n  groups:\n    ingest:\n      enabled: false\n", ["enabled"]),
 )
 
@@ -7338,7 +7340,15 @@ def test_apply_refuses_an_upgrade_from_220_without_an_ingest_block_and_moves_not
 # ---------------------------------------------------------------------------
 
 
-def test_the_walk_reads_a_values_file_the_subset_parser_refuses() -> None:
+def test_a_values_file_that_is_not_yaml_is_named(deploy: Path) -> None:
+    _write_common(deploy, "exposure: {groups: [\n")
+    with pytest.raises(
+        u.yaml_subset.YamlSubsetError, match=r"infra/common\.yaml is not"
+    ):
+        u.check_ingest_door(deploy, "2.2.0", "2.2.1-rc.8")
+
+
+def test_the_values_reader_takes_a_file_the_subset_parser_refuses() -> None:
     text = (
         "listeners:\n  - name: http\n    port: 8080\n"
         'exposure:\n  groups:\n    ingest:\n      door: "gateway"  # quoted\n      allow:\n        - 10.0.0.0/8\n'
@@ -7349,14 +7359,15 @@ def test_the_walk_reads_a_values_file_the_subset_parser_refuses() -> None:
         == "gateway"
     )
     assert (
-        u.yaml_subset.value_at(text, ("exposure", "groups", "ingest", "allow")) is None
+        u.yaml_subset.value_at(text, ("exposure", "groups", "ingest", "allow"))
+        == "[10.0.0.0/8]"
     )
     assert u.yaml_subset.value_at(text, ("exposure", "door")) == "tunnel"
     assert u.yaml_subset.keys_under(text, ("exposure", "groups", "ingest")) == [
         "door",
         "allow",
     ]
-    assert u.yaml_subset.keys_under(text, ("listeners",)) == ["port"]
+    assert u.yaml_subset.keys_under(text, ("listeners",)) == []
     with pytest.raises(u.yaml_subset.YamlSubsetError):
         u.yaml_subset.parse(text)
 

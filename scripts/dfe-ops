@@ -7808,7 +7808,7 @@ def main(argv: list[str] | None = None) -> int:
         print(notice, file=sys.stderr)
     try:
         return args.func(args)
-    except _bridge().TerraformOutputError as exc:
+    except (_bridge().TerraformOutputError, yaml_subset.YamlSubsetError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

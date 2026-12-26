@@ -1923,9 +1923,7 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
     exposure.groups.ingest, whose cloud default renders no load balancer or
     carries HTTP alone, so a deploy repo that set neither key moves its door on
     upgrade without an error. An explicit block in infra/common.yaml, even
-    `allow: []`, is the operator's decision and passes. The block is read in
-    block style, or as a flow mapping on the `ingest:` line; any other spelling
-    reads as unset, which refuses. A stack name dfe-stack cannot order counts as
+    `allow: []`, is the operator's decision and passes. A stack name dfe-stack cannot order counts as
     crossing the cutover, so it refuses rather than passes.
 
     Args:
@@ -1949,12 +1947,11 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
             True,
             f"{to_stack} predates {INGEST_GROUP_STACK}, so the receiver's door does not move",
         )
-    overlay = deploy / COMMON_OVERLAY
-    keys = (
-        yaml_subset.keys_under(overlay.read_text(encoding="utf-8"), INGEST_GROUP_PATH)
-        if overlay.is_file()
-        else []
-    )
+    keys = [
+        key
+        for _name, text in _read_layers(deploy, (deploy / COMMON_OVERLAY,))
+        for key in yaml_subset.keys_under(text, INGEST_GROUP_PATH)
+    ]
     if keys:
         return (
             True,
@@ -2024,15 +2021,22 @@ def _read_layers(root: Path, paths: tuple[Path, ...]) -> list[tuple[str, str]]:
     """(path under `root`, body) of each values file present, in layering order.
 
     A missing file is skipped, as the appsets' ignoreMissingValueFiles skips it.
+
+    Raises:
+        yaml_subset.YamlSubsetError: A file is not YAML.
     """
     layers: list[tuple[str, str]] = []
     for path in paths:
+        name = path.relative_to(root).as_posix()
         try:
-            layers.append(
-                (path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
-            )
+            text = path.read_text(encoding="utf-8")
         except OSError:
             continue
+        try:
+            yaml_subset.load_values(text)
+        except yaml_subset.YamlSubsetError as exc:
+            raise yaml_subset.YamlSubsetError(f"{name} is {exc}") from exc
+        layers.append((name, text))
     return layers
 
 
