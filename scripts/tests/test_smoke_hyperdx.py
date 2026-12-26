@@ -51,6 +51,12 @@ CH_SECRET = "query-reader-clickhouse"
 CH_FIXTURE_VALUE = "fixture-clickhouse-value"
 WRONG_VALUE = "not-the-fixture-value"
 TOKEN = "engine.issued.jwt"
+RECOVERY_TOKEN = "engine.recovery.jwt"
+# The engine sign-in's two passwords, and what it answers each account with.
+ADMIN_VALUE, BREAKGLASS_VALUE = "fixture-admin-value", "fixture-breakglass-value"
+OWES_CHANGE = {"access_token": TOKEN, "password_change_required": True}
+FULL = {"access_token": TOKEN}
+RECOVERY = {"access_token": RECOVERY_TOKEN, "recovery_session": True}
 
 JWKS = "HyperDX can fetch the engine JWKS"
 ES384 = "engine JWKS advertises an ES384 key"
@@ -61,6 +67,8 @@ XFO = "X-Frame-Options NOT set"
 BEARER = "HyperDX accepts an engine-issued token"
 REFUSES = "HyperDX refuses a token it did not issue"
 REACHES = "dfe-engine reads its sources back from HyperDX's API"
+VERIFIES = "HyperDX verifies an engine-issued token"
+UNSIGNED = "HyperDX answers a token the engine never signed with 401"
 EMBED_SKIPPED = "embed headers -- could not read response headers"
 ENV_UNREAD = "read HyperDX's runtime env"
 
@@ -98,7 +106,11 @@ if "exec" in args:
             if "engine_token" in pod:
                 print(pod.get("engine_account", "admin"))
                 print(pod["engine_token"])
-            sys.exit(0)
+                print("full")
+                sys.exit(0)
+            if not pod.get("engine_sign_in"):
+                sys.exit(0)
+            # The script's own sign-in code, run as the engine pod would run it.
         # Any other engine command runs in the engine's own shell, under its environment.
         engine_env = {"PATH": os.environ["FAKE_POD_BIN"], **pod.get("engine_env", {})}
         command = args[args.index("--") + 1:]
@@ -139,6 +151,14 @@ class Frontend(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.route()
 
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        held = self.server.cfg["logins"].get(body["username"])
+        if self.path != "/api/v1/auth/login" or held is None:
+            self.reply(401)
+            return
+        self.reply(200, json.dumps(held))
+
     def route(self) -> None:
         cfg, seen = self.server.cfg, self.server.seen
         parts = urlsplit(self.path)
@@ -171,7 +191,9 @@ class Frontend(BaseHTTPRequestHandler):
             ok = cfg["accept_any_bearer"] or (
                 seen["bearer"] == f"Bearer {TOKEN}" and not cfg["reject_bearer"]
             )
-            self.reply(200 if ok else 401, '{"email":"smoke"}' if ok else "")
+            recovery = seen["bearer"] == f"Bearer {RECOVERY_TOKEN}"
+            refusal = cfg["recovery_status"] if recovery else cfg["refusal_status"]
+            self.reply(200 if ok else refusal, '{"email":"smoke"}' if ok else "")
         elif parts.path == "/api/v1/hyperdx/sources":
             self.reply(cfg["sources_status"], '{"teams":[]}')
         else:
@@ -216,6 +238,7 @@ def run_smoke(
     engine_ch: dict | None = None,
     reader_password: str | None = CH_FIXTURE_VALUE,
     tls: bool = False,
+    engine_logins: dict | None = None,
 ) -> tuple[subprocess.CompletedProcess, dict]:
     """The smoke script against the local server, and what the server saw.
 
@@ -224,7 +247,8 @@ def run_smoke(
     an engine whose ClickHouse settings name the local server, with these entries
     laid over them. An entry of None leaves that variable unset. `reader_password`
     is the query reader's Secret, None for a deployment that has none. `tls` puts
-    HyperDX's own port on HTTPS.
+    HyperDX's own port on HTTPS. `engine_logins` runs the script's own sign-in
+    against an engine answering each account with that reply.
     """
     server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
     server.cfg = {
@@ -236,6 +260,9 @@ def run_smoke(
         "accept_any_bearer": False,
         "sources_status": 200,
         "reject_bearer": False,
+        "recovery_status": 403,
+        "refusal_status": 401,
+        "logins": engine_logins or {},
         **(serve or {}),
     }
     server.seen = {
@@ -255,7 +282,7 @@ def run_smoke(
             kubectl = bindir / "kubectl"
             kubectl.write_text(FAKE_KUBECTL, encoding="utf-8", newline="\n")
             kubectl.chmod(0o755)
-            for tool in ("env", "sh", *(["node"] if node else [])):
+            for tool in ("env", "sh", "python3", *(["node"] if node else [])):
                 (podbin / tool).symlink_to(shutil.which(tool))
 
             settings = {
@@ -284,12 +311,19 @@ def run_smoke(
             if engine_token:
                 pod["engine_token"] = engine_token
                 pod["engine_account"] = engine_account
+            if engine_logins is not None:
+                pod["engine_sign_in"] = True
             if engine_ch is not None:
                 engine_env = {
                     "DFE_ENGINE_CLICKHOUSE_HOST": "127.0.0.1",
                     "DFE_ENGINE_CLICKHOUSE_PORT": base.rsplit(":", 1)[1],
                     **engine_ch,
                 }
+                if engine_logins is not None:
+                    engine_env |= {
+                        "DFE_ENGINE_AUTH_LOCAL_ADMIN_PASSWORD": ADMIN_VALUE,
+                        "DFE_ENGINE_AUTH_BREAKGLASS_PASSWORD": BREAKGLASS_VALUE,
+                    }
                 pod["engine_env"] = {
                     k: v for k, v in engine_env.items() if v is not None
                 }
@@ -303,6 +337,7 @@ def run_smoke(
                 FAKE_POD_BIN=str(podbin),
                 DFE_NS="dfe",
                 DFE_HYPERDX_PORT=port,
+                DFE_ENGINE_PORT=base.rsplit(":", 1)[1],
             )
             out = subprocess.run(
                 ["bash", str(SMOKE)],
@@ -515,6 +550,73 @@ def test_an_engine_that_gives_no_token_fails_rather_than_skips() -> None:
     )
     expect(
         "it is not a skip", "[SKIP] engine-issued-token" not in out.stdout, out.stdout
+    )
+    expect("no bearer was sent", seen["bearers"] == [], str(seen["bearers"]))
+
+
+def signed_in(logins: dict, serve: dict | None = None):
+    """A smoke run whose engine answers its two sign-ins with `logins`."""
+    return run_smoke(
+        serve=serve,
+        engine_logins=logins,
+        engine_ch={"DFE_ENGINE_CLICKHOUSE_SECURE": "false"},
+    )
+
+
+FRESH_DEPLOY = {"admin": OWES_CHANGE, "breakglass": RECOVERY}
+
+
+def test_a_recovery_session_is_told_apart_from_an_unsigned_token() -> None:
+    out, seen = signed_in(FRESH_DEPLOY)
+
+    expect("break-glass signed in", "as breakglass" in out.stdout, out.stdout)
+    expect("the signed token is verified", verdict(out, "PASS", VERIFIES), out.stdout)
+    expect("the unsigned one gets 401", verdict(out, "PASS", UNSIGNED), out.stdout)
+    expect("the engine's read is skipped", verdict(out, "SKIP", REACHES), out.stdout)
+    expect("no full-session check ran", BEARER not in out.stdout, out.stdout)
+    expect("no check failed", "0 failed" in out.stdout, out.stdout)
+    expect(
+        "the owing admin's token is never presented",
+        seen["bearers"] == [f"Bearer {RECOVERY_TOKEN}", "Bearer not.a.jwt"],
+        str(seen["bearers"]),
+    )
+    said = out.stdout + out.stderr
+    for value in (RECOVERY_TOKEN, ADMIN_VALUE, BREAKGLASS_VALUE):
+        expect("no credential is echoed", value not in said)
+
+
+def test_a_hyperdx_that_cannot_verify_a_recovery_session_fails() -> None:
+    out, _ = signed_in(FRESH_DEPLOY, serve={"recovery_status": 401})
+
+    expect("the verification fails", verdict(out, "FAIL", VERIFIES), out.stdout)
+
+
+def test_a_hyperdx_that_answers_every_token_403_fails() -> None:
+    out, _ = signed_in(FRESH_DEPLOY, serve={"refusal_status": 403})
+
+    expect("the unsigned check fails", verdict(out, "FAIL", UNSIGNED), out.stdout)
+
+
+def test_a_full_session_runs_every_round_trip_check() -> None:
+    # The changed admin, then break-glass on an engine with no recovery sessions.
+    for logins, account in (
+        ({"admin": FULL, "breakglass": RECOVERY}, "admin"),
+        ({"admin": OWES_CHANGE, "breakglass": FULL}, "breakglass"),
+    ):
+        out, _ = signed_in(logins)
+
+        expect(f"{account} signed in", f"as {account}" in out.stdout, out.stdout)
+        for name in (BEARER, REFUSES, REACHES):
+            expect(f"{name} passes", verdict(out, "PASS", name), out.stdout)
+
+
+def test_an_admin_owing_a_change_with_no_break_glass_fails() -> None:
+    out, seen = signed_in({"admin": OWES_CHANGE})
+
+    expect(
+        "the round trip is a failure",
+        "[FAIL] engine-issued-token round trip" in out.stdout,
+        out.stdout,
     )
     expect("no bearer was sent", seen["bearers"] == [], str(seen["bearers"]))
 
