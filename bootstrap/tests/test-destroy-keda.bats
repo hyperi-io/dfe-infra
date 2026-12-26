@@ -10,6 +10,9 @@
 #                      Application stays until the patch lands
 #   argocd-held        the argocd namespace outlives its delete timeout, and
 #                      this file is the condition message it carries
+#   argocd-goes        the held argocd namespace has gone by the end
+#   namespaces         the namespaces a listing prints, whose dfe-* never go
+#   tunnel             the culvert namespace exists
 #   call-seconds       how long every kubectl call takes, in seconds of the clock
 #   applications       "<name> <charts>" lines the Application listing prints
 #   lb-services        "<namespace>|<name>|<finalizers>" LoadBalancer Services
@@ -147,8 +150,23 @@ case "$*" in
     "delete ns argocd "*)
         [[ -f "${STUB_DIR}/argocd-held" ]] && exit 1
         ;;
+    "get ns argocd "*--ignore-not-found*)
+        [[ -f "${STUB_DIR}/argocd-held" && ! -f "${STUB_DIR}/argocd-goes" ]] && echo namespace/argocd
+        ;;
     "get ns argocd "*)
         [[ -f "${STUB_DIR}/argocd-held" ]] && cat "${STUB_DIR}/argocd-held"
+        ;;
+    "get ns culvert "*)
+        [[ -f "${STUB_DIR}/tunnel" ]] && echo namespace/culvert
+        ;;
+    "get ns -o name")
+        [[ -f "${STUB_DIR}/namespaces" ]] && cat "${STUB_DIR}/namespaces"
+        ;;
+    "delete ns dfe-"*)
+        exit 1
+        ;;
+    "get ns dfe-"*)
+        echo "namespace/${3}"
         ;;
     "get ns cert-manager "*|"get ns external-secrets "*)
         # Installed by bootstrap, unless the test says the cluster carried it.
@@ -203,7 +221,7 @@ STUB
     chmod +x "${STUB_DIR}/bin/"*
     export STUB_DIR
     export PATH="${STUB_DIR}/bin:${PATH}"
-    unset DFE_DRY_RUN DFE_CLOUD DFE_REGION DFE_KUBE_CLUSTER_NAME DFE_VPC_ID DFE_RUN_TAGS
+    unset DFE_DRY_RUN DFE_CLOUD DFE_REGION DFE_KUBE_CLUSTER_NAME DFE_VPC_ID DFE_RUN_TAGS DFE_DELETE_TUNNEL
 }
 
 stick() {
@@ -333,10 +351,61 @@ log() {
     echo "Some content in the namespace has finalizers remaining: resources-finalizer.argocd.argoproj.io in 1 resource instances" \
         > "${STUB_DIR}/argocd-held"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: namespace argocd still terminating after 120s, continuing: Some content in the namespace has finalizers remaining: resources-finalizer.argocd.argoproj.io"* ]]
     [[ "$(log)" == *"delete ns cert-manager --ignore-not-found --timeout=120s"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace argocd"* ]]
+}
+
+@test "a namespace that goes after its timeout leaves the teardown complete" {
+    echo "terminating" > "${STUB_DIR}/argocd-held"
+    touch "${STUB_DIR}/argocd-goes"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"WARN: namespace argocd still terminating after 120s"* ]]
     [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "a dfe-* namespace that never goes fails the teardown" {
+    echo namespace/dfe-test > "${STUB_DIR}/namespaces"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace dfe-test"* ]]
+}
+
+@test "a test run nothing can sweep for want of the aws CLI is not a complete teardown" {
+    a_test_run
+    rm "${STUB_DIR}/bin/aws"
+    mkdir "${STUB_DIR}/tools"
+    local tool
+    for tool in bash cat cut dirname env grep head python3 sort tail; do
+        ln -s "$(command -v "${tool}")" "${STUB_DIR}/tools/${tool}"
+    done
+    run env PATH="${STUB_DIR}/bin:${STUB_DIR}/tools" bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"WARN: no aws CLI or python3 on PATH, so nothing was swept"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"nodes and load balancer security groups in vpc-0run"* ]]
+}
+
+@test "the fleet tunnel's namespace stays, and the teardown says so" {
+    touch "${STUB_DIR}/tunnel"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" != *"delete ns culvert"* ]]
+    [[ "${output}" == *"culvert left in place with the fleet tunnel's CA and client allocations"* ]]
+    [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "DFE_DELETE_TUNNEL=true deletes the fleet tunnel's namespace, its load balancer and its PodDisruptionBudget" {
+    touch "${STUB_DIR}/tunnel"
+    echo 'culvert|dfe-culvert-public-udp|[]' > "${STUB_DIR}/lb-services"
+    echo 'culvert|dfe-culvert' > "${STUB_DIR}/pdbs"
+    run env DFE_DELETE_TUNNEL=true bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"-n culvert delete services dfe-culvert-public-udp"* ]]
+    [[ "$(log)" == *"-n culvert delete poddisruptionbudgets.policy dfe-culvert"* ]]
+    [[ "$(log)" == *"delete ns culvert --ignore-not-found --timeout=120s"* ]]
+    [[ "${output}" != *"culvert left in place"* ]]
 }
 
 @test "a healthy teardown patches nothing and reports no warning" {
@@ -459,12 +528,12 @@ applications_wait_seconds() {
 @test "a load balancer the controller never releases is named, and the teardown goes on at 300s" {
     gateway_behind_the_controller 1000
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ the\ load\ balancer\ controller\ still\ holds\ services/envoy-gateway-system/envoy-gw\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 300 ]
     [ "${BASH_REMATCH[1]}" -le 305 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io --all --wait=false"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what the load balancer controller holds: services/envoy-gateway-system/envoy-gw"* ]]
 }
 
 @test "a load balancer in a namespace the teardown keeps is never touched" {
@@ -478,9 +547,10 @@ applications_wait_seconds() {
 @test "a Service list the cluster will not answer is never read as released" {
     touch "${STUB_DIR}/services-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ the\ load\ balancer\ controller\ still\ holds\ \(the\ cluster\ did\ not\ list\ every\ Service\ and\ Ingress\)\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 300 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what the load balancer controller holds: (the cluster did not list every Service and Ingress)"* ]]
 }
 
 @test "the sweep deletes the run's load balancer security group and refuses one without the run tags" {
@@ -588,10 +658,10 @@ run_facts_in_the_environment() {
     security_groups
     touch "${STUB_DIR}/aws-refuses"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: could not delete security group sg-run: DependencyViolation"* ]]
     [[ "${output}" != *"000000000000"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - security group sg-run"* ]]
 }
 
 @test "the dry run names the load balancer release and the sweep, and calls neither kubectl nor aws" {
@@ -756,12 +826,12 @@ instances() {
 @test "NodeClaims that never go are named, and the teardown goes on at 600s" {
     karpenter_deployment 100000
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ nodeclaim.karpenter.sh/general-x7k2p\ nodeclaim.karpenter.sh/general-q9m4d\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
     [ "${BASH_REMATCH[1]}" -le 605 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io --all --wait=false"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: nodeclaim.karpenter.sh/general-x7k2p nodeclaim.karpenter.sh/general-q9m4d"* ]]
 }
 
 @test "Karpenter's controller goes only once the pools' Application is gone, as it alone clears their finalizers" {
@@ -787,13 +857,14 @@ instances() {
     echo '{"items": [{"metadata": {"name": "general", "deletionTimestamp": "2026-12-24T10:54:18Z", "finalizers": ["karpenter.k8s.aws/termination"]}}]}' > "${STUB_DIR}/nodeclasses.json"
     echo '{"level": "ERROR", "message": "Reconciler error", "error": "deleting launch templates"}' > "${STUB_DIR}/karpenter.log"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"deleting since 2026-12-24T10:54:18Z, held by karpenter.k8s.aws/termination"* ]]
     [[ "${output}" == *"Reconciler error: deleting launch templates"* ]]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ karpenter-pools-dfe-aws-test\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
     [ "${BASH_REMATCH[1]}" -le 605 ]
     [[ "${output}" != *"Applications still present"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: karpenter-pools-dfe-aws-test"* ]]
 }
 
 @test "an Application step 1 gave up on is named, and step 3 doesn't wait for it again" {
@@ -809,9 +880,10 @@ instances() {
     karpenter_deployment 0
     touch "${STUB_DIR}/nodeclaims-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ NodeClaims\ the\ cluster\ would\ not\ list\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: NodeClaims the cluster would not list"* ]]
 }
 
 # The same Applications as layer1-addons.yaml and layer2-platform.yaml render them: a
@@ -1071,20 +1143,20 @@ TO_DELETE='--type merge -p {"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
     documentdb_store
     echo persistentvolume/pvc-0a1b > "${STUB_DIR}/volume-patch-refused"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: could not set persistentvolume/pvc-0a1b of HyperDX's store to Delete, so it and its disk stay"* ]]
     [[ "${output}" == *"persistentvolume/pvc-2c3d of HyperDX's store set to Delete, so it goes with its disk"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - persistentvolume/pvc-0a1b and its disk"* ]]
 }
 
 @test "a volume list the cluster will not answer patches nothing, says so, and the teardown goes on" {
     documentdb_store
     touch "${STUB_DIR}/volumes-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: could not list the volumes labelled ${STORE_VOLUMES}, so any the store kept stay"* ]]
     [[ "$(log)" != *"patch persistentvolume"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the volumes labelled ${STORE_VOLUMES}, which could not be listed"* ]]
 }
 
 @test "the dry run names the store's volumes after the operators and before their namespace, and calls no kubectl" {
@@ -1217,11 +1289,12 @@ data_operators_on_karpenter() {
     security_groups
     touch "${STUB_DIR}/terminate-refuses"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: could not terminate i-run: UnauthorizedOperation"* ]]
     [[ "${output}" != *"000000000000"* ]]
     [[ "$(aws_log)" != *"ec2 wait"* ]]
     [[ "${output}" == *"deleted security group sg-run"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - nodes i-"* ]]
 }
 
 @test "the dry run names the NodeClaim wait before the controllers go, and the node backstop before the group sweep" {

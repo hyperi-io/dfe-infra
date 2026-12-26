@@ -99,6 +99,19 @@ def test_the_roots_cluster_facts_reach_destroy_sh(
     }
 
 
+@pytest.mark.parametrize(("flags", "want"), [((), None), (("--with-tunnel",), "true")])
+def test_the_tunnel_goes_only_when_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+    ran: list[tuple[list[str], dict]],
+    flags: tuple[str, ...],
+    want: str | None,
+) -> None:
+    monkeypatch.delenv("DFE_DELETE_TUNNEL", raising=False)
+    assert _teardown(*flags) == 0
+    ((_cmd, env),) = ran
+    assert env.get("DFE_DELETE_TUNNEL") == want
+
+
 def test_only_the_cluster_facts_are_passed(
     monkeypatch: pytest.MonkeyPatch, ran: list[tuple[list[str], dict]]
 ) -> None:

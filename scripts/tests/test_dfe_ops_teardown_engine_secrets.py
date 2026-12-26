@@ -100,8 +100,12 @@ class Calls:
     """Every command the teardown runs, in order, and none of them run for real."""
 
     def __init__(
-        self, listing: list[dict] | Exception = LISTED, destroy: int = 0
+        self,
+        listing: list[dict] | Exception = LISTED,
+        destroy: int = 0,
+        workloads: int = 0,
     ) -> None:
+        self.workloads = workloads
         self.listing = listing
         self.destroy = destroy
         self.seen: list[tuple[str, list[str]]] = []
@@ -113,7 +117,7 @@ class Calls:
 
     def stream(self, cmd: list[str], env: dict | None = None) -> int:
         self.seen.append(("run", cmd))
-        return self.destroy if cmd[0] == "tofu" else 0
+        return self.destroy if cmd[0] == "tofu" else self.workloads
 
     def aws(self, args: list[str], region: str) -> dict:
         self.seen.append(("aws", [*args, "--region", region]))
@@ -225,6 +229,24 @@ def test_the_engine_prefix_is_cleared_once_tofu_destroy_succeeds(
         for _k, cmd in calls.seen
         if "delete-secret" in cmd
     )
+
+
+@pytest.mark.parametrize(
+    ("workloads", "destroyed", "want"),
+    [
+        pytest.param(dfeops.LEFT_IN_CLUSTER, True, 0, id="it-goes-with-the-cluster"),
+        pytest.param(
+            dfeops.LEFT_IN_CLOUD, True, dfeops.LEFT_IN_CLOUD, id="it-outlives-it"
+        ),
+        pytest.param(1, False, 1, id="destroy-sh-never-finished"),
+    ],
+)
+def test_a_teardown_that_left_something_still_destroys_the_cluster(
+    monkeypatch: pytest.MonkeyPatch, workloads: int, destroyed: bool, want: int
+) -> None:
+    calls = Calls(workloads=workloads)
+    assert _teardown(monkeypatch, calls, TF_OUTPUTS, "--force") == want
+    assert any(cmd[0] == "tofu" for _kind, cmd in calls.seen) is destroyed
 
 
 @pytest.mark.parametrize(

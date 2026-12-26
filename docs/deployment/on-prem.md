@@ -258,9 +258,11 @@ Point a wildcard record at the Gateway's address. Where nothing on the cluster p
 python3 scripts/dfe-ops teardown
 ```
 
-It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place.
+It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place. So does the fleet tunnel's `culvert` namespace, which holds the CA and client allocations every issued client config depends on. `--with-tunnel` deletes it.
 
-After `deploy.sh`, add `--with-terraform --cloud local`. Once the cluster is clean it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount and the External Secrets login carry `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy stops until you take both out of the state with `tofu state rm`. Skip the flag and the mount and AppRoles stay in OpenBao.
+A teardown that leaves something behind ends with `Teardown incomplete` and a list. It exits 3 when what is left goes with the cluster and its network, and 4 when any of it outlives them, such as a disk. `--with-terraform` runs `tofu destroy` after either, and fails on 4 alone.
+
+After `deploy.sh`, add `--with-terraform --cloud local`. After the cluster it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount and the External Secrets login carry `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy stops until you take both out of the state with `tofu state rm`. Skip the flag and the mount and AppRoles stay in OpenBao.
 
 Then check by hand:
 

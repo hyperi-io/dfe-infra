@@ -85,7 +85,7 @@ Workloads come down first, then the OpenTofu state. Controllers made the load ba
 python3 scripts/dfe-ops teardown --with-terraform --cloud aws
 ```
 
-Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state. The state bucket is `prevent_destroy`, so removing it is a separate step. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
+Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state. The state bucket is `prevent_destroy`, so removing it is a separate step. The [tunnel's namespace and the exit codes](on-prem.md#tear-down) work as they do on-prem. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
 
 ## Troubleshooting
 

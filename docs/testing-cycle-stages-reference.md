@@ -46,7 +46,7 @@ Opt-in: `--ui-repo`, and it needs `--e2e`.
 ## `teardown`
 
 - Wraps: `bootstrap/destroy.sh`. `--with-terraform` destroys the IaC state as well.
-- Gate: leaves the cluster as preflight found it.
+- Gate: leaves the cluster as preflight found it, or fails naming [what it left](deployment/on-prem.md#tear-down).
 
 ## `refresh`
 

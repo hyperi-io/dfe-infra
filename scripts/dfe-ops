@@ -1019,6 +1019,11 @@ def _empty_buckets(tf_bin: str, tf_dir: str, region: str) -> None:
         )
 
 
+# destroy.sh ran to its end and named what it left: 3 goes with the cluster and its network, 4 outlives them.
+LEFT_IN_CLUSTER = 3
+LEFT_IN_CLOUD = 4
+
+
 def cmd_teardown(args: argparse.Namespace) -> int:
     script = _require_script("destroy.sh")
     if script is None:
@@ -1031,8 +1036,11 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         env["DFE_DRY_RUN"] = "true"
     elif args.force:
         cmd.append("--force")
+    if args.with_tunnel:
+        env["DFE_DELETE_TUNNEL"] = "true"
     rc = _run_streaming(cmd, env=env)
-    if rc != 0 or not args.with_terraform:
+    # Leftovers never hold up the destroy: a cluster left running over them costs more.
+    if rc not in (0, LEFT_IN_CLUSTER, LEFT_IN_CLOUD) or not args.with_terraform:
         return rc
     # Optionally also destroy terraform state (OpenBao KV mounts + AppRoles).
     tf_dir = args.tf_dir or str(REPO_ROOT / "terraform" / "environments" / args.cloud)
@@ -1078,7 +1086,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     if pushed:
         purged |= _purge_store(pushed, region, "pushed CA", "pki")
     _report_retained(retained)
-    return purged
+    return purged or (rc if rc == LEFT_IN_CLOUD else 0)
 
 
 def _apply_domain(
@@ -6836,6 +6844,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="show what would be deleted without deleting",
+    )
+    td.add_argument(
+        "--with-tunnel",
+        action="store_true",
+        help="also delete the fleet tunnel's culvert namespace, with the CA and client "
+        "allocations every issued client config depends on",
     )
     td.add_argument(
         "--with-terraform",

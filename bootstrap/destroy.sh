@@ -21,6 +21,11 @@ NODECLAIMS_WAIT=600
 # are every namespace this teardown removes, and the only ones step 1 touches.
 DATA_NAMESPACES=(strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links)
 PLATFORM_NAMESPACES=(argocd envoy-gateway-system cert-manager external-secrets)
+# The fleet tunnel's namespace holds its CA and client allocations, so it goes only when asked for.
+TUNNEL_NAMESPACE=culvert
+if [[ "${DFE_DELETE_TUNNEL:-false}" == "true" ]]; then
+    DATA_NAMESPACES+=("${TUNNEL_NAMESPACE}")
+fi
 # The labels the DocumentDB operator puts on each volume of HyperDX's store, which
 # helm/charts/documentdb names dfe-documentdb in the cnpg namespace.
 DOCUMENTDB_VOLUMES="documentdb.io/cluster=dfe-documentdb,documentdb.io/namespace=cnpg"
@@ -34,6 +39,22 @@ CLUSTER_RUN_TAGS=""
 CLUSTER_FACTS_SOURCE="the cluster secret"
 # The Applications a wait gave up on, which no later wait counts.
 OVERDUE_APPLICATIONS=""
+# What Karpenter still held when step 1 gave up on it.
+OVERDUE_POOLS=""
+# The namespaces that outlived their delete, looked at again at the end.
+OVERDUE_NAMESPACES=""
+# What is left at the end, one line each, and the exit code that says so: 3 when it goes
+# with the cluster and its network, 4 when any of it outlives them.
+LEFT=""
+LEFT_EXIT=0
+
+left_behind() {
+    LEFT="${LEFT}  - ${2}"$'\n'
+    if (( ${1} > LEFT_EXIT )); then
+        LEFT_EXIT="${1}"
+    fi
+}
+
 run() {
     if [[ "${DRY_RUN}" == "true" ]]; then
         echo "[DRY-RUN] $*"
@@ -123,6 +144,18 @@ delete_namespace() {
     kubectl delete ns "${ns}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" 2>/dev/null && return 0
     held="$(kubectl get ns "${ns}" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.message}{" "}{end}' 2>/dev/null || true)"
     echo "  WARN: namespace ${ns} still terminating after ${DELETE_TIMEOUT}, continuing: ${held:-nothing on it says why}"
+    OVERDUE_NAMESPACES="${OVERDUE_NAMESPACES}${ns}"$'\n'
+}
+
+# An unreadable answer never reads as gone.
+name_namespaces_left() {
+    local ns found
+    while read -r ns; do
+        [[ -n "${ns}" ]] || continue
+        if ! found="$(kubectl get ns "${ns}" --ignore-not-found -o name 2>/dev/null)" || [[ -n "${found}" ]]; then
+            left_behind 3 "namespace ${ns}"
+        fi
+    done <<<"${OVERDUE_NAMESPACES}"
 }
 
 # The annotation bootstrap.sh puts on the namespace of an operator it installed
@@ -275,6 +308,7 @@ release_documentdb_volumes() {
     local volumes pv
     if ! volumes="$(kubectl get persistentvolumes -l "${DOCUMENTDB_VOLUMES}" -o name 2>/dev/null)"; then
         echo "  WARN: could not list the volumes labelled ${DOCUMENTDB_VOLUMES}, so any the store kept stay"
+        left_behind 4 "the volumes labelled ${DOCUMENTDB_VOLUMES}, which could not be listed"
         return 0
     fi
     if [[ -z "${volumes}" ]]; then
@@ -287,6 +321,7 @@ release_documentdb_volumes() {
             echo "  ${pv} of HyperDX's store set to Delete, so it goes with its disk"
         else
             echo "  WARN: could not set ${pv} of HyperDX's store to Delete, so it and its disk stay"
+            left_behind 4 "${pv} and its disk"
         fi
     done <<<"${volumes}"
 }
@@ -347,6 +382,7 @@ await_pools_gone() {
         sleep "${nap}"
     done
     OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS} ${1}"
+    OVERDUE_POOLS="${held//$'\n'/ }"
     echo "  WARN: Karpenter still holds ${held//$'\n'/ } after $((now - started))s, continuing; step 9 terminates a test run's nodes"
     # Read while Karpenter still runs: its log goes with it, and it alone clears an EC2NodeClass's finalizer.
     python3 "$(dirname "$0")/../scripts/dfe-ops" readiness-report --karpenter-only || true
@@ -399,6 +435,7 @@ release_load_balancers() {
         sleep "${nap}"
     done
     echo "  WARN: the load balancer controller still holds${held} after $((now - started))s, continuing"
+    left_behind 3 "what the load balancer controller holds:${held}"
 }
 
 # The aws CLI's error code alone: its full message can name the caller's account and role.
@@ -489,6 +526,7 @@ test_run_sweepable() {
     fi
     if ! command -v aws >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
         echo "  WARN: no aws CLI or python3 on PATH, so nothing was swept"
+        left_behind 3 "this test run's nodes and load balancer security groups in ${CLUSTER_VPC}, which nothing looked for"
         return 1
     fi
 }
@@ -500,10 +538,12 @@ terminate_karpenter_nodes() {
         --filters "Name=vpc-id,Values=${CLUSTER_VPC}" "Name=tag:kubernetes.io/cluster/${CLUSTER_NAME},Values=owned" \
         "Name=tag-key,Values=karpenter.sh/nodepool" "Name=instance-state-name,Values=pending,running,stopping,stopped" 2>/dev/null)"; then
         echo "  WARN: could not list the instances in ${CLUSTER_VPC}"
+        left_behind 3 "this run's Karpenter nodes in ${CLUSTER_VPC}, which could not be listed"
         return 0
     fi
     if ! verdicts="$(select_run_owned "${CLUSTER_RUN_TAGS}" "${CLUSTER_VPC}" "kubernetes.io/cluster/${CLUSTER_NAME}=owned" karpenter.sh/nodepool <<<"${reservations}")"; then
         echo "  WARN: the run tags in ${CLUSTER_FACTS_SOURCE} are not a JSON object of strings, so no instance was terminated"
+        left_behind 3 "this run's Karpenter nodes in ${CLUSTER_VPC}, which its run tags could not pick out"
         return 0
     fi
     while read -r verdict id why; do
@@ -521,6 +561,7 @@ terminate_karpenter_nodes() {
     fi
     if ! error="$(aws ec2 terminate-instances --region "${CLUSTER_REGION}" --instance-ids "${nodes[@]}" 2>&1 >/dev/null)"; then
         echo "  WARN: could not terminate ${nodes[*]}: $(aws_error_code "${error}")"
+        left_behind 3 "nodes ${nodes[*]}"
         return 0
     fi
     echo "  terminating nodes Karpenter left running: ${nodes[*]}"
@@ -529,6 +570,7 @@ terminate_karpenter_nodes() {
         echo "  terminated ${nodes[*]}"
     else
         echo "  WARN: ${nodes[*]} not yet terminated, continuing: $(aws_error_code "${error}")"
+        left_behind 3 "nodes ${nodes[*]}, still terminating"
     fi
 }
 
@@ -540,10 +582,12 @@ sweep_load_balancer_security_groups() {
     if ! groups="$(aws ec2 describe-security-groups --region "${CLUSTER_REGION}" --output json \
         --filters "Name=vpc-id,Values=${CLUSTER_VPC}" "Name=tag:elbv2.k8s.aws/cluster,Values=${CLUSTER_NAME}" 2>/dev/null)"; then
         echo "  WARN: could not list the security groups in ${CLUSTER_VPC}"
+        left_behind 3 "this run's load balancer security groups in ${CLUSTER_VPC}, which could not be listed"
         return 0
     fi
     if ! verdicts="$(select_run_owned "${CLUSTER_RUN_TAGS}" "${CLUSTER_VPC}" "elbv2.k8s.aws/cluster=${CLUSTER_NAME}" <<<"${groups}")"; then
         echo "  WARN: the run tags in ${CLUSTER_FACTS_SOURCE} are not a JSON object of strings, so no security group was swept"
+        left_behind 3 "this run's load balancer security groups in ${CLUSTER_VPC}, which its run tags could not pick out"
         return 0
     fi
     while read -r verdict id why; do
@@ -559,6 +603,7 @@ sweep_load_balancer_security_groups() {
             echo "  deleted security group ${id}"
         else
             echo "  WARN: could not delete security group ${id}: $(aws_error_code "${error}")"
+            left_behind 3 "security group ${id}"
         fi
     done <<<"${verdicts}"
     (( swept > 0 )) || echo "  no security group of this run's load balancers is left in ${CLUSTER_VPC}"
@@ -663,9 +708,9 @@ run kubectl delete apiservice v1beta1.external.metrics.k8s.io --ignore-not-found
 # Delete any dfe-* namespaces. grep exits 1 on no match, which pipefail
 # would turn into an abort on an already-clean cluster.
 if [[ "${DRY_RUN}" != "true" ]]; then
-    { kubectl get ns -o name 2>/dev/null | grep "namespace/dfe-" || true; } | while read -r ns; do
+    while read -r ns; do
         delete_namespace "${ns#namespace/}"
-    done
+    done < <(kubectl get ns -o name 2>/dev/null | grep "namespace/dfe-" || true)
 else
     echo "[DRY-RUN] kubectl delete ns dfe-*"
 fi
@@ -693,8 +738,10 @@ if [[ "${DRY_RUN}" != "true" ]]; then
         echo "  Strimzi CRDs left in place -- still holding a resource, or unreadable:${strimzi_held}"
     else
         # shellcheck disable=SC2086 # one word per CRD name
-        kubectl delete crd ${strimzi_crds} --ignore-not-found --timeout=120s 2>/dev/null \
-            || echo "  WARN: could not delete the Strimzi CRDs:${strimzi_crds}"
+        if ! kubectl delete crd ${strimzi_crds} --ignore-not-found --timeout=120s 2>/dev/null; then
+            echo "  WARN: could not delete the Strimzi CRDs:${strimzi_crds}"
+            left_behind 3 "the Strimzi CRDs:${strimzi_crds}"
+        fi
     fi
 else
     echo "[DRY-RUN] kubectl delete crd <every *.strimzi.io CRD, once none holds a resource>"
@@ -742,20 +789,33 @@ fi
 # already carried, and removing an adopted LoadBalancer provider would strand
 # every other tenant's Service on the cluster.
 echo "  metallb-system and its address pool left in place -- an adopted LoadBalancer provider is never removed"
+if [[ "${DRY_RUN}" != "true" && "${DFE_DELETE_TUNNEL:-false}" != "true" ]] \
+    && [[ -n "$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null || true)" ]]; then
+    echo "  ${TUNNEL_NAMESPACE} left in place with the fleet tunnel's CA and client allocations -- DFE_DELETE_TUNNEL=true (dfe-ops teardown --with-tunnel) deletes it, and its disk outlives a destroyed cluster otherwise"
+fi
 
 echo "==> [9/9] Removing the nodes and load balancer security groups left in a test run's VPC"
 if [[ "${DRY_RUN}" != "true" ]]; then
     if test_run_sweepable; then
         terminate_karpenter_nodes
         sweep_load_balancer_security_groups
+    elif [[ -n "${OVERDUE_POOLS}" ]]; then
+        left_behind 3 "what Karpenter held: ${OVERDUE_POOLS}"
     fi
+    name_namespaces_left
 else
     echo "[DRY-RUN] terminate each instance in the run's VPC that a Karpenter pool launched for its cluster and that carries every run tag"
     echo "[DRY-RUN] delete each security group in the run's VPC carrying the load balancer controller's cluster tag and every run tag, with its detached network interfaces"
 fi
 
 echo ""
-echo "=== Teardown complete ==="
+if [[ -n "${LEFT}" ]]; then
+    echo "=== Teardown incomplete ==="
+    echo "Left behind:"
+    printf '%s' "${LEFT}"
+else
+    echo "=== Teardown complete ==="
+fi
 echo ""
 echo "To also destroy OpenTofu state:"
 echo "  cd terraform/environments/local && tofu destroy"
@@ -766,3 +826,4 @@ echo ""
 echo "To redeploy:"
 echo "  cd terraform/environments/local && tofu apply"
 echo "  python3 bootstrap/bridge.py --tf-dir terraform/environments/local"
+exit "${LEFT_EXIT}"
