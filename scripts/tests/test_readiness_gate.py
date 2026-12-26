@@ -1052,7 +1052,8 @@ def destroyed_namespaces() -> set[str]:
         )
         if single:
             names.add(single.group(1))
-    if 'grep "namespace/dfe-"' in text:
+    # The gate's dfe-* glob stands in for the app namespace while DFE_NS is unset.
+    if 'delete_namespace "${APP_NAMESPACE}"' in text:
         names.add("dfe-*")
     return names
 

@@ -240,7 +240,9 @@ def _tools(directory: Path, tools: tuple[str, ...] = DEPLOY_TOOLS) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     for tool in tools:
         stand_in = directory / tool
-        stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        # check_tools.py runs on the python3 it finds.
+        body = f'exec "{sys.executable}" "$@"' if tool == "python3" else "exit 0"
+        stand_in.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         stand_in.chmod(0o755)
     return directory
 
@@ -1086,6 +1088,33 @@ def test_the_deploy_tools_check_names_what_it_found(root: Path) -> None:
     check = _check(_preflight(root, FakeGuard()), "(e) deploy tools")
     assert check.ok
     assert check.detail == "deploy tools on PATH: kubectl helm python3 openssl aws"
+
+
+@pytest.mark.parametrize(
+    ("python3", "said"),
+    [
+        (None, "python3 is not on PATH"),
+        (
+            "echo 'DFE needs Python 3.14 or later.' >&2; exit 1",
+            "check_tools.py exited 1: DFE needs Python 3.14 or later.",
+        ),
+    ],
+)
+def test_the_tools_are_checked_by_the_python3_bootstrap_will_run(
+    python3: str | None,
+    said: str,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _path_without(monkeypatch, tmp_path, "python3")
+    if python3 is not None:
+        stand_in = tmp_path / "partial-tools" / "python3"
+        stand_in.write_text(f"#!/bin/sh\n{python3}\n", encoding="utf-8")
+        stand_in.chmod(0o755)
+    check = _check(_preflight(root, FakeGuard()), "(e) deploy tools")
+    assert not check.ok
+    assert check.detail.startswith(said)
 
 
 def test_a_tool_check_that_cannot_run_fails_rather_than_passing(
@@ -2337,6 +2366,7 @@ def test_sigterm_during_the_cycle_removes_workloads_then_destroys(
     assert teardown[teardown.index("--from-terraform") + 1] == str(root.resolve())
     # tofu destroy takes the cluster next so a kept tunnel would orphan its disk.
     assert "--with-tunnel" in teardown
+    assert "--cluster-goes-next" in teardown
 
 
 # --- the run length is a deadline, and the teardown keeps its margin -------------------------------

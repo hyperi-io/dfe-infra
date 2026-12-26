@@ -19,8 +19,11 @@ LOAD_BALANCERS_WAIT=300
 NODECLAIMS_WAIT=600
 # Seconds step 9 gives the volumes the deleted namespaces claimed to go with their disks.
 VOLUMES_WAIT=180
-# The namespaces step 4 deletes, then steps 7 and 8. With dfe-* and keda they
-# are every namespace this teardown removes, and the only ones step 1 touches.
+# Seconds one request to the API server gets, and the least one gets near the end of a wait.
+REQUEST_TIMEOUT=60
+REQUEST_FLOOR=10
+# The namespaces step 4 deletes, then steps 7 and 8. With the app namespace and keda
+# they are every namespace this teardown removes, and the only ones step 1 touches.
 DATA_NAMESPACES=(strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links)
 PLATFORM_NAMESPACES=(argocd envoy-gateway-system cert-manager external-secrets)
 # The fleet tunnel's namespace holds its CA and client allocations so it goes only when asked for.
@@ -39,6 +42,8 @@ CLUSTER_REGION=""
 CLUSTER_NAME=""
 CLUSTER_VPC=""
 CLUSTER_RUN_TAGS=""
+# The namespace the apps run in, which the deployment chose.
+APP_NAMESPACE=""
 # Where those facts came from, for step 9's report.
 CLUSTER_FACTS_SOURCE="the cluster secret"
 # The Applications a wait gave up on, which no later wait counts.
@@ -61,6 +66,24 @@ left_behind() {
     if (( ${1} > LEFT_EXIT )); then
         LEFT_EXIT="${1}"
     fi
+}
+
+# kubectl waits forever on an API server that accepts and never answers, so each request gets
+# REQUEST_TIMEOUT, or what is left of the calling wait's deadline. A delete that waits has its own --timeout.
+kubectl() {
+    local arg left limit="${REQUEST_TIMEOUT}"
+    for arg in "$@"; do
+        if [[ "${arg}" == --timeout=* ]]; then
+            command kubectl "$@"
+            return
+        fi
+    done
+    if [[ -n "${deadline:-}" ]]; then
+        left=$((deadline - $(date +%s)))
+        (( left >= limit )) || limit="${left}"
+        (( limit >= REQUEST_FLOOR )) || limit="${REQUEST_FLOOR}"
+    fi
+    command kubectl "$@" --request-timeout="${limit}s"
 }
 
 run() {
@@ -98,22 +121,34 @@ clear_stranded_keda_finalizers() {
     done
 }
 
-# Bounded by the clock, kubectl calls included, and blind to the names in ${1},
-# which are held back and to any an earlier wait gave up on. The poll under way
+# The Applications, one a line and none where Argo CD's CRD is not installed. Fails when they cannot be listed.
+list_applications() {
+    local listing
+    if ! listing="$(kubectl -n argocd get applications.argoproj.io -o name 2>&1)"; then
+        [[ "${listing}" == *"doesn't have a resource type"* ]]
+        return
+    fi
+    grep '^application' <<<"${listing}" || true
+}
+
+# Bounded by the clock, kubectl calls included, and blind to the held-back
+# names in ${1} and any an earlier wait gave up on. The poll under way
 # at the deadline finishes so the wait ends within one poll of APPLICATIONS_WAIT.
 await_applications_gone() {
-    local held="${1:-} ${OVERDUE_APPLICATIONS}" started now deadline nap app remaining
+    local held="${1:-} ${OVERDUE_APPLICATIONS}" started now deadline nap app remaining listed unread
     started="$(date +%s)"
     deadline=$((started + APPLICATIONS_WAIT))
     while :; do
         clear_stranded_keda_finalizers
         remaining=""
+        unread=""
+        listed="$(list_applications)" || unread=" any the cluster would not list"
         while read -r app; do
             if [[ -n "${app}" && " ${held} " != *" ${app#*/} "* ]]; then
                 remaining="${remaining} ${app#*/}"
             fi
-        done < <(kubectl -n argocd get applications.argoproj.io -o name 2>/dev/null || true)
-        if [[ -z "${remaining}" ]]; then
+        done <<<"${listed}"
+        if [[ -z "${remaining}${unread}" ]]; then
             return 0
         fi
         now="$(date +%s)"
@@ -123,13 +158,17 @@ await_applications_gone() {
         sleep "${nap}"
     done
     OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS}${remaining}"
-    echo "  WARN: ArgoCD Applications still present after $((now - started))s, continuing:${remaining}"
+    echo "  WARN: ArgoCD Applications still present after $((now - started))s, continuing:${remaining}${unread}"
 }
 
 # Nothing clears resources-finalizer.argocd.argoproj.io once Argo is gone, and an
 # Application still carrying it holds the argocd namespace in Terminating for good.
 release_stranded_applications() {
-    local app
+    local app listed
+    if ! listed="$(list_applications)"; then
+        left_behind 3 "the Applications, which could not be listed, and what they deployed"
+        return 0
+    fi
     while read -r app; do
         [[ -n "${app}" ]] || continue
         if kubectl -n argocd patch "${app}" --type merge \
@@ -139,7 +178,7 @@ release_stranded_applications() {
             echo "  WARN: could not clear the finalizers on ${app}"
         fi
         left_behind 3 "what ${app} deployed, which Argo never finished deleting"
-    done < <(kubectl -n argocd get applications.argoproj.io -o name 2>/dev/null || true)
+    done <<<"${listed}"
 }
 
 # Bounded, so a namespace held by a finalizer whose controller is already gone
@@ -241,12 +280,16 @@ name_tunnel_disk() {
 # Without DFE_DELETE_TUNNEL the namespace goes only when nothing in it could be the tunnel's: its
 # PKI is a claim or, on external PKI, a Secret. The registry credential goes either way.
 settle_tunnel_namespace() {
-    local held
+    local held found
     if [[ "${DRY_RUN}" == "true" ]]; then
         echo "[DRY-RUN] kubectl -n ${TUNNEL_NAMESPACE} delete secret ${PULL_SECRET}, and the namespace once it holds no claim, Secret or workload"
         return 0
     fi
-    [[ -n "$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null || true)" ]] || return 0
+    if ! found="$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null)"; then
+        left_behind 3 "namespace ${TUNNEL_NAMESPACE}, which could not be read"
+        return 0
+    fi
+    [[ -n "${found}" ]] || return 0
     if ! kubectl -n "${TUNNEL_NAMESPACE}" delete secret "${PULL_SECRET}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" >/dev/null 2>&1; then
         echo "  WARN: could not delete the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
         left_behind 3 "the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
@@ -279,7 +322,7 @@ bootstrap_installed() {
 # another tenant on the cluster and is never touched.
 torn_down_namespace() {
     local listed
-    [[ "${1}" == dfe-* || "${1}" == keda ]] && return 0
+    [[ "${1}" == keda || "${1}" == "${APP_NAMESPACE}" ]] && return 0
     for listed in "${DATA_NAMESPACES[@]}" "${PLATFORM_NAMESPACES[@]}"; do
         [[ "${1}" == "${listed}" ]] && return 0
     done
@@ -291,9 +334,10 @@ torn_down_namespace() {
 # then the caller's DFE_* facts stand in: `dfe-ops teardown --from-terraform` passes them.
 read_cluster_facts() {
     local facts
-    if facts="$(kubectl -n argocd get secret dfe-cluster -o jsonpath='{.metadata.annotations.dfe\.hyperi\.io/cloud}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/region}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/cluster_name}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/vpc_id}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/run_tags}{"\n"}' 2>/dev/null)"; then
-        { read -r CLUSTER_CLOUD; read -r CLUSTER_REGION; read -r CLUSTER_NAME; read -r CLUSTER_VPC; read -r CLUSTER_RUN_TAGS; } <<<"${facts}" || true
+    if facts="$(kubectl -n argocd get secret dfe-cluster -o jsonpath='{.metadata.annotations.dfe\.hyperi\.io/cloud}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/region}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/cluster_name}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/vpc_id}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/run_tags}{"\n"}{.metadata.annotations.dfe\.hyperi\.io/dfe_namespace}{"\n"}' 2>/dev/null)"; then
+        { read -r CLUSTER_CLOUD; read -r CLUSTER_REGION; read -r CLUSTER_NAME; read -r CLUSTER_VPC; read -r CLUSTER_RUN_TAGS; read -r APP_NAMESPACE; } <<<"${facts}" || true
     fi
+    APP_NAMESPACE="${APP_NAMESPACE:-${DFE_NAMESPACE:-}}"
     [[ -z "${CLUSTER_CLOUD}" ]] || return 0
     CLUSTER_CLOUD="${DFE_CLOUD:-}"
     CLUSTER_REGION="${DFE_REGION:-}"
@@ -550,8 +594,9 @@ aws_error_code() {
 }
 
 # "delete <id>", "keep <id> <why>" or "stray <id> <why>" for each item in the aws JSON on stdin.
-# Only a detached one in the VPC named by ${2}, with every tag in ${1} and after ${2}, is marked
-# delete. A stray lacks only this run's tags, so this cluster made it and nothing here may delete it.
+# Only a detached one in the VPC named by ${2}, not already terminating, with every tag in ${1} and
+# after ${2}, is marked delete, so a filter the API did not apply widens nothing. A stray lacks only
+# this run's tags, so this cluster made it and nothing here may delete it.
 select_run_owned() {
     python3 -c '
 import json, sys
@@ -807,14 +852,12 @@ done
 # namespace strands the registration, which leaves the metrics API unavailable and
 # fails every later readiness/teardown pass that touches it.
 run kubectl delete apiservice v1beta1.external.metrics.k8s.io --ignore-not-found 2>/dev/null || true
-# Delete any dfe-* namespaces. grep exits 1 on no match, which pipefail
-# would turn into an abort on an already-clean cluster.
-if [[ "${DRY_RUN}" != "true" ]]; then
-    while read -r ns; do
-        delete_namespace "${ns#namespace/}"
-    done < <(kubectl get ns -o name 2>/dev/null | grep "namespace/dfe-" || true)
+if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[DRY-RUN] kubectl delete ns <the app namespace, dfe_namespace on the cluster secret>"
+elif [[ -n "${APP_NAMESPACE}" ]]; then
+    delete_namespace "${APP_NAMESPACE}"
 else
-    echo "[DRY-RUN] kubectl delete ns dfe-*"
+    left_behind 3 "the app namespace, which neither the cluster secret nor DFE_NAMESPACE names"
 fi
 # Last, once no ScaledObject can still need its operator.
 delete_namespace keda
@@ -830,15 +873,19 @@ echo "==> [5/9] Deleting the Strimzi CRDs"
 if [[ "${DRY_RUN}" != "true" ]]; then
     strimzi_crds=""
     strimzi_held=""
+    if ! crds="$(kubectl get crd -o name 2>/dev/null)"; then
+        left_behind 3 "the Strimzi CRDs, which could not be listed"
+        crds=""
+    fi
     while read -r crd; do
         crd="${crd#*/}"
         strimzi_crds="${strimzi_crds} ${crd}"
         if ! held="$(kubectl get "${crd}" -A -o name 2>/dev/null </dev/null)" || [[ -n "${held}" ]]; then
             strimzi_held="${strimzi_held} ${crd}"
         fi
-    done < <(kubectl get crd -o name 2>/dev/null | grep '\.strimzi\.io$' || true)
+    done < <(grep '\.strimzi\.io$' <<<"${crds}" || true)
     if [[ -z "${strimzi_crds}" ]]; then
-        echo "  no Strimzi CRD on this cluster"
+        echo "  no Strimzi CRD to delete"
     elif [[ -n "${strimzi_held}" ]]; then
         echo "  Strimzi CRDs left in place -- still holding a resource, or unreadable:${strimzi_held}"
     else

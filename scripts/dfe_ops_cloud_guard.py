@@ -1255,8 +1255,7 @@ def run_preflight(
 def deploy_tools(provider: str, env: Mapping[str, str]) -> tuple[bool, str]:
     """Whether bootstrap/check_tools.py finds every tool on `env`'s PATH, and what it said.
 
-    It runs as a child with the environment the run's own children get, so it
-    searches the PATH bootstrap.sh and destroy.sh will.
+    It runs on the python3 and the PATH that bootstrap.sh and destroy.sh will use.
 
     Args:
         provider: The run's cloud, which adds its own CLI to the list.
@@ -1266,9 +1265,12 @@ def deploy_tools(provider: str, env: Mapping[str, str]) -> tuple[bool, str]:
         (True, the tools found) when every one is there, else (False, each
         missing tool with what needs it).
     """
+    python = shutil.which("python3", path=env.get("PATH"))
+    if python is None:
+        return False, "python3 is not on PATH. Install it on this machine before a run"
     try:
         done = subprocess.run(
-            [sys.executable, str(CHECK_TOOLS), "--cloud", provider],
+            [python, str(CHECK_TOOLS), "--cloud", provider],
             env=dict(env),
             capture_output=True,
             text=True,
@@ -1744,6 +1746,7 @@ class Teardown:
                         "--from-terraform",
                         str(self.config.tf_dir),
                         "--with-tunnel",
+                        "--cluster-goes-next",
                     ],
                     env=env,
                     new_session=True,

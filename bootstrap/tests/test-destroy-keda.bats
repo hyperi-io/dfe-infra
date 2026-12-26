@@ -11,7 +11,9 @@
 #   argocd-held        the argocd namespace outlives its delete timeout, and
 #                      this file is the condition message it carries
 #   argocd-goes        the held argocd namespace has gone by the end
-#   namespaces         the namespaces a listing prints, whose dfe-* never go
+#   app-held           the app namespace, dfe-test, outlives its delete
+#   unreadable         substrings, one a line: a request holding one fails
+#   stalled            a substring: a request holding it uses up its limit, then fails
 #   tunnel             the culvert namespace exists, holding what this file lists
 #   tunnel-unreadable  listing what the culvert namespace holds fails
 #   claimed-volumes    "<volume>|<namespace>|<claim>|<disk>|<reclaim policy>|<size>|<driver>|<store>"
@@ -22,7 +24,7 @@
 #   lb-services        "<namespace>|<name>|<finalizers>" LoadBalancer Services
 #   held-polls         how many Service listings a deleted Service still shows
 #   services-unreadable  listing the Services fails
-#   cluster-facts      the five annotation lines read off the cluster secret
+#   cluster-facts      the six annotation lines read off the cluster secret
 #   nodeclaim-polls    how many NodeClaim listings still show two NodeClaims once
 #                      karpenter-pools is deleted; before that they always show
 #   nodeclaims-unreadable  listing the NodeClaims fails
@@ -54,11 +56,28 @@ setup() {
     echo 1000000 > "${STUB_DIR}/clock"
     cat > "${STUB_DIR}/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
+limit=forever
+if [[ "${!#}" == --request-timeout=* ]]; then
+    limit="${!#}"
+    limit="${limit#*=}"
+    set -- "${@:1:$#-1}"
+elif [[ "$*" == *--timeout=* ]]; then
+    limit=waits
+fi
 printf '%s\n' "$*" >> "${STUB_DIR}/kubectl.log"
 now="$(cat "${STUB_DIR}/clock")"
+printf '%s %s %s\n' "${now}" "${limit}" "$*" >> "${STUB_DIR}/limits.log"
 printf '%s %s\n' "${now}" "$*" >> "${STUB_DIR}/trace.log"
 if [[ -f "${STUB_DIR}/call-seconds" ]]; then
     echo $((now + $(cat "${STUB_DIR}/call-seconds"))) > "${STUB_DIR}/clock"
+fi
+if [[ -f "${STUB_DIR}/stalled" && "$*" == *"$(cat "${STUB_DIR}/stalled")"* ]]; then
+    echo $((now + ${limit%s})) > "${STUB_DIR}/clock"
+    exit 1
+fi
+if [[ -f "${STUB_DIR}/unreadable" ]] && grep -qF -f "${STUB_DIR}/unreadable" <<<"$*"; then
+    echo "Unable to connect to the server" >&2
+    exit 1
 fi
 case "$*" in
     "-n keda get pods "*)
@@ -176,14 +195,11 @@ case "$*" in
         [[ -f "${STUB_DIR}/tunnel-unreadable" ]] && exit 1
         cat "${STUB_DIR}/tunnel"
         ;;
-    "get ns -o name")
-        [[ -f "${STUB_DIR}/namespaces" ]] && cat "${STUB_DIR}/namespaces"
+    "delete ns dfe-test "*)
+        [[ -f "${STUB_DIR}/app-held" ]] && exit 1
         ;;
-    "delete ns dfe-"*)
-        exit 1
-        ;;
-    "get ns dfe-"*)
-        echo "namespace/${3}"
+    "get ns dfe-test "*)
+        [[ -f "${STUB_DIR}/app-held" ]] && echo namespace/dfe-test
         ;;
     "get ns cert-manager "*|"get ns external-secrets "*)
         # Installed by bootstrap, unless the test says the cluster carried it.
@@ -239,6 +255,7 @@ STUB
     export STUB_DIR
     export PATH="${STUB_DIR}/bin:${PATH}"
     unset DFE_DRY_RUN DFE_CLOUD DFE_REGION DFE_KUBE_CLUSTER_NAME DFE_VPC_ID DFE_RUN_TAGS DFE_DELETE_TUNNEL DFE_CLUSTER_DESTROYED
+    export DFE_NAMESPACE=dfe-test
 }
 
 stick() {
@@ -273,7 +290,7 @@ gateway_behind_the_controller() {
 
 # The cluster secret of an AWS test run, with ${1} as its run tags when given.
 a_test_run() {
-    printf '%s\n' aws us-west-2 dfe-cycle vpc-0run "${1-${RUN_TAGS}}" > "${STUB_DIR}/cluster-facts"
+    printf '%s\n' aws us-west-2 dfe-cycle vpc-0run "${1-${RUN_TAGS}}" dfe-test > "${STUB_DIR}/cluster-facts"
 }
 
 # The run's own group, one carrying no run tag, one from another run, and one
@@ -384,11 +401,60 @@ log() {
     [[ "${output}" == *"=== Teardown complete ==="* ]]
 }
 
-@test "a dfe-* namespace that never goes fails the teardown" {
-    echo namespace/dfe-test > "${STUB_DIR}/namespaces"
+@test "an app namespace that never goes fails the teardown" {
+    touch "${STUB_DIR}/app-held"
     run bash "${DESTROY}" --force
     [ "$status" -eq 3 ]
     [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace dfe-test"* ]]
+}
+
+@test "the app namespace is the one the deployment chose, and another dfe-* one is never touched" {
+    printf '%s\n' 'acme|dfe-receiver' 'dfe-other|theirs' > "${STUB_DIR}/pdbs"
+    printf '%s\n' local "" dfe-local "" "" acme > "${STUB_DIR}/cluster-facts"
+    run env DFE_NAMESPACE=dfe-other bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete ns acme --ignore-not-found --timeout=120s"* ]]
+    [[ "$(log)" == *"-n acme delete poddisruptionbudgets.policy dfe-receiver"* ]]
+    [[ "$(log)" != *"dfe-other"* ]]
+}
+
+@test "with no cluster secret the environment names the app namespace, and with neither it is left behind" {
+    run env DFE_NAMESPACE=acme bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete ns acme --ignore-not-found --timeout=120s"* ]]
+    run env -u DFE_NAMESPACE bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the app namespace, which neither the cluster secret nor DFE_NAMESPACE names"* ]]
+}
+
+# One teardown a row: a request that fails, then the exit code and a line of what is left.
+@test "a listing that fails is left behind, never read as empty" {
+    local failed="" request status_want line
+    while IFS='~' read -r request status_want line; do
+        echo "${request}" > "${STUB_DIR}/unreadable"
+        run bash "${DESTROY}" --force
+        if [[ "${status}" -ne "${status_want}" || "${output}" != *"=== Teardown incomplete ==="*"  - ${line}"* ]]; then
+            failed="${failed}${request}: exit ${status}"$'\n'"${output}"$'\n'
+        fi
+    done <<'ROWS'
+get ns culvert~3~namespace culvert, which could not be read
+get crd~3~the Strimzi CRDs, which could not be listed
+get applications.argoproj.io~3~the Applications, which could not be listed
+get persistentvolumes -o~4~the volumes the deleted namespaces claimed, which could not be listed
+ROWS
+    [[ -z "${failed}" ]] || { echo "${failed}"; false; }
+}
+
+@test "every request to the cluster has a limit, and a stalled listing ends with its wait" {
+    echo 'get persistentvolumes -o jsonpath=' > "${STUB_DIR}/stalled"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 4 ]
+    [[ "${output}" == *"  - the volumes the deleted namespaces claimed, which could not be listed"* ]]
+    [[ "$(grep -c ' forever ' "${STUB_DIR}/limits.log")" -eq 0 ]]
+    local waited
+    [[ "${output}" =~ claimed\ are\ still\ there\ after\ ([0-9]+)s ]]
+    waited="${BASH_REMATCH[1]}"
+    [ "${waited}" -le 190 ]
 }
 
 @test "a test run nothing can sweep for want of the aws CLI is not a complete teardown" {
@@ -495,7 +561,7 @@ ROWS
 }
 
 @test "a volume left behind and its stuck namespace are both named" {
-    echo namespace/dfe-test > "${STUB_DIR}/namespaces"
+    touch "${STUB_DIR}/app-held"
     echo 'pvc-2c3d|dfe-test|spool-0||Delete|1Gi||' > "${STUB_DIR}/claimed-volumes"
     run bash "${DESTROY}" --force
     [ "$status" -eq 4 ]
@@ -709,7 +775,7 @@ applications_wait_seconds() {
 }
 
 @test "a cluster that is not on AWS makes no aws call" {
-    printf '%s\n' local local dfe-local "" "" > "${STUB_DIR}/cluster-facts"
+    printf '%s\n' local local dfe-local "" "" dfe-test > "${STUB_DIR}/cluster-facts"
     run bash "${DESTROY}" --force
     [ "$status" -eq 0 ]
     [ ! -s "${STUB_DIR}/aws.log" ]

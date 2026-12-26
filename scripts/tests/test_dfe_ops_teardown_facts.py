@@ -96,6 +96,7 @@ def test_the_roots_cluster_facts_reach_destroy_sh(
         "DFE_KUBE_CLUSTER_NAME": "dfe-cycle",
         "DFE_VPC_ID": "vpc-0run",
         "DFE_RUN_TAGS": RUN_TAGS,
+        "DFE_NAMESPACE": "dfe-test",
     }
 
 
@@ -122,6 +123,8 @@ def test_the_tunnel_goes_only_when_asked_for(
         # The local root holds the secrets backend and its cluster stays up.
         (("--with-terraform",), "false"),
         (("--with-terraform", "--tf-dir", "terraform/environments/local/"), "false"),
+        # The cloud guard runs its own tofu destroy after this.
+        (("--cluster-goes-next",), "true"),
     ],
 )
 def test_destroy_sh_is_told_when_the_cluster_goes_next(
@@ -140,12 +143,10 @@ def test_destroy_sh_is_told_when_the_cluster_goes_next(
 def test_only_the_cluster_facts_are_passed(
     monkeypatch: pytest.MonkeyPatch, ran: list[tuple[list[str], dict]]
 ) -> None:
-    """destroy.sh reads these five and nothing else, so nothing else of the root's is handed on."""
-    monkeypatch.delenv("DFE_NAMESPACE", raising=False)
+    """destroy.sh reads these and nothing else, so nothing else of the root's is handed on."""
     _bridge(monkeypatch, TF_OUTPUTS)
     _teardown("--from-terraform", "terraform/environments/aws")
     ((_cmd, env),) = ran
-    assert "DFE_NAMESPACE" not in env
     assert "cluster_name" not in env
 
 

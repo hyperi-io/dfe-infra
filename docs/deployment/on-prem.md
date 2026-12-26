@@ -51,7 +51,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
    openssl x509 -in ca.pem -noout -fingerprint -sha384
    ```
 
-   Without the fingerprint the first run warns, prints the fingerprints it was sent and trusts that CA. Later runs hold OpenBao to it.
+   Without the fingerprint the first run warns, prints the fingerprints it was sent and trusts that CA. Later runs hold OpenBao to it. If bootstrap stops because OpenBao didn't send its root, set `DFE_VAULT_CA_BUNDLE` to it as base64 PEM.
 
 3. Check the cluster. The preflight is read-only.
 
@@ -68,7 +68,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
 
 `--check-only` runs the offline checks alone (pins, drift, chart render) and never touches the cluster. `--dry-run` prints every command and applies none.
 
-No OpenBao AppRole yet? `bootstrap/deploy.sh --cloud local` runs OpenTofu in `terraform/environments/local` first, then hands its outputs to the same bootstrap. Use it when you want OpenTofu to create the OpenBao KV mount and the External Secrets AppRole that `scale` reads. With no OpenBao it deploys `slim` and `single`, and the root rejects `scale`.
+No OpenBao AppRole yet? `bootstrap/deploy.sh --cloud local` runs OpenTofu in `terraform/environments/local` first, then hands its outputs to the same bootstrap. Use it when you want OpenTofu to create the OpenBao KV mount and the External Secrets AppRole that `scale` reads. With no OpenBao the root rejects `scale`.
 
 ```bash
 cd terraform/environments/local
@@ -83,7 +83,7 @@ bash bootstrap/deploy.sh --cloud local
 - `deploy.sh` reads `terraform/environments/local/.env`, not `bootstrap/local.env`. That file supplies `DFE_REGISTRY`, which bootstrap needs and OpenTofu does not output, and its `DFE_SECRETS_BACKEND` reaches the root as `secrets_backend` (`openbao` or `none`).
 - `--dry-run` runs `tofu plan` in place of the apply. `--skip-terraform` reuses the state you have.
 
-You choose where the OpenTofu state lives. By default it's `terraform.tfstate` in that directory, on the machine that ran the apply and nowhere else. Lose the file and OpenTofu tries to create objects OpenBao already holds, then stops on "path is already in use". Back it up, because it holds secrets and git ignores it.
+The OpenTofu state is `terraform.tfstate` in that directory by default. Lose the file and OpenTofu tries to create objects OpenBao already holds, then stops on "path is already in use". Back it up, because git ignores it. It holds secrets.
 
 To share the state, write `terraform/environments/local/backend_override.tf` before the first run. Git ignores that file too. Any OpenTofu backend works:
 
@@ -262,11 +262,11 @@ A rebuild keeps the addresses your DNS names. A name outside the wildcard needs 
 python3 scripts/dfe-ops teardown
 ```
 
-It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets stays in place and so does MetalLB.
+It runs `bootstrap/destroy.sh` and asks for a `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the app namespace, the backing services' namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets stays in place and so does MetalLB.
 
-The fleet tunnel's `culvert` namespace stays too, because every issued client config depends on the CA and client allocations in it. `--with-tunnel` deletes it. The teardown deletes the namespace's registry pull secret either way. With no claim, Secret or workload left in it, the namespace goes too.
+The fleet tunnel's `culvert` namespace stays too, because every client config depends on what is in it. `--with-tunnel` deletes it. Its registry pull secret always goes, and the namespace too once it holds no claim, Secret or workload.
 
-A teardown that leaves something behind ends with `Teardown incomplete` and a list. It exits 3 when what is left goes with the cluster and its network and 4 when any of it outlives them, such as a disk. `--with-terraform` runs `tofu destroy` after either and fails on 4 alone.
+A teardown that leaves something behind ends with `Teardown incomplete` and a list. It exits 3 when what is left goes with the cluster and its network and 4 when any of it outlives them, such as a disk. `--with-terraform` runs `tofu destroy` after either. On a cloud only a 4 then fails it. On the local root 3 does too.
 
 The volumes the deleted namespaces claimed get up to 180 seconds to go. Each one still there is on the list with its disk. A kept tunnel's disk is on it too when the cluster is destroyed next.
 

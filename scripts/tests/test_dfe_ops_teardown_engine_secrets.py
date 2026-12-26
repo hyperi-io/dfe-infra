@@ -53,6 +53,7 @@ _loader.exec_module(dfeops)
 
 PREFIX = "dfe/prod/engine"
 TF_DIR = "terraform/environments/aws"
+LOCAL_TF_DIR = "terraform/environments/local"
 # The shape bridge.get_tf_outputs really answers with: name -> (value, sensitive).
 TF_OUTPUTS = {
     "DFE_CLOUD": ("aws", False),
@@ -232,20 +233,27 @@ def test_the_engine_prefix_is_cleared_once_tofu_destroy_succeeds(
 
 
 @pytest.mark.parametrize(
-    ("workloads", "destroyed", "want"),
+    ("root", "workloads", "destroyed", "want"),
     [
-        pytest.param(dfeops.LEFT_IN_CLUSTER, True, 0, id="it-goes-with-the-cluster"),
-        pytest.param(
-            dfeops.LEFT_IN_CLOUD, True, dfeops.LEFT_IN_CLOUD, id="it-outlives-it"
-        ),
-        pytest.param(1, False, 1, id="destroy-sh-never-finished"),
+        pytest.param(TF_DIR, 3, True, 0, id="it-goes-with-the-cluster"),
+        pytest.param(TF_DIR, 4, True, 4, id="it-outlives-it"),
+        pytest.param(TF_DIR, 1, False, 1, id="destroy-sh-never-finished"),
+        # The local root's destroy leaves the cluster up, with whatever was left in it.
+        pytest.param(LOCAL_TF_DIR, 3, True, 3, id="local-its-cluster-stays"),
+        pytest.param(LOCAL_TF_DIR, 4, True, 4, id="local-a-disk"),
+        pytest.param(LOCAL_TF_DIR, 0, True, 0, id="local-nothing-left"),
     ],
 )
-def test_a_teardown_that_left_something_still_destroys_the_cluster(
-    monkeypatch: pytest.MonkeyPatch, workloads: int, destroyed: bool, want: int
+def test_a_teardown_that_left_something_still_destroys_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+    root: str,
+    workloads: int,
+    destroyed: bool,
+    want: int,
 ) -> None:
     calls = Calls(workloads=workloads)
-    assert _teardown(monkeypatch, calls, TF_OUTPUTS, "--force") == want
+    got = _teardown(monkeypatch, calls, TF_OUTPUTS, "--force", "--tf-dir", root)
+    assert got == want
     assert any(cmd[0] == "tofu" for _kind, cmd in calls.seen) is destroyed
 
 

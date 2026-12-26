@@ -315,7 +315,7 @@ class DeployRepo:
             if self.get_rc:
                 return 1, "", "lookup failed: HTTP 500"
             if self.content is None:
-                return 1, f"absent: {path}\n", ""
+                return 1, "", f"absent: {path}\n"
             return 0, self.content + "\n", ""
         if action == "put":
             if self.put_rc:

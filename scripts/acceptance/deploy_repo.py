@@ -160,7 +160,7 @@ class DeployRepo:
             if code == 0:
                 # deploy-values prints the file, which adds one newline of its own.
                 self._found[path] = out.removesuffix("\n")
-            elif out.startswith("absent: "):
+            elif last_line(err).startswith("absent: "):
                 self._found[path] = None
             else:
                 raise DeployRepoError(
