@@ -84,6 +84,35 @@ def kubectl_prefix(args: argparse.Namespace) -> list[str]:
     return prefix
 
 
+def kubectl_text(
+    kube: list[str], *argv: str, env: Mapping[str, str] | None = None
+) -> tuple[int, str, str]:
+    """Run ``<kube> <argv>``, a read, and return what it prints.
+
+    Args:
+        kube: kubectl and the flags that aim it at a cluster.
+        argv: The verb and what it reads.
+        env: The environment kubectl runs in, or None to inherit.
+
+    Returns:
+        (exit code, stdout, stderr), or (1, "", why) once READ_TIMEOUT has passed.
+    """
+    try:
+        done = subprocess.run(
+            [*kube, *argv],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=READ_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "", f"kubectl gave no answer in {READ_TIMEOUT}s"
+    return done.returncode, done.stdout, done.stderr
+
+
 def kubectl_json(
     kube: list[str], *argv: str, env: Mapping[str, str] | None = None
 ) -> tuple[int, dict, str]:
@@ -98,22 +127,10 @@ def kubectl_json(
         (0, the document, "") on success, else (a non-zero code, {}, the whole of
         stderr, why the output did not parse, or that READ_TIMEOUT passed).
     """
+    rc, out, err = kubectl_text(kube, *argv, "-o", "json", env=env)
+    if rc != 0:
+        return rc, {}, err.strip()
     try:
-        done = subprocess.run(
-            [*kube, *argv, "-o", "json"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            check=False,
-            timeout=READ_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return 1, {}, f"kubectl gave no answer in {READ_TIMEOUT}s"
-    if done.returncode != 0:
-        return done.returncode, {}, done.stderr.strip()
-    try:
-        return 0, json.loads(done.stdout), ""
+        return 0, json.loads(out), ""
     except json.JSONDecodeError as exc:
         return 1, {}, f"unparseable kubectl output: {exc}"

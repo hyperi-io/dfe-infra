@@ -26,6 +26,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from kubectl_cli import kubectl_text
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "syslog"
 #: The overlay paths that switch the receiver's syslog listeners on, which refuse to
 #: start without client authentication unless told to accept every client.
@@ -248,27 +250,11 @@ def read_pod_exposition(
     Raises:
         RuntimeError: No pod matched, or one did not answer.
     """
-    listed = subprocess.run(
-        [
-            *kube,
-            "-n",
-            namespace,
-            "get",
-            "pods",
-            "-l",
-            selector,
-            "--field-selector",
-            "status.phase=Running",
-            "-o",
-            "name",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+    running = ["-l", selector, "--field-selector", "status.phase=Running"]
+    rc, listed, _ = kubectl_text(
+        [*kube], "-n", namespace, "get", "pods", *running, "-o", "name"
     )
-    pods = listed.stdout.split() if listed.returncode == 0 else []
+    pods = listed.split() if rc == 0 else []
     if not pods:
         raise RuntimeError(f"no running receiver pod matched {selector} in {namespace}")
     bodies = []

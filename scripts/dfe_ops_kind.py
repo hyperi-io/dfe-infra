@@ -73,6 +73,7 @@ from pathlib import Path
 
 import capacity
 import envfile
+import kubectl_cli
 import private_file
 import profiles
 
@@ -112,7 +113,7 @@ KIND_TOOLS = (
     ("git", "resolves the ref and checks it out"),
 )
 CHECK_TOOLS = REPO_ROOT / "bootstrap" / "check_tools.py"
-# Recorded on the cluster secret and named identically on every cluster, so it is
+# Recorded on the cluster secret and named identically on every cluster so it is
 # read from the ref's own env template.
 TEMPLATE_KEYS = ("DFE_CLICKHOUSE_HOST",)
 # A subnet this small leaves no room above the node addresses for the front doors.
@@ -150,12 +151,14 @@ def _stream(cmd: list[str], *, env: dict[str, str] | None = None) -> int:
     return subprocess.run(cmd, env=env, check=False).returncode
 
 
+def _kube(kubeconfig: Path) -> list[str]:
+    return ["kubectl", "--kubeconfig", str(kubeconfig)]
+
+
 def _kubectl(
     kubeconfig: Path, *argv: str, input_text: str | None = None
 ) -> subprocess.CompletedProcess:
-    return _run(
-        ["kubectl", "--kubeconfig", str(kubeconfig), *argv], input_text=input_text
-    )
+    return _run([*_kube(kubeconfig), *argv], input_text=input_text)
 
 
 # --- pure helpers (unit-tested) ----------------------------------------------
@@ -621,10 +624,11 @@ def _default_repo_url(remote: str) -> str:
 
 def _ensure_storage_class(kubeconfig: Path, name: str) -> None:
     """Add StorageClass *name* on the provisioner the cluster's default class uses."""
-    done = _kubectl(kubeconfig, "get", "storageclass", "-o", "json")
-    if done.returncode != 0:
-        raise KindError(f"cannot list StorageClasses: {done.stderr.strip()}")
-    classes = json.loads(done.stdout)
+    rc, classes, err = kubectl_cli.kubectl_json(
+        _kube(kubeconfig), "get", "storageclass"
+    )
+    if rc != 0:
+        raise KindError(f"cannot list StorageClasses: {err}")
     names = {
         (sc.get("metadata") or {}).get("name") for sc in classes.get("items") or []
     }
@@ -651,28 +655,27 @@ def _ensure_storage_class(kubeconfig: Path, name: str) -> None:
 def _kubelet_answers(kubeconfig: Path, node: str) -> bool:
     """Whether the API server reaches this node's kubelet, which it does over TLS alone."""
     health = f"/api/v1/nodes/{node}/proxy/healthz"
-    return _kubectl(kubeconfig, "get", "--raw", health).returncode == 0
+    return kubectl_cli.kubectl_text(_kube(kubeconfig), "get", "--raw", health)[0] == 0
 
 
 def _approve_kubelet_serving(kubeconfig: Path) -> None:
-    """Approve each node's kubelet-serving CSR, and wait until every node serves TLS.
+    """Approve each node's kubelet-serving CSR and wait until every node serves TLS.
 
     Nothing in a cluster approves these by itself, and until one is approved the
     kubelet serves no TLS, so `kubectl logs` and metrics-server both fail.
     """
-    done = _kubectl(
-        kubeconfig, "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}"
-    )
-    if done.returncode != 0:
-        raise KindError(f"cannot list nodes: {done.stderr.strip()}")
-    nodes = set(done.stdout.split())
+    kube = _kube(kubeconfig)
+    names = "jsonpath={.items[*].metadata.name}"
+    rc, listed, err = kubectl_cli.kubectl_text(kube, "get", "nodes", "-o", names)
+    if rc != 0:
+        raise KindError(f"cannot list nodes: {err.strip()}")
+    nodes = set(listed.split())
     deadline = time.monotonic() + CSR_WAIT_SECONDS
     while True:
-        done = _kubectl(kubeconfig, "get", "csr", "-o", "json")
-        if done.returncode != 0:
-            raise KindError(f"cannot list CSRs: {done.stderr.strip()}")
-        csrs = json.loads(done.stdout)
-        # Kubernetes deletes an approved CSR after an hour, so an older cluster has none to find.
+        rc, csrs, err = kubectl_cli.kubectl_json(kube, "get", "csr")
+        if rc != 0:
+            raise KindError(f"cannot list CSRs: {err}")
+        # Kubernetes deletes an approved CSR after an hour so an older cluster has none to find.
         missing = {
             node
             for node in nodes - serving_nodes(csrs)
@@ -1038,11 +1041,12 @@ def cmd_kind_status(args: argparse.Namespace) -> int:
             print(f"  node {line}")
 
     healthy = True
-    done = _kubectl(kubeconfig, "get", "nodes", "-o", "json")
-    if done.returncode != 0:
-        print(f"  nodes: unreadable ({done.stderr.strip()})")
+    kube = _kube(kubeconfig)
+    rc, listed, err = kubectl_cli.kubectl_json(kube, "get", "nodes")
+    if rc != 0:
+        print(f"  nodes: unreadable ({err})")
         return 1
-    items = json.loads(done.stdout).get("items") or []
+    items = listed.get("items") or []
     ready = [
         n
         for n in items
@@ -1054,20 +1058,14 @@ def cmd_kind_status(args: argparse.Namespace) -> int:
     print(f"  nodes: {len(ready)}/{len(items)} Ready")
     healthy &= bool(items) and len(ready) == len(items)
 
-    done = _kubectl(
-        kubeconfig,
-        "-n",
-        ARGOCD_NAMESPACE,
-        "get",
-        "applications.argoproj.io",
-        "-o",
-        "json",
+    rc, apps, _ = kubectl_cli.kubectl_json(
+        kube, "-n", ARGOCD_NAMESPACE, "get", "applications.argoproj.io"
     )
-    if done.returncode != 0:
+    if rc != 0:
         print("  argo: no Applications (not deployed yet?)")
         healthy = False
     else:
-        rows = app_rows(json.loads(done.stdout))
+        rows = app_rows(apps)
         bad = [r for r in rows if r[1] != "Synced" or r[2] != "Healthy"]
         print(
             f"  argo: {len(rows) - len(bad)}/{len(rows)} Applications Synced and Healthy"
@@ -1076,9 +1074,9 @@ def cmd_kind_status(args: argparse.Namespace) -> int:
             print(f"    {name:<44} {sync:<10} {health}")
         healthy &= bool(rows) and not bad
 
-    done = _kubectl(kubeconfig, "get", "services", "-A", "-o", "json")
-    if done.returncode == 0:
-        for svc, address, port in load_balancers(json.loads(done.stdout)):
+    rc, services, _ = kubectl_cli.kubectl_json(kube, "get", "services", "-A")
+    if rc == 0:
+        for svc, address, port in load_balancers(services):
             verdict = (
                 "reachable"
                 if _reachable(address, port)

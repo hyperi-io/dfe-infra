@@ -372,7 +372,9 @@ from dfe_ops_upgrade import (  # noqa: E402
     add_upgrade_subparser,
     stale_strimzi_crds,
 )
+from kubectl_cli import READ_TIMEOUT as _READ_TIMEOUT  # noqa: E402
 from kubectl_cli import kubectl_json as _kubectl_json  # noqa: E402
+from kubectl_cli import kubectl_text as _kubectl_text  # noqa: E402
 from profiles import DEFAULT_MODE, SELECTABLE_MODES, selectable_mode  # noqa: E402
 from resolve_pins import add_pin_subparser  # noqa: E402
 from tester_idp import add_idp_subparser  # noqa: E402
@@ -1035,7 +1037,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     if args.with_tunnel:
         env["DFE_DELETE_TUNNEL"] = "true"
     tf_dir = args.tf_dir or str(REPO_ROOT / "terraform" / "environments" / args.cloud)
-    # The local root holds the secrets backend alone, so only another one takes the cluster.
+    # The local root holds the secrets backend alone so only another one takes the cluster.
     destroys_cluster = args.with_terraform and Path(tf_dir).resolve().name != "local"
     env["DFE_CLUSTER_DESTROYED"] = str(destroys_cluster).lower()
     rc = _run_streaming(cmd, env=env)
@@ -1080,7 +1082,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    # A failed purge still lets the other run, and fails the teardown.
+    # A failed purge still lets the other run and fails the teardown.
     purged = _purge_store(prefix, region, "dfe-engine", "engine") if prefix else 0
     if pushed:
         purged |= _purge_store(pushed, region, "pushed CA", "pki")
@@ -1618,26 +1620,11 @@ def apply_fetcher_credentials(
 
 def _pods_of(kube: list[str], namespace: str, selector: str) -> list[str]:
     """Running pod names matching *selector*, newest-irrelevant, empty when none."""
-    done = subprocess.run(
-        [
-            *kube,
-            "-n",
-            namespace,
-            "get",
-            "pods",
-            "-l",
-            selector,
-            "--field-selector",
-            "status.phase=Running",
-            "-o",
-            "name",
-        ],
-        capture_output=True,
-        text=True,
+    running = ["-l", selector, "--field-selector", "status.phase=Running"]
+    rc, out, _ = _kubectl_text(
+        kube, "-n", namespace, "get", "pods", *running, "-o", "name"
     )
-    if done.returncode != 0:
-        return []
-    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+    return out.split() if rc == 0 else []
 
 
 def _sibling_repo(name: str, env_var: str) -> str | None:
@@ -1952,26 +1939,12 @@ def _idle_check(kube: list[str], namespace: str, profile: str, port: int) -> int
         return 1
     failures: list[str] = []
 
-    listed = subprocess.run(
-        [
-            *kube,
-            "-n",
-            namespace,
-            "get",
-            "deploy",
-            "-o",
-            "jsonpath={.items[*].metadata.name}",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if listed.returncode != 0:
-        failures.append(
-            f"cannot list Deployments in {namespace}: {_last_line(listed.stderr)}"
-        )
-    targets, absent = _idle_targets(apps, set((listed.stdout or "").split()))
+    deploys = ["-n", namespace, "get", "deploy"]
+    names = "jsonpath={.items[*].metadata.name}"
+    rc, listed, err = _kubectl_text(kube, *deploys, "-o", names)
+    if rc != 0:
+        failures.append(f"cannot list Deployments in {namespace}: {_last_line(err)}")
+    targets, absent = _idle_targets(apps, set(listed.split()))
     for app in absent:
         print(
             f"  {composition.deployment_name(app)}: absent -- per_config, and no source uses it yet",
@@ -1979,24 +1952,10 @@ def _idle_check(kube: list[str], namespace: str, profile: str, port: int) -> int
         )
 
     for _app, name in targets:
-        out = subprocess.run(
-            [
-                *kube,
-                "-n",
-                namespace,
-                "get",
-                "deploy",
-                name,
-                "-o",
-                "jsonpath={.status.readyReplicas}",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        ready = (out.stdout or "").strip()
-        if out.returncode != 0 or not ready or ready == "0":
+        replicas = "jsonpath={.status.readyReplicas}"
+        rc, out, _ = _kubectl_text(kube, *deploys, name, "-o", replicas)
+        ready = out.strip()
+        if rc != 0 or not ready or ready == "0":
             failures.append(
                 f"{name}: no ready replica (kubectl said {ready or 'nothing'!r})"
             )
@@ -2082,7 +2041,7 @@ EDGE_SUITE = "edge"
 EDGE_RUNNER = SCRIPTS / "acceptance" / "edge" / "run.py"
 BROWSER_SUITES = (ONBOARDING_SUITE, SOURCE_SUITE, EDGE_SUITE)
 # An EdgeStream Hub's records over the VPN, the internet and both. Not part of `all`: it opens the
-# receiver's doors for the run, and needs docker and /dev/net/tun where it runs.
+# receiver's doors for the run and needs docker and /dev/net/tun where it runs.
 EDGESTREAM_SUITE = "edgestream"
 NO_ENGINE_CHECKOUT = (
     f"every acceptance suite but {EDGESTREAM_SUITE} runs from a dfe-engine checkout: "
@@ -2953,7 +2912,7 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             # A deployment nobody could onboard is not one to keep testing.
             break
     stop.set()
-    # Every read it makes has a timeout, so this ends.
+    # Every read it makes has a timeout so this ends.
     sampler.join()
     oversized = sizes.report()
     return rc or oversized
@@ -3335,7 +3294,7 @@ def _engine_scheme(kube: list[str], namespace: str, target: str) -> str:
 def _engine_api(
     kube: list[str], namespace: str, target: str, port: int
 ) -> tuple[str, str]:
-    """The forwarded engine API's base URL, and the file holding its CA or "" over plain HTTP.
+    """The forwarded engine API's base URL and the file holding its CA or "" over plain HTTP.
 
     Raises:
         SystemExit: Whether the engine serves HTTPS can't be read.
@@ -3895,8 +3854,10 @@ def _cluster_annotation(kube: list[str], name: str) -> str:
 
 def _secret_exists(kube: list[str], namespace: str, name: str) -> bool:
     """Whether a Secret is readable. Never reads its values."""
-    rc, _, _ = _run_text([*kube, "-n", namespace, "get", "secret", name, "-o", "name"])
-    return rc == 0
+    return (
+        _kubectl_text(kube, "-n", namespace, "get", "secret", name, "-o", "name")[0]
+        == 0
+    )
 
 
 def _fetch_line(namespace: str, secret: str, key: str) -> str:
@@ -5533,7 +5494,8 @@ def cmd_preflight(args: argparse.Namespace) -> int:
         ("create", "deployments", ["-n", namespace]),
         ("create", "secrets", ["-n", namespace]),
     ):
-        rc, out, _err = _run_text([*base, "auth", "can-i", verb, resource, *extra])
+        can_i = [*base, "auth", "can-i", verb, resource, *extra]
+        rc, out, _err = _run_text([*can_i, f"--request-timeout={_READ_TIMEOUT}s"])
         scope = f" (ns {namespace})" if extra else ""
         if rc == 0 and out.strip() == "yes":
             ok(f"can {verb} {resource}{scope}")
@@ -6358,7 +6320,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
                     "--with-terraform",
                     "--tf-dir",
                     args.from_terraform,
-                    # The cluster goes, and no client config outlives a test run.
+                    # The cluster goes and no client config outlives a test run.
                     "--with-tunnel",
                 ]
             started = time.monotonic()

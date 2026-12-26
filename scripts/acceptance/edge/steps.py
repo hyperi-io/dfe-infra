@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from kubectl_cli import kubectl_json
+from kubectl_cli import kubectl_json, kubectl_text
 
 from acceptance.clients import Datastore, tls_context
 from acceptance.onboarding import wizard
@@ -494,12 +494,8 @@ def copy_secret(kube: list[str], source_ns: str, target_ns: str, name: str) -> b
     `create`, not `apply`: apply keeps the whole object, data included, in an
     annotation that `kubectl describe` prints.
     """
-    rc, out, _ = kubectl(kube, "-n", source_ns, "get", "secret", name, "-o", "json")
+    rc, original, _ = kubectl_json(kube, "-n", source_ns, "get", "secret", name)
     if rc != 0:
-        return False
-    try:
-        original = json.loads(out)
-    except json.JSONDecodeError:
         return False
     copy = {
         "apiVersion": "v1",
@@ -579,7 +575,7 @@ def _probe(
             "failed",
             f"the probe pod in {probe_ns} ended {phase}{waiting}, so nothing was measured",
         )
-    rc, logs, err = kubectl(kube, "-n", probe_ns, "logs", f"pod/{PROBE_POD}")
+    rc, logs, err = kubectl_text(kube, "-n", probe_ns, "logs", f"pod/{PROBE_POD}")
     if rc != 0:
         return "failed", f"could not read the probe pod's log: {_first_line(err)}"
     return refused_outcome(probe_readings(logs), endpoint, gateway, egress, allow)
@@ -908,7 +904,7 @@ def record_hyperdx(
 
 def cluster_facts(kube: list[str]) -> tuple[dict[str, str] | None, str]:
     """The cluster secret's annotations, read without its data; None and why when unreadable."""
-    rc, out, err = kubectl(
+    rc, out, err = kubectl_text(
         kube,
         "-n",
         CLUSTER_SECRET_NAMESPACE,

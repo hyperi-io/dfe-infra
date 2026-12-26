@@ -426,7 +426,7 @@ def test_deploy_values_reads_its_credential_from_the_cluster_acceptance_names(
 
     def fake_run(cmd: list[str], **_kwargs: object) -> types.SimpleNamespace:
         seen.append(cmd)
-        return types.SimpleNamespace(stdout=json.dumps(secret), returncode=0)
+        return types.SimpleNamespace(stdout=json.dumps(secret), stderr="", returncode=0)
 
     monkeypatch.setattr(dfeops.subprocess, "run", fake_run)
     args = dfeops.build_parser().parse_args(
@@ -1245,6 +1245,7 @@ def _refused(
     console_url: str = CONSOLE_URL,
 ) -> list[wizard.StepResult]:
     monkeypatch.setattr(edge, "kubectl", kube)
+    monkeypatch.setattr(edge, "kubectl_text", kube)
     monkeypatch.setattr(edge, "kubectl_json", kube.read)
     monkeypatch.setattr(edge.time, "sleep", lambda _s: None)
     results: list[wizard.StepResult] = []
@@ -1931,7 +1932,7 @@ class Engine:
 
 
 def _minted(monkeypatch: pytest.MonkeyPatch, engine: Engine) -> list[wizard.StepResult]:
-    monkeypatch.setattr(edge, "kubectl", engine.kubectl_call)
+    monkeypatch.setattr(edge, "kubectl_text", engine.kubectl_call)
     monkeypatch.setattr(edge.subprocess, "run", engine.run)
     results: list[wizard.StepResult] = []
     edge.record_minted_secrets(results, ["kubectl"])

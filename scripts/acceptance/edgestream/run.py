@@ -2,7 +2,7 @@
 #  Project:      dfe-infra
 #  File:         acceptance/edgestream/run.py
 #  Purpose:      Prove an EdgeStream Hub's way into DFE: its data over the VPN,
-#                over the internet and over both, and nothing else over either.
+#                over the internet and over both and nothing else over either.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -10,7 +10,7 @@
 #
 #  Usage:
 #    dfe-ops acceptance --suite edgestream --insecure --env-file run.env
-#    (it forwards the datastore and the deploy repo, and passes everything below)
+#    (it forwards the datastore and the deploy repo and passes everything below)
 """edgestream.run -- the order the suite's rows happen in.
 
 Each protocol gets two appliances, so a row about one can use the other as its
@@ -115,14 +115,14 @@ class Suite:
         return steps.wait_until(nudging, deadline)
 
     def set_doors(self, *doors: str) -> None:
-        """Write the receiver's doors, and the run's senders, to the deploy repo."""
+        """Write the receiver's doors and the run's senders, to the deploy repo."""
         text, self.allow = admitting(self.repo.original(COMMON), self.args.allow, doors)
         self.repo.change(
             COMMON, text, f"acceptance: open the {' and '.join(doors)} door"
         )
 
     def open(self) -> tuple[steps.Tunnel | None, edge.Endpoint | None]:
-        """Open the VPN and the internet door at once, and wait for both."""
+        """Open the VPN and the internet door at once and wait for both."""
         self.set_doors("tunnel", "loadbalancer")
         original = self.repo.original(overlay.TUNNEL)
         self.made_namespace = original is None and self.no_namespace()
@@ -214,7 +214,7 @@ class Suite:
         return other
 
     def sends(self, slug: str, ways: Sequence[tuple[str, Send, str]]) -> None:
-        """Send the Hub's events each way given, and look for each in the datastore."""
+        """Send the Hub's events each way given and look for each in the datastore."""
         landed = []
         for way, send, where in ways:
             kind = f"{slug}-{way}"
@@ -300,7 +300,7 @@ class Suite:
         files = pods.identity(self.kube, self.pod)
         blocks = pods.live_blocks(self.kube, self.pod)
         going = [name for name in names if name.endswith(REVOKED_SLOTS)]
-        # The pods to come hold no CA key, so this one signs each list that revokes their clients.
+        # The pods to come hold no CA key so this one signs each list that revokes their clients.
         for name in going:
             self.revoke(name)
         after = files | {
@@ -417,7 +417,7 @@ class Suite:
             self.untried(PROTOCOLS, POD_ROWS, "no VPN")
 
     def close(self) -> None:
-        """Remove what the run made, and put the deploy repo back."""
+        """Remove what the run made and put the deploy repo back."""
         hub.sweep(self.run_id)
         if self.args.keep:
             print("  --keep: the deploy repo still opens both doors", file=sys.stderr)
@@ -443,7 +443,7 @@ class Suite:
     def no_namespace(self) -> bool:
         """Whether the cluster is known to hold no tunnel namespace yet."""
         read = ["get", "namespace", steps.NAMESPACE, "--ignore-not-found"]
-        code, out, _ = edge.kubectl(self.kube, *read, "-o", "name")
+        code, out, _ = edge.kubectl_text(self.kube, *read, "-o", "name")
         return code == 0 and not out.strip()
 
     def remove_tunnel(self) -> tuple[bool, str]:
@@ -458,7 +458,7 @@ class Suite:
         ]
 
         def check() -> str:
-            code, out, err = edge.kubectl(self.kube, *listing)
+            code, out, err = edge.kubectl_text(self.kube, *listing)
             if code:
                 return f"its Application can't be read: {hub.last_line(err)}"
             return "its Application is still there" if "/culvert-" in out else ""
@@ -479,7 +479,7 @@ def run(args: argparse.Namespace) -> int:
     print(f"  edgestream run {suite.run_id}", file=sys.stderr)
     try:
         suite.prove()
-    # Datastore.query raises the first three, and a values file that is no YAML the last.
+    # Datastore.query raises the first three and a values file that is no YAML the last.
     except (RuntimeError, OSError, ValueError, YAMLError) as exc:
         suite.row("run", (False, source_steps.failure_line(exc)))
     finally:

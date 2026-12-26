@@ -23,7 +23,6 @@ import importlib.util
 import ipaddress
 import json
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
@@ -137,16 +136,16 @@ def test_serving_nodes_counts_approved_serving_csrs_only() -> None:
 def test_a_node_whose_csr_is_gone_is_asked_itself(
     answers: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def kubectl(_kubeconfig: Path, *argv: str) -> subprocess.CompletedProcess:
+    def kubectl_text(_kube: list[str], *argv: str, **_: object) -> tuple:
         if argv[:2] == ("get", "nodes"):
-            return subprocess.CompletedProcess(argv, 0, "n1 n2", "")
+            return 0, "n1 n2", ""
         if argv[:2] == ("get", "csr"):
             held = {"items": [_csr("a", "n1", SERVING, APPROVED)]}
-            return subprocess.CompletedProcess(argv, 0, json.dumps(held), "")
+            return 0, json.dumps(held), ""
         assert argv == ("get", "--raw", "/api/v1/nodes/n2/proxy/healthz")
-        return subprocess.CompletedProcess(argv, 0 if answers else 1, "", "")
+        return 0 if answers else 1, "", ""
 
-    monkeypatch.setattr(kind, "_kubectl", kubectl)
+    monkeypatch.setattr(kind.kubectl_cli, "kubectl_text", kubectl_text)
     monkeypatch.setattr(kind, "CSR_WAIT_SECONDS", 0)
     if answers:
         kind._approve_kubelet_serving(Path("kubeconfig"))
@@ -595,7 +594,7 @@ def test_a_cluster_on_another_docker_daemon_is_out_of_reach(
 def test_a_reset_daemon_that_lost_the_cluster_leaves_a_stale_state(
     monkeypatch: pytest.MonkeyPatch, clusters: list[str], refused: bool
 ) -> None:
-    """The ID changes with /var/lib/docker, and no other daemon exists to go back to."""
+    """The ID changes with /var/lib/docker and no other daemon exists to go back to."""
     monkeypatch.setattr(kind, "_docker_daemon", lambda: HERE)
     monkeypatch.setattr(kind, "_clusters", lambda: clusters)
     state = {"name": "dfe-kind", "docker": {**HERE, "id": "before-the-reset"}}

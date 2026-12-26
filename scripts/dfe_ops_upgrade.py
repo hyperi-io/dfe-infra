@@ -1086,7 +1086,7 @@ def _source_revisions(app: dict) -> list[str]:
     ]
 
 
-# In-repo charts --accept-unhealthy takes. Each moves with the release, and Redpanda's brokers keep every other app here waiting.
+# In-repo charts --accept-unhealthy takes. Each moves with the release and Redpanda's brokers keep every other app here waiting.
 _RELEASE_CHARTS = frozenset({"helm/charts/kafbat", "helm/charts/otel-collector"})
 _KAFKA_CHART = "helm/charts/kafka"
 
@@ -3772,11 +3772,11 @@ def release_storage_class_ownership(kubeconfig: str | None) -> tuple[bool, str]:
     Returns:
         (True, what was released), or (False, why a claim could not be read or patched).
     """
-    listed = _kubectl(kubeconfig, "get", "pvc", "-A", "-o", "json")
-    if listed.returncode != 0:
-        return False, f"could not list PVCs: {_last_line(listed.stderr)}"
+    rc, listed, err = _kubectl_json(kubeconfig, "get", "pvc", "-A")
+    if rc != 0:
+        return False, f"could not list PVCs: {_last_line(err)}"
     released = []
-    for claim in json.loads(listed.stdout or "{}").get("items") or []:
+    for claim in listed.get("items") or []:
         meta = claim.get("metadata") or {}
         for index, entry in enumerate(meta.get("managedFields") or []):
             spec = (entry.get("fieldsV1") or {}).get("f:spec") or {}
@@ -4773,7 +4773,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             print(f"dfe-ops upgrade apply: REFUSED -- {err}", file=sys.stderr)
             return EXIT_BLOCKED
         if not retarget:
-            # The cluster already renders TO, so nothing left to replace excuses an app.
+            # The cluster already renders TO so nothing left to replace excuses an app.
             accept_unhealthy = ()
         print(f"  target_revision: {retarget_why}", file=sys.stderr)
         print(f"  kafka holds: {hold_why}", file=sys.stderr)

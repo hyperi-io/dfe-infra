@@ -1,7 +1,7 @@
 #  Project:      dfe-infra
 #  File:         scripts/tests/test_edgestream_acceptance.py
 #  Purpose:      Regression for the edgestream suite: what it writes to the
-#                deploy repo, and what each row decides from an answer.
+#                deploy repo and what each row decides from an answer.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -113,7 +113,7 @@ def _quick(wait: Callable) -> Callable:
 
 
 class Values:
-    """A deploy repo that restores, and says whether it held a tunnel."""
+    """A deploy repo that restores and says whether it held a tunnel."""
 
     def __init__(self, tunnel: str | None) -> None:
         self._tunnel = tunnel
@@ -157,6 +157,7 @@ def test_the_tunnels_namespace_goes_only_when_the_run_made_it(
         return applications if "applications" in argv else (0, "", "")
 
     monkeypatch.setattr(run.edge, "kubectl", kubectl)
+    monkeypatch.setattr(run.edge, "kubectl_text", kubectl)
     monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
     monkeypatch.setattr(run.argo_sync, "hard_refresh", lambda *_: None)
     monkeypatch.setattr(run, "CLOSE_DEADLINE", 0.0)
@@ -655,7 +656,7 @@ def test_no_key_of_the_shared_identity_is_on_a_command_line(
     assert "PRIVATE" not in " ".join(argv)
     manifest = _yaml(stdin)
     assert manifest["stringData"] == {"server.key": "PRIVATE"}
-    # Without it Reloader restarts every pod on a revoke, and each client drops.
+    # Without it Reloader restarts every pod on a revoke and each client drops.
     assert manifest["metadata"]["annotations"] == {
         "reloader.stakater.com/ignore": "true"
     }
@@ -724,7 +725,7 @@ def test_expected_fail_two_clients_on_one_pod_prove_nothing(
         return pods.held_on(PEERS.format(one=one, two=two))
 
     monkeypatch.setattr(pods, "holders", holders)
-    # Each pod hands out OpenVPN addresses of its own, so both hold one here.
+    # Each pod hands out OpenVPN addresses of its own so both hold one here.
     assert pair[0].address() == pair[1].address()
     verdict, detail = pods.apart(KUBE, TUNNEL, pair)
     assert verdict is held
