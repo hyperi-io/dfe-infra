@@ -22,7 +22,7 @@ Every dial field, sizing lock and backend detail is in [aws-configuration.md](aw
 
 You need:
 
-- OpenTofu at or above the `required_version` in `terraform/environments/aws/versions.tf`, the `aws` CLI, `kubectl`, `helm`, `openssl` and Python 3.
+- OpenTofu at or above the `required_version` in `terraform/environments/aws/versions.tf`, the `aws` CLI, `kubectl`, `helm`, `openssl` and Python 3.14 or later with PyYAML and ruamel.yaml ([a virtual environment](on-prem.md#before-you-start) does).
 - A shell signed in to the target account. The plan stops unless `aws sts get-caller-identity` prints the account the dial names.
 - The state bucket, once per account. In `terraform/environments/aws-state`, copy `example.tfvars.json` to `state.auto.tfvars.json` and set the account, region, name, env, `bucket_prefix`, tags, `noncurrent_version_days` and `incomplete_upload_days`. Then run `tofu init && tofu apply`. Its `state_bucket` and `state_region` outputs go in the dial's `state.bucket` and `state.region`, beside a `state.key` no other deployment shares.
 - A public DNS zone, for public hostnames. The apply creates it in Route 53. When `dns.parent_zone_id` names a same-account Route 53 parent, it writes the delegation too.

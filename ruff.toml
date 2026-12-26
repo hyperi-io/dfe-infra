@@ -19,6 +19,12 @@ extend-exclude = [
     "helm",
 ]
 
+# An older python3 has to parse these to print what it lacks (scripts/python_needs.py).
+[per-file-target-version]
+"scripts/dfe-ops" = "py39"
+"scripts/python_needs.py" = "py39"
+"bootstrap/check_tools.py" = "py39"
+
 [lint]
 # dfe-engine's rule families. No T20: these are command-line tools, so they print.
 select = ["E4", "E7", "E9", "F", "B", "S", "I", "UP", "N", "PT", "RUF", "PIE"]

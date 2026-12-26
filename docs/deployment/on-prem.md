@@ -18,7 +18,13 @@ Pick the tier first, because it decides whether you need a secrets store. In the
 
 On a shared cluster, read the node-labelling and storage items first: bootstrap labels every node for DFE by default, and the storage choice is locked after the first deploy.
 
-- A kubeconfig for the cluster, so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3 on the machine you deploy from.
+- A kubeconfig for the cluster, so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3.14 or later with PyYAML and ruamel.yaml on the machine you deploy from. Where its own `python3` is older, use a virtual environment ([uv](https://docs.astral.sh/uv/) downloads the Python):
+
+  ```bash
+  uv venv --python 3.14 ~/.venvs/dfe && source ~/.venvs/dfe/bin/activate
+  uv pip install PyYAML ruamel.yaml
+  ```
+
 - Kubernetes 1.35 or later, or 1.34 with the `ImageVolume` feature gate on in the API server and every kubelet. The DocumentDB operator mounts its extension into the dfe-hyperdx store as an image volume, and its admission webhook rejects the store without one. On 1.34, `bootstrap/check_platform.py` reads the gate from the API server's `/metrics` (it needs `get` on that URL). It rejects a cluster where the gate is off or unreadable, unless `DFE_IMAGE_VOLUME_ENABLED=true` says it's on in the API server and every kubelet.
 - On x86_64 nodes, a CPU with AVX2 and PCLMULQDQ (`x86-64-v3`): Intel Haswell (2013) or later, or AMD EPYC. The Rust apps and the ClickHouse server won't start on an older one. A VM whose CPU type hides AVX2 fails the same way, so set the type to `host`, `x86-64-v3` or a Haswell EVC baseline. `grep -c avx2 /proc/cpuinfo` prints 0 on a node that lacks it.
 - Nodes for DFE to run on, labelled `dfe.hyperi.io/workload=dfe`. The `local` overlay (`argocd/values/local.yaml`) pins DFE to them with a hard nodeSelector and tolerates a matching `NoSchedule` taint, so a pool tainted at provisioning keeps other workloads off it. Bootstrap labels every node on this target (`DFE_LABEL_WORKLOAD_NODES`, default `true` for `local`). On a shared cluster, label the DFE nodes yourself and set it to `false`.

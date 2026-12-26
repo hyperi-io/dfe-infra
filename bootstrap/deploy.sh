@@ -52,6 +52,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Before OpenTofu, so a missing tool is found while nothing has been created.
+python3 "${SCRIPT_DIR}/check_tools.py" --cloud "${CLOUD}"
+
 echo "=== DFE Deploy ==="
 echo "  Cloud:     ${CLOUD}"
 echo "  TF dir:    ${TF_DIR}"

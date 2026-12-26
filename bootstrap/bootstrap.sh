@@ -11,9 +11,10 @@
 #   - kubectl configured and pointing at the target cluster
 #   - helm 3.x installed
 #   - tofu is not needed here: its outputs arrive as DFE_* env vars
-#   - python3 and openssl, and the aws CLI on DFE_CLOUD=aws for destroy.sh's
-#     sweep. bootstrap/check_tools.py holds the list and runs first, so a
-#     missing tool stops the deploy before any cluster call.
+#   - Python 3.14 or later with PyYAML and ruamel.yaml as python3
+#   - openssl, and the aws CLI on DFE_CLOUD=aws for destroy.sh's sweep.
+#     bootstrap/check_tools.py holds the list and runs first, so a missing tool
+#     stops the deploy before any cluster call.
 #
 # Required environment variables (export from Terraform outputs):
 #   DFE_ENV                  dev | test | staging | prod | local | customer-<id>

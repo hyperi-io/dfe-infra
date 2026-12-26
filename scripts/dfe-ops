@@ -6,8 +6,8 @@
 #                the scattered ops helpers into a single dfe-cli-style command
 #                with subcommands. GENERIC: every environment-specific value
 #                (Vault path, node, cloud, server, ...) is a flag, so it serves
-#                ANY cluster (pet, dfe, a customer's), not just one. Runs under
-#                the python3 allow-list; stdlib only, no third-party deps.
+#                ANY cluster (pet, dfe, a customer's), not just one. Needs
+#                Python 3.14 or later with PyYAML and ruamel.yaml.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -265,10 +265,11 @@ this file is committed publicly, so substitute your own node):
     python3 scripts/dfe-ops kind status
     python3 scripts/dfe-ops kind down
 
-kubeconfig + probe need only python3. kind also needs kind and docker. deploy/stack-deploy/teardown/verify shell
+Every subcommand needs Python 3.14 or later with PyYAML and ruamel.yaml
+(scripts/python_needs.py). kind also needs kind and docker. deploy/stack-deploy/teardown/verify shell
 out to the repo's bootstrap/*.sh + scripts/dfe-stack (found relative to this
 file), so they need whatever those need (kubectl, helm, terraform/tofu on PATH,
-VAULT_* env, ...). stack-deploy's pre-flight needs only python3 + helm.
+VAULT_* env, ...). stack-deploy's pre-flight also needs helm.
 """
 
 from __future__ import annotations
@@ -336,6 +337,12 @@ NAMESPACE_DRIFT_CHECK = SCRIPTS / "check_namespace_drift.py"
 #   tester_idp   -- `idp`, whose render functions are unit-testable cluster-free.
 #   yaml_subset  -- the one reader every ops script parses a YAML SSoT with.
 sys.path.insert(0, str(SCRIPTS))
+import python_needs  # noqa: E402
+
+# Ahead of the siblings, because an older Python can't parse them.
+if __name__ == "__main__" and python_needs.problem():
+    sys.exit(python_needs.problem())
+
 import access_summary as access_summary_file  # noqa: E402
 import argo_sync  # noqa: E402
 import capacity  # noqa: E402
@@ -1836,7 +1843,7 @@ def _metrics_body(url: str) -> str | None:
     try:
         with urllib.request.urlopen(url, timeout=10) as response:
             return response.read().decode("utf-8", errors="replace")
-    except OSError, urllib.error.HTTPError:
+    except (OSError, urllib.error.HTTPError):
         return None
 
 
@@ -1863,7 +1870,7 @@ def _health_body(url: str) -> dict | None:
     try:
         with urllib.request.urlopen(url, timeout=10) as response:
             body = json.loads(response.read().decode("utf-8", errors="replace"))
-    except OSError, urllib.error.HTTPError, json.JSONDecodeError:
+    except (OSError, urllib.error.HTTPError, json.JSONDecodeError):
         return None
     return body if isinstance(body, dict) else None
 
@@ -4622,7 +4629,7 @@ def engine_setup_status(engine_url: str, *, opener=urllib.request.urlopen) -> di
     try:
         with opener(f"{engine_url}/api/v1/auth/setup-status", timeout=15) as response:
             body = json.loads(response.read())
-    except urllib.error.URLError, OSError, ValueError:
+    except (urllib.error.URLError, OSError, ValueError):
         return {}
     return body if isinstance(body, dict) else {}
 
@@ -4657,7 +4664,7 @@ def e2e_routes_mounted(engine_url: str, *, opener=urllib.request.urlopen) -> boo
     try:
         with opener(f"{engine_url}/api/e2e/status", timeout=15) as response:
             body = json.loads(response.read())
-    except urllib.error.URLError, OSError, ValueError:
+    except (urllib.error.URLError, OSError, ValueError):
         return False
     return isinstance(body, dict) and body.get("enabled") is True
 
@@ -7684,7 +7691,7 @@ def _dial_tree() -> dict[str, object]:
         return yaml_subset.parse(
             DIAL.read_text(encoding="utf-8", errors="replace"), source=str(DIAL)
         )
-    except OSError, yaml_subset.YamlSubsetError:
+    except (OSError, yaml_subset.YamlSubsetError):
         return {}
 
 
@@ -7781,7 +7788,7 @@ def _ephemeral_notice() -> str | None:
             source=str(SIZING_RESOLVED),
         )
         bucket = yaml_subset.at(resolved, ("compute_bucket",))
-    except OSError, yaml_subset.YamlSubsetError:
+    except (OSError, yaml_subset.YamlSubsetError):
         bucket = None
     parts.append(
         f"standing compute {bucket}" if bucket else "compute bucket not resolved"

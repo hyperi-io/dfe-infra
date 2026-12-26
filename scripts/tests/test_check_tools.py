@@ -138,6 +138,57 @@ def test_the_cloud_flag_wins_over_dfe_cloud(tmp_path: Path) -> None:
     assert _check(path, "--cloud", "aws", cloud="local").returncode == 1
 
 
+# Runs a script as the Python release its first argument names would.
+AS_VERSION = """
+import runpy, sys
+sys.version_info = tuple(int(part) for part in sys.argv[1].split("."))
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [[str(CHECK_TOOLS)], [str(REPO_ROOT / "scripts" / "dfe-ops"), "--help"]],
+    ids=["check_tools", "dfe-ops"],
+)
+@pytest.mark.parametrize(
+    ("flags", "version", "found"),
+    [
+        ([], "3.14.0", None),
+        ([], "3.13.9", "is Python 3.13.9."),
+        # -S leaves site-packages out, like a python3 with nothing installed.
+        (["-S"], "3.14.0", "is Python 3.14.0, without PyYAML and ruamel.yaml."),
+        (["-S"], "3.12.3", "is Python 3.12.3, without PyYAML and ruamel.yaml."),
+    ],
+    ids=["fit", "too old", "no packages", "neither"],
+)
+def test_a_python_that_cannot_run_the_tools_is_told_what_they_need(
+    tmp_path: Path,
+    command: list[str],
+    flags: list[str],
+    version: str,
+    found: str | None,
+) -> None:
+    done = subprocess.run(
+        [sys.executable, *flags, "-c", AS_VERSION, version, *command],
+        env={"PATH": str(_bin(tmp_path, EVERY_CLOUD))},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if found is None:
+        assert done.returncode == 0, done.stderr
+        return
+    assert done.returncode == 1
+    assert done.stderr.startswith(
+        "DFE needs Python 3.14 or later with PyYAML and ruamel.yaml. "
+    )
+    assert done.stderr.endswith(f"{found}\n")
+
+
 def test_every_tool_is_one_bootstrap_or_destroy_actually_runs() -> None:
     """A tool on the list that neither script runs would refuse a deploy for nothing."""
     scripts = "\n".join(
