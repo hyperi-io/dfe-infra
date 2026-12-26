@@ -2,9 +2,8 @@
 # egress policy intentionally omits (see baseline-egress.yaml header, "Add
 # per-service egress policies ... to ClickHouse, Kafka, DocumentDB"). WITHOUT this the
 # data plane (engine/receiver/loader/ui) cannot reach ClickHouse, Kafka, the
-# bundled Forgejo deploy repo, or HyperDX -- every pod that tries CrashLoopBackOffs
-# (proven live 2026-07-16: engine CH connect timed out, loader/receiver could not
-# reach their backing services). Applied to the DFE app namespaces only.
+# bundled Forgejo deploy repo, or HyperDX -- every pod that tries CrashLoopBackOffs.
+# Applied to the DFE app namespaces only.
 {{- $optOut := .Values.egressScopedLabel }}
 {{- $store := .Values.documentdbAccess }}
 {{- range $ns := .Values.dfeNamespaces }}

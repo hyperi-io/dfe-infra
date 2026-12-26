@@ -763,10 +763,8 @@ def test_clickhouse_cached_object_reaches_single_mode() -> None:
 
 
 def test_wait_for_async_insert_guard_catches_every_falsy_spelling() -> None:
-    """gate-3-correctness.md P3: the guard used to compare toString(value) to
-    the literal "0" alone, so a values file writing an unquoted `false` (the
-    Go bool, not the string) sailed through -- ClickHouse itself reads either
-    as the same fire-and-forget setting."""
+    """ClickHouse reads an unquoted `false` (the Go bool) as the same
+    fire-and-forget setting as "0", so the guard has to catch both."""
     for value in ("false", "no", "off"):
         err = render_error(
             "clickhouse-cluster", f"clickhouse.userProfile.waitForAsyncInsert={value}"

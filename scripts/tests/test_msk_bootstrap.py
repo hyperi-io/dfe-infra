@@ -437,9 +437,8 @@ def test_the_job_is_tracked_and_bounded() -> None:
 
 
 # --- the pipeline that reaches the chart: bootstrap.sh -> cluster secret -----
-# --- -> the layer2-data appset. gate-3-correctness.md P1-5: the Job and its ---
-# --- RBAC existed and were unreachable -- nothing set mode=external or -------
-# --- carried bootstrapIam this far. --------------------------------------
+# --- -> the layer2-data appset, which has to set mode=external and carry -----
+# --- bootstrapIam, or the Job and its RBAC never render. ---------------------
 
 
 def test_bootstrap_derives_kafka_mode_for_every_managed_provider() -> None:

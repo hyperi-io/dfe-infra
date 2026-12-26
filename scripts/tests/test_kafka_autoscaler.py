@@ -8,14 +8,12 @@
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""gate-3-correctness.md P1-2: at the shipped scale-profile defaults,
-kafka.autoscaling.enabled is true but kafka.landingTopics.sources is empty and
-the Prometheus trigger is off, so the ScaledObject that used to render carried
-`triggers: null` -- KEDA's CRD marks `triggers` required, so the apply was
-rejected and the kafka Application went SyncFailed on the very defaults this
-repo ships.
+"""At the shipped scale-profile defaults kafka.autoscaling.enabled is true but
+kafka.landingTopics.sources is empty and the Prometheus trigger is off. KEDA's
+CRD marks `triggers` required, so a ScaledObject with none is rejected and the
+kafka Application goes SyncFailed.
 
-The fix gates the WHOLE autoscaler (ConfigMap, TriggerAuthentication and
+So the chart gates the WHOLE autoscaler (ConfigMap, TriggerAuthentication and
 ScaledObject) on there being at least one trigger, and prints why on NOTES.txt
 so "armed but nothing rendered" reads as the intended state, not a bug.
 

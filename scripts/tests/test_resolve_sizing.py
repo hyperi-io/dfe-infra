@@ -215,9 +215,7 @@ def _case_name(cloud: str, focus: str, band: int | None) -> str:
 # not multiplied through it, same reasoning as MSK_CI_BURST_CASE further down:
 # provider is orthogonal, and a full cross-product would be disproportionate
 # to what these need to prove. msk already gets its own dedicated fixture
-# (msk_case) with its own tests; these are the two tokens
-# gate-3-correctness.md P2-1 found the resolver refusing outright --
-# confluent-cloud and redpanda-cloud never reached read_dial at all before.
+# (msk_case) with its own tests, so these are the other two managed tokens.
 PROVIDER_AXIS_CASES = {
     "aws-scale-economy-10000-confluent-cloud": "confluent-cloud",
     "aws-scale-economy-10000-redpanda-cloud": "redpanda-cloud",
@@ -487,11 +485,8 @@ def test_a3_catches_the_workloads_demand_summed_past_the_instance_baseline(
     """The attached instance caps every volume behind it, and says nothing.
 
     A3 sums `demand_iops` / `demand_throughput_mib_s`, never the plain
-    `iops` / `throughput_mib_s` a volume is merely provisioned for -- see
-    test_a3_ignores_a_provisioned_ceiling_the_workload_never_demands below
-    for the regression this used to be (gate-3 remedy 2): a resolve used to
-    fail this exact check from two idle volumes at their own free minimum,
-    with nothing actually driving either of them.
+    `iops` / `throughput_mib_s` a volume is provisioned for (see
+    test_a3_ignores_a_provisioned_ceiling_the_workload_never_demands below).
     """
     choice = _choice(
         baseline_iops=12000,
@@ -524,11 +519,9 @@ def test_a3_catches_the_workloads_demand_summed_past_the_instance_baseline(
 
 def test_a3_ignores_a_provisioned_ceiling_the_workload_never_demands(catalogue) -> None:
     """Two idle gp3 volumes at gp3's own free minimum must never force a
-    bigger instance on their own -- the exact bug gate-3 remedy 2 fixed. A3
-    used to sum `iops` / `throughput_mib_s` (what a volume is PROVISIONED
-    for), so a root and a data volume each sitting at gp3's unavoidable
-    3,000 IOPS / 125 MiB/s summed to 6,000 / 250 and failed against any
-    instance below m9g.2xlarge, even at zero real ingest. Root's demand is
+    bigger instance on their own. A sum of what each is PROVISIONED for,
+    3,000 IOPS / 125 MiB/s, is 6,000 / 250 and fails against any instance
+    below m9g.2xlarge, even at zero ingest. Root's demand is
     its own mandatory floor (nothing ever asks less of it than that), but
     the data volume's provisioned 500 MiB/s ceiling here is money the
     deployer has not asked to spend, so it must not count.
@@ -734,8 +727,7 @@ def test_a7_catches_a_demand_above_what_the_volume_is_provisioned_for(
     catalogue,
 ) -> None:
     """A demand above the provisioned ceiling is refused BY NAME, never
-    silently raised the way an earlier pass here used to (gate-3 remedy 2):
-    it names the exact override the deployer has to raise."""
+    silently raised: it names the exact override the deployer has to raise."""
     choice = _choice(
         volumes={
             "data": {
@@ -2235,17 +2227,11 @@ def test_the_instance_steps_up_until_it_sustains_its_own_volumes(
 ) -> None:
     """A3 fires only when no size in the family can carry the DEMANDED IO.
 
-    gate-3 remedy 2: this used to assert `sum(provisioned) <= baseline` read
-    straight off the committed `shapes/resolved/aws-us-west-2.json` -- which
-    is exactly the bug that file's own A3 fix corrected, since a volume's
-    provisioned ceiling (clickhouse's data volume asks for 500 MiB/s at every
-    scale) is money the deployer is free to leave unused, not traffic the
-    instance has to carry. The persisted file no longer even carries a
-    volume's demand (see _shape_volumes -- it is deployment-specific, like a
-    formula-derived size), so this re-derives it the same way the resolver
-    itself does and checks the REAL invariant `_size_up_to_carry_the_volumes`
-    guarantees: every chosen instance's OWN _volumes_fit against its OWN
-    demand, never mind what it happens to be provisioned for.
+    A volume's provisioned ceiling (clickhouse's data volume asks for
+    500 MiB/s at every scale) is money the deployer is free to leave unused,
+    not traffic the instance has to carry. The persisted file has no demand
+    in it (see _shape_volumes), so this derives it as the resolver does and
+    checks every chosen instance's own _volumes_fit against it.
     """
     dial_path = _dial(tmp_path)
     _run(dial_path, tmp_path)
@@ -3100,10 +3086,8 @@ def test_a_populated_cloud_never_writes_a_nodes_json(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Fragment-to-chart render -- gate-3-correctness.md P1-1 and the review's own
-# recommended test (a): nothing else runs `helm template` against the
-# resolver's own output, which is exactly how the ClickHouse storageModel
-# fragment shipped broken.
+# Fragment-to-chart render: nothing else runs `helm template` against the
+# resolver's own output.
 # ---------------------------------------------------------------------------
 
 HELM_BIN = shutil.which("helm")
@@ -3478,22 +3462,16 @@ def test_the_two_tfvars_producers_compose_with_no_variable_defined_twice(
 ) -> None:
     """OpenTofu auto-loads every *.auto.tfvars.json in the root directory in
     ALPHABETICAL ORDER, and a later file replaces a top-level key WHOLESALE
-    rather than merging it -- gate-3-correctness.md P1-3, where
-    dial.auto.tfvars.json and the sizing tfvars both declared node_pools and
-    the sized brokers vanished under the system group's own file (or vice
-    versa, whichever file sorted last). resolve_sizing.py now writes
+    rather than merging it, so node_pools declared in two files loses the
+    groups of whichever sorts first. resolve_sizing.py writes
     sizing.auto.tfvars.json at the root of --out, beside dial.auto.tfvars.json
     ('d' before 's'), and merges the dial's own node_pools.system into what it
     derives -- so it is the SINGLE writer of that variable and there is
     nothing left for the two files to collide on there.
 
-    gate-3 remedy 2 left this red for a test-construction reason, not a
-    resolver bug: `_dial()`'s own minimal dial never writes a `node_pools:`
-    block at all, so nothing here ever gave the resolver a `system` group to
-    merge -- there was nothing wrong to find. RENDER_DIAL_TOFU_FIXTURE above
-    (a realistic dial) carries exactly this block, so the fix gives the
-    RESOLVER-facing dial the same one -- appended after everything `_dial()`
-    writes, never through its own `extra` splice: that lands mid-`sizing:`,
+    `_dial()` writes no `node_pools:` block, so this appends the one
+    RENDER_DIAL_TOFU_FIXTURE has after everything `_dial()` writes, never
+    through its own `extra` splice: that lands mid-`sizing:`,
     and a `node_pools:` block deep enough to carry disk_gb re-dents back to
     2 spaces, which is exactly where `_dial()` places its own next line
     (`spend_warn_usd_month`), so it would read as a sixth node_pools.system
@@ -3550,26 +3528,11 @@ def test_the_no_estimate_floor_does_not_size_up_on_a_fixed_volume_profile(
     """Q27/Q29: 3 brokers, 3 ClickHouse replicas plus Keeper, economy, the
     smallest shape that does not OOM.
 
-    gate-3 remedy 1 cut this floor by deriving the data volume's throughput
-    from demand instead of a fixed scale assumption.
-    gate-3 remedy 2 cut it again by summing `demand_iops` /
-    `demand_throughput_mib_s` in A3 instead of the PROVISIONED figures every
-    gp3 volume carries -- but it still gave the mandatory root volume gp3's
-    own free minimum (3,000 IOPS / 125 MiB/s) AS its demand, on the theory
-    that root's floor is never optional so its demand had to equal that
-    resolved figure. That is the same ceiling-as-demand error the "data"
-    volume's own fix had just corrected, one level up: 125 MiB/s is above
-    m9g.large's and r9gd.large's own baseline throughput (95 MiB/s), which
-    forced every use case with a gp3 root past a PHYSICAL floor of xlarge
-    regardless of what it demanded.
-
-    gate-4 (this fix) gives root a small, honest, documented demand instead
-    (sizing.yaml's floors.root_volume_demand_mib_s / _iops, 10 MiB/s / 300
-    IOPS -- what a quiet root disk carrying the OS, container images and
-    logs actually asks of the instance, capped at whatever it is
-    provisioned for). That is comfortably under every candidate's baseline,
-    so the physical xlarge floor is gone and every use case falls through to
-    its OWN real floor:
+    Root's demand is sizing.yaml's floors.root_volume_demand_mib_s / _iops,
+    10 MiB/s / 300 IOPS, what a quiet root disk asks of the instance. gp3's
+    free minimum of 125 MiB/s is above m9g.large's and r9gd.large's baseline
+    (95 MiB/s), so counting it as demand would force every use case to
+    xlarge. Each one lands on its own floor instead:
 
     - eks-system lands on `m9g.large` (2 vCPU / 8 GiB). kafka-broker takes
       `m9g.xlarge` (4 vCPU / 16 GiB): sizing.yaml's kafka_broker_ram_gib floor
@@ -3579,23 +3542,19 @@ def test_the_no_estimate_floor_does_not_size_up_on_a_fixed_volume_profile(
       ram_gib_floor is more than an `m9g.medium` leaves a pod.
     - clickhouse lands on `r9gd.large` (2 vCPU / 16 GiB) for the same reason
       as kafka-broker.
-    - keeper now lands on `m9g.large` too: its IOPS demand tracks the
+    - keeper lands on `m9g.large` too: its IOPS demand tracks the
       resolved ingest instead of a flat target independent of it -- parts a
       second (ingest over the loader's flush size) times the measured
       appends a part (sizing.yaml's keeper.raft_appends_per_part), floored
       at floors.keeper_idle_iops for what an idle quorum still asks for. At
       no estimate that is 100 IOPS plus root's 300 -- 400 against large's
-      3,600 baseline, comfortably under, so the xlarge/2xlarge step-up the
-      old flat 6,000-IOPS target used to force here is gone.
-    - general and ci-burst are unchanged: both declare a `size:` floor
-      (`xlarge`, `4xlarge`) above what root's demand ever forced, so they
-      were never inflated by this bug in the first place.
+      3,600 baseline.
+    - general and ci-burst each declare a `size:` floor (`xlarge`,
+      `4xlarge`).
 
     Verified against the fixture catalogue: total compute S, the shape table
     reading eks-system XS, general S, kafka-broker M, kraft-controller S,
-    keeper S, clickhouse M and ci-burst M. Both earlier gates cut this floor on
-    the same counting error one level up: a figure standing in for a demand
-    that was never actually tied to what the deployment carries. The dial asks
+    keeper S, clickhouse M and ci-burst M. The dial asks
     for a separate controller pool because the controller line is one of the
     seven above, and a combined quorum sizes no controller shape at all.
     """

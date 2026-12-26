@@ -173,7 +173,8 @@ if ! kubectl -n "$NS_HYPERDX" get deploy "$HYPERDX_DEPLOY" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Over TLS the name has to be one the certificate has and 127.0.0.1 isn't.
+# On plain HTTP the frontend binds IPv4 alone and localhost can resolve to ::1. Over TLS the name has to be one the
+# certificate has and 127.0.0.1 isn't.
 HDX_URL="http://127.0.0.1:${HYPERDX_PORT}"
 if [ -n "$(hdx_env HYPERDX_TLS_CERT_PATH)" ]; then
   HDX_URL="https://localhost:${HYPERDX_PORT}"

@@ -15,11 +15,7 @@
    `DFE_ENGINE_KEDA_SHIM_PORT` as an int (`settings.py`), and `svc/dfe-engine`'s
    link variables land under that same `DFE_ENGINE_` prefix. On the old `DFE_`
    prefix `svc/dfe-keda-shim` became exactly that setting, and the pod died at startup.
-   It was live-proven across engine v1.10.4/5/6, and the first fix "claimed to
-   kill the whole CLASS while being applied to one Deployment in a chart that
-   ships three". A sixth pod was
-   still missing it in 2026-09. The class was right every time; its membership
-   was written out by hand every time.
+   A list of pods written out by hand misses the next one, so this walks them all.
 
 2. **No Job's pod carries labels that match a Service's selector.**
    A Service selects a pod when the pod's labels are a superset of the
