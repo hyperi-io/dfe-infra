@@ -731,8 +731,12 @@ def test_expected_fail_two_clients_on_one_pod_prove_nothing(
     assert said in detail
 
 
-def test_the_revoked_leave_the_secret_and_the_kept_stay(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("breaks", "held"),
+    [(None, True), ("deploy repo", True), ("last write", False)],
+)
+def test_the_revoked_leave_the_secret_and_the_run_ends_with_no_client_valid(
+    breaks: str | None, held: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revoked: list[str] = []
 
@@ -749,16 +753,28 @@ def test_the_revoked_leave_the_secret_and_the_kept_stay(
     written, changed = [], {}
     monkeypatch.setattr(steps, "in_pod", in_pod)
     monkeypatch.setattr(steps, "issue_client", lambda *_: "a client file")
-    monkeypatch.setattr(
-        pods, "write_secret", lambda _kube, files: written.append(files)
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.Suite, "nudge", lambda _self: None)
+
+    def write_secret(_kube: list[str], files: dict[str, str]) -> None:
+        if written and breaks == "last write":
+            raise steps.SuiteError("the shared identity: refused")
+        written.append(files)
+
+    def change(path: str, text: str, _why: str) -> None:
+        if breaks == "deploy repo":
+            raise DeployRepoError("refused")
+        changed[path] = text
+
+    monkeypatch.setattr(pods, "write_secret", write_secret)
+    args = types.SimpleNamespace(
+        kubectl=" ".join(KUBE), allow=[SENDER], keep=False, tunnel_pods=2
     )
-    suite = object.__new__(run.Suite)
-    suite.kube, suite.pod, suite.clients = KUBE, "dfe-culvert-0", ["wireguard-b"]
-    suite.args = types.SimpleNamespace(tunnel_pods=2)
-    suite.repo = types.SimpleNamespace(
-        original=lambda _path: None,
-        change=lambda path, text, _why: changed.update({path: text}),
+    repo = types.SimpleNamespace(
+        original=lambda _path: None, change=change, restore=lambda: (True, ["restored"])
     )
+    suite = run.Suite(args, repo, None)
+    suite.pod, suite.clients = "dfe-culvert-0", ["wireguard-b"]
     names = {
         "gone-a": hub.WIREGUARD,
         "kept-c": hub.WIREGUARD,
@@ -766,16 +782,53 @@ def test_the_revoked_leave_the_secret_and_the_kept_stay(
         "vpn-c": hub.OPENVPN,
     }
 
-    _, after = suite.share(names)
-
+    if breaks == "deploy repo":
+        with pytest.raises(DeployRepoError):
+            suite.share(names)
+    else:
+        _, after = suite.share(names)
+        assert after[pods.CRL] == "CRL ['gone-a', 'vpn-a']"
+        assert "KEYA=" not in after[pods.PEERS]
+        assert "KEYC=" in after[pods.PEERS]
+        assert _yaml(changed[overlay.TUNNEL])["keda"]["enabled"] is True
     (before,) = written
     assert before[pods.CRL] == "CRL []"
-    assert after[pods.CRL] == "CRL ['vpn-a']"
     assert "KEYA=" in before[pods.PEERS]
-    assert "KEYA=" not in after[pods.PEERS]
-    assert "KEYC=" in after[pods.PEERS]
-    assert suite.clients == []
-    assert _yaml(changed[overlay.TUNNEL])["keda"]["enabled"] is True
+
+    suite.close()
+    # The one pod's claim outlives it where the namespace does.
+    assert sorted(revoked) == sorted([*names, "wireguard-b"])
+    failed = [one.slug for one in suite.results if one.status != "done"]
+    assert failed == ([] if held else ["clients"])
+    if held:
+        last = written[-1]
+        assert last[pods.CRL] == f"CRL {revoked}"
+        assert not [peer for peer in names if peer in last[pods.PEERS]]
+        # culvert keeps its last good list over an empty file.
+        assert last[pods.PEERS].startswith("#")
+
+
+def test_a_client_that_was_never_shared_is_revoked_on_its_own_pod(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    revoked: list[str] = []
+
+    def issue(_kube: list[str], _pod: str, name: str, _protocol: str) -> str:
+        if name == "second":
+            raise steps.SuiteError("generate-client: refused")
+        return "a client file"
+
+    monkeypatch.setattr(steps, "issue_client", issue)
+    monkeypatch.setattr(steps, "in_pod", lambda *argv: revoked.append(argv[-1]) or "")
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.Suite, "nudge", lambda _self: None)
+    args = types.SimpleNamespace(kubectl="kubectl", keep=False, tunnel_pods=2)
+    repo = types.SimpleNamespace(restore=lambda: (True, ["restored"]))
+    suite = run.Suite(args, repo, None)
+    with pytest.raises(steps.SuiteError, match="refused"):
+        suite.share({"first": hub.OPENVPN, "second": hub.OPENVPN})
+    suite.close()
+    assert "first" in revoked
 
 
 def test_expected_fail_a_deployments_own_tunnel_keeps_its_identity() -> None:

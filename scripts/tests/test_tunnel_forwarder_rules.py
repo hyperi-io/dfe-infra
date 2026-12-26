@@ -26,12 +26,13 @@ TEMPLATES = (
 RULES = TEMPLATES / "forwarder-rules.sh"
 VPC = "192.0.2.0/24"
 LISTENERS = {"51820": "31820", "1194": "31194"}
+FORWARDING = "sysctl -qw net.ipv4.ip_forward=1"
 
 # Each stand-in logs its arguments. iptables -S answers with the rules a last run left.
 TOOLS = {
     "aws": 'printf "%b" "$NODES"; exit "$AWS_RC"',
     "iptables": 'case " $* " in *" -S "*) printf "%b" "$HELD" ;; *" -C "*) exit 1 ;; esac',
-    "iptables-restore": 'cat >> "$LOG"',
+    "iptables-restore": 'cat >> "$LOG"; exit "$RESTORE_RC"',
     "conntrack": ":",
     "logger": ":",
     "sysctl": ":",
@@ -39,7 +40,7 @@ TOOLS = {
 
 
 def run(
-    tmp_path: Path, nodes: str, held: str = "", aws_rc: int = 0
+    tmp_path: Path, nodes: str, held: str = "", aws_rc: int = 0, restore_rc: int = 0
 ) -> tuple[int, list[str]]:
     """Run the script with EC2 answering *nodes*, and return its exit code and what the tools were given."""
     log = tmp_path / "log"
@@ -57,6 +58,7 @@ def run(
             "NODES": nodes,
             "HELD": held,
             "AWS_RC": str(aws_rc),
+            "RESTORE_RC": str(restore_rc),
             "REGION": "ap-southeast-2",
             "CLUSTER_NAME": "dfe",
             "VPC_ID": "vpc-1",
@@ -154,7 +156,6 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
     ):
         loaded = [line for line in lines if line.startswith(f"-A {chain} ")]
         assert loaded == [f"-A {chain} {rule}" for rule in rules]
-    assert "sysctl -qw net.ipv4.ip_forward=1" in lines
     for table, chain, ours in (
         ("filter", "INPUT", "DFE_TUNNEL_IN"),
         ("filter", "FORWARD", "DFE_TUNNEL_FWD"),
@@ -165,6 +166,16 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
     # A packet that meets tracking before the drop pins its client to no node.
     drop = lines.index("iptables -t filter -I INPUT 1 -j DFE_TUNNEL_IN")
     assert drop < lines.index("iptables-restore --noflush")
+    fence = lines.index("iptables -t filter -I FORWARD 1 -j DFE_TUNNEL_FWD")
+    assert fence < lines.index(FORWARDING), "it forwards before the drop is in"
+
+
+def test_expected_fail_a_host_whose_rules_did_not_load_forwards_nothing(
+    tmp_path: Path,
+) -> None:
+    rc, lines = run(tmp_path, "192.0.2.11\\n", restore_rc=1)
+    assert rc == 1
+    assert FORWARDING not in lines
 
 
 def test_clients_of_a_node_that_has_gone_are_let_go(tmp_path: Path) -> None:

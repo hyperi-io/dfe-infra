@@ -147,4 +147,4 @@ It writes three files in the deploy repo and puts each back as it was, last one 
 - `values/culvert-default-values.yaml` lets VPN clients reach the receiver's Vector listener on 6000. With no such file the run adds a VPN on a CA culvert makes itself, then removes it and its namespace.
 - `values/dfe-receiver-default-values.yaml` opens the Vector listener.
 
-The clients it issues are revoked. `--keep` leaves the doors open and those clients valid, for a look.
+The clients it issues are revoked, those of a run over several pods too, whether or not its rows passed. `--keep` leaves the doors open and those clients valid, for a look.

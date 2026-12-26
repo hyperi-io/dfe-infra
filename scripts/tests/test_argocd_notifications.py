@@ -40,10 +40,18 @@ def _finished(minutes_ago: int) -> str:
 
 
 def _status(
-    health: str, sync: str, phase: str = "", minutes_ago: int = 60, error: str = ""
+    health: str,
+    sync: str,
+    phase: str = "",
+    minutes_ago: int = 60,
+    error: str = "",
+    at: dict | None = None,
 ) -> dict:
     """An Application status whose sync, or whose error, dates from minutes_ago."""
-    status: dict = {"health": {"status": health}, "sync": {"status": sync}}
+    status: dict = {
+        "health": {"status": health},
+        "sync": {"status": sync, **(at or {})},
+    }
     if phase:
         status["operationState"] = {"phase": phase, "message": 'job "a" said no'}
         if phase != "Running":
@@ -63,14 +71,20 @@ def _status(
 CASES = {
     "healthy": (partial(_status, "Healthy", "Synced", "Succeeded"), set()),
     "degraded": (
-        partial(_status, "Degraded", "Synced", "Succeeded"),
+        partial(_status, "Degraded", "Synced", "Succeeded", at={"revision": "a1b2"}),
         {"on-health-degraded"},
     ),
     "still-starting": (partial(_status, "Degraded", "Synced", "Succeeded", 13), set()),
     "mid-sync": (partial(_status, "Degraded", "OutOfSync", "Running"), set()),
     "never-synced": (partial(_status, "Degraded", "Synced"), {"on-health-degraded"}),
     "sync-failed": (
-        partial(_status, "Healthy", "OutOfSync", "Failed"),
+        partial(
+            _status,
+            "Healthy",
+            "OutOfSync",
+            "Failed",
+            at={"revisions": ["2.14.83", "a1b2"]},
+        ),
         {"on-sync-failed"},
     ),
     "cannot-render": (
@@ -169,7 +183,7 @@ def test_each_trigger_fires_only_for_its_own_problem(case: str, tmp_path: Path) 
 
 @needs_argocd
 @pytest.mark.parametrize("case", CASES)
-def test_the_message_is_json_whatever_the_app_reports(
+def test_the_message_names_the_app_its_state_and_revision_and_no_error_text(
     case: str, tmp_path: Path
 ) -> None:
     status = CASES[case][0]()
@@ -180,9 +194,17 @@ def test_the_message_is_json_whatever_the_app_reports(
     assert body["app"] == "dfe-loader"
     assert body["url"] == f"{ARGOCD_URL}/applications/argocd/dfe-loader"
     assert body["health"] == status.get("health", {}).get("status", "Unknown")
-    assert body["errors"] == [
-        f"{c['type']}: {c['message']}" for c in status.get("conditions", [])
-    ]
+    at = status.get("sync", {})
+    revision = ", ".join(at.get("revisions", [at.get("revision", "unknown")]))
+    assert body["revision"] == revision
+    for named in ("dfe-loader", body["health"], body["sync"], revision, body["url"]):
+        assert named in body["text"]
+    # A render error can quote a value, and whoever reads the channel would see it.
+    said = [c["message"] for c in status.get("conditions", [])]
+    if "operationState" in status:
+        said.append(status["operationState"]["message"])
+    sent = json.dumps(body)
+    assert not [text for text in said if json.dumps(text)[1:-1] in sent]
 
 
 def _dial(environment: str, backend: str, ref: str) -> dict[str, object]:

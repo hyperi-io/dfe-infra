@@ -145,7 +145,7 @@ Which apps a tier deploys comes from `apps.yaml`, not the profile file. The tabl
 Only `scale` reads the secrets store by default:
 
 - `slim` and `single` read nothing from the secrets store. Set nothing: under `stack-deploy` `DFE_SECRETS_BACKEND` resolves to `none` and no ClusterSecretStore is created.
-- `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`.
+- `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`. For an OpenBao behind a private CA, set [`DFE_VAULT_CA_FINGERPRINT`](on-prem.md#deploy) before the first run.
 
 `dfe-ops stack-deploy` checks each store-referencing template's render condition and rejects `none` where one fires. `DFE_CA_PERSIST=true`, gateway OIDC (on in `aws.yaml`), an external or managed broker, an external ClickHouse and object storage each add a consumer on any tier. So can a deploy-repo overlay, and `stack-deploy` can't see that one before the deploy. On AWS the backend is `aws-sm` and `openbao` is rejected. Elsewhere an unnamed backend is `openbao`, as is any OpenBao value, and a bare `bootstrap.sh` run defaults to `openbao` off AWS ([managed-backends.md](managed-backends.md)).
 

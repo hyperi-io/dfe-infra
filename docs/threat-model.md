@@ -62,6 +62,10 @@ The remaining components are outbound only or not exposed:
 - ClickHouse, Kafka and the collector are cluster-internal. On Kubernetes the apps reach ClickHouse over verified TLS ([in-cluster transport](#in-cluster-transport)). dfe-docker's `docs/operating.md` covers the Compose bindings. <!-- doc-paths: ignore -->
 - The DocumentDB store is dfe-hyperdx's state, in `cnpg`. Only dfe-hyperdx reaches its gateway on 10260. Its other access rules are in [the reference](threat-model-reference.md#the-documentdb-store).
 
+## The deploy repo
+
+**Write access to the deploy repo is cluster-admin on that cluster.** Argo CD applies the repo's values to every DFE chart after the chart's own, and DFE's AppProjects (`argocd/bootstrap/appproject-bootstrap.yaml`) allow every kind of cluster-scoped object. The controls are the repo's branch protection and its reviewers. Protect the branch Argo CD reads, and give write access and approval only to people who may administer the cluster.
+
 ## The gateway's proxy ranges and OTLP ingress
 
 No gateway listener believes `X-Forwarded-For` by default. The CIDR filter judges the TCP peer, which every flavour's load balancer delivers unchanged ([edge-auth-cloud.md](edge-auth-cloud.md#the-client-address-the-fence-judges)). So a forged header from a client, the tunnel forwarder in an AWS public subnet, or any other host beside the load balancer passes nothing.

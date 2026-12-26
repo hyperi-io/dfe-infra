@@ -24,6 +24,8 @@ SECRET = "acceptance-culvert-pki"
 PKI = "/etc/vpn/pki"
 CRL = "crl.pem"
 PEERS = "wg-peers.conf"
+# culvert rejects an empty peers file and keeps its last good one, so a comment lists nobody.
+NOBODY = "# no clients\n"
 # The key culvert reads each file under, and where the pod that minted it keeps it.
 IDENTITY = {
     "ca.crt": f"{PKI}/ca.crt",

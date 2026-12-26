@@ -79,6 +79,8 @@ class Suite:
         self.run_id = edge.new_run_id()
         self.results: list[wizard.StepResult] = []
         self.clients: list[str] = []
+        # The several pods' Secret with every client out, once one is written.
+        self.ended: dict[str, str] = {}
         self.allow: list[str] = []
         self.pod = ""
         self.made_namespace = False
@@ -173,6 +175,11 @@ class Suite:
         one.start(self.args.appliance_network, text, tunnel.destination, hosts)
         return one
 
+    def revoke(self, client: str) -> None:
+        """Revoke a client on the pod that issued it."""
+        steps.in_pod(self.kube, self.pod, "revoke-client", client)
+        self.clients.remove(client)
+
     def over_tunnel(self, tunnel: steps.Tunnel, protocol: str) -> hub.Appliance | None:
         """Every row of one protocol, returning the appliance still connected at the end."""
         one = self.appliance(tunnel, f"{protocol}-a", protocol)
@@ -198,9 +205,7 @@ class Suite:
             back, detail = sent.accepted, f"back on {one.address()}, a send got {sent}"
         self.row(f"{protocol}-restart", (back, detail))
         if back:
-            client = f"{self.run_id}-{protocol}-a"
-            steps.in_pod(self.kube, tunnel.pod, "revoke-client", client)
-            self.clients.remove(client)
+            self.revoke(f"{self.run_id}-{protocol}-a")
             self.row(f"{protocol}-revoked", steps.revoked(tunnel, one, other, probe))
             self.row(f"{protocol}-admin-revoked", steps.cut_off(self.kube, one, other))
         else:
@@ -288,31 +293,35 @@ class Suite:
         Returns:
             Each client's file by name, and the Secret's files once the revoked are out.
         """
-        texts = {
-            name: steps.issue_client(self.kube, self.pod, name, protocol)
-            for name, protocol in names.items()
-        }
+        texts = {}
+        for name, protocol in names.items():
+            self.clients.append(name)
+            texts[name] = steps.issue_client(self.kube, self.pod, name, protocol)
         files = pods.identity(self.kube, self.pod)
         blocks = pods.live_blocks(self.kube, self.pod)
         going = [name for name in names if name.endswith(REVOKED_SLOTS)]
-        # The pods to come hold no CA key, so this one signs the list that revokes their clients.
+        # The pods to come hold no CA key, so this one signs each list that revokes their clients.
         for name in going:
-            if names[name] == hub.OPENVPN:
-                steps.in_pod(self.kube, self.pod, "revoke-client", name)
+            self.revoke(name)
         after = files | {
-            pods.CRL: steps.in_pod(self.kube, self.pod, "cat", pods.IDENTITY[pods.CRL]),
+            pods.CRL: self.revocations(),
             pods.PEERS: "\n".join(
                 blocks[name] for name in names if name in blocks and name not in going
             ),
         }
+        for name in list(self.clients):
+            self.revoke(name)
+        self.ended = files | {pods.CRL: self.revocations(), pods.PEERS: pods.NOBODY}
         files[pods.PEERS] = "\n".join(blocks[name] for name in names if name in blocks)
         pods.write_secret(self.kube, files)
-        # Their CA goes with this pod, so the run's end has nothing to revoke.
-        self.clients.clear()
         text = overlay.tunnel(self.repo.original(overlay.TUNNEL))
         text = overlay.shared(text, pods.SECRET, self.args.tunnel_pods)
         self.repo.change(overlay.TUNNEL, text, "acceptance: several tunnel pods")
         return texts, after
+
+    def revocations(self) -> str:
+        """The revocation list the one pod has signed so far."""
+        return steps.in_pod(self.kube, self.pod, "cat", pods.IDENTITY[pods.CRL])
 
     def over_pods(self, tunnel: steps.Tunnel) -> None:
         """Clients on different pods of one tunnel, each reached and each revoked."""
@@ -418,6 +427,12 @@ class Suite:
                 steps.in_pod(self.kube, self.pod, "revoke-client", client)
             except steps.SuiteError as exc:
                 self.row("clients", (False, f"{client} may still be valid: {exc}"))
+        if self.ended:
+            try:
+                pods.write_secret(self.kube, self.ended)
+            except steps.SuiteError as exc:
+                why = f"the several pods' clients may still be valid: {exc}"
+                self.row("clients", (False, why))
         restored, said = self.repo.restore()
         self.row("restored", (restored, "; ".join(said)))
         if restored:

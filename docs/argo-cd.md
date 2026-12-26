@@ -156,7 +156,7 @@ Argo CD can POST a JSON notice to a webhook when an app breaks after a deploy. S
 | `on-sync-failed` | the last sync failed |
 | `on-comparison-error` | Argo CD has been unable to render the app for ten minutes |
 
-The body holds `text`, `app`, `health`, `sync`, `lastSync`, `message`, `errors` and `url`, the app's page in Argo CD. A receiver that needs another format, email included, takes a relay of your own.
+The body holds `text`, `app`, `health`, `sync`, `lastSync`, `revision` and `url`, the app's page in Argo CD. It carries no error text, because an error can quote a value and everyone in the channel would read it. The page shows the error. A receiver that needs another format, email included, takes a relay of your own.
 
 Bootstrap sets this up only on an Argo CD it installed. On one it adopted, the notifications stay with that Argo CD's owner.
 

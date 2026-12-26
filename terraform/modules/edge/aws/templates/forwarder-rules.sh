@@ -13,8 +13,6 @@ jump() { # table, built-in chain, our chain
   iptables -t "$1" -C "$2" -j "$3" 2>/dev/null || iptables -t "$1" -I "$2" 1 -j "$3"
 }
 
-sysctl -qw net.ipv4.ip_forward=1
-
 # The nat table turns connection tracking on, so the drop has to be in place before it loads.
 iptables -N DFE_TUNNEL_IN 2>/dev/null || true
 jump filter INPUT DFE_TUNNEL_IN
@@ -31,7 +29,7 @@ jump filter INPUT DFE_TUNNEL_IN
     echo "-A DFE_TUNNEL_IN -p udp --dport ${pair%%:*} -j DROP"
     echo "-A DFE_TUNNEL_FWD -p udp -d $VPC_CIDR --dport ${pair##*:} -j ACCEPT"
   done
-  # ip_forward is on and the EC2 source/destination check is off, so nothing else may pass through.
+  # The EC2 source/destination check is off, so nothing else may pass through.
   echo '-A DFE_TUNNEL_FWD -j DROP'
   echo COMMIT
   echo '*nat'
@@ -44,6 +42,8 @@ jump filter INPUT DFE_TUNNEL_IN
 } | iptables-restore --noflush
 iptables -t nat -N DFE_TUNNEL 2>/dev/null || true
 jump filter FORWARD DFE_TUNNEL_FWD
+# Only once the drop above is in, so a run whose rules fail to load forwards nothing.
+sysctl -qw net.ipv4.ip_forward=1
 jump nat PREROUTING DFE_TUNNEL
 jump nat POSTROUTING DFE_TUNNEL_POST
 
