@@ -1327,7 +1327,12 @@ fi
 echo "==> [4b/7] Creating the DFE namespaces"
 # A private mirror's pull secret is namespace-scoped, so it goes in every
 # namespace a DFE image runs in, the schema Job's `clickhouse` included.
-for ns in argocd "${DFE_NAMESPACE}" strimzi clickhouse otel hyperdx forgejo; do
+pull_namespaces=(argocd "${DFE_NAMESPACE}" strimzi clickhouse otel hyperdx forgejo)
+# The tunnel's namespace otherwise comes with its Application, too late for the secret.
+if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" && "${DFE_EDGE_ENABLED}" == "true" ]]; then
+  pull_namespaces+=(culvert)
+fi
+for ns in "${pull_namespaces[@]}"; do
   kubectl create namespace "$ns" --dry-run=client -o yaml | run kubectl apply -f -
   if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" ]]; then
     kubectl -n "$ns" create secret docker-registry "${DFE_IMAGE_PULL_SECRET}" \

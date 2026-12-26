@@ -220,6 +220,17 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
     assert "loadBalancerIP" not in node_port
 
 
+def test_the_tunnel_names_the_pull_secret_a_private_mirror_needs() -> None:
+    """bootstrap.sh records the name only where it created the secret, so without one the pod names none."""
+    fact = {"dfe.hyperi.io/image_pull_secret": "ghcr-pull-secret"}
+    for facts, wanted in ((fact, [{"name": "ghcr-pull-secret"}]), ({}, [])):
+        pod = one(render({}, annotations=facts), "Deployment", "dfe-culvert")["spec"]
+        named = pod["template"]["spec"].get("imagePullSecrets") or []
+        expect(
+            f"{len(facts)} facts: the pod names {wanted}", named == wanted, f"{named}"
+        )
+
+
 def test_clients_are_routed_at_the_clusters_own_service_range() -> None:
     """The receiver's ClusterIP sits in that range, so the default routes a client nowhere on another."""
     fact = {"dfe.hyperi.io/service_cidr": "198.51.100.0/24"}

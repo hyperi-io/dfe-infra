@@ -236,6 +236,12 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/dfe_namespace" }}'
             # A string: the template is parsed as YAML before Go templating, so a conditional cannot be structured.
             values: |
+              {{- $pullSecret := index .metadata.annotations "dfe.hyperi.io/image_pull_secret" | default "" }}
+              {{- if $pullSecret }}
+              # As layer2-apps: only the secret bootstrap.sh created.
+              imagePullSecrets:
+                - {{ $pullSecret | quote }}
+              {{- end }}
               {{- $tunnelZone := index .metadata.annotations "dfe.hyperi.io/tunnel_zone" }}
               {{- if $tunnelZone }}
               # The AWS tunnel forwarder is pinned to one availability zone
