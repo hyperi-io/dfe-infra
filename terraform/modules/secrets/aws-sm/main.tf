@@ -330,18 +330,3 @@ resource "aws_eks_pod_identity_association" "reader" {
 
   role_arn = aws_iam_role.reader[each.key].arn
 }
-
-moved {
-  from = aws_iam_role.receiver
-  to   = aws_iam_role.reader["receiver"]
-}
-
-moved {
-  from = aws_iam_role_policy.receiver
-  to   = aws_iam_role_policy.reader["receiver"]
-}
-
-moved {
-  from = aws_eks_pod_identity_association.receiver
-  to   = aws_eks_pod_identity_association.reader["receiver"]
-}

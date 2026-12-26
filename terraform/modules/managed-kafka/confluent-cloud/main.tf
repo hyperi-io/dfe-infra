@@ -69,12 +69,6 @@ resource "confluent_environment" "this" {
   }
 }
 
-// Keeps an existing deployment's environment from planning as a replacement.
-moved {
-  from = confluent_environment.this
-  to   = confluent_environment.this[0]
-}
-
 locals {
   environment_id = var.environment_id != "" ? var.environment_id : confluent_environment.this[0].id
 }

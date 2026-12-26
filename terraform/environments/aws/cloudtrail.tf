@@ -139,8 +139,3 @@ resource "aws_cloudtrail" "this" {
   // CreateTrail validates the bucket policy and that CloudTrail can write to the log group, so both must exist first.
   depends_on = [module.cloudtrail_bucket, aws_iam_role_policy.cloudtrail_cloudwatch]
 }
-
-moved {
-  from = aws_cloudtrail.this
-  to   = aws_cloudtrail.this[0]
-}

@@ -94,11 +94,3 @@ def test_the_other_addons_still_wait_for_the_nodes_and_exclude_vpc_cni() -> None
     assert re.search(
         r'for_each\s*=\s*setsubtract\(local\.addons,\s*\["vpc-cni"\]\)', block
     ), block
-
-
-def test_an_existing_vpc_cni_addon_is_moved_not_recreated() -> None:
-    body = EKS_TF.read_text(encoding="utf-8")
-    assert re.search(
-        r'moved\s*\{\s*from\s*=\s*aws_eks_addon\.this\["vpc-cni"\]\s*to\s*=\s*aws_eks_addon\.vpc_cni\s*\}',
-        body,
-    ), 'no moved block from aws_eks_addon.this["vpc-cni"] to aws_eks_addon.vpc_cni'
