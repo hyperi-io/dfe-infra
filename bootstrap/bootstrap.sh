@@ -372,8 +372,7 @@ dfe_installed_by_bootstrap() {
 # -- once to pick its branch, once after the branches to decide whether the AWS
 # class it creates may claim default too.
 dfe_have_default_storageclass() {
-  kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null \
-    | grep -q true
+  grep -q true <<<"$(kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null)"
 }
 
 # rc 0 when <ns> holds a deployment with a Ready replica matching any of the label
@@ -1014,7 +1013,7 @@ echo "==> [1b/7] StorageClass (detect-or-install)"
 #      add-on makes gp3 POSSIBLE but creates no StorageClass object of its own
 #                                                         -> CREATE it (checked
 #      after this if/elif/else, once the state above is known)
-if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -q true; then
+if dfe_have_default_storageclass; then
   echo "  default StorageClass present -> ADOPT"
 elif [[ -n "$(kubectl get storageclass -o name 2>/dev/null)" ]]; then
   if [[ "${DFE_CLOUD}" == "aws" ]]; then
@@ -1074,7 +1073,7 @@ if [[ "${DFE_CLOUD}" == "aws" ]] && ! kubectl get storageclass "${DFE_STORAGE_CL
   # local-path class it installs. Claiming default on top of an existing one
   # gives the cluster two, and since Kubernetes 1.26 the newest wins -- which
   # would re-point every unannotated PVC in the cluster, DFE's or not.
-  if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -q true; then
+  if dfe_have_default_storageclass; then
     export DFE_STORAGE_CLASS_IS_DEFAULT="false"
   else
     export DFE_STORAGE_CLASS_IS_DEFAULT="true"
