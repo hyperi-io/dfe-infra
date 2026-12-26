@@ -159,6 +159,9 @@ def test_the_client_range_is_declared_once() -> None:
         "leaves no room" in err,
         err.strip()[-200:],
     )
+    for cidr in ("999.64.0.0/16", "10.99.0.0/33", "10.99.0.0", "10.99.0/16"):
+        err = fails({"vpn": {"clientCIDR": cidr}})
+        expect(f"{cidr} is refused", "is not an IPv4 CIDR" in err, err.strip()[-200:])
 
 
 def test_both_protocols_are_public_and_the_metrics_port_is_not() -> None:
@@ -462,18 +465,25 @@ def test_the_admin_hole_takes_a_source_off_the_pods_ethernet_side() -> None:
 def test_an_admin_range_inside_the_client_range_is_refused() -> None:
     """A peer source is dropped by the client-to-client verdict before the
     admin exception is reached, so naming one is a hole that never opens."""
-    err = fails(admin(adminCIDRs=["100.64.2.0/24"]))
-    expect(
-        "a range inside vpn.clientCIDR is refused by name",
-        "sits inside vpn.clientCIDR" in err and "culvert#40" in err,
-        err.strip()[-300:],
+    for cidr in ("100.64.2.0/24", "100.127.0.0/16"):
+        err = fails(admin(adminCIDRs=[cidr]))
+        expect(
+            f"{cidr}, inside vpn.clientCIDR, is refused by name",
+            "sits inside vpn.clientCIDR" in err and "culvert#40" in err,
+            err.strip()[-300:],
+        )
+    for cidrs in (["0.0.0.0/0"], ["10.0.0.0/0"], ["0.0.0.0/1", "128.0.0.0/1"]):
+        err = fails(admin(adminCIDRs=cidrs))
+        expect(
+            f"and the whole internet as {cidrs} is refused",
+            "reaches every appliance from anywhere" in err,
+            err.strip()[-300:],
+        )
+    render(admin(adminCIDRs=["10.0.0.0/8", "100.128.0.0/16"]))
+    err = fails(
+        admin(adminCIDRs=["10.0.0.0/8"]) | {"vpn": {"clientCIDR": "999.0.0.0/8"}}
     )
-    err = fails(admin(adminCIDRs=["0.0.0.0/0"]))
-    expect(
-        "and the whole internet is refused",
-        "reaches every appliance from anywhere" in err,
-        err.strip()[-300:],
-    )
+    expect("a bad client range is named first", "vpn.clientCIDR" in err, err[-300:])
 
 
 def test_the_hole_stays_shut_until_a_range_names_it() -> None:

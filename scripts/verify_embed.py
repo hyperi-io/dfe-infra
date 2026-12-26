@@ -12,21 +12,66 @@
 """Verify the DFE chromeless embed, from dfe-ui login to the hyperdx iframe.
 
     python3 scripts/verify_embed.py --dfeui http://localhost:3000 \
-        --hyperdx https://localhost:8080 --user dev --password dev --feature search
+        --hyperdx https://localhost:8080 --ca-file ca.crt --user dev --password dev --feature search
 
 Checks: login succeeds; /observe/<feature> renders an <iframe> whose src targets the
 hyperdx feature with ?embed=1; the iframed hyperdx is CHROMELESS (no AppNav); and the
 dfe-ui sidebar (the single, owning nav) is present around it. Screenshots for eyeball.
+
+Chromium takes no CA file. So each https URL's certificate is verified here first, against the
+public roots and --ca-file, and Chromium is told to accept that one public key.
 """
 
 import argparse
+import base64
+import hashlib
+import socket
+import ssl
+import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
+
+from validate_app import tls_context
 
 # Where the eyeball screenshot lands. NOT a hardcoded path: this script is part of
 # the product suite and runs on an external org's deploy host as readily as ours.
 DEFAULT_SHOT = Path(tempfile.gettempdir()) / "dfe-embed.png"
+
+
+def verified_key(url: str, ca_file: str) -> str:
+    """The base64 SHA-256 of the public key an https *url* serves, once its certificate verifies.
+
+    Raises:
+        SystemExit: The certificate isn't trusted, doesn't name the host or can't be read.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    try:
+        with (
+            socket.create_connection((host, parsed.port or 443), timeout=10) as raw,
+            tls_context(ca_file, insecure=False).wrap_socket(
+                raw, server_hostname=host
+            ) as tls,
+        ):
+            leaf = ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True) or b"")
+    except ssl.SSLCertVerificationError as exc:
+        raise SystemExit(
+            f"{url}: {exc} -- name the CA that signed it with --ca-file"
+        ) from exc
+    except OSError as exc:
+        raise SystemExit(f"{url}: {exc}") from exc
+    pem = subprocess.run(
+        ["openssl", "x509", "-pubkey", "-noout"],
+        input=leaf,
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+        errors="replace",
+    ).stdout
+    der = base64.b64decode("".join(pem.splitlines()[1:-1]))
+    return base64.b64encode(hashlib.sha256(der).digest()).decode("ascii")
 
 
 def _fill_login(page, user: str, pw: str) -> bool:
@@ -59,6 +104,8 @@ def run(
     hdx_user: str,
     hdx_pw: str,
     shot: Path,
+    ca_file: str,
+    insecure: bool,
 ) -> int:
     try:
         from playwright.sync_api import sync_playwright
@@ -69,11 +116,19 @@ def run(
     dfeui = dfeui.rstrip("/")
     hyperdx = hyperdx.rstrip("/")
     errors: list[str] = []
+    trust: list[str] = []
+    if not insecure:
+        keys = {
+            verified_key(url, ca_file)
+            for url in (dfeui, hyperdx)
+            if url.startswith("https:")
+        }
+        if keys:
+            trust = [f"--ignore-certificate-errors-spki-list={','.join(sorted(keys))}"]
     with sync_playwright() as p:
-        browser = p.chromium.launch()
-        # HyperDX serves a certificate from the cluster's own CA.
+        browser = p.chromium.launch(args=trust)
         page = browser.new_page(
-            viewport={"width": 1600, "height": 1000}, ignore_https_errors=True
+            viewport={"width": 1600, "height": 1000}, ignore_https_errors=insecure
         )
         page.on(
             "console", lambda m: errors.append(m.text) if m.type == "error" else None
@@ -224,6 +279,12 @@ def main() -> int:
         default=DEFAULT_SHOT,
         help=f"where to write the eyeball screenshot (default: {DEFAULT_SHOT})",
     )
+    ap.add_argument(
+        "--ca-file", default="", help="a CA to trust besides the public roots"
+    )
+    ap.add_argument(
+        "--insecure", action="store_true", help="skip certificate verification"
+    )
     args = ap.parse_args()
     return run(
         args.dfeui,
@@ -234,6 +295,8 @@ def main() -> int:
         args.hdx_user,
         args.hdx_password,
         args.screenshot,
+        args.ca_file,
+        args.insecure,
     )
 
 

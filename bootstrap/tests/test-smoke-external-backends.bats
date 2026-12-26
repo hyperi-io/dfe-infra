@@ -20,6 +20,7 @@
 #   receiver-down        every POST to the receiver fails, so CORE 2 posts nothing
 #   ingest-token         the receiver refuses a POST without this token, as curl reports a 401
 #   strimzi             ns/strimzi exists with one Running broker pod
+#   single-kafka         the broker is single mode's, which has no Strimzi bootstrap Service
 #   client-never-ready   the client pod never reports Ready
 #   cred/                the mounted dfe-kafka-user Secret's files
 #   groups-output        what kafka-consumer-groups.sh prints. Absent, a dfe-loader
@@ -241,7 +242,7 @@ case "$*" in
     "-n strimzi get pods "*) exit 0 ;;
     "-n strimzi get secret dfe-kafka-user "*) printf 'YnJva2VyLXB3'; exit 0 ;;
     *" get secret dfe-kafka-ca "*) [[ -f "${STUB_DIR}/kafka-tls" ]] && printf 'VEVTVC1DQQ=='; exit 0 ;;
-    "-n strimzi get service dfe-kafka-kafka-bootstrap") exit 0 ;;
+    "-n strimzi get service dfe-kafka-kafka-bootstrap") [[ ! -f "${STUB_DIR}/single-kafka" ]]; exit $? ;;
     "-n strimzi exec dfe-kafka-broker-0 -- sh -c command -v rpk") [[ -f "${STUB_DIR}/redpanda" ]]; exit $? ;;
     "-n strimzi exec dfe-kafka-broker-0 -- rpk "*)
         printf '%s\n' "${args[*]:6}" >> "${STUB_DIR}/rpk.log"
@@ -701,6 +702,26 @@ rpk_loader_committed() {
     [[ "$(cat "${STUB_DIR}/props.log")" != *"SASL_PLAINTEXT"* ]]
     [[ "$(cat "${STUB_DIR}/kafka.log")" == *"--bootstrap-server dfe-kafka-kafka-bootstrap.strimzi.svc.cluster.local:9093"* ]]
     [[ "$(cat "${STUB_DIR}/kafka.log")" != *"9092"* ]]
+    touch "${STUB_DIR}/single-kafka"
+    : > "${STUB_DIR}/kafka.log"
+    run env DFE_PROFILE=single bash "${SMOKE}"
+    [[ "${output}" == *"[PASS] topic main_land exists (created)"* ]]
+    [[ "$(cat "${STUB_DIR}/kafka.log")" == *"--bootstrap-server dfe-kafka.strimzi.svc.cluster.local:9093"* ]]
+    [[ "$(cat "${STUB_DIR}/kafka.log")" != *"dfe-kafka-kafka-bootstrap"* ]]
+}
+
+# The script the smoke sends dfe-engine, run against a stand-in confluent_kafka that prints the CA it was given.
+@test "the OffsetFetch fallback trusts the CA the engine trusts" {
+    managed_kafka
+    msk_groups_error
+    run bash "${SMOKE}"
+    mkdir -p "${STUB_DIR}/py/confluent_kafka"
+    echo 'ConsumerGroupTopicPartitions = str' > "${STUB_DIR}/py/confluent_kafka/__init__.py"
+    printf 'def AdminClient(conf):\n    raise ValueError(conf.get("ssl.ca.location"))\n' > "${STUB_DIR}/py/confluent_kafka/admin.py"
+    run env PYTHONPATH="${STUB_DIR}/py" DFE_ENGINE_API_KAFKA__TLS__CA_PATHS=/etc/dfe-kafka-ca/ca.crt python3 "${STUB_DIR}/python-script.py" dfe-loader main_land
+    [ "${output}" = "Error: ValueError: /etc/dfe-kafka-ca/ca.crt" ]
+    run env -u DFE_ENGINE_API_KAFKA__TLS__CA_PATHS PYTHONPATH="${STUB_DIR}/py" python3 "${STUB_DIR}/python-script.py" dfe-loader main_land
+    [ "${output}" = "Error: ValueError: None" ]
 }
 
 @test "an in-cluster broker with no CA is reached over SASL_PLAINTEXT" {

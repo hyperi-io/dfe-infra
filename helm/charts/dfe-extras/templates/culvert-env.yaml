@@ -1,4 +1,21 @@
 {{/*
+dfe-extras.culvert.range -- the prefix length and the first and last address of an IPv4 CIDR, as numbers.
+Empty when the text isn't one.
+*/}}
+{{- define "dfe-extras.culvert.range" -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])" -}}
+{{- if regexMatch (printf `^(%s\.){3}%s/(3[0-2]|[12]?[0-9])$` $octet $octet) (toString .) -}}
+{{- $parts := splitList "/" . -}}
+{{- $base := 0 -}}
+{{- range splitList "." (index $parts 0) }}{{ $base = add (mul $base 256) (int64 .) }}{{ end -}}
+{{- $size := 1 -}}
+{{- range until (int (sub 32 (int64 (index $parts 1)))) }}{{ $size = mul $size 2 }}{{ end -}}
+{{- $first := sub $base (mod $base $size) -}}
+{{- dict "prefix" (int64 (index $parts 1)) "first" $first "last" (sub (add $first $size) 1) | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 dfe-extras.culvert.clientPrefix -- the first two octets of vpn.clientCIDR.
 
 Every tunnel gets a /24 carved out of the one reserved range, so the range is
@@ -8,17 +25,14 @@ octet, has no room for that carve and fails here rather than at the pod.
 */}}
 {{- define "dfe-extras.culvert.clientPrefix" -}}
 {{- $cidr := .Values.vpn.clientCIDR -}}
-{{- $parts := splitList "/" $cidr -}}
-{{- if ne (len $parts) 2 -}}
-{{- fail (printf "culvert: vpn.clientCIDR %q is not a CIDR" $cidr) -}}
-{{- end -}}
-{{- $octets := splitList "." (index $parts 0) -}}
-{{- if ne (len $octets) 4 -}}
+{{- $range := include "dfe-extras.culvert.range" $cidr | default "{}" | fromJson -}}
+{{- if not $range -}}
 {{- fail (printf "culvert: vpn.clientCIDR %q is not an IPv4 CIDR" $cidr) -}}
 {{- end -}}
-{{- if gt (int (index $parts 1)) 16 -}}
+{{- if gt (int $range.prefix) 16 -}}
 {{- fail (printf "culvert: vpn.clientCIDR %q is longer than /16, which leaves no room for one /24 per tunnel" $cidr) -}}
 {{- end -}}
+{{- $octets := splitList "." (index (splitList "/" $cidr) 0) -}}
 {{- if or (ne (int (index $octets 2)) 0) (ne (int (index $octets 3)) 0) -}}
 {{- fail (printf "culvert: vpn.clientCIDR %q must end in .0.0 -- the chart carves the third octet per tunnel" $cidr) -}}
 {{- end -}}

@@ -24,9 +24,12 @@ Computed-style / layout checks (chrome-at-top, exact palette hex, chromeless emb
 need a real browser -- that is the JS Playwright suite (P4), not this. This gives
 a fast, dependency-free, reusable gate that CI and a dev can both run.
 
-    python3 scripts/validate_app.py                         # https://localhost:8080
+    python3 scripts/validate_app.py --ca-file ca.crt        # https://localhost:8080
     python3 scripts/validate_app.py --app-url https://search.example.com
     python3 scripts/validate_app.py --expect-theme dfe --timeout 120
+
+The deployment's own certificate comes from the cluster's CA, which --ca-file adds to the public
+roots. dfe-hyperdx-tls in the app namespace holds it as ca.crt, and the certificate names localhost.
 """
 
 import argparse
@@ -39,31 +42,45 @@ import urllib.request
 # Deterministic poll: we block on the artifact (a 2xx), not a guessed sleep.
 POLL_SECONDS = 3
 
-# The app serves a certificate from the cluster's own CA, which this host doesn't hold.
-UNVERIFIED = ssl.create_default_context()
-UNVERIFIED.check_hostname = False
-UNVERIFIED.verify_mode = ssl.CERT_NONE
+
+def tls_context(ca_file: str, insecure: bool) -> ssl.SSLContext:
+    """A client context that trusts the public roots and *ca_file*, or anything when *insecure*."""
+    context = ssl.create_default_context()
+    if ca_file:
+        context.load_verify_locations(ca_file)
+    if insecure:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
 
 
-def _get(url: str, timeout: int = 10) -> tuple[int, str]:
-    """GET url -> (status, body). Network/HTTP errors become (0|status, '')."""
+def _get(url: str, context: ssl.SSLContext, timeout: int = 10) -> tuple[int, str]:
+    """GET url -> (status, body). Network/HTTP errors become (0|status, '').
+
+    Raises:
+        SystemExit: The certificate isn't trusted, which no wait mends.
+    """
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "dfe-validate"})
-        with urllib.request.urlopen(req, timeout=timeout, context=UNVERIFIED) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
             body = resp.read().decode("utf-8", "replace")
             return resp.status, body
     except urllib.error.HTTPError as exc:
         return exc.code, ""
-    except urllib.error.URLError, OSError:
+    except (urllib.error.URLError, OSError) as exc:
+        if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+            raise SystemExit(
+                f"{url}: {exc} -- name the CA that signed it with --ca-file"
+            ) from exc
         return 0, ""
 
 
-def wait_ready(app_url: str, budget: int) -> tuple[bool, str]:
+def wait_ready(app_url: str, budget: int, context: ssl.SSLContext) -> tuple[bool, str]:
     """Poll app_url until a 2xx or the budget expires."""
     waited = 0
     last = 0
     while waited <= budget:
-        status, _ = _get(app_url)
+        status, _ = _get(app_url, context)
         if 200 <= status < 300:
             return True, ""
         last = status
@@ -72,9 +89,11 @@ def wait_ready(app_url: str, budget: int) -> tuple[bool, str]:
     return False, f"app {app_url} not ready within {budget}s (last status {last})"
 
 
-def check_runtime_env(app_url: str, expect_theme: str) -> tuple[bool, str]:
+def check_runtime_env(
+    app_url: str, expect_theme: str, context: ssl.SSLContext
+) -> tuple[bool, str]:
     """HyperDX writes NEXT_PUBLIC_* to /__ENV.js at boot; assert the theme."""
-    status, body = _get(app_url.rstrip("/") + "/__ENV.js")
+    status, body = _get(app_url.rstrip("/") + "/__ENV.js", context)
     if status == 0:
         return False, "/__ENV.js unreachable"
     if not expect_theme:
@@ -93,9 +112,11 @@ def check_runtime_env(app_url: str, expect_theme: str) -> tuple[bool, str]:
     return False, f"__ENV.js theme is not {expect_theme!r}"
 
 
-def check_fonts(app_url: str, fonts: list[str]) -> tuple[bool, str]:
+def check_fonts(
+    app_url: str, fonts: list[str], context: ssl.SSLContext
+) -> tuple[bool, str]:
     """The served HTML references the expected work-UI fonts (Inter / IBM Plex)."""
-    status, body = _get(app_url)
+    status, body = _get(app_url, context)
     if status == 0:
         return False, "app HTML unreachable"
     low = body.lower()
@@ -119,17 +140,24 @@ def main() -> int:
         "--fonts", default="Inter", help="comma-separated font names to look for"
     )
     p.add_argument("--timeout", type=int, default=120, help="readiness budget seconds")
+    p.add_argument(
+        "--ca-file", default="", help="a CA to trust besides the public roots"
+    )
+    p.add_argument(
+        "--insecure", action="store_true", help="skip certificate verification"
+    )
     args = p.parse_args()
+    context = tls_context(args.ca_file, args.insecure)
 
     fonts = [f.strip() for f in args.fonts.split(",") if f.strip()]
     checks: list[tuple[str, bool, str]] = []
 
-    ok, err = wait_ready(args.app_url, args.timeout)
+    ok, err = wait_ready(args.app_url, args.timeout, context)
     checks.append(("ready", ok, err))
     if ok:
-        ok2, err2 = check_runtime_env(args.app_url, args.expect_theme)
+        ok2, err2 = check_runtime_env(args.app_url, args.expect_theme, context)
         checks.append(("runtime-env(theme)", ok2, err2))
-        ok3, err3 = check_fonts(args.app_url, fonts)
+        ok3, err3 = check_fonts(args.app_url, fonts, context)
         checks.append(("fonts", ok3, err3))
 
     failures = 0

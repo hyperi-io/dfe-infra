@@ -23,6 +23,8 @@
 #   applications       "<name> <charts>" lines the Application listing prints
 #   lb-services        "<namespace>|<name>|<finalizers>" LoadBalancer Services
 #   held-polls         how many Service listings a deleted Service still shows
+#   crds               the CRDs the cluster has, as `kubectl get crd -o name` prints them
+#   kafkas             the Kafka resources in every namespace
 #   services-unreadable  listing the Services fails
 #   cluster-facts      the six annotation lines read off the cluster secret
 #   nodeclaim-polls    how many NodeClaim listings still show two NodeClaims once
@@ -187,6 +189,12 @@ case "$*" in
         ;;
     "get ns argocd "*)
         [[ -f "${STUB_DIR}/argocd-held" ]] && cat "${STUB_DIR}/argocd-held"
+        ;;
+    "get crd -o name"*)
+        [[ -f "${STUB_DIR}/crds" ]] && cat "${STUB_DIR}/crds"
+        ;;
+    "get kafkas.kafka.strimzi.io -A "*)
+        [[ -f "${STUB_DIR}/kafkas" ]] && cat "${STUB_DIR}/kafkas"
         ;;
     "get ns culvert "*)
         [[ -f "${STUB_DIR}/tunnel" ]] && echo namespace/culvert
@@ -445,6 +453,23 @@ ROWS
     [[ -z "${failed}" ]] || { echo "${failed}"; false; }
 }
 
+@test "Strimzi CRDs that hold another tenant's resource stay, and ones that cannot be read exit 3" {
+    echo customresourcedefinition.apiextensions.k8s.io/kafkas.kafka.strimzi.io > "${STUB_DIR}/crds"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete crd kafkas.kafka.strimzi.io"* ]]
+    : > "${STUB_DIR}/kubectl.log"
+    echo kafka/theirs > "${STUB_DIR}/kafkas"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"Strimzi CRDs left in place -- still holding a resource: kafkas.kafka.strimzi.io"* ]]
+    echo 'get kafkas.kafka.strimzi.io -A' > "${STUB_DIR}/unreadable"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the Strimzi CRDs, because what these hold could not be listed: kafkas.kafka.strimzi.io"* ]]
+    [[ "$(log)" != *"delete crd"* ]]
+}
+
 @test "every request to the cluster has a limit, and a stalled listing ends with its wait" {
     echo 'get persistentvolumes -o jsonpath=' > "${STUB_DIR}/stalled"
     run bash "${DESTROY}" --force
@@ -525,8 +550,9 @@ a_kept_tunnel() {
     [[ "${output}" == *"culvert left in place with secret/dfe-culvert-pki"* ]]
     touch "${STUB_DIR}/tunnel-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"culvert left in place with contents that could not be listed"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace culvert, whose contents could not be listed"* ]]
     [[ "$(log)" != *"delete ns culvert"* ]]
 }
 

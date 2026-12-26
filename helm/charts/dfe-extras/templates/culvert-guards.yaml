@@ -4,7 +4,7 @@ made them: several pods where only one can work, OIDC with no callback listener 
 retired top-level OIDC fields, external PKI with no Secret, a shared WireGuard key
 without external PKI, the admin peer beside
 appliance isolation switched off or with nothing to reach, an admin range that
-names a peer source or the whole internet, no exposed listener, and an allow-list
+names a peer source or is wider than any private network, no exposed listener, and an allow-list
 on a Service type that does not filter. This file emits no object.
 */}}
 {{- define "dfe-extras.culvertGuards" -}}
@@ -48,16 +48,17 @@ on a Service type that does not filter. This file emits no object.
 {{- if and $admin.enabled (not $admin.reach) }}
 {{- fail "culvert: peers.classes.admin.enabled is true with an empty peers.classes.admin.reach. Name the appliance ports an admin may initiate to (22 and 443 by default), or turn the admin class off." }}
 {{- end }}
+{{- $_ := include "dfe-extras.culvert.clientPrefix" . }}
+{{- $clients := include "dfe-extras.culvert.range" .Values.vpn.clientCIDR | fromJson }}
 {{- range $cidr := $admin.adminCIDRs }}
-{{- $parts := splitList "/" $cidr }}
-{{- $octets := splitList "." (index $parts 0) }}
-{{- if or (ne (len $parts) 2) (ne (len $octets) 4) }}
+{{- $range := include "dfe-extras.culvert.range" $cidr | default "{}" | fromJson }}
+{{- if not $range }}
 {{- fail (printf "culvert: peers.classes.admin.adminCIDRs entry %q is not an IPv4 CIDR." $cidr) }}
 {{- end }}
-{{- if eq $cidr "0.0.0.0/0" }}
-{{- fail "culvert: peers.classes.admin.adminCIDRs carries 0.0.0.0/0, which reaches every appliance from anywhere that can route the client range at this pod. Name the subnet the admin machine sits in." }}
+{{- if lt (int $range.prefix) 8 }}
+{{- fail (printf "culvert: peers.classes.admin.adminCIDRs carries %s, wider than any private network (/8), which reaches every appliance from anywhere that can route the client range at this pod. Name the subnet the admin machine sits in." $cidr) }}
 {{- end }}
-{{- if eq (printf "%s.%s" (index $octets 0) (index $octets 1)) (include "dfe-extras.culvert.clientPrefix" $) }}
+{{- if and (ge $range.first $clients.first) (le $range.last $clients.last) }}
 {{- fail (printf "culvert: peers.classes.admin.adminCIDRs entry %q sits inside vpn.clientCIDR %q, so it names a peer source -- culvert drops peer-to-peer traffic before the admin exception, and hyperi-io/culvert#40 is what would carry it." $cidr $.Values.vpn.clientCIDR) }}
 {{- end }}
 {{- end }}
