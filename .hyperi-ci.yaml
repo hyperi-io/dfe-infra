@@ -1,5 +1,11 @@
-# Read by `hyperi-ci lint-iac`, which helm-lint.yml runs. This repo keeps its own workflows and releases.
+# Read by `hyperi-ci lint-iac`, which helm-lint.yml runs, and by `hyperi-ci check` before a push. This repo keeps its own workflows and releases.
+language: none
+
 quality:
+  # helm-lint.yml runs these in CI, with bootstrap's bats beside them.
+  local_gates:
+    - name: script tests
+      command: [uv, run, --no-project, --with-requirements, scripts/tests/requirements-ci.txt, --with-requirements, scripts/tests/requirements-merrow.txt, python3, -m, pytest, scripts/tests, -n, auto, --dist, worksteal, -q, -p, "no:cacheprovider"]
   tofu:
     mode: disabled
     reason: tf-validate.yml runs init, validate and test over every module and root.
