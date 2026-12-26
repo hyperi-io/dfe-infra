@@ -110,12 +110,12 @@ thin chart's env.
             - name: DFE_ENGINE_MESH_NAMESPACE
               value: {{ .Values.mesh.gateway.namespace | quote }}
             {{- end }}
-            {{- if and (eq (include "dfe-common.transport" .) "direct") (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "grpc")) }}
+            {{- if include "dfe-extras.pushTls" . }}
             # The CA every Push listener's cert chains to: set, the engine compiles https:// endpoints trusting it.
             - name: DFE_ENGINE_DIRECT_TLS_CA
               value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
             {{- end }}
-            {{- if include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine") }}
+            {{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine") }}
             # The API port serves HTTPS from the engine's in-cluster cert. Its callers trust the ca.crt beside it.
             - name: DFE_ENGINE_API_TLS_CERT_FILE
               value: {{ printf "%s/tls.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
@@ -354,8 +354,8 @@ thin chart's env.
               value: "true"
             - name: DFE_ENGINE_HYPERDX_BASE_URL
               value: {{ include "dfe-engine.hyperdxBaseUrl" . | quote }}
-            {{- if and (not .Values.hyperdx.baseUrl) (include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "hyperdx")) }}
-            # Trusted in place of the system store, so a baseUrl the deployment names keeps the store.
+            {{- if and (not .Values.hyperdx.baseUrl) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) }}
+            # Trusted in place of the system store so a baseUrl the deployment names keeps the store.
             - name: DFE_ENGINE_HYPERDX_CA_CERT
               value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
             {{- end }}

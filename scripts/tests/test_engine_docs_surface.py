@@ -142,7 +142,8 @@ def gateway_engine_paths(env: str, setting: str) -> list[str]:
     ]
 
 
-def links_names(env: str, setting: str, *extra: str) -> list[str]:
+def links(env: str, setting: str, *extra: str) -> dict[str, dict]:
+    """The page's links by name."""
     docs = render(LINKS, *dials(env, setting), *extra)
     page = next(d for d in docs if d.get("kind") == "ConfigMap")["data"]["index.html"]
     found = re.search(
@@ -151,7 +152,7 @@ def links_names(env: str, setting: str, *extra: str) -> list[str]:
     if found is None:
         raise SystemExit("the links page carries no model")
     model = json.loads(found.group(1))
-    return [link["name"] for group in model["groups"] for link in group["links"]]
+    return {link["name"]: link for g in model["groups"] for link in g["links"]}
 
 
 def test_the_engine_chart_passes_the_setting_through_and_nothing_when_unset() -> None:
@@ -201,7 +202,7 @@ def test_the_links_page_lists_swagger_exactly_where_the_engine_serves_it() -> No
                 ("gateway", ("--set", f"domain={DOMAIN}")),
                 ("port-forward", ()),
             ):
-                names = links_names(env, setting, *extra)
+                names = links(env, setting, *extra)
                 expect(
                     f"links {layout} env={env!r} docsEnabled={setting!r}: listed={want}",
                     (SWAGGER in names) == want,
@@ -223,6 +224,18 @@ def test_a_setting_the_three_could_read_differently_is_refused_by_each() -> None
             out.returncode != 0 and "api.docsEnabled" in out.stderr,
             out.stderr[-300:],
         )
+
+
+def test_the_swagger_link_follows_the_engines_own_listener() -> None:
+    """The engine serves TLS only where something issues its certificate."""
+    no_ca = ("--set", "clickhouse.tls.internalCA.present=false")
+    for case, extra, scheme in (
+        ("by default", (), "https"),
+        ("with the hop off", ("--set", "inClusterTls.engine=false"), "http"),
+        ("with nothing to issue a certificate", no_ca, "http"),
+    ):
+        url = links("dev", "true", *extra)[SWAGGER]["url"]
+        expect(f"{case} the link is {scheme}", url.startswith(f"{scheme}:"), url)
 
 
 def main() -> int:

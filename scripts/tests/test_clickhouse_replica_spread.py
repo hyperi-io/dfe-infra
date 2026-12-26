@@ -75,7 +75,7 @@ def keeper_pod_labels(keeper: str, replica: int) -> dict[str, str]:
     internal/controller/keeper/templates.go:271-275 merges spec.labels,
     replicaLabels() (line 326-332: the replica id from
     api/v1alpha1/keepercluster_types.go:249-253, plus `app` and the cluster) and
-    these three; SpecificName() is <name>-keeper (keepercluster_types.go:278-280).
+    these three. SpecificName() is <name>-keeper (keepercluster_types.go:278-280).
     """
     specific = f"{keeper}-keeper"
     return {

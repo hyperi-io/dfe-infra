@@ -420,7 +420,8 @@ def test_contract_keeps_an_old_key_whose_new_key_is_missing(deploy: Path) -> Non
         (
             "culvert",
             "default",
-            "local-dfe",
+            # Elsewhere layer2-edge sets the new key itself.
+            "rancher",
             "persistence.enabled is set and writablePaths.pki.persistence.enabled",
         ),
     ],
@@ -451,6 +452,20 @@ def test_the_render_refuses_an_overlay_nothing_carried_naming_the_fix(
         )
         is not None
     )
+
+
+def test_the_guard_asks_for_both_placement_keys_and_names_no_migration() -> None:
+    """The data charts read nodeScheduling still so an overlay with it alone is new, not old."""
+    pool = {"dfe.example.com/pool": "dfe"}
+    infra = {"nodeScheduling": {"nodeSelector": pool}}
+    with pytest.raises(weave().WeaveError) as raised:
+        render_extras("dfe-ui", "single", "local-dfe", infra=infra)
+    said = str(raised.value)
+    assert "nodeScheduling.nodeSelector is set and nodeSelector is not" in said
+    assert "set both to the same value" in said
+    assert "migrate-values" not in said
+    infra["nodeSelector"] = pool
+    assert render_extras("dfe-ui", "single", "local-dfe", infra=infra) is not None
 
 
 def test_the_guard_takes_a_new_key_an_integration_layer_always_sets_only_when_it_matches(

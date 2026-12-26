@@ -74,9 +74,9 @@ Two things bite on a private-CA deployment. First, `authConfig.caBundleConfigMap
 
 Without a push webhook, a source written through the engine can take up to 16 minutes to reach Argo CD. A webhook to Argo's `/api/webhook` cuts that to the sync itself.
 
-`timeout.reconciliation` is 300 s, but the poll is slower than that:
+`timeout.reconciliation` is 300 s but the poll is slower than that:
 
-- The timer ticks every 300 s and adds up to 60 s of jitter. A tick does nothing when the last compare is under 300 s old, so most Applications are compared every second tick. On a 25-Application cluster the median gap was 559 s and the longest 651 s.
+- The timer ticks every 300 s and adds up to 60 s of jitter. A tick does nothing when the last compare is under 300 s old so most Applications are compared every second tick, about every ten minutes.
 - A poll can read a revision Argo cached up to 300 s before. A webhook or a requested refresh always reads the repo.
 
 On the BUNDLED deploy repo this is automatic. `bootstrap.sh` mints a shared secret into `dfe-argo-webhook` (forgejo namespace) and `argocd-secret`'s `webhook.gogs.secret`, and the Forgejo chart's setup Job registers the hook. The Job says which of the two it couldn't find instead of failing the sync, so a deployment with an adopted Argo CD still comes up. It just keeps polling.

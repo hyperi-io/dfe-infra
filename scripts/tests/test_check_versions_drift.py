@@ -894,6 +894,20 @@ def test_a_helm_install_off_the_toolbox_pin_is_reported() -> None:
             "[missing]",
             f"{_RELEASE}: never installs",
         ),
+        (
+            "a job rendering before the action",
+            action,
+            {_HELM_LINT: f"jobs:\n  lint:\n      - run: hyperi-ci lint-iac .\n{uses}"},
+            "[missing]",
+            f"{_HELM_LINT}: renders a chart before",
+        ),
+        (
+            "a second job rendering with no action",
+            action,
+            {_HELM_LINT: f"jobs:\n  a:\n{uses}  b:\n      - run: helm template .\n"},
+            "[missing]",
+            f"{_HELM_LINT}: renders a chart before",
+        ),
     ]
     expect(
         "the clean inputs report nothing",
@@ -961,36 +975,20 @@ def test_a_chart_pin_map_carrying_a_service_it_does_not_deploy_is_drift() -> Non
     )
 
 
-def test_fix_writes_a_chart_digest_into_every_appset_that_pins_it() -> None:
-    """culvert's digest sits in both maps: layer2-edge and the bridge in layer2-apps."""
+def test_fix_writes_a_chart_digest_into_the_appset_that_pins_it() -> None:
     digest = "sha256:" + "7" * 64
     versions = dict(drift.load_versions())
     versions["chart-digests.culvert"] = digest
     writes, fixed, refused = drift.plan_fix(versions)
     expect("propagation refuses nothing", refused == [], f"{refused}")
     expect(
-        "both culvert pins are rewritten",
-        len([f for f in fixed if "culvert chart digest" in f]) == 2,
+        "culvert's one pin is rewritten",
+        len([f for f in fixed if "culvert chart digest" in f]) == 1,
         f"{fixed}",
     )
-    for path in (_APPS_APPSET, _EDGE_APPSET):
-        written = drift.chart_pin_map(writes.get(path, ""))
-        expect(
-            f"{path} carries the new digest",
-            written.get("culvert") == digest,
-            f"{written}",
-        )
-    apps = drift.chart_pin_map(writes.get(_APPS_APPSET, ""))
-    expect(
-        "and no other service's pin moves",
-        {k: v for k, v in apps.items() if k != "culvert"}
-        == {
-            k: v
-            for k, v in drift.chart_pin_map(drift.read_source(_APPS_APPSET)).items()
-            if k != "culvert"
-        },
-        f"{apps}",
-    )
+    edge = drift.chart_pin_map(writes.get(_EDGE_APPSET, ""))
+    expect("the edge appset has the new digest", edge == {"culvert": digest}, f"{edge}")
+    expect("and layer2-apps isn't touched", _APPS_APPSET not in writes, f"{writes}")
 
 
 def test_main_ignores_the_ambient_argv() -> None:

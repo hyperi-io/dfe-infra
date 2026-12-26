@@ -2,7 +2,7 @@
 #  Project:      dfe-infra
 #  File:         acceptance/edgestream/run.py
 #  Purpose:      Prove an EdgeStream Hub's way into DFE: its data over the VPN,
-#                over the internet and over both, and nothing else over either.
+#                over the internet and over both and nothing else over either.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -10,7 +10,7 @@
 #
 #  Usage:
 #    dfe-ops acceptance --suite edgestream --insecure --env-file run.env
-#    (it forwards the datastore and the deploy repo, and passes everything below)
+#    (it forwards the datastore and the deploy repo and passes everything below)
 """edgestream.run -- the order the suite's rows happen in.
 
 Each protocol gets two appliances, so a row about one can use the other as its
@@ -21,7 +21,6 @@ so the table can't be read as green. What each decides is in ``steps``.
 import argparse
 import os
 import shlex
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -30,9 +29,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import argo_sync
+from ruamel.yaml.error import YAMLError
 
 from acceptance.clients import Datastore
-from acceptance.deploy_repo import COMMON, DeployRepo, DeployRepoError, admitting
+from acceptance.deploy_repo import COMMON, DeployRepo, admitting
 from acceptance.edge import steps as edge
 from acceptance.edgestream import hub, overlay, pods, steps
 from acceptance.onboarding import wizard
@@ -79,8 +79,11 @@ class Suite:
         self.run_id = edge.new_run_id()
         self.results: list[wizard.StepResult] = []
         self.clients: list[str] = []
+        # The several pods' Secret with every client out, once one is written.
+        self.ended: dict[str, str] = {}
         self.allow: list[str] = []
         self.pod = ""
+        self.made_namespace = False
 
     def row(self, slug: str, verdict: tuple[bool, str]) -> bool:
         """Record one row and return whether it held."""
@@ -112,16 +115,18 @@ class Suite:
         return steps.wait_until(nudging, deadline)
 
     def set_doors(self, *doors: str) -> None:
-        """Write the receiver's doors, and the run's senders, to the deploy repo."""
+        """Write the receiver's doors and the run's senders, to the deploy repo."""
         text, self.allow = admitting(self.repo.original(COMMON), self.args.allow, doors)
         self.repo.change(
             COMMON, text, f"acceptance: open the {' and '.join(doors)} door"
         )
 
     def open(self) -> tuple[steps.Tunnel | None, edge.Endpoint | None]:
-        """Open the VPN and the internet door at once, and wait for both."""
+        """Open the VPN and the internet door at once and wait for both."""
         self.set_doors("tunnel", "loadbalancer")
-        text = overlay.tunnel(self.repo.original(overlay.TUNNEL))
+        original = self.repo.original(overlay.TUNNEL)
+        self.made_namespace = original is None and self.no_namespace()
+        text = overlay.tunnel(original)
         self.repo.change(overlay.TUNNEL, text, "acceptance: an EdgeStream VPN")
         _, serving = steps.cluster_ip(
             self.kube, self.args.namespace, steps.RECEIVER_SERVICE
@@ -163,12 +168,17 @@ class Suite:
     ) -> hub.Appliance:
         """Issue a client and boot an appliance on its file."""
         client = f"{self.run_id}-{name}"
-        text = steps.issue_client(self.kube, tunnel.pod, client, protocol)
         self.clients.append(client)
+        text = steps.issue_client(self.kube, tunnel.pod, client, protocol)
         one = hub.Appliance(self.run_id, name, protocol)
         hosts = {tunnel.server: tunnel.address}
         one.start(self.args.appliance_network, text, tunnel.destination, hosts)
         return one
+
+    def revoke(self, client: str) -> None:
+        """Revoke a client on the pod that issued it."""
+        steps.in_pod(self.kube, self.pod, "revoke-client", client)
+        self.clients.remove(client)
 
     def over_tunnel(self, tunnel: steps.Tunnel, protocol: str) -> hub.Appliance | None:
         """Every row of one protocol, returning the appliance still connected at the end."""
@@ -195,9 +205,7 @@ class Suite:
             back, detail = sent.accepted, f"back on {one.address()}, a send got {sent}"
         self.row(f"{protocol}-restart", (back, detail))
         if back:
-            client = f"{self.run_id}-{protocol}-a"
-            steps.in_pod(self.kube, tunnel.pod, "revoke-client", client)
-            self.clients.remove(client)
+            self.revoke(f"{self.run_id}-{protocol}-a")
             self.row(f"{protocol}-revoked", steps.revoked(tunnel, one, other, probe))
             self.row(f"{protocol}-admin-revoked", steps.cut_off(self.kube, one, other))
         else:
@@ -206,7 +214,7 @@ class Suite:
         return other
 
     def sends(self, slug: str, ways: Sequence[tuple[str, Send, str]]) -> None:
-        """Send the Hub's events each way given, and look for each in the datastore."""
+        """Send the Hub's events each way given and look for each in the datastore."""
         landed = []
         for way, send, where in ways:
             kind = f"{slug}-{way}"
@@ -220,14 +228,15 @@ class Suite:
 
             # A new load balancer drops connections until its targets are healthy.
             problem = steps.wait_until(check, edge.ACCEPT_DEADLINE)
-            self.row(
-                kind, (not problem, f"{len(events)} event(s) to {where}: {reading}")
-            )
-            landed.append(
+            arrived = (
                 (False, f"{kind}: not sent")
                 if problem
                 else steps.landed(self.store, self.run_id, kind, len(events))
             )
+            # A sender that hears no answer has sent only what the datastore holds.
+            held = not problem and (reading.answered or arrived[0])
+            self.row(kind, (held, f"{len(events)} event(s) to {where}: {reading}"))
+            landed.append(arrived)
         held = all(ok for ok, _ in landed)
         self.row(f"{slug}-landed", (held, "; ".join(detail for _, detail in landed)))
 
@@ -261,7 +270,7 @@ class Suite:
             sent = one.post(endpoint.ingest_url, probe)
             return "the public door still answers" if sent.exit == 0 else ""
 
-        problem = self.nudged(check, CLOSE_DEADLINE)
+        problem = self.nudged(steps.steady(check), CLOSE_DEADLINE)
         if problem or tunnelled is None:
             why = problem or "no tunnel is up to show the receiver still answers"
             self.row("internet-shut", (False, why))
@@ -284,31 +293,35 @@ class Suite:
         Returns:
             Each client's file by name, and the Secret's files once the revoked are out.
         """
-        texts = {
-            name: steps.issue_client(self.kube, self.pod, name, protocol)
-            for name, protocol in names.items()
-        }
+        texts = {}
+        for name, protocol in names.items():
+            self.clients.append(name)
+            texts[name] = steps.issue_client(self.kube, self.pod, name, protocol)
         files = pods.identity(self.kube, self.pod)
         blocks = pods.live_blocks(self.kube, self.pod)
         going = [name for name in names if name.endswith(REVOKED_SLOTS)]
-        # The pods to come hold no CA key, so this one signs the list that revokes their clients.
+        # The pods to come hold no CA key so this one signs each list that revokes their clients.
         for name in going:
-            if names[name] == hub.OPENVPN:
-                steps.in_pod(self.kube, self.pod, "revoke-client", name)
+            self.revoke(name)
         after = files | {
-            pods.CRL: steps.in_pod(self.kube, self.pod, "cat", pods.IDENTITY[pods.CRL]),
+            pods.CRL: self.revocations(),
             pods.PEERS: "\n".join(
                 blocks[name] for name in names if name in blocks and name not in going
             ),
         }
+        for name in list(self.clients):
+            self.revoke(name)
+        self.ended = files | {pods.CRL: self.revocations(), pods.PEERS: pods.NOBODY}
         files[pods.PEERS] = "\n".join(blocks[name] for name in names if name in blocks)
         pods.write_secret(self.kube, files)
-        # Their CA goes with this pod, so the run's end has nothing to revoke.
-        self.clients.clear()
         text = overlay.tunnel(self.repo.original(overlay.TUNNEL))
         text = overlay.shared(text, pods.SECRET, self.args.tunnel_pods)
         self.repo.change(overlay.TUNNEL, text, "acceptance: several tunnel pods")
         return texts, after
+
+    def revocations(self) -> str:
+        """The revocation list the one pod has signed so far."""
+        return steps.in_pod(self.kube, self.pod, "cat", pods.IDENTITY[pods.CRL])
 
     def over_pods(self, tunnel: steps.Tunnel) -> None:
         """Clients on different pods of one tunnel, each reached and each revoked."""
@@ -404,7 +417,7 @@ class Suite:
             self.untried(PROTOCOLS, POD_ROWS, "no VPN")
 
     def close(self) -> None:
-        """Remove what the run made, and put the deploy repo back."""
+        """Remove what the run made and put the deploy repo back."""
         hub.sweep(self.run_id)
         if self.args.keep:
             print("  --keep: the deploy repo still opens both doors", file=sys.stderr)
@@ -413,14 +426,25 @@ class Suite:
             try:
                 steps.in_pod(self.kube, self.pod, "revoke-client", client)
             except steps.SuiteError as exc:
-                self.row("clients", (False, f"{client} is still valid: {exc}"))
-        ours = self.repo.original(overlay.TUNNEL) is None
+                self.row("clients", (False, f"{client} may still be valid: {exc}"))
+        if self.ended:
+            try:
+                pods.write_secret(self.kube, self.ended)
+            except steps.SuiteError as exc:
+                why = f"the several pods' clients may still be valid: {exc}"
+                self.row("clients", (False, why))
         restored, said = self.repo.restore()
         self.row("restored", (restored, "; ".join(said)))
         if restored:
             self.nudge()
-        if restored and ours:
+        if restored and self.made_namespace:
             self.row("tunnel-removed", self.remove_tunnel())
+
+    def no_namespace(self) -> bool:
+        """Whether the cluster is known to hold no tunnel namespace yet."""
+        read = ["get", "namespace", steps.NAMESPACE, "--ignore-not-found"]
+        code, out, _ = edge.kubectl_text(self.kube, *read, "-o", "name")
+        return code == 0 and not out.strip()
 
     def remove_tunnel(self) -> tuple[bool, str]:
         """Remove the tunnel's namespace once Argo no longer owns anything in it."""
@@ -434,7 +458,9 @@ class Suite:
         ]
 
         def check() -> str:
-            _, out, _ = edge.kubectl(self.kube, *listing)
+            code, out, err = edge.kubectl_text(self.kube, *listing)
+            if code:
+                return f"its Application can't be read: {hub.last_line(err)}"
             return "its Application is still there" if "/culvert-" in out else ""
 
         problem = self.nudged(check, CLOSE_DEADLINE)
@@ -445,37 +471,16 @@ class Suite:
         return code == 0, hub.last_line(err) or f"namespace {steps.NAMESPACE} removed"
 
 
-def deploy_values(
-    argv: list[str], env: dict[str, str] | None = None
-) -> tuple[int, str, str]:
-    """Run one `dfe-ops deploy-values` command."""
-    done = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        env=env,
-    )
-    return done.returncode, done.stdout, done.stderr
-
-
 def run(args: argparse.Namespace) -> int:
     """Run the suite and return 0 only when every row held."""
     store = Datastore.from_env(os.environ)
-    repo = DeployRepo(shlex.split(args.deploy_values), deploy_values)
+    repo = DeployRepo(shlex.split(args.deploy_values))
     suite = Suite(args, repo, store)
     print(f"  edgestream run {suite.run_id}", file=sys.stderr)
     try:
         suite.prove()
-    except (
-        DeployRepoError,
-        hub.ApplianceError,
-        steps.SuiteError,
-        RuntimeError,
-        OSError,
-    ) as exc:
+    # Datastore.query raises the first three and a values file that is no YAML the last.
+    except (RuntimeError, OSError, ValueError, YAMLError) as exc:
         suite.row("run", (False, source_steps.failure_line(exc)))
     finally:
         suite.close()

@@ -12,7 +12,6 @@ python3 -m pytest scripts/tests/test_required_values.py -q
 """
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -53,7 +52,7 @@ def test_each_appset_carries_the_source_and_hands_it_every_fact(name: str) -> No
     assert len(sources) == SOURCES[name]
     for source in sources:
         assert "ignoreMissingValueFiles" not in source["helm"]
-        # Helm refuses a release name past 53, and Argo CD would use the Application's
+        # Helm refuses a release name past 53 and Argo CD would use the Application's
         assert source["helm"]["releaseName"] == "required-values"
         handed = dict(
             re.findall(
@@ -64,30 +63,33 @@ def test_each_appset_carries_the_source_and_hands_it_every_fact(name: str) -> No
         assert handed == {fact: fact for fact in FACTS}
 
 
+# The appsets that read a profile's required files: apps for the engine's topic partitions.
+@pytest.mark.parametrize("name", ["apps", "data"])
 @pytest.mark.parametrize(
     "path", sorted(PROFILES.glob("profile-*.yaml")), ids=lambda p: p.stem
 )
-def test_layer2_data_names_each_file_its_profile_requires(path: Path) -> None:
+def test_an_appset_names_each_file_its_profile_requires(path: Path, name: str) -> None:
     profile = path.stem.removeprefix("profile-")
     required = yaml.safe_load(path.read_text(encoding="utf-8"))["requiredFiles"]
     assert upgrade.required_files(profile) == required
-    (source,) = _required_sources("data")
+    (source,) = _required_sources(name)
     named = [
         file
         for entry in source["helm"]["valueFiles"]
         for file in re.findall(
-            rf'"dfe\.hyperi\.io/profile"\) "{profile}" }}}}\$values/([^{{]+){{{{',
+            r'if eq \(index \.metadata\.annotations "dfe\.hyperi\.io/profile"\) '
+            rf'"{profile}" }}}}\$values/([^{{]+){{{{',
             entry,
         )
     ]
     assert named == required
 
 
+@pytest.mark.requires_tool("helm")
 @pytest.mark.parametrize("blank", [None, *FACTS])
 def test_the_chart_emits_nothing_and_names_a_blank_fact(blank: str | None) -> None:
-    if shutil.which("helm") is None:
-        pytest.skip("helm is not on PATH")
-    facts = {fact: "x" for fact in FACTS if fact != blank}
+    # An annotation the cluster secret lacks reaches the chart as an empty string.
+    facts = {fact: "" if fact == blank else "x" for fact in FACTS}
     done = subprocess.run(
         ["helm", "template", "x", str(CHART), "-f", "-"],
         input=yaml.safe_dump({"facts": facts}),

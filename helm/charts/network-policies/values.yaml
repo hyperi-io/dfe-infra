@@ -99,7 +99,7 @@ documentdbAccess:
     - dfe-hyperdx   # mongodb.uri in argocd/values/apps/dfe-hyperdx/values.yaml
 
 # Who reaches the Redpanda operator's brokers. They replicate over plaintext RPC and serve the
-# admin API over HTTP, so they leave data-ingress-policy and take their whole ingress from
+# admin API over HTTP so they leave data-ingress-policy and take their whole ingress from
 # redpanda-ingress.yaml. Null puts them back under it.
 redpandaAccess:
   # appsets/layer2-data.yaml deploys the kafka chart here.
@@ -113,6 +113,11 @@ redpandaAccess:
     - { port: 9093, protocol: TCP }
   # The admin API, for the operator.
   operatorPorts:
+    - { port: 9644, protocol: TCP }
+  # Broker to broker: RPC, the Kafka clients inside the HTTP proxy and schema registry, and the admin API for rpk and the operator's sidecar.
+  peerPorts:
+    - { port: 33145, protocol: TCP }
+    - { port: 9093, protocol: TCP }
     - { port: 9644, protocol: TCP }
 
 # Envoy Gateway namespace (source of ingress traffic)
@@ -144,7 +149,8 @@ kedaShimPort: 8080
 # the collector scrapes /metrics back in. Without the ingress half every DFE
 # scrape target reports up=0 while pushed metrics keep arriving, so the gap
 # looks like a slow endpoint rather than a blocked one.
-otelNamespace: otel
+telemetry:
+  collectorNamespace: otel
 otelPort: 4317
 # The collector's OTLP/HTTP port, for the apps that push OTLP over HTTP
 # (dfe-engine, dfe-ui and dfe-hyperdx).

@@ -238,7 +238,7 @@ class _Page:
                 f"{self.ui}{self.landings.get(self.filled['Password'], '/login')}"
             )
         elif label == "Set password":
-            # The button is a spinner until the change lands, and its name goes at once.
+            # The button is a spinner until the change lands and its name goes at once.
             self.changing = True
         elif label == "Continue":
             # Continuing past the review ends the session.

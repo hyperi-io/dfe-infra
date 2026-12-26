@@ -12,7 +12,6 @@ The chart writes configs.cm into argocd-cm unchanged, so the ConfigMap is built 
 with no cluster. The engine cases skip where the argocd CLI is absent.
 """
 
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -73,7 +72,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
     return done.stdout
 
 
-@pytest.mark.skipif(shutil.which("argocd") is None, reason="argocd is not installed")
+@pytest.mark.requires_tool("argocd")
 @pytest.mark.parametrize(
     ("kind", "conditions", "want"),
     [
@@ -81,13 +80,14 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
         ("Redpanda", [{"type": "Ready", "status": "False"}], "Progressing"),
         ("Redpanda", [{"type": "LicenseValid", "status": "True"}], "Progressing"),
         ("Redpanda", [{"type": "Ready", "status": "True"}], "Progressing"),
+        ("Redpanda", [{"type": "Healthy", "status": "True"}], "Progressing"),
         (
             "Redpanda",
             [
                 {"type": "Ready", "status": "True"},
                 {"type": "Healthy", "status": "False"},
             ],
-            "Progressing",
+            "Degraded",
         ),
         (
             "Redpanda",
@@ -102,7 +102,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
         ("User", [{"type": "Synced", "status": "True"}], "Healthy"),
     ],
 )
-def test_a_redpanda_resource_is_healthy_once_its_operator_says_so(
+def test_a_redpanda_resource_takes_its_health_from_its_operator(
     kind: str, conditions: list[dict] | None, want: str, tmp_path: Path
 ) -> None:
     said = [{**c, "message": "as the operator put it"} for c in conditions or []]

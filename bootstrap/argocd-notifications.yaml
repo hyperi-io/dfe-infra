@@ -24,6 +24,7 @@ notifications:
         send: [deploy-problem]
         when: any(app.status?.conditions ?? [], {.type == 'ComparisonError' and .lastTransitionTime != nil and time.Now().Sub(time.Parse(.lastTransitionTime)).Minutes() >= 10})
   templates:
+    # An error message can quote a value from the render so the notice links to Argo CD for it.
     template.deploy-problem: |
       webhook:
         deploy:
@@ -31,19 +32,17 @@ notifications:
           body: |
             {{- $status := .app.status | default dict }}
             {{- $operation := $status.operationState | default dict }}
-            {{- $errors := list }}
-            {{- range $status.conditions }}{{ $errors = append $errors (printf "%s: %s" .type .message) }}{{ end }}
             {{- $health := dig "health" "status" "Unknown" $status }}
             {{- $sync := dig "sync" "status" "Unknown" $status }}
             {{- $phase := dig "phase" "none" $operation }}
+            {{- $revision := dig "sync" "revisions" list $status | join ", " | default (dig "sync" "revision" "" $status) | default "unknown" }}
             {{- $link := printf "%s/applications/%s/%s" .context.argocdUrl .app.metadata.namespace .app.metadata.name }}
             {{- dict
-              "text" (printf "%s needs attention: health %s, sync %s, last sync %s. %s" .app.metadata.name $health $sync $phase $link)
+              "text" (printf "%s needs attention: health %s, sync %s, last sync %s, revision %s. %s" .app.metadata.name $health $sync $phase $revision $link)
               "app" .app.metadata.name
               "health" $health
               "sync" $sync
               "lastSync" $phase
-              "message" (dig "message" "" $operation)
-              "errors" $errors
+              "revision" $revision
               "url" $link
             | toJson }}

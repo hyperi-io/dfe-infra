@@ -23,6 +23,8 @@ The URL is https and Node trusts the in-cluster CA, or plain http with inCluster
 Needs `helm` on PATH and the scalo-service library (_weave.library).
 """
 
+import pytest
+
 from _gate import effective_env
 from _weave import render_app
 
@@ -34,15 +36,14 @@ def _internal_api_url(namespace: str, env: str, overlay: dict | None = None) -> 
     return effective_env(docs, "Deployment/dfe-ui")["INTERNAL_API_URL"]
 
 
-def test_the_engine_is_found_in_the_release_namespace_not_one_built_from_env() -> None:
-    assert _internal_api_url("dfe-local", "test") == (
-        "https://dfe-engine.dfe-local.svc.cluster.local:8000"
-    )
-
-
-def test_a_namespace_matching_the_env_convention_still_resolves() -> None:
-    assert _internal_api_url("dfe-prod", "prod") == (
-        "https://dfe-engine.dfe-prod.svc.cluster.local:8000"
+@pytest.mark.parametrize(
+    ("namespace", "env"), [("dfe-local", "test"), ("dfe-prod", "prod")]
+)
+def test_the_engine_is_found_in_the_release_namespace_not_one_built_from_env(
+    namespace: str, env: str
+) -> None:
+    assert _internal_api_url(namespace, env) == (
+        f"https://dfe-engine.{namespace}.svc.cluster.local:8000"
     )
 
 
@@ -63,12 +64,17 @@ def test_config_internal_api_url_names_an_engine_elsewhere() -> None:
 def test_the_ui_trusts_the_in_cluster_ca_for_the_engine() -> None:
     docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local")
     env = effective_env(docs, "Deployment/dfe-ui")
-    assert (
-        env["INTERNAL_API_URL"] == "https://dfe-engine.dfe-local.svc.cluster.local:8000"
-    )
     assert env["NODE_EXTRA_CA_CERTS"] == "/etc/dfe-tls/ca.crt"
     cert = next(d for d in docs if d["kind"] == "Certificate")
     assert cert["spec"]["secretName"] == "dfe-ui-tls"
+    pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    (volume,) = [v["secret"] for v in pod["volumes"] if v["name"] == "dfe-tls"]
+    assert volume["secretName"] == "dfe-ui-tls"
+    assert volume["items"] == [{"key": "ca.crt", "path": "ca.crt"}], "never the key"
+    for container in [*pod["initContainers"], *pod["containers"]]:
+        paths = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
+        if container["name"] != "wait-for-engine":
+            assert paths["dfe-tls"] == "/etc/dfe-tls", container["name"]
 
 
 def test_without_the_engine_hop_no_ca_is_named_and_no_cert_is_issued() -> None:

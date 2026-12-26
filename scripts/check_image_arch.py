@@ -97,6 +97,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import registry_pins
+import yaml_subset
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -474,8 +475,8 @@ def values_image_ref(values: dict, path: tuple[str, ...]) -> str:
 
 
 def _parsed(path: Path) -> dict:
-    """A chart file read with the one nested-YAML reader the stack tooling shares."""
-    return dfe_stack.parse_simple_yaml(path.read_text(encoding="utf-8"))
+    """A chart's values.yaml or Chart.yaml as nested dicts."""
+    return yaml_subset.values_tree(path.read_text(encoding="utf-8"))
 
 
 # One CHART_DEFAULT_IMAGES entry with its name: (name, subchart, values path,

@@ -6,6 +6,9 @@ metadata:
   name: {{ include "dfe-common.fullname" . }}
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # The broker password and the OIDC client secret are env, read only at start.
+    secret.reloader.stakater.com/auto: "true"
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:

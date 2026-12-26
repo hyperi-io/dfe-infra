@@ -63,7 +63,7 @@ import argocd_release  # noqa: E402
 import check_platform  # noqa: E402
 
 # Answers every cluster read `dfe-ops preflight` makes of a healthy cluster.
-from test_strimzi_stored_versions import _cluster  # noqa: E402
+from test_strimzi_stored_versions import _cluster, json_reader  # noqa: E402
 
 FIXTURE = """\
 current: "test-stack"
@@ -239,6 +239,7 @@ def _preflight(versions: Path, minor: str, *argv: str) -> tuple[int, str]:
     with (
         mock.patch.object(dfeops, "REPO_ROOT", versions.parent),
         mock.patch.object(dfeops, "_run_text", run_text),
+        mock.patch.object(dfeops, "_kubectl_json", json_reader(run_text)),
         mock.patch.object(argocd_release, "read", return_value=(False, "no release")),
         mock.patch.object(
             urllib.request, "urlopen", side_effect=urllib.error.URLError("offline")
@@ -782,6 +783,23 @@ def test_preflight_reads_the_leaf_an_api_server_serves() -> None:
         "a closed port reads nothing",
         dfeops._leaf_pem("https://127.0.0.1:1", timeout=1) == "",
     )
+
+
+def test_a_cluster_that_never_answers_is_an_error_not_a_hang() -> None:
+    seen = []
+
+    def stall(_args, *, timeout=None, check=False):
+        seen.append(timeout)
+        raise subprocess.TimeoutExpired("kubectl", timeout)
+
+    with (
+        _fixture() as versions,
+        mock.patch.object(check_platform, "run_kubectl", stall),
+    ):
+        rc, _, err = _run(versions)
+    expect("a stalled read exits 1", rc == 1, f"got {rc}: {err}")
+    expect("and says so", "could not read the cluster version" in err, err)
+    expect("the read had a limit", seen == [check_platform.READ_TIMEOUT], str(seen))
 
 
 def main() -> int:

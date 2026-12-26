@@ -14,7 +14,6 @@ and no chart download. The engine cases skip where the argocd CLI is absent.
 """
 
 import json
-import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -32,9 +31,7 @@ TRIGGERS = ("on-health-degraded", "on-sync-failed", "on-comparison-error")
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import render_dial  # noqa: E402
 
-needs_argocd = pytest.mark.skipif(
-    shutil.which("argocd") is None, reason="argocd is not installed"
-)
+needs_argocd = pytest.mark.requires_tool("argocd")
 
 
 def _finished(minutes_ago: int) -> str:
@@ -43,10 +40,18 @@ def _finished(minutes_ago: int) -> str:
 
 
 def _status(
-    health: str, sync: str, phase: str = "", minutes_ago: int = 60, error: str = ""
+    health: str,
+    sync: str,
+    phase: str = "",
+    minutes_ago: int = 60,
+    error: str = "",
+    at: dict | None = None,
 ) -> dict:
     """An Application status whose sync, or whose error, dates from minutes_ago."""
-    status: dict = {"health": {"status": health}, "sync": {"status": sync}}
+    status: dict = {
+        "health": {"status": health},
+        "sync": {"status": sync, **(at or {})},
+    }
     if phase:
         status["operationState"] = {"phase": phase, "message": 'job "a" said no'}
         if phase != "Running":
@@ -66,14 +71,20 @@ def _status(
 CASES = {
     "healthy": (partial(_status, "Healthy", "Synced", "Succeeded"), set()),
     "degraded": (
-        partial(_status, "Degraded", "Synced", "Succeeded"),
+        partial(_status, "Degraded", "Synced", "Succeeded", at={"revision": "a1b2"}),
         {"on-health-degraded"},
     ),
     "still-starting": (partial(_status, "Degraded", "Synced", "Succeeded", 13), set()),
     "mid-sync": (partial(_status, "Degraded", "OutOfSync", "Running"), set()),
     "never-synced": (partial(_status, "Degraded", "Synced"), {"on-health-degraded"}),
     "sync-failed": (
-        partial(_status, "Healthy", "OutOfSync", "Failed"),
+        partial(
+            _status,
+            "Healthy",
+            "OutOfSync",
+            "Failed",
+            at={"revisions": ["2.14.83", "a1b2"]},
+        ),
         {"on-sync-failed"},
     ),
     "cannot-render": (
@@ -115,7 +126,7 @@ def _argocd(tmp_path: Path, status: dict | None, *args: str) -> str:
     }
     if status is not None:
         app["status"] = status
-    # The CLI parses a kubeconfig before it reads the files, and dials nothing.
+    # The CLI parses a kubeconfig before it reads the files and dials nothing.
     nowhere = {
         "apiVersion": "v1",
         "kind": "Config",
@@ -172,7 +183,7 @@ def test_each_trigger_fires_only_for_its_own_problem(case: str, tmp_path: Path) 
 
 @needs_argocd
 @pytest.mark.parametrize("case", CASES)
-def test_the_message_is_json_whatever_the_app_reports(
+def test_the_message_names_the_app_its_state_and_revision_and_no_error_text(
     case: str, tmp_path: Path
 ) -> None:
     status = CASES[case][0]()
@@ -183,9 +194,17 @@ def test_the_message_is_json_whatever_the_app_reports(
     assert body["app"] == "dfe-loader"
     assert body["url"] == f"{ARGOCD_URL}/applications/argocd/dfe-loader"
     assert body["health"] == status.get("health", {}).get("status", "Unknown")
-    assert body["errors"] == [
-        f"{c['type']}: {c['message']}" for c in status.get("conditions", [])
-    ]
+    at = status.get("sync", {})
+    revision = ", ".join(at.get("revisions", [at.get("revision", "unknown")]))
+    assert body["revision"] == revision
+    for named in ("dfe-loader", body["health"], body["sync"], revision, body["url"]):
+        assert named in body["text"]
+    # A render error can quote a value and whoever reads the channel would see it.
+    said = [c["message"] for c in status.get("conditions", [])]
+    if "operationState" in status:
+        said.append(status["operationState"]["message"])
+    sent = json.dumps(body)
+    assert not [text for text in said if json.dumps(text)[1:-1] in sent]
 
 
 def _dial(environment: str, backend: str, ref: str) -> dict[str, object]:
@@ -201,6 +220,9 @@ def _dial(environment: str, backend: str, ref: str) -> dict[str, object]:
     [
         ("prod", "aws-sm", "", "tells nobody"),
         ("prod", "openbao", "", "tells nobody"),
+        # Blank lets stack-deploy choose so the refusal has to offer none.
+        ("prod", "", "", "or set secrets.backend none"),
+        ("prod", "", "notify/deploy", None),
         ("prod", "openbao", "notify/deploy", None),
         ("prod", "none", "", None),
         ("test", "openbao", "", None),
@@ -221,3 +243,6 @@ def test_the_dial_refuses_a_silent_production_and_a_webhook_with_no_store(
 def test_the_dial_names_the_env_key_bootstrap_reads() -> None:
     updates = render_dial._env_updates(_dial("test", "openbao", "notify/deploy"))
     assert updates["DFE_NOTIFICATIONS_WEBHOOK_REF"] == "notify/deploy"
+    # Blanked in the dial, it has to go from an env file an earlier render wrote.
+    updates = render_dial._env_updates(_dial("test", "openbao", ""))
+    assert updates["DFE_NOTIFICATIONS_WEBHOOK_REF"] == ""

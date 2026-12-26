@@ -1554,10 +1554,10 @@ def _configmap(*links: probe.AdminLink) -> dict:
 def _cluster(
     monkeypatch: pytest.MonkeyPatch,
     configmap: dict | None,
-    gateways: list[dict] | None = None,
+    gateways: list[dict] | str | None = None,
     self_ranges: str | None = "",
 ) -> None:
-    """A cluster carrying `configmap` (None: absent), Gateways holding `gateways`,
+    """A cluster carrying `configmap` (None: absent), Gateways holding `gateways` (a string: that error),
     and a cluster secret whose self-ranges annotation is `self_ranges` (None: unreadable)."""
 
     def kubectl_json(kube: list[str], *argv: str) -> tuple[dict, str]:
@@ -1569,6 +1569,8 @@ def _cluster(
                 )
             return configmap, ""
         if "gateway" in argv:
+            if isinstance(gateways, str):
+                return {}, gateways
             return {"items": gateways or []}, ""
         if "secret" in argv and probe.CLUSTER_SECRET_NAME in argv:
             if self_ranges is None:
@@ -1632,6 +1634,15 @@ def test_no_gateway_address_skips_every_ui(monkeypatch: pytest.MonkeyPatch) -> N
     checks = probe.admin_ui_checks([], "dfe-local")
     assert [c.verdict for c in checks] == [probe.SKIP, probe.SKIP]
     assert all("no Gateway holds an address" in c.evidence for c in checks)
+
+
+def test_expected_fail_an_unreadable_gateway_list_fails_the_verb(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Read as no address, it would skip every check from outside selfRanges."""
+    _cluster(monkeypatch, _configmap(ARGO), "gateways is forbidden", SELF_RANGES)
+    assert probe.cmd_admin_probe(_admin_args(source="192.0.2.50")) == 1
+    assert "cannot list the Gateways: gateways is forbidden" in capsys.readouterr().err
 
 
 def test_a_gateway_this_machine_cannot_reach_skips_every_ui(

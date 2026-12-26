@@ -1,5 +1,5 @@
 {{- define "dfe-extras.ui.envList" -}}
-{{- $tls := include "dfe-extras.inClusterTls" (dict "ctx" . "hop" "engine") -}}
+{{- $tls := include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine") -}}
 - name: INTERNAL_API_URL
   value: {{ .Values.config.internalApiUrl | default (printf "%s://dfe-engine.%s.svc.cluster.local:8000" (ternary "https" "http" (eq $tls "true")) .Release.Namespace) | quote }}
 {{- if $tls }}

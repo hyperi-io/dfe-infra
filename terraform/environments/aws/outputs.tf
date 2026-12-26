@@ -96,11 +96,6 @@ output "DFE_KAFKA_CREDENTIAL_REF" {
   value       = local.managed_kafka.credential_ref
 }
 
-output "DFE_KAFKA_BOOTSTRAP_ROLE_ARN" {
-  description = "The role the in-cluster bootstrap Job runs as, already associated with its service account. The chart renders the Job; this root minted what it authenticates with."
-  value       = local.managed_kafka.bootstrap_role_arn
-}
-
 output "DFE_KAFKA_MESSAGE_MAX_BYTES" {
   description = "The dial's message_max_bytes for the selected managed body, as a string. Bootstrap reads it into the Argo cluster secret's dfe.hyperi.io/kafka_message_max_bytes annotation, which layer2-apps.yaml carries into the dfe-engine chart's kafka.messageMaxBytes, so every topic the engine creates takes the size the clients carry rather than the provider's default. Empty on an in-cluster broker, where the engine keeps its own default."
   value = (
@@ -122,10 +117,6 @@ output "DFE_KAFKA_RETENTION_MS" {
 output "DFE_KAFKA_TLS_POLICY" {
   description = "The MSK cluster's tls.security.policy, empty on Express brokers, on a Standard cluster with none set and on every other provider. Bootstrap turns it into the Argo cluster secret's dfe.hyperi.io/kafka_tls12 annotation: an empty or TLS 1.2 policy on msk gives every Kafka client a TLS 1.2 exception."
   value       = var.kafka.provider == "msk" ? try(coalesce(var.kafka.msk.tls_security_policy), "") : ""
-}
-
-output "DFE_OTEL_ENDPOINT" {
-  value = var.endpoints.otel_endpoint
 }
 
 output "DFE_TELEMETRY_SINK" {
@@ -206,11 +197,6 @@ output "DFE_POD_CIDR" {
 output "DFE_SERVICE_CIDR" {
   description = "The range EKS hands Service addresses out of. Bootstrap reads it into the Argo cluster secret's dfe.hyperi.io/service_cidr annotation, which layer2-platform.yaml turns into network-policies' networkModel.serviceCIDR."
   value       = module.cluster.service_cidr
-}
-
-output "DFE_WORKLOAD_IDENTITY_ANNOTATIONS" {
-  description = "Empty on this cloud. EKS Pod Identity binds a role to a service account from OUTSIDE the cluster, so no service account carries an annotation -- unlike IRSA, Workload Identity Federation and Entra Workload ID, which all need one."
-  value       = "{}"
 }
 
 output "DFE_SECRETS_BACKEND" {

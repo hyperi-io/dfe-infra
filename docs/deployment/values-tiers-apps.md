@@ -10,13 +10,14 @@ The tier profiles and per-app files in `argocd/values/` carry a pointer here and
 - Slim turns pressure off. With no broker the composite's `kafka_lag` term has nothing to measure, so the CPU scaler is the signal. Per-container kubelet stats are the cardinality cost the tier avoids.
 - Slim and mesh set `routes.kafbat.enabled: false`. The Kafbat HTTPRoute lives in the `kafka` namespace, which they never create, and left on `envoy-gateway-config` stays OutOfSync on `namespaces "kafka" not found`.
 - Single renders a plain broker StatefulSet (`templates/kafka-single.yaml`) and mirrors ClickHouse single, so it needs no Kafka operator. The Strimzi path and its operator exist at scale (`layer-scale.yaml`).
-- Pressure stays on wherever a broker exists, because `kafka_lag` measures the backlog the CPU trigger misses on an I/O-bound loader. A group assigns one consumer per partition, so single's KEDA ceiling matches the engine's default of 3 partitions a topic, and `kafka.sizing` is pinned to it. Scale's defaults would give a one-broker deployment partitions no consumer can reach.
+- Pressure stays on wherever a broker exists, because `kafka_lag` measures the backlog the CPU trigger misses on an I/O-bound loader. A group assigns one consumer per partition so single's KEDA ceiling matches the engine's default of 3 partitions a topic and `kafka.sizing` is pinned to it. Scale's defaults would give a one-broker deployment partitions no consumer can reach.
 
 ## Scale and mesh profiles
 
 - Scale's KEDA ceiling is a divisor of the partition count. Ten replicas over twelve partitions leave two consumers with two partitions each, and the busy pair sets the group's lag while the rest idle.
 - Scale and mesh override `clickhouse.host`, because the single-mode Service does not exist in cluster mode. The operator emits a headless Service and no other, `<clickhouse.name>-clickhouse-headless`. Round-robin across it is correct because the engine creates ReplicatedMergeTree tables `ON CLUSTER`, so every node carries the table. It is not safe with unreplicated tables, which silently split rows across replicas.
-- Scale overrides `kafka.bootstrapServers` because Strimzi names its bootstrap `<cluster>-kafka-bootstrap`. Partitions come from the kafka chart (`kafka.sizing`: broker count, KEDA ceiling, per-partition throughput) and set `num.partitions`. The engine creates each source's `_land` and `_load` topics with `kafka.topicPartitions` partitions, the same count, so every loader replica has one to read. A deploy repo that changes `kafka.sizing` changes both. The topics take `kafka.topicReplicationFactor` replicas, so losing a broker loses no records.
+- Scale overrides `kafka.bootstrapServers` because Strimzi names its bootstrap `<cluster>-kafka-bootstrap`.
+- Partitions come from the kafka chart (`kafka.sizing`: broker count, KEDA ceiling, per-partition throughput) and set `num.partitions`. The engine creates each source's `_land` and `_load` topics with `kafka.topicPartitions` partitions, the same count so every loader replica has one to read. `resolve_sizing.py` writes both and a deploy repo that sets `kafka.sizing` by hand sets `kafka.topicPartitions` with it. The topics take `kafka.topicReplicationFactor` replicas.
 - Kubelet series grow with the node count, so measure before widening `metricGroups`.
 - Mesh is HA on the gRPC transport with no Kafka. Replicas and KEDA floors are scale's and the memory is not. On scale the broker holds records between stages. On mesh every stage holds what the next has not taken, and the receiver spends most of its memory on its buffer. Pressure stays on because the buffer-depth and memory terms carry the backlog that `kafka_lag` carries elsewhere. Replicas share load through the Service, so no partition count bounds the ceiling.
 
@@ -31,7 +32,7 @@ The memory figure is stated and not left to the app's auto-detect, which takes 8
 ## Per-app notes
 
 - `apps/_common.yaml` is the wiring every thin chart takes, layered after the cloud and profile files and before the component's directory. A key one component sets differently goes in that component's directory. The keys are the ones the scalo-service library reads (its README, "Values").
-- dfe-engine, its hunt runner and keda shim, culvert, dfe-ui and HyperDX export OTLP over HTTP, so they take the collector's HTTP port (4318) and not 4317.
+- dfe-engine, its hunt runner and keda shim, culvert, dfe-ui and HyperDX export OTLP over HTTP so they take the collector's HTTP port (4318) and not 4317.
 - dfe-loader uses `protocol: http`, because the pinned ClickHouse client has no TCP row fetch and schema queries stall on 9000. The key is `protocol`, and `transport` is ignored.
 - dfe-fetcher runs one pod per fetcher config, since N replicas of one config poll the same source N times. Its cursor is on a claim, or in the pod on slim ([the fetcher's cursor](#the-fetchers-cursor)).
 - dfe-archiver writes a `file://` destination to `archive.localPath` on a read-only root filesystem, so a writable directory mounts there on every cloud. `archive` is empty in the file because the cloud file or the overlay sets `localPath`, and a default here would beat it.
@@ -42,11 +43,11 @@ The memory figure is stated and not left to the app's auto-detect, which takes 8
 
 The cursor is how far dfe-fetcher has read each source. With no cursor it reads the last `config.cursor.default_window_hours` (1 by default) and skips anything older. So a source two hours behind loses an hour of data.
 
-- On single, scale and mesh each fetcher config keeps its cursor on its own 1 GiB claim, `<fullnameOverride>-cursor`. `writablePaths.cursor.persistence.size` and `.storageClass` change it. The claim is ReadWriteOnce, so the old pod stops before the new one starts.
+- On single, scale and mesh each fetcher config keeps its cursor on its own 1 GiB claim, `<fullnameOverride>-cursor`. `writablePaths.cursor.persistence.size` and `.storageClass` change it. The Deployment's strategy is `Recreate` so two pods never poll one source.
 - On slim the cursor is in the pod, because the cluster may have no StorageClass. A replaced pod loses it. Where there is a StorageClass, set `writablePaths.cursor.persistence.enabled: true` in the fetcher's values file.
 - `dfe_fetcher_cursor_cold_start_total{source}` counts each start with no cursor. A rise on a source that has run before means its cursor was lost.
-- `config.cursor.on_missing_cursor: refuse` stops a source that has no cursor rather than skipping data. A new source never starts under it, so set it once the source has run.
-- Deleting a source deletes its Application, and the claim goes with it. Turning the claim off or renaming the fetcher leaves the old claim and the Application OutOfSync until you delete the claim.
+- `config.cursor.on_missing_cursor: refuse` stops a source that has no cursor rather than skipping data. A new source never starts under it so set it once the source has run.
+- Deleting a source deletes its Application and the claim goes with it. Turning the claim off or renaming the fetcher leaves the old claim and the Application OutOfSync until you delete the claim.
 
 ## Fragments and culvert
 

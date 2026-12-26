@@ -40,13 +40,17 @@ kafka:
     acceptLicense: true
 ```
 
-The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). A test on kind with three workers runs records through that cluster. It's had no load test, so test it at your target size before you rely on it. Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA, and its CA reaches the app namespace as `kafka.tls.caSecretName`.
+The `single` profile then runs one Redpanda broker as a plain StatefulSet, with no operator. The `scale` profile runs a multi-broker cluster through the Redpanda operator and broker versions `versions.yaml` pins (`operators.redpanda-operator`, `services.redpanda-version`). It's had no load test so test it at your target size before you rely on it.
+
+Bootstrap copies the provider onto the cluster secret's `dfe.hyperi.io/kafka-provider` label, which is what installs the operator. The data and apps appsets then point every app at the cluster's Kafka listener, `dfe-kafka.strimzi.svc.cluster.local:9093`, over SASL_SSL. Its certificate is ECDSA P-384 from the internal CA and its CA reaches the app namespace as `kafka.tls.caSecretName`.
 
 The cluster has no external Service, so its listeners answer inside the cluster only.
 
-On `scale` each broker runs on a node of its own, so three brokers need three nodes they can schedule on.
+On `scale` each broker runs on a node of its own so three brokers need three nodes they can schedule on.
 
-The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace doesn't admit it. Its one job is to raise the node's `fs.aio-max-nr`. A broker starts on the kernel default of 65536 and has full network capacity on up to 5 cores, and the chart gives it 2. With more cores, or on a node that runs other things using async I/O, set it to 1048576 on the node. The broker logs `not have enough AIO capacity` when it runs short.
+The `scale` broker runs without Redpanda's tuning container, because that container is privileged and the namespace doesn't admit it. Its one job is to raise the node's `fs.aio-max-nr`. A broker starts on the kernel default of 65536, which gives full network capacity on up to 5 cores. The chart's `kafka.resources.limits.cpu` is 2.
+
+With more cores, or on a node that runs other things using async I/O, set it to 1048576 on the node. The broker logs `not have enough AIO capacity` when it runs short.
 
 ## How it differs from Strimzi
 

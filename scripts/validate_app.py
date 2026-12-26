@@ -24,14 +24,13 @@ Computed-style / layout checks (chrome-at-top, exact palette hex, chromeless emb
 need a real browser -- that is the JS Playwright suite (P4), not this. This gives
 a fast, dependency-free, reusable gate that CI and a dev can both run.
 
-    python3 scripts/validate_app.py                         # defaults :8080 / :8000
-    python3 scripts/validate_app.py --app-url http://localhost:8080
+    python3 scripts/validate_app.py                         # https://localhost:8080
+    python3 scripts/validate_app.py --app-url https://search.example.com
     python3 scripts/validate_app.py --expect-theme dfe --timeout 120
 """
 
-from __future__ import annotations
-
 import argparse
+import ssl
 import sys
 import time
 import urllib.error
@@ -40,12 +39,17 @@ import urllib.request
 # Deterministic poll: we block on the artifact (a 2xx), not a guessed sleep.
 POLL_SECONDS = 3
 
+# The app serves a certificate from the cluster's own CA, which this host doesn't hold.
+UNVERIFIED = ssl.create_default_context()
+UNVERIFIED.check_hostname = False
+UNVERIFIED.verify_mode = ssl.CERT_NONE
+
 
 def _get(url: str, timeout: int = 10) -> tuple[int, str]:
     """GET url -> (status, body). Network/HTTP errors become (0|status, '')."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "dfe-validate"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=UNVERIFIED) as resp:
             body = resp.read().decode("utf-8", "replace")
             return resp.status, body
     except urllib.error.HTTPError as exc:
@@ -107,8 +111,7 @@ def check_fonts(app_url: str, fonts: list[str]) -> tuple[bool, str]:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Validate a running DFE app stack (HTTP).")
-    p.add_argument("--app-url", default="http://localhost:8080")
-    p.add_argument("--api-url", default="http://localhost:8000")
+    p.add_argument("--app-url", default="https://localhost:8080")
     p.add_argument(
         "--expect-theme", default="dfe", help="required NEXT_PUBLIC_THEME ('' to skip)"
     )

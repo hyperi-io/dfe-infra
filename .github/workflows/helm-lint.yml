@@ -127,6 +127,7 @@ jobs:
             scripts/dfe-weave
             scripts/check_versions_drift.py
             scripts/version_range.py
+            scripts/yaml_subset.py
             argocd/appsets/layer2-apps.yaml
             argocd/appsets/layer2-edge.yaml
             argocd/values/**
@@ -169,30 +170,6 @@ jobs:
       - name: Ruff format
         run: ruff format --check .
 
-      - name: Drift-check failure paths
-        run: python3 scripts/tests/test_check_versions_drift.py
-
-      - name: SSoT annotation + Renovate manager contract
-        run: python3 scripts/tests/test_dfe_stack.py
-
-      - name: suite.yaml reader and queries
-        run: python3 scripts/tests/test_suite_graph.py
-
-      - name: Suite drift check failure paths
-        run: python3 scripts/tests/test_check_suite_drift.py
-
-      - name: Terraform-output reader
-        run: python3 scripts/tests/test_bridge.py
-
-      - name: Namespace drift failure paths
-        run: python3 scripts/tests/test_check_namespace_drift.py
-
-      - name: Pin evidence failure paths
-        run: python3 scripts/tests/test_pin_evidence.py
-
-      - name: No chart gates a boolean dial on `with`
-        run: python3 scripts/tests/test_with_on_a_boolean.py
-
       - name: Version drift check (versions.yaml is SSoT)
         run: python3 scripts/check_versions_drift.py
 
@@ -211,6 +188,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_submodule_drift.py
+
+      - name: Install the toolbox Helm
+        uses: ./.github/actions/helm
 
       # .hyperi-ci.yaml sets which of its checks run and the values the charts render on.
       - name: Chart and manifest schemas (kubeconform)
@@ -235,21 +215,6 @@ jobs:
       # dfe-ops has no extension, so no glob elsewhere compiles it.
       - name: dfe-ops compiles
         run: python3 -m py_compile scripts/dfe-ops
-
-      - name: refresh waits for its sync and refuses a namespace-less smoke run
-        run: python3 scripts/tests/test_dfe_ops_refresh.py
-
-      - name: Readiness gate judges the deploy's own namespaces
-        run: python3 scripts/tests/test_readiness_gate.py
-
-      - name: Access summary reads the live routes and this deploy's Gateway
-        run: python3 scripts/tests/test_access_summary.py
-
-      - name: Tester IdP renders a dex that emits groups, with no secret in the values
-        run: python3 scripts/tests/test_tester_idp.py
-
-      - name: Install the toolbox Helm
-        uses: ./.github/actions/helm
 
       # Versions are the stack's own pins (versions.yaml). Each download is checked against its release's checksum.
       # gh downloads with the job token: an anonymous release-asset download from a shared runner can get a 403.
@@ -277,7 +242,6 @@ jobs:
           "${bin}/clickhouse" local --version
           "${bin}/argocd" version --client --short
 
-      # Every file under scripts/tests, including ones no step above names.
       - name: scripts/tests under pytest
         run: python3 -m pytest scripts/tests -n auto --dist worksteal -q -rs -p no:cacheprovider --durations=25
 
@@ -313,48 +277,9 @@ jobs:
           fi
           exit "$code"
 
-      - name: External-service egress derives per mode
-        run: python3 scripts/tests/test_external_egress.py
-
-      - name: Storage model renders and the cascade holds
-        run: python3 scripts/tests/test_storage_model.py
-
-      - name: Gateway OIDC and gateway egress render the working shape
-        run: python3 scripts/tests/test_gateway_oidc.py
-
       # docs/deployment/edge.md cites this as the proof of the exposure cascade.
       - name: Gateway route exposure cascade and render guards
         run: bash scripts/test-route-exposure.sh
-
-      - name: Rendered images carry the pinned digest
-        run: python3 scripts/tests/test_image_digest_pin.py
-
-      - name: A chart render is reproducible
-        run: python3 scripts/tests/test_render_stable.py
-
-      - name: The private root persists, and dfe-ops ca exports it
-        run: python3 scripts/tests/test_internal_ca.py
-
-      - name: Front-door addresses pin and the domain carries the profile
-        run: python3 scripts/tests/test_pinned_addresses.py
-
-      - name: Hunt runner reads hunts off the synced deploy repo
-        run: python3 scripts/tests/test_hunt_runner_gitsync.py
-
-      - name: Default retention reaches the engine and the schema apply
-        run: python3 scripts/tests/test_default_ttl.py
-
-      - name: App pods replace surge-first and carry a disruption budget
-        run: python3 scripts/tests/test_rollout.py
-
-      - name: Bus or direct is derived once, for every chart
-        run: python3 scripts/tests/test_transport.py
-
-      - name: Every stage pool gets the same listener, on the one profile that asks
-        run: python3 scripts/tests/test_pool_listener.py
-
-      - name: The engine is told its profile and its ui pin
-        run: python3 scripts/tests/test_engine_deployment_facts.py
 
       - name: Lint library charts via test charts
         run: |
@@ -371,7 +296,7 @@ jobs:
           for chart_dir in helm/charts/*/ helm/edge/*/; do
             if [[ -f "$chart_dir/Chart.yaml" ]]; then
               echo "==> Linting $chart_dir"
-              helm dependency update "$chart_dir" 2>/dev/null || true
+              helm dependency update "$chart_dir"
               helm lint "$chart_dir"
             fi
           done
@@ -403,14 +328,26 @@ jobs:
           path: .bats-core
           persist-credentials: false
 
+      # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
+      - name: Set up uv and the repo's Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/venv
+          enable-cache: false
+
+      # A python3 that is not the venv's would run every step below on the runner's own Python and still pass, so the version is checked first.
+      - name: Install the pinned test dependencies, hashes required
+        run: |
+          uv pip install --require-hashes -r scripts/tests/requirements-ci.txt
+          python3 -c 'import pathlib, sys; want = pathlib.Path(".python-version").read_text().strip(); have = "%d.%d" % sys.version_info[:2]; sys.exit(None if have == want else f"python3 is {have}, .python-version says {want}")'
+
       - name: Install the toolbox Helm
         uses: ./.github/actions/helm
 
-      # The bootstrap templates render through bootstrap/render_env.py, so a missing python3 fails here by name.
+      # The scripts under test import PyYAML and ruamel.yaml, as they do on an operator's machine.
       - name: Run bootstrap/tests
-        run: |
-          command -v python3
-          .bats-core/bin/bats --formatter tap bootstrap/tests/
+        run: .bats-core/bin/bats --formatter tap bootstrap/tests/
 
       - name: Shellcheck bootstrap/tests
         run: shellcheck -S warning -s bash bootstrap/tests/*.bats

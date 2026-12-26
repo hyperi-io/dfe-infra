@@ -490,29 +490,9 @@ def test_the_idp_cli_still_parses() -> None:
 
 def main() -> int:
     with standalone():
-        test_an_unset_gateway_address_leaves_the_pool_to_choose()
-        test_a_set_gateway_address_reaches_the_generated_service()
-        test_the_address_is_not_pinned_on_a_service_that_has_none()
-        test_the_address_does_not_displace_the_other_lb_fields()
-        test_an_unset_receiver_address_leaves_the_pool_to_choose()
-        test_a_set_receiver_address_reaches_the_public_service()
-        test_the_udp_door_takes_its_own_address()
-        test_the_gateway_door_renders_no_public_service_at_all()
-        test_the_cluster_secret_carries_both_addresses()
-        test_the_appsets_pass_the_addresses_to_the_charts()
-        test_the_env_contract_documents_the_new_keys()
-        test_the_metallb_pool_holds_the_pinned_addresses()
-        test_bootstrap_installs_metallb_on_prem_only()
-        test_bootstrap_applies_the_pool_only_with_both_addresses()
-        test_destroy_leaves_the_loadbalancer_provider_alone()
-        test_a_base_domain_is_tagged_with_the_profile()
-        test_an_explicit_domain_alone_wins()
-        test_an_explicit_domain_contradicting_the_base_is_refused()
-        test_no_base_domain_derives_nothing()
-        test_a_modeless_run_derives_nothing()
-        test_bootstrap_derives_the_same_domain_without_the_driver()
-        test_the_tester_idp_registers_every_profile_hostname()
-        test_the_idp_cli_still_parses()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

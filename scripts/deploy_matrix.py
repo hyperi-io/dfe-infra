@@ -87,6 +87,9 @@ POLL_SECONDS = 10
 # "multiple concurrent deploys". Empty = the default single-run prefix (mtx-*).
 INSTANCE = ""
 
+# Helm's own limit on a release name.
+RELEASE_MAX = 53
+
 
 @dataclass(frozen=True, slots=True)
 class Cell:
@@ -113,6 +116,10 @@ class Cell:
     def release(self) -> str:
         pre = f"-{INSTANCE}" if INSTANCE else ""
         return f"mtx{pre}-{self.chart}-{self.mode}{self._suffix}".replace("_", "-")
+
+    @property
+    def policies_release(self) -> str:
+        return f"{self.release}-np"
 
     @property
     def namespace(self) -> str:
@@ -252,6 +259,9 @@ def _mode_flag(cell: Cell) -> list[str]:
     # OWN namespace. The single tier makes no copy there.
     if cell.chart == "kafka":
         flags += ["--set", f"appNamespace={cell.namespace}"]
+        # A cell has no issuer for the broker's certificate so it runs the SASL_PLAINTEXT
+        # listener the acceptance dials, whatever the profile file turns on.
+        flags += ["--set", "kafka.tls.bootstrapServers="]
     return flags
 
 
@@ -341,7 +351,7 @@ def apply_policies(cell: Cell) -> tuple[bool, str]:
         "helm",
         "upgrade",
         "--install",
-        f"{cell.release}-policies",
+        cell.policies_release,
         str(CHARTS / "network-policies"),
         "--namespace",
         cell.namespace,
@@ -456,7 +466,8 @@ def wait_ready(cell: Cell) -> tuple[bool, str]:
     while waited < deadline:
         proc = _run(["kubectl", "get", "pods", "-n", cell.namespace, "--no-headers"])
         lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-        names = " ".join(ln.split()[0] for ln in lines)
+        # A finished Job proves no workload is up: dfe-kafka-topics matches "kafka".
+        names = " ".join(ln.split()[0] for ln in lines if "Completed" not in ln.split())
         present = all(w in names for w in required)
         if lines and present and all(_pod_ready(ln) for ln in lines):
             return True, ""
@@ -831,6 +842,12 @@ def main() -> int:
     if not cells:
         print("No matrix cells match the filters.", file=sys.stderr)
         return 2
+    longest = max((c.policies_release for c in cells), key=len)
+    if len(longest) > RELEASE_MAX:
+        p.error(
+            f"--instance {INSTANCE} makes the release {longest}, {len(longest)} characters, and "
+            f"helm takes {RELEASE_MAX}"
+        )
 
     mode_label = "APPLY (live)" if args.apply else "dry-run (render only)"
     rounds = max(1, args.repeat)

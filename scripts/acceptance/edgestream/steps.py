@@ -24,8 +24,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from kubectl_cli import kubectl_json
+
 from acceptance.clients import Datastore, table_ref
-from acceptance.edge.steps import kubectl, kubectl_json
+from acceptance.edge.steps import kubectl
 from acceptance.edgestream import hub, overlay
 from acceptance.source import edgestream
 from acceptance.source import steps as source_steps
@@ -48,11 +50,11 @@ DFE_OPS = Path(__file__).resolve().parents[2] / "dfe-ops"
 LISTENING = re.compile(r"127\.0\.0\.1:(\d+) reaches ")
 HUB_DEADLINE = 60.0
 HANDSHAKE_SECONDS = 15
-# The landing table, and the one the engine's edgestream-hub preset routes to.
+# The landing table and the one the engine's edgestream-hub preset routes to.
 TABLES = ("main", "edgestream-hub-syslog")
 DIAL_DEADLINE = 120.0
 LANDED_DEADLINE = 180.0
-# culvert rereads its revocations each minute, and several pods first wait on the kubelet's
+# culvert rereads its revocations each minute and several pods first wait on the kubelet's
 # refresh of the Secret that holds them.
 REVOKED_DEADLINE = 300.0
 POLL = 5.0
@@ -64,7 +66,7 @@ class SuiteError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Tunnel:
-    """The VPN an appliance dials, and what it sends to down it."""
+    """The VPN an appliance dials and what it sends to down it."""
 
     pod: str
     server: str
@@ -87,13 +89,26 @@ class Tunnel:
 def wait_until(
     check: Callable[[], str], deadline: float, interval: float = POLL
 ) -> str:
-    """Call *check* until it returns nothing or *deadline* passes, and return its last complaint."""
+    """Call *check* until it returns nothing or *deadline* passes and return its last complaint."""
     until = time.monotonic() + deadline
     while True:
         problem = check()
         if not problem or time.monotonic() >= until:
             return problem
         time.sleep(interval)
+
+
+def steady(check: Callable[[], str], times: int = 3) -> Callable[[], str]:
+    """Return *check*, passing only once it has passed *times* calls in a row."""
+    passed = 0
+
+    def steadied() -> str:
+        nonlocal passed
+        problem = check()
+        passed = 0 if problem else passed + 1
+        return problem or ("" if passed >= times else "it stopped only just now")
+
+    return steadied
 
 
 # --- the tunnel -------------------------------------------------------------------
@@ -196,7 +211,7 @@ def find_tunnel(
         in_pod(kube, pod, "printenv", f"CULVERT_{name}").strip()
         for name in ("SERVER_CN", "PUSH_ROUTES", "ALLOWED_DESTINATIONS")
     )
-    if f":{overlay.GRPC_PORT}/tcp" not in allowed:
+    if not reaches(allowed, overlay.GRPC_PORT):
         raise SuiteError(f"{pod} started before its clients could reach 6000")
     destination = destination_for(receiver, routes) if receiver else ""
     if not destination:
@@ -207,6 +222,15 @@ def find_tunnel(
         if where:
             closed[label] = (where, port)
     return Tunnel(pod, server, address, destination, receiver, closed)
+
+
+def reaches(allowed: str, port: int) -> bool:
+    """Whether culvert's allowed destinations open *port* over TCP, a bare CIDR opening every one."""
+    entries = [entry.strip() for entry in allowed.split(",") if entry.strip()]
+    return any(
+        entry.endswith(f":{port}/tcp") or not entry.endswith(("/tcp", "/udp"))
+        for entry in entries
+    )
 
 
 def in_pod(kube: list[str], pod: str, *argv: str) -> str:
@@ -222,7 +246,7 @@ def in_pod(kube: list[str], pod: str, *argv: str) -> str:
 
 
 def issue_client(kube: list[str], pod: str, name: str, protocol: str) -> str:
-    """Have culvert issue *name* a client file, and return its text."""
+    """Have culvert issue *name* a client file and return its text."""
     in_pod(kube, pod, "generate-client", "--protocol", protocol, "--name", name)
     path = (
         f"{name}/wg-split.conf"
@@ -306,7 +330,8 @@ def isolated(one: hub.Appliance, other: hub.Appliance) -> tuple[bool, str]:
         )
     if other.connects(address, CONSOLE_PORT):
         return False, f"{other.name} reached {address}:{CONSOLE_PORT}"
-    return True, f"{address}:{CONSOLE_PORT} is closed to the other appliance"
+    route = other.route(address)
+    return True, f"{address}:{CONSOLE_PORT} is closed to the other, sent by {route}"
 
 
 def killed(
@@ -337,7 +362,7 @@ def revoked(
         sent = gone.post(tunnel.ingest_url, events)
         return "the revoked appliance still sends" if sent.accepted else ""
 
-    problem = wait_until(check, REVOKED_DEADLINE)
+    problem = wait_until(steady(check), REVOKED_DEADLINE)
     if problem:
         return False, f"{problem} after {REVOKED_DEADLINE:.0f}s"
     elapsed = time.monotonic() - started
@@ -352,7 +377,7 @@ def revoked(
 
 @contextlib.contextmanager
 def bastion_hub(kube: list[str], client: str, port: int) -> Iterator[int]:
-    """Run `dfe-ops bastion hub`, and yield the local port it listens on.
+    """Run `dfe-ops bastion hub` and yield the local port it listens on.
 
     Raises:
         SuiteError: It never listened. The message is the last thing it said.
@@ -435,7 +460,7 @@ def administered(kube: list[str], appliance: hub.Appliance) -> tuple[bool, str]:
 def cut_off(
     kube: list[str], gone: hub.Appliance, kept: hub.Appliance
 ) -> tuple[bool, str]:
-    """Whether `dfe-ops bastion hub` can't reach a revoked appliance, and reaches another."""
+    """Whether `dfe-ops bastion hub` can't reach a revoked appliance and reaches another."""
     said = ""
 
     def check() -> str:

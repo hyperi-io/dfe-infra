@@ -23,8 +23,6 @@ empty otherwise, which Argo drops.
   with no releaseName at all
 - a name past the cap is its first 44 characters and 8 of its sha256, at most 53
 - two names that differ only past the cut get different release names
-- layer2-apps, which still generates culvert for a cluster the edge module does not
-  reach, hands Helm the same release name for the same Application
 - a 40-character instance renders, labelled with the release its Application names,
   with object names and label values in limits
 
@@ -45,7 +43,7 @@ from test_bounded_release_name import (
     release_names,
 )
 
-from _gate import APPSETS, CLOUDS, INSTANCE, PROFILES
+from _gate import CLOUDS, INSTANCE, PROFILES
 from _weave import appset, render_app, weave
 
 CULVERT = "culvert"
@@ -62,7 +60,7 @@ HYPHEN_AT_CUT = "customer-alpha-primary-ingest-01234-6789"
 
 def edge_app(instance: str, cluster: str = CLUSTER) -> dict:
     """The culvert Application layer2-edge generates, every field rendered by helm's engine."""
-    return generated(CULVERT, instance, cluster, source=appset(APPSETS[CULVERT]))
+    return generated(CULVERT, instance, cluster, source=appset(weave().EDGE_APPSET))
 
 
 def rendered(
@@ -76,7 +74,7 @@ def rendered(
     options: dict = {
         "instance": instance,
         "cluster": cluster,
-        "appset": source or appset(APPSETS[CULVERT]),
+        "appset": source or appset(weave().EDGE_APPSET),
     }
     return render_app(
         CULVERT, profile, cloud, overlay=INSTANCE[CULVERT][cloud], **options
@@ -86,7 +84,7 @@ def rendered(
 @pytest.fixture(scope="module")
 def unbounded(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """layer2-edge with every releaseName line dropped: the appset before the cap was handled."""
-    source = appset(APPSETS[CULVERT])
+    source = appset(weave().EDGE_APPSET)
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
     kept = [line for line in lines if not line.lstrip().startswith("releaseName: '{{")]
     assert len(lines) - len(kept) == 2, (
@@ -165,17 +163,6 @@ def test_two_names_that_differ_past_the_cut_get_different_releases() -> None:
     )
     assert first[:44] == second[:44]
     assert first != second
-
-
-@pytest.mark.parametrize("instance", [LONG, HYPHEN_AT_CUT, "e" * 26, "default"])
-def test_the_bridge_and_the_edge_module_hand_helm_the_same_release(
-    instance: str,
-) -> None:
-    """A cluster moving between them keeps the release, and its objects their instance label."""
-    bridge = generated(CULVERT, instance)
-    edge = edge_app(instance)
-    assert bridge["metadata"]["name"] == edge["metadata"]["name"]
-    assert release_names(bridge) == release_names(edge)
 
 
 @pytest.mark.parametrize("profile", PROFILES)

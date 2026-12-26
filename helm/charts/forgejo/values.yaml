@@ -3,7 +3,7 @@ component: forgejo
 env: local
 cloud: local
 
-# Forgejo image. Tag defaults to Chart.appVersion (15.0.9 LTS). Pulled from the
+# Forgejo image. Tag defaults to Chart.appVersion. Pulled from the
 # CANONICAL Forgejo registry code.forgejo.org -- NOT codeberg.org/forgejo, whose
 # container registry returns 503s under load (proven on the bare-cluster test:
 # kubelet got "503 Service Unavailable" from codeberg.org, while code.forgejo.org
@@ -52,7 +52,7 @@ deployRepo:
   seedMarker: .seeded-apps
   # The resolver's sizing, which bootstrap.sh writes into this ConfigMap and the
   # setup Job seeds under sizing/ in the repo's first commit. Each key is a file
-  # name, and a file the repo already holds stays, unless it is an empty `{}`.
+  # name and a file the repo already holds stays, unless it is an empty `{}`.
   sizingSeed:
     configMapName: dfe-deploy-repo-sizing
     mountPath: /seed/sizing

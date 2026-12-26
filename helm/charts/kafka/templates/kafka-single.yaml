@@ -69,7 +69,7 @@ spec:
               # Each listener names sasl itself: one from --kafka-addr has none and offers the client no mechanism.
               rpk redpanda config set redpanda.kafka_api '[{"name":"{{ $listener.protocol }}","address":"0.0.0.0","port":{{ $listener.port }},"authentication_method":"sasl"}]' --format json
               rpk redpanda config set redpanda.advertised_kafka_api '[{"name":"{{ $listener.protocol }}","address":"{{ $fqdn }}","port":{{ $listener.port }}}]' --format json
-              # The admin API, HTTP Proxy, Schema Registry and a lone broker's RPC take no login. rpk in this container reaches them on loopback, and nothing else needs them.
+              # The admin API, HTTP Proxy, Schema Registry and a lone broker's RPC take no login. rpk in this container reaches them on loopback and nothing else needs them.
               rpk redpanda config set redpanda.admin '[{"address":"127.0.0.1","port":9644}]' --format json
               rpk redpanda config set pandaproxy.pandaproxy_api '[{"address":"127.0.0.1","port":8082}]' --format json
               rpk redpanda config set schema_registry.schema_registry_api '[{"address":"127.0.0.1","port":8081}]' --format json
@@ -178,7 +178,7 @@ spec:
         checksum/config: {{ (include (print $.Template.BasePath "/kafka-single-config.yaml") . | fromYaml).data | toYaml | sha256sum }}
     spec:
       {{- include "dfe-common.scheduling" . | nindent 6 }}
-      # uid 1000 owns the files on every volume this tier has written, and its group reads the 0440 keypair.
+      # uid 1000 owns the files on every volume this tier has written and its group reads the 0440 keypair.
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
@@ -189,7 +189,7 @@ spec:
           image: {{ .Values.kafka.cliImage | quote }}
           command: ["/bin/sh", "/mnt/config/entrypoint.sh"]
           env:
-            # Root owns /opt/kafka in this image, so the default logs directory cannot be created.
+            # Root owns /opt/kafka in this image so the default logs directory cannot be created.
             - name: LOG_DIR
               value: /tmp/kafka-logs
             {{- if $tls }}

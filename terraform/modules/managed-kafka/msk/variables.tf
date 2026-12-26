@@ -35,6 +35,12 @@ variable "name" {
 variable "env" {
   description = "Deployment environment, for the names and descriptions that have to distinguish two deployments in one account."
   type        = string
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.env))
+    error_message = "env must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "network" {
@@ -409,6 +415,11 @@ variable "iam_path" {
   description = "IAM path for every role this module creates, or null for the default \"/\"."
   type        = string
   default     = null
+}
+
+variable "account" {
+  description = "The AWS account id, which ends the broker-log bucket's name because S3 names are global."
+  type        = string
 }
 
 variable "s3_bucket_prefix" {

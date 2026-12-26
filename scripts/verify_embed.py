@@ -12,14 +12,12 @@
 """Verify the DFE chromeless embed, from dfe-ui login to the hyperdx iframe.
 
     python3 scripts/verify_embed.py --dfeui http://localhost:3000 \
-        --hyperdx http://localhost:8080 --user dev --password dev --feature search
+        --hyperdx https://localhost:8080 --user dev --password dev --feature search
 
 Checks: login succeeds; /observe/<feature> renders an <iframe> whose src targets the
 hyperdx feature with ?embed=1; the iframed hyperdx is CHROMELESS (no AppNav); and the
 dfe-ui sidebar (the single, owning nav) is present around it. Screenshots for eyeball.
 """
-
-from __future__ import annotations
 
 import argparse
 import sys
@@ -73,7 +71,10 @@ def run(
     errors: list[str] = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1600, "height": 1000})
+        # HyperDX serves a certificate from the cluster's own CA.
+        page = browser.new_page(
+            viewport={"width": 1600, "height": 1000}, ignore_https_errors=True
+        )
         page.on(
             "console", lambda m: errors.append(m.text) if m.type == "error" else None
         )
@@ -211,7 +212,7 @@ def main() -> int:
         description="Verify the dfe-ui<->hyperdx chromeless embed."
     )
     ap.add_argument("--dfeui", default="http://localhost:3000")
-    ap.add_argument("--hyperdx", default="http://localhost:8080")
+    ap.add_argument("--hyperdx", default="https://localhost:8080")
     ap.add_argument("--user", default="dev", help="dfe-ui login (mock-backed)")
     ap.add_argument("--password", default="dev")
     ap.add_argument("--feature", default="search")

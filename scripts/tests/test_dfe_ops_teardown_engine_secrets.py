@@ -2,7 +2,7 @@
 #  Project:      dfe-infra
 #  File:         test_dfe_ops_teardown_engine_secrets.py
 #  Purpose:      Prove `dfe-ops teardown --with-terraform` force-deletes the
-#                secrets dfe-engine minted under its prefix, and on an ephemeral
+#                secrets dfe-engine minted under its prefix and on an ephemeral
 #                deployment the internal CA root external-secrets pushed, once
 #                tofu destroy succeeds, keeps them when it does not, and touches
 #                nothing outside those prefixes.
@@ -53,6 +53,7 @@ _loader.exec_module(dfeops)
 
 PREFIX = "dfe/prod/engine"
 TF_DIR = "terraform/environments/aws"
+LOCAL_TF_DIR = "terraform/environments/local"
 # The shape bridge.get_tf_outputs really answers with: name -> (value, sensitive).
 TF_OUTPUTS = {
     "DFE_CLOUD": ("aws", False),
@@ -100,8 +101,12 @@ class Calls:
     """Every command the teardown runs, in order, and none of them run for real."""
 
     def __init__(
-        self, listing: list[dict] | Exception = LISTED, destroy: int = 0
+        self,
+        listing: list[dict] | Exception = LISTED,
+        destroy: int = 0,
+        workloads: int = 0,
     ) -> None:
+        self.workloads = workloads
         self.listing = listing
         self.destroy = destroy
         self.seen: list[tuple[str, list[str]]] = []
@@ -113,7 +118,7 @@ class Calls:
 
     def stream(self, cmd: list[str], env: dict | None = None) -> int:
         self.seen.append(("run", cmd))
-        return self.destroy if cmd[0] == "tofu" else 0
+        return self.destroy if cmd[0] == "tofu" else self.workloads
 
     def aws(self, args: list[str], region: str) -> dict:
         self.seen.append(("aws", [*args, "--region", region]))
@@ -228,6 +233,31 @@ def test_the_engine_prefix_is_cleared_once_tofu_destroy_succeeds(
 
 
 @pytest.mark.parametrize(
+    ("root", "workloads", "destroyed", "want"),
+    [
+        pytest.param(TF_DIR, 3, True, 0, id="it-goes-with-the-cluster"),
+        pytest.param(TF_DIR, 4, True, 4, id="it-outlives-it"),
+        pytest.param(TF_DIR, 1, False, 1, id="destroy-sh-never-finished"),
+        # The local root's destroy leaves the cluster up, with whatever was left in it.
+        pytest.param(LOCAL_TF_DIR, 3, True, 3, id="local-its-cluster-stays"),
+        pytest.param(LOCAL_TF_DIR, 4, True, 4, id="local-a-disk"),
+        pytest.param(LOCAL_TF_DIR, 0, True, 0, id="local-nothing-left"),
+    ],
+)
+def test_a_teardown_that_left_something_still_destroys_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+    root: str,
+    workloads: int,
+    destroyed: bool,
+    want: int,
+) -> None:
+    calls = Calls(workloads=workloads)
+    got = _teardown(monkeypatch, calls, TF_OUTPUTS, "--force", "--tf-dir", root)
+    assert got == want
+    assert any(cmd[0] == "tofu" for _kind, cmd in calls.seen) is destroyed
+
+
+@pytest.mark.parametrize(
     ("outputs", "deleted"),
     [
         pytest.param(EPHEMERAL_OUTPUTS, [f"{PUSHED}/internal-ca-tls"], id="ephemeral"),
@@ -241,7 +271,7 @@ def test_an_ephemeral_teardown_clears_the_pushed_ca_root(
     outputs: dict,
     deleted: list[str],
 ) -> None:
-    """A persistent root outlives the destroy, and another deployment's name is never touched."""
+    """A persistent root outlives the destroy and another deployment's name is never touched."""
     calls = Calls()
     assert _teardown(monkeypatch, calls, outputs, "--force") == 0
     engine = [f"{PREFIX}/ch/orgs/acme", f"{PREFIX}/jwt/signing-key"]
@@ -254,7 +284,7 @@ def test_expected_fail_a_pushed_root_that_cannot_be_cleared_fails_the_teardown(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture,
 ) -> None:
-    """The engine's prefix is still cleared, and the error names the pki path, never its value."""
+    """The engine's prefix is still cleared and the error names the pki path, never its value."""
     calls = Calls()
     real = calls.aws
 
@@ -275,7 +305,7 @@ def test_expected_fail_a_pushed_root_that_cannot_be_cleared_fails_the_teardown(
 def test_expected_fail_a_failed_ephemeral_destroy_keeps_the_pushed_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The deployment is still up, and its cert-manager still signs with that root."""
+    """The deployment is still up and its cert-manager still signs with that root."""
     calls = Calls(destroy=1)
     assert _teardown(monkeypatch, calls, EPHEMERAL_OUTPUTS, "--force") == 1
     assert calls.deleted() == []
@@ -427,7 +457,11 @@ def test_expected_fail_unreadable_outputs_still_destroy_and_fail(
     calls = Calls()
     assert _teardown(monkeypatch, calls, RuntimeError("no state"), "--force") == 1
     assert [kind for kind, _cmd in calls.seen] == ["run", "run"]
-    assert "so dfe-engine's secrets will not be cleared" in capsys.readouterr().err
+    warned, _, ended = capsys.readouterr().err.partition("  FAILED: ")
+    assert "so dfe-engine's secrets will not be cleared, nor the CA key" in warned
+    # Said again once the destroy has taken the outputs that name them.
+    assert "DFE_ENGINE_SECRETS_PREFIX" in ended
+    assert "<project>/<env>/pki/" in ended
 
 
 def test_the_listing_never_reads_a_value(monkeypatch: pytest.MonkeyPatch) -> None:

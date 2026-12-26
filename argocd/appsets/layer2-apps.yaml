@@ -21,7 +21,7 @@ spec:
               revision: '{{ index .metadata.annotations "dfe.hyperi.io/config_repo_revision" }}'
               files:
                 - path: "values/*-values.yaml"
-                # layer2-edge.yaml generates culvert, and one generator owns it.
+                # layer2-edge.yaml generates culvert and one generator owns it.
                 - path: "values/culvert-*-values.yaml"
                   exclude: true
   template:
@@ -43,7 +43,6 @@ spec:
           # A service with no entry fails the render and its Application keeps its current spec.
           targetRevision: |-
             {{- $pins := dict
-                "culvert" "sha256:d4cc3c57609c7c47a7bba16b0f86e0c25b25472ec0dbc699ea602250af7a55da"
                 "dfe-archiver" "sha256:630bd41185b7a6c47539f3dca78d632235ac047524fe4089e5ad2c4e5da09f96"
                 "dfe-engine" "sha256:f39d5493fb369f5683fc02f7534fc558edf5a6f2a0eab1bc53c9140e9cfa7a6f"
                 "dfe-fetcher" "sha256:90c85c3aebbee6f4ad1c554bc5aecd30cbbc61a00946dccdc5a56617352633e3"
@@ -75,6 +74,8 @@ spec:
               - "$infra/argocd/values/apps/{{ .deploy.service }}/values.yaml"
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+              # The resolver's kafka.topicPartitions, below the deployer's files.
+              - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               # The deployer's common.yaml, below the instance file, which has the last word.
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
@@ -314,6 +315,7 @@ spec:
               - "$infra/argocd/values/apps/{{ .deploy.service }}/values.yaml"
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+              - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
             parameters:
@@ -520,12 +522,14 @@ spec:
           targetRevision: '{{ index .metadata.annotations "dfe.hyperi.io/target_revision" }}'
           path: helm/charts/required-values
           helm:
-            # Fixed, so an Application name past Helm's 53 character cap still renders.
+            # Fixed so an Application name past Helm's 53 character cap still renders.
             releaseName: required-values
             valueFiles:
               - "../../../argocd/values/common.yaml"
               - '../../../argocd/values/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '../../../argocd/values/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
+              # Each profile's requiredFiles (argocd/values/profile-*.yaml) and common.yaml again for a profile with none.
+              - '{{ if eq (index .metadata.annotations "dfe.hyperi.io/profile") "scale" }}$values/sizing/scale.data-charts.values.yaml{{ else }}../../../argocd/values/common.yaml{{ end }}'
             values: '{{ $a := .metadata.annotations }}facts: {{ dict "env" (index $a "dfe.hyperi.io/env") "cloud" (index $a "dfe.hyperi.io/cloud") "profile" (index $a "dfe.hyperi.io/profile") "domain" (index $a "dfe.hyperi.io/domain") "registry" (index $a "dfe.hyperi.io/registry") "dfe_namespace" (index $a "dfe.hyperi.io/dfe_namespace") "config_repo_url" (index $a "dfe.hyperi.io/config_repo_url") "config_repo_revision" (index $a "dfe.hyperi.io/config_repo_revision") | toJson }}'
       destination:
         server: '{{ .server }}'

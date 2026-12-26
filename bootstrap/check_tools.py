@@ -2,13 +2,13 @@
 #  Project:      dfe-infra
 #  File:         check_tools.py
 #  Purpose:      Refuse a deploy before it starts when a command bootstrap.sh
-#                or destroy.sh runs is not on PATH
+#                or destroy.sh runs is not on PATH, or python3 can't run them
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 
-"""Check that every command bootstrap.sh and destroy.sh run is on PATH.
+"""Check that every command bootstrap.sh and destroy.sh run is on PATH and this Python.
 
 A deploy that finds a tool missing halfway has already built what came before
 it, and on a cloud that is a whole cluster. bootstrap.sh runs this before its
@@ -22,13 +22,21 @@ Usage:
     python3 bootstrap/check_tools.py                # cloud from DFE_CLOUD
     python3 bootstrap/check_tools.py --cloud aws
 
-Exit 0 when every tool is on PATH, 1 naming each missing one and what needs it.
+Exit 0 when every tool is on PATH and python3 is new enough with the packages the
+helpers import, 1 naming what is missing. An older python3 runs this too, so it
+prints the reason and not a SyntaxError (scripts/python_needs.py).
 """
+
+from __future__ import annotations
 
 import argparse
 import os
 import shutil
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import python_needs
 
 # Every deployment, whatever its cloud.
 TOOLS: tuple[tuple[str, str], ...] = (
@@ -81,10 +89,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     absent = missing(args.cloud)
+    unfit = python_needs.problem()
+    if unfit:
+        print(unfit, file=sys.stderr)
     if absent:
         print("not on PATH, and a deploy cannot finish without them:", file=sys.stderr)
         for tool, why in absent:
             print(f"  {tool}: {why}", file=sys.stderr)
+    if absent or unfit:
         return 1
     print(f"deploy tools on PATH: {' '.join(tool for tool, _ in required(args.cloud))}")
     return 0

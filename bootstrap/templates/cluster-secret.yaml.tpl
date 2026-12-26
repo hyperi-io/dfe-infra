@@ -113,7 +113,6 @@ metadata:
     dfe.hyperi.io/config_repo_url: "${DFE_CONFIG_REPO_URL}"
     dfe.hyperi.io/config_repo_revision: "${DFE_CONFIG_REPO_REVISION}"
     # Infrastructure outputs (from Terraform)
-    dfe.hyperi.io/storage_class: "${DFE_STORAGE_CLASS}"
     dfe.hyperi.io/dfe_namespace: "${DFE_NAMESPACE}"
     dfe.hyperi.io/kafka_bootstrap: "${DFE_KAFKA_BOOTSTRAP}"
     dfe.hyperi.io/kafka_provider: "${DFE_KAFKA_PROVIDER}"
@@ -138,12 +137,10 @@ metadata:
     # Bare broker hosts (no port), for the otel-collector chart's MSK
     # open_monitoring scrape. Empty on every provider but msk.
     dfe.hyperi.io/kafka_broker_hosts: "${DFE_KAFKA_BROKER_HOSTS}"
-    # The SASL/IAM endpoint the in-cluster MSK bootstrap Job connects to, its
-    # Pod Identity role, and the broker's own SCRAM credential reference.
-    # Empty on every provider but msk; only bootstrap_iam is read back today
-    # (layer2-data.yaml, into kafka.external.msk.bootstrapIam).
+    # The SASL/IAM endpoint the in-cluster MSK bootstrap Job connects to and the
+    # broker's own SCRAM credential reference. layer2-data.yaml reads both into
+    # kafka.external.msk. Empty on every provider but msk.
     dfe.hyperi.io/kafka_bootstrap_iam: "${DFE_KAFKA_BOOTSTRAP_IAM}"
-    dfe.hyperi.io/kafka_bootstrap_role_arn: "${DFE_KAFKA_BOOTSTRAP_ROLE_ARN}"
     dfe.hyperi.io/kafka_credential_ref: "${DFE_KAFKA_CREDENTIAL_REF}"
     # The message size a managed broker was built with, read back by
     # layer2-apps.yaml into dfe-engine's topic size and each producing app's
@@ -162,12 +159,9 @@ metadata:
     dfe.hyperi.io/clickhouse_native_port: "${DFE_CLICKHOUSE_NATIVE_PORT}"
     dfe.hyperi.io/clickhouse_secure: "${DFE_CLICKHOUSE_SECURE}"
     dfe.hyperi.io/clickhouse_user: "${DFE_CLICKHOUSE_USER}"
-    dfe.hyperi.io/otel_endpoint: "${DFE_OTEL_ENDPOINT}"
     # Deployment-wide retention; layer2-apps injects it into the dfe-engine
     # chart as retention.defaultTtlDays.
     dfe.hyperi.io/clickhouse_default_ttl_days: "${DFE_CLICKHOUSE_DEFAULT_TTL_DAYS}"
-    # Workload identity annotations JSON (from tf-iam output)
-    dfe.hyperi.io/workload_identity_annotations: '${DFE_WORKLOAD_IDENTITY_ANNOTATIONS}'
     # The in-cluster toolbox pod's dial facts (deployment.yaml's
     # toolbox.pod.*), read back by layer2-platform.yaml for the dfe-toolbox
     # app alone. Always present (unlike the karpenter facts above, this chart

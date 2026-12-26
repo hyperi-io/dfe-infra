@@ -126,11 +126,9 @@ def test_direct_carries_no_consumer_setting() -> None:
 
 def main() -> int:
     with standalone():
-        test_a_new_group_starts_at_the_log_start()
-        test_every_bus_profile_keeps_it()
-        test_the_overlay_wins()
-        test_the_overlay_keeps_its_other_source_keys()
-        test_direct_carries_no_consumer_setting()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

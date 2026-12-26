@@ -32,9 +32,8 @@ CI installs Helm only through .github/actions/helm, which reads toolbox.helm at
 run time, so the check fails a literal Helm version there and a workflow that
 installs Helm any other way.
 
-No third-party deps required: versions.yaml and the structured files are parsed
-with a tiny purpose-built reader (the values we check are all simple
-`key: "value"` lines), so this runs on a bare CI image without PyYAML.
+scripts/yaml_subset.py reads versions.yaml and the constraints file, so this runs
+on a bare CI image without PyYAML.
 """
 
 from __future__ import annotations
@@ -54,37 +53,13 @@ VERSIONS_FILE = REPO_ROOT / "versions.yaml"
 # Imported by path so `python3 scripts/check_versions_drift.py` works from any cwd.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import version_range  # noqa: E402
+import yaml_subset  # noqa: E402
 
 
-def _parse_nested(text: str) -> dict:
-    """Indent-aware parse of the versions.yaml subset (nested maps of scalars).
-
-    Same reader as scripts/dfe-stack -- handles the nested `stacks:` shape to
-    arbitrary depth. No PyYAML (runs on a bare CI image).
-    """
-    root: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, root)]
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        m = re.match(
-            r'^([A-Za-z0-9_.-]+):\s*(?:"([^"]*)"|([^#]*?))?\s*(?:#.*)?$', raw.strip()
-        )
-        if not m:
-            continue
-        key, quoted = m.group(1), m.group(2)
-        value = quoted if quoted is not None else (m.group(3) or "").strip()
-        while stack and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if value == "" and quoted is None:
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = value
-    return root
+def _versions() -> dict:
+    """versions.yaml, parsed."""
+    text = VERSIONS_FILE.read_text(encoding="utf-8")
+    return yaml_subset.parse(text, source=VERSIONS_FILE.name)
 
 
 def load_versions(stack: str | None = None) -> dict[str, str]:
@@ -103,7 +78,7 @@ def load_versions(stack: str | None = None) -> dict[str, str]:
     deployment.example.yaml already reads that key, and what that file SHOULD
     say is exactly "the stack being audited", default or overridden.
     """
-    root = _parse_nested(VERSIONS_FILE.read_text())
+    root = _versions()
     current = root.get("current")
     stacks = root.get("stacks", {})
     selected = stack or current
@@ -925,14 +900,12 @@ CHECKS += [
 
 # Each DFE component's thin chart, by digest. An appset cannot read versions.yaml,
 # so each layer 2 appset carries a literal map in its chart source's targetRevision:
-# layer2-apps generates every component, culvert too on a cluster the edge module
-# does not reach, and layer2-edge generates culvert alone (None = every key).
+# layer2-edge generates culvert and layer2-apps every other component.
 CHART_PIN_MAP = re.compile(r"\$pins := dict(?P<body>[^}]*)")
 CHART_PIN_ENTRY = re.compile(r'"(?P<service>[^"\s]+)"\s+"(?P<pin>[^"]*)"')
-CHART_PIN_APPSETS: dict[Path, tuple[str, ...] | None] = {
-    Path("argocd/appsets/layer2-apps.yaml"): None,
-    Path("argocd/appsets/layer2-edge.yaml"): ("culvert",),
-}
+EDGE_SERVICES = ("culvert",)
+EDGE_APPSET = Path("argocd/appsets/layer2-edge.yaml")
+CHART_PIN_APPSETS = (Path("argocd/appsets/layer2-apps.yaml"), EDGE_APPSET)
 
 
 def chart_pin_map(text: str) -> dict[str, str]:
@@ -955,6 +928,12 @@ def chart_digest_keys(versions: dict[str, str]) -> set[str]:
     }
 
 
+def deployed_services(path: Path, pinned: set[str]) -> set[str]:
+    """The services of ``pinned`` one layer 2 appset generates."""
+    edge = pinned & set(EDGE_SERVICES)
+    return edge if path == EDGE_APPSET else pinned - edge
+
+
 CHECKS += [
     Check(
         f"{service} chart digest ({path.name})",
@@ -962,8 +941,8 @@ CHECKS += [
         path,
         chart_pin_pattern(service),
     )
-    for path, services in CHART_PIN_APPSETS.items()
-    for service in (services or sorted(chart_digest_keys(load_versions())))
+    for path in CHART_PIN_APPSETS
+    for service in sorted(deployed_services(path, chart_digest_keys(load_versions())))
 ]
 
 
@@ -983,8 +962,8 @@ def chart_pin_problems(versions: dict[str, str], texts: dict[Path, str]) -> list
     """
     pinned = chart_digest_keys(versions)
     problems: list[str] = []
-    for path, services in CHART_PIN_APPSETS.items():
-        wanted = set(services) if services is not None else pinned
+    for path in CHART_PIN_APPSETS:
+        wanted = deployed_services(path, pinned)
         found = set(chart_pin_map(texts[path]))
         if wanted - found:
             problems.append(
@@ -1193,6 +1172,11 @@ HELM_WORKFLOWS = (
     Path(".github/workflows/helm-lint.yml"),
     Path(".github/workflows/release.yml"),
 )
+# A command that renders a chart (no comment, no name:), and the job header a workflow's text splits on.
+HELM_RUN_PATTERN = (
+    r"^(?!\s*(?:#|(?:- )?name:)).*\b(?:lint-iac|helm (?:template|lint|package))\b"
+)
+JOB_PATTERN = r"^  [\w-]+:\n"
 HELM_INSTALL_PATTERN = (
     r"uses: azure/setup-helm@[^\n]*\n\s*with:\n\s*version:[ \t]*([^\n]*)"
 )
@@ -1207,8 +1191,9 @@ def helm_install_problems(action: str, workflows: dict[Path, str]) -> list[str]:
 
     Returns:
         One line for each way the action misses toolbox.helm, each workflow
-        that runs azure/setup-helm itself and each HELM_WORKFLOWS file that
-        skips the action; empty when every install is the pin.
+        that runs azure/setup-helm itself, each HELM_WORKFLOWS file that
+        skips the action and each of its jobs that renders a chart before it.
+        Empty when every install is the pin.
     """
     problems: list[str] = []
     versions = re.findall(HELM_INSTALL_PATTERN, action)
@@ -1227,8 +1212,17 @@ def helm_install_problems(action: str, workflows: dict[Path, str]) -> list[str]:
             problems.append(
                 f"  [DRIFT]  {path}: runs azure/setup-helm itself, not {HELM_ACTION}"
             )
-        if path in HELM_WORKFLOWS and HELM_ACTION_USE not in text:
+        if path not in HELM_WORKFLOWS:
+            continue
+        if HELM_ACTION_USE not in text:
             problems.append(f"  [missing] {path}: never installs {HELM_ACTION}")
+            continue
+        for job in re.split(JOB_PATTERN, text, flags=re.MULTILINE):
+            before = job.split(HELM_ACTION_USE)[0]
+            if re.search(HELM_RUN_PATTERN, before, re.MULTILINE):
+                problems.append(
+                    f"  [missing] {path}: renders a chart before {HELM_ACTION}"
+                )
     return problems
 
 
@@ -1327,7 +1321,7 @@ def stacks_needing_pending_mirrors() -> list[str]:
     Each one would start failing its own check the moment the list is deleted,
     which is exactly what PENDING_MIRRORS exists to stop.
     """
-    stacks = _parse_nested(VERSIONS_FILE.read_text()).get("stacks", {})
+    stacks = _versions().get("stacks", {})
     needing = []
     for stack in stacks:
         versions = load_versions(stack)
@@ -1544,7 +1538,7 @@ def dead_guards(versions: dict[str, str], stack: str) -> list[str]:
     SELECTED stack id (from `load_versions`'s `pointers.current`), so this
     follows `--stack` rather than always reading the block `current` points at.
     """
-    root = _parse_nested(VERSIONS_FILE.read_text())
+    root = _versions()
     block = root.get("stacks", {}).get(stack, {})
     rel = block.get("constraints") if isinstance(block, dict) else None
     if not rel:
@@ -1554,7 +1548,8 @@ def dead_guards(versions: dict[str, str], stack: str) -> list[str]:
         return [f"  [config]  constraints file not found: {rel}"]
 
     problems = []
-    rules = _parse_nested(path.read_text()).get("rules", {})
+    text = path.read_text(encoding="utf-8")
+    rules = yaml_subset.parse(text, source=rel).get("rules", {})
     for rule_id, body in rules.items():
         if not isinstance(body, dict):
             continue
@@ -1697,11 +1692,7 @@ def main(argv: list[str] | None = None) -> int:
     versions = load_versions(args.stack)
     stack = versions["pointers.current"]
 
-    if (
-        fix
-        and args.stack
-        and args.stack != _parse_nested(VERSIONS_FILE.read_text()).get("current")
-    ):
+    if fix and args.stack and args.stack != _versions().get("current"):
         raise SystemExit(
             f"--fix WRITES the tree, and the tree mirrors `current`; refusing to "
             f"propagate stack {args.stack!r} over it. Audit another stack read-only "

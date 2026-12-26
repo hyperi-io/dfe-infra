@@ -70,6 +70,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import private_file
+from kubectl_cli import kubectl_json, kubectl_text
 from profiles import MODES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -665,18 +666,6 @@ def _run(
     return proc.returncode
 
 
-def _run_text(cmd: list[str]) -> tuple[int, str]:
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-
-
 def _apply(args: argparse.Namespace, objects: list[dict]) -> None:
     """Apply objects by feeding kubectl one JSON List on stdin.
 
@@ -701,20 +690,12 @@ def _apply(args: argparse.Namespace, objects: list[dict]) -> None:
 
 def get_json(args: argparse.Namespace, kind: str, name: str) -> dict | None:
     """The object, or None when it does not exist. Any other failure exits."""
-    cmd = [*_kube(args), "-n", args.namespace, "get", kind, name, "-o", "json"]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if proc.returncode == 0:
-        return json.loads(proc.stdout)
-    if "NotFound" in proc.stderr:
+    rc, found, err = kubectl_json(_kube(args), "-n", args.namespace, "get", kind, name)
+    if rc == 0:
+        return found
+    if "NotFound" in err:
         return None
-    raise SystemExit(f"kubectl get {kind} {name} failed: {proc.stderr.strip()}")
+    raise SystemExit(f"kubectl get {kind} {name} failed: {err}")
 
 
 def merge_patch(args: argparse.Namespace, kind: str, name: str, patch: dict) -> None:
@@ -1101,17 +1082,9 @@ def cmd_idp_wire_engine(args: argparse.Namespace) -> int:
     ca = ""
     if args.ca_secret:
         ns, _, secret = args.ca_secret.partition("/")
-        rc, out = _run_text(
-            [
-                *_kube(args),
-                "-n",
-                ns,
-                "get",
-                "secret",
-                secret,
-                "-o",
-                "jsonpath={.data.ca\\.crt}",
-            ]
+        ca_field = "jsonpath={.data.ca\\.crt}"
+        rc, out, _ = kubectl_text(
+            _kube(args), "-n", ns, "get", "secret", secret, "-o", ca_field
         )
         if rc != 0 or not out.strip():
             print(f"ERROR: no ca.crt in secret {args.ca_secret}", file=sys.stderr)
@@ -1205,19 +1178,11 @@ def cmd_idp_status(args: argparse.Namespace) -> int:
     """Report whether the IdP is actually serving, not merely installed."""
     problems = 0
     for deploy in ("glauth", args.release):
-        rc, out = _run_text(
-            [
-                *_kube(args),
-                "-n",
-                args.namespace,
-                "get",
-                "deploy",
-                deploy,
-                "-o",
-                "jsonpath={.status.readyReplicas}/{.status.replicas}",
-            ]
+        replicas = "jsonpath={.status.readyReplicas}/{.status.replicas}"
+        rc, out, err = kubectl_text(
+            _kube(args), "-n", args.namespace, "get", "deploy", deploy, "-o", replicas
         )
-        ready = out.strip()
+        ready = (out or err).strip()
         ok = rc == 0 and ready and not ready.startswith(("0/", "/"))
         print(
             f"  [{'ok' if ok else 'FAIL'}] deploy/{deploy}: {ready or 'absent'}",
@@ -1225,13 +1190,12 @@ def cmd_idp_status(args: argparse.Namespace) -> int:
         )
         problems += 0 if ok else 1
 
-    rc, out = _run_text(
-        [*_kube(args), "-n", args.namespace, "get", "httproute", "dex", "-o", "json"]
+    rc, route, _ = kubectl_json(
+        _kube(args), "-n", args.namespace, "get", "httproute", "dex"
     )
     accepted = False
     hostnames: list[str] = []
     if rc == 0:
-        route = json.loads(out)
         hostnames = route.get("spec", {}).get("hostnames", [])
         for parent in route.get("status", {}).get("parents", []):
             for cond in parent.get("conditions", []):

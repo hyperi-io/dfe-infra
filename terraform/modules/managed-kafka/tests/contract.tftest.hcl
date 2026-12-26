@@ -68,8 +68,9 @@ mock_provider "aws" {
 }
 
 variables {
-  name = "dfe-kafka-contract"
-  env  = "test"
+  name    = "dfe-kafka-contract"
+  env     = "test"
+  account = "000000000000"
 
   // An MSK KRaft version, pinned in tfvars rather than defaulted in the module.
   kafka_version = "4.2.x.kraft"
@@ -196,11 +197,6 @@ run "msk_contract_outputs" {
   assert {
     condition     = startswith(output.cluster_arn, "arn:")
     error_message = "cluster_arn must be the MSK cluster ARN"
-  }
-
-  assert {
-    condition     = startswith(output.bootstrap_role_arn, "arn:")
-    error_message = "bootstrap_role_arn must be the role the in-cluster Job assumes"
   }
 }
 
@@ -1029,8 +1025,8 @@ run "msk_every_role_carries_the_permissions_boundary" {
   }
 
   assert {
-    condition     = alltrue([for bucket in aws_s3_bucket.broker_logs : startswith(bucket.bucket, "dfe-e2e-")])
-    error_message = "the broker-log bucket must carry var.s3_bucket_prefix"
+    condition     = aws_s3_bucket.broker_logs[0].bucket == "dfe-e2e-dfe-kafka-contract-msk-broker-logs-000000000000"
+    error_message = "the broker-log bucket must start with var.s3_bucket_prefix and end with var.account"
   }
 
   assert {

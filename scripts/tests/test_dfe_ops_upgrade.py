@@ -31,7 +31,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -3956,6 +3956,30 @@ def test_apply_reports_ok_only_once_every_rollout_has_finished(
     assert err.index("2 rollout(s) finished") < err.index("dfe-ops upgrade apply OK")
 
 
+@pytest.mark.parametrize("tracked", [False, True], ids=["untracked", "committed"])
+def test_a_finished_upgrade_leaves_no_backup_marker_for_the_next_one(
+    monkeypatch: pytest.MonkeyPatch, real_git_deploy: Path, tracked: bool
+) -> None:
+    """An earlier apply could commit the marker so both states are covered."""
+    marker = real_git_deploy / u.DEFAULT_BACKUP_MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("taken\n", encoding="utf-8")
+    if tracked:
+        u._git(real_git_deploy, "add", u.DEFAULT_BACKUP_MARKER)
+        u._git(real_git_deploy, "commit", "-m", "an earlier upgrade")
+    _two_stage(monkeypatch, real_git_deploy)
+    _argo_healthy_while(monkeypatch, [ENGINE_ROLLED])
+
+    rc = u.cmd_upgrade_apply(
+        _apply_args(deploy=str(real_git_deploy), to="2.0.0", yes=True, dry_run=False)
+    )
+
+    assert rc == u.EXIT_OK
+    assert not marker.exists()
+    assert u._git(real_git_deploy, "ls-files", u.DEFAULT_BACKUP_MARKER).stdout == ""
+    assert u.check_deploy_clean(real_git_deploy) == (True, "working tree clean")
+
+
 def test_apply_fails_naming_a_rollout_that_does_not_finish_within_the_timeout(
     monkeypatch: pytest.MonkeyPatch,
     real_git_deploy: Path,
@@ -5634,6 +5658,46 @@ def test_preflight_runs_the_conversion_check_with_the_operator_move(
     assert seen == [move]
 
 
+def test_preflight_names_each_check_and_hands_argo_what_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, deploy: Path
+) -> None:
+    handed: dict[str, object] = {}
+
+    def argo(*_a: object, **kwargs: object) -> tuple[bool, str]:
+        handed.update(kwargs)
+        return True, "ok"
+
+    failing = {"check_edge_label": "no label", "check_required_files": "no file"}
+    for name in (
+        "check_deploy_clean",
+        "check_cluster_reachable",
+        "check_no_kafka_rebalance",
+        "check_clickhouse_merges",
+        "check_schema_lock_quorum",
+        "check_node_capacity",
+    ):
+        monkeypatch.setattr(u, name, lambda *_a, **_k: (True, "ok"))
+    for name, why in failing.items():
+        monkeypatch.setattr(u, name, lambda *_a, why=why, **_k: (False, why))
+    monkeypatch.setattr(u, "check_argo_apps", argo)
+    checks = u.run_preflight(
+        deploy,
+        [LOADER_MOVE],
+        from_stack="1.0.0",
+        to_stack="1.1.0",
+        kubeconfig="kc",
+        accept_unhealthy=["loader"],
+    )
+    assert ("edge label set", False, "no label") in checks
+    assert (
+        "deploy repo holds the profile's required files",
+        False,
+        "no file",
+    ) in checks
+    assert handed["accept_unhealthy"] == ["loader"]
+    assert handed["moves"] == [LOADER_MOVE]
+
+
 def test_real_upgrade_order_names_the_conversion_commands() -> None:
     steps = {s.key: s for s in u.load_steps()}
     before = steps[u.STRIMZI_OPERATOR_KEY].before
@@ -6201,14 +6265,25 @@ def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
         {"target_revision": current, "kafka": "4.2.0", "metadata": "4.2-IV1"},
     )
     accepted: list[list[str]] = []
+    moved: list[Sequence[u.Move]] = []
 
     def wait(
-        *_a: object, accept_unhealthy: Collection[str] = (), **_k: object
+        *_a: object,
+        accept_unhealthy: Collection[str] = (),
+        moves: Sequence[u.Move] = (),
+        **_k: object,
     ) -> tuple[bool, str]:
         accepted.append(list(accept_unhealthy))
+        moved.append(moves)
         return True, "ok"
 
     monkeypatch.setattr(u, "wait_for_argo", wait)
+    preflight: list[object] = []
+    monkeypatch.setattr(
+        u,
+        "run_preflight",
+        lambda *_a, **kwargs: preflight.append(kwargs["accept_unhealthy"]) or [],
+    )
 
     rc = u.cmd_upgrade_apply(
         _apply_args(
@@ -6223,6 +6298,42 @@ def test_apply_accepts_an_unhealthy_app_only_until_the_retarget(
 
     assert rc == u.EXIT_OK, capsys.readouterr().err
     assert accepted == wanted
+    assert preflight == [["loader"]]
+    # An accepted app passes only on a move that replaces it.
+    assert all(moves for named, moves in zip(accepted, moved, strict=True) if named)
+
+
+@pytest.mark.parametrize("accept", [["loader"], []], ids=["accepted", "not-accepted"])
+def test_the_wait_takes_an_accepted_app_and_its_rollout_as_they_are(
+    monkeypatch: pytest.MonkeyPatch, accept: list[str]
+) -> None:
+    """Only kubectl is faked so the flag has to reach both real checks."""
+    app = _reconciled_app("loader", None, "Synced", "Degraded")
+    app["spec"] = {"sources": [THIN_CHART]}
+    broken = _deployment("dfe-loader", available=0)
+    broken["metadata"]["annotations"] = {
+        u.TRACKING_ANNOTATION: "loader:apps/Deployment:dfe/dfe-loader"
+    }
+    rollouts = json.dumps({"items": [broken, _deployment("dfe-engine")]})
+
+    def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess:
+        if any(arg == "applications.argoproj.io" for arg in cmd):
+            return _apps(app, _reconciled_app("engine", None))
+        return _proc(0, stdout=rollouts)
+
+    monkeypatch.setattr(u, "_run", run)
+    clock = iter(range(100))
+    ok, detail = u.wait_for_argo(
+        "kc",
+        argocd_namespace="argocd",
+        timeout=3,
+        rollout_namespace="dfe",
+        accept_unhealthy=accept,
+        moves=[LOADER_MOVE],
+        sleep=lambda _seconds: None,
+        now=lambda: next(clock),
+    )
+    assert ok is bool(accept), detail
 
 
 # ---------------------------------------------------------------------------
@@ -7062,6 +7173,12 @@ INGEST_BLOCKS = (
         "exposure:\n  groups:\n    ingest: {door: gateway, allow: [192.0.2.0/24]}\n",
         ["door", "allow"],
     ),
+    ("exposure: {groups: {ingest: {allow: [10.0.0.0/8]}}}\n", ["allow"]),
+    (
+        "x: &door {allow: [10.0.0.0/8]}\nexposure:\n  groups:\n    ingest:\n      <<: *door\n",
+        ["allow"],
+    ),
+    ('"exposure":\n  groups: {\n    ingest: {allow: [\n    10.0.0.0/8]}}\n', ["allow"]),
     ("exposure:\n  groups:\n    ingest:\n      enabled: false\n", ["enabled"]),
 )
 
@@ -7227,7 +7344,15 @@ def test_apply_refuses_an_upgrade_from_220_without_an_ingest_block_and_moves_not
 # ---------------------------------------------------------------------------
 
 
-def test_the_walk_reads_a_values_file_the_subset_parser_refuses() -> None:
+def test_a_values_file_that_is_not_yaml_is_named(deploy: Path) -> None:
+    _write_common(deploy, "exposure: {groups: [\n")
+    with pytest.raises(
+        u.yaml_subset.YamlSubsetError, match=r"infra/common\.yaml is not"
+    ):
+        u.check_ingest_door(deploy, "2.2.0", "2.2.1-rc.8")
+
+
+def test_the_values_reader_takes_a_file_the_subset_parser_refuses() -> None:
     text = (
         "listeners:\n  - name: http\n    port: 8080\n"
         'exposure:\n  groups:\n    ingest:\n      door: "gateway"  # quoted\n      allow:\n        - 10.0.0.0/8\n'
@@ -7238,14 +7363,15 @@ def test_the_walk_reads_a_values_file_the_subset_parser_refuses() -> None:
         == "gateway"
     )
     assert (
-        u.yaml_subset.value_at(text, ("exposure", "groups", "ingest", "allow")) is None
+        u.yaml_subset.value_at(text, ("exposure", "groups", "ingest", "allow"))
+        == "[10.0.0.0/8]"
     )
     assert u.yaml_subset.value_at(text, ("exposure", "door")) == "tunnel"
     assert u.yaml_subset.keys_under(text, ("exposure", "groups", "ingest")) == [
         "door",
         "allow",
     ]
-    assert u.yaml_subset.keys_under(text, ("listeners",)) == ["port"]
+    assert u.yaml_subset.keys_under(text, ("listeners",)) == []
     with pytest.raises(u.yaml_subset.YamlSubsetError):
         u.yaml_subset.parse(text)
 
@@ -7573,6 +7699,7 @@ def test_expected_fail_a_deploy_repo_self_range_counts_while_the_cluster_secret_
         {"common.yaml": "exposure:\n  selfRanges: []  # none yet\n"},
         {"common.yaml": "exposure:\n  selfRanges:\n"},
         {"common.yaml": "exposure:\n  selfRanges: ~\n"},
+        {"common.yaml": "exposure: {selfRanges: []}\n"},
         {"common.yaml": "exposure:\n  selfRanges:\n    # - 192.0.2.9/32\n"},
         {
             "common.yaml": "exposure:\n  selfRanges:\n    - 192.0.2.9/32\n",
@@ -7600,6 +7727,12 @@ def test_expected_fail_an_empty_deploy_repo_self_range_list_admits_nobody(
         ),
         (
             {"common.yaml": "exposure:\n  selfRanges: [\n    192.0.2.9/32\n  ]\n"},
+            "infra/common.yaml",
+        ),
+        (
+            {
+                "common.yaml": "x: &own {selfRanges: [192.0.2.9/32]}\nexposure:\n  <<: *own\n"
+            },
             "infra/common.yaml",
         ),
         (
@@ -8099,6 +8232,10 @@ def test_a_225_dial_is_reported_by_each_verb_and_never_blocks_or_changes(
 
     assert u.cmd_upgrade_preflight(_apply_args(dial=str(dial), **target)) == u.EXIT_OK
     assert f"[WARN] edge TLS minimum: {line}\n" in capsys.readouterr().out
+
+    gone = str(tmp_path / "deploymnet.yaml")
+    assert u.cmd_upgrade_plan(_plan_args(dial=gone, **target)) == u.EXIT_OK
+    assert f"[WARN] {gone} not read: there is no such file" in capsys.readouterr().out
 
     assert u.cmd_upgrade_plan(_plan_args(**target)) == u.EXIT_OK
     out = capsys.readouterr().out

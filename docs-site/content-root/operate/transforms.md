@@ -11,7 +11,7 @@ A transform reshapes a source's records between the receiver and the loader. It'
 
 - `elastic` parses Beats, Elastic Agent and raw syslog from each product into ECS fields. Read [parity](../dfe-transform-elastic/parity.md), then [configuration](../dfe-transform-elastic/configuration.md).
 - `vrl` runs your own VRL programs, compiled into one binary with no subprocess. Read its [architecture](../dfe-transform-vrl/architecture.md).
-- `vector` runs pipelines that need a transform VRL doesn't have: `lua`, `aggregate`, `dedupe`, `throttle` or `sample`. Read its [architecture](../dfe-transform-vector/architecture.md), and the [migration guide](../dfe-transform-vector/MIGRATION.md) for an existing pipeline.
+- `vector` runs pipelines that need a transform VRL doesn't have: `lua`, `aggregate`, `dedupe`, `throttle` or `sample`. Read its [architecture](../dfe-transform-vector/architecture.md) and the [migration guide](../dfe-transform-vector/migration.md) for an existing pipeline.
 
 If VRL does the job, use `vrl`. The `vector` engine keeps a subprocess alive beside the supervisor, and `vrl` doesn't.
 

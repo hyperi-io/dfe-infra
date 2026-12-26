@@ -178,8 +178,10 @@ class Frontend(BaseHTTPRequestHandler):
             self.reply(404)
 
 
-def over_tls(frontend: ThreadingHTTPServer, tmp: Path) -> tuple[str, Path]:
-    """The frontend again on a port of its own, as HyperDX serves it: its port and its certificate."""
+def over_tls(
+    frontend: ThreadingHTTPServer, tmp: Path
+) -> tuple[ThreadingHTTPServer, Path]:
+    """The frontend again on a port of its own, as HyperDX serves it, with its certificate."""
     cert, key = tmp / "tls.crt", tmp / "tls.key"
     subprocess.run(
         [
@@ -196,12 +198,12 @@ def over_tls(frontend: ThreadingHTTPServer, tmp: Path) -> tuple[str, Path]:
     context.load_cert_chain(cert, key)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Frontend)
     server.cfg, server.seen = frontend.cfg, frontend.seen
-    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    # The handshake runs on the handler's thread so a client that stalls in it can't hold up accept().
     server.socket = context.wrap_socket(
         server.socket, server_side=True, do_handshake_on_connect=False
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return str(server.server_address[1]), cert
+    return server, cert
 
 
 def run_smoke(
@@ -243,6 +245,7 @@ def run_smoke(
         "bearers": [],
     }
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    serving = [server]
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +274,9 @@ def run_smoke(
             }
             port = base.rsplit(":", 1)[1]
             if tls:
-                port, cert = over_tls(server, Path(tmp))
+                secure, cert = over_tls(server, Path(tmp))
+                serving.append(secure)
+                port = str(secure.server_address[1])
                 pod["pod_env"] |= {
                     "HYPERDX_TLS_CERT_PATH": str(cert),
                     "NODE_EXTRA_CA_CERTS": str(cert),
@@ -311,8 +316,9 @@ def run_smoke(
             )
             return out, server.seen
     finally:
-        server.shutdown()
-        server.server_close()
+        for one in serving:
+            one.shutdown()
+            one.server_close()
 
 
 def verdict(out: subprocess.CompletedProcess, tag: str, name: str) -> bool:

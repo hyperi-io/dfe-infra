@@ -204,6 +204,13 @@ def test_data_ingress_leaves_keeper_to_the_operator() -> None:
         "clickhouse" in policies,
         f"got {sorted(policies)}",
     )
+    admitted = yaml.safe_dump(policies)
+    expect(
+        "the operators that reach these pods are admitted, and Redpanda's isn't",
+        "clickhouse-operator-system" in admitted
+        and "redpanda-operator" not in admitted,
+        admitted,
+    )
     for ns, policy in sorted(policies.items()):
         selector = policy["spec"]["podSelector"]
         expect(

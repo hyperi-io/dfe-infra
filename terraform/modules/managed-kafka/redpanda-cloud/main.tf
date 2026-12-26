@@ -33,12 +33,6 @@ resource "redpanda_resource_group" "this" {
   name = var.name
 }
 
-// Keeps an existing deployment's group from planning as a replacement.
-moved {
-  from = redpanda_resource_group.this
-  to   = redpanda_resource_group.this[0]
-}
-
 locals {
   resource_group_id = var.resource_group_id != "" ? var.resource_group_id : redpanda_resource_group.this[0].id
 }

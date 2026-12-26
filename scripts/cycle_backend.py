@@ -66,6 +66,8 @@ ZONES = (
     ("edge", "aws", "public_zone"),
 )
 
+PUBLIC_ZONES = (("dns", "public_zone"), ("edge", "aws", "public_zone"))
+
 type Tree = dict[str, object]
 
 
@@ -170,9 +172,15 @@ def name_overlay(dial: Tree, run: str) -> Tree:
     name = text("metadata", "name")
     if not name:
         raise BackendError("the dial sets no metadata.name")
-    secrets = text("secrets", "ref") or (
-        f"{cloud_run.SECRETS_PROJECT}/{text('k8s', 'env')}"
-    )
+    # Beside the dial's own path, never under it, where that deployment's roles would reach.
+    secrets = text("secrets", "ref") or cloud_run.SECRETS_PROJECT
+    env = text("k8s", "env")
+    if env and cloud_run.secrets_path(f"{secrets}/{run}", env).startswith(
+        f"{cloud_run.secrets_path(text('secrets', 'ref'), env)}/"
+    ):
+        raise BackendError(
+            f"run name {run!r} puts the run's secrets inside the dial's own -- choose another"
+        )
     folder, _, state = text("state", "key").rpartition("/")
     cache = f"{text('registry_cache', 'namespace') or name}-{run}"
     caches = text("registry_cache", "enabled") != "false"
@@ -182,6 +190,14 @@ def name_overlay(dial: Tree, run: str) -> Tree:
             f"ECR takes {REGISTRY_NAMESPACE_MAX} -- choose a shorter run name or a shorter "
             "registry_cache.namespace"
         )
+    for path in PUBLIC_ZONES:
+        zone = text(*path)
+        # The run's zone sits beside this one so the parent has to be a zone somebody owns.
+        if zone and zone.count(".") < 2:
+            raise BackendError(
+                f"{'.'.join(path)} is {zone}, a registered domain, so run {run!r} would get "
+                f"{run}-{zone}, a domain nobody registered -- give the dial a subdomain"
+            )
     zones = _run_zones({text(*zone) for zone in ZONES if text(*zone)}, run)
     moved = {
         ("metadata", "name"): f"{name}-{run}",
@@ -274,7 +290,7 @@ def dump(tree: Tree, under: tuple[str, ...] = (), indent: int = 0) -> str:
 def apply(
     dial_path: Path, backend: str, env: Mapping[str, str], run_name: str = ""
 ) -> list[str]:
-    """Rewrite the dial at `dial_path` for `backend` and `run_name`; return the keys changed."""
+    """Rewrite the dial at `dial_path` for `backend` and `run_name` and return the keys changed."""
     overlay = resolve(load_overlay(backend), env)
     if not overlay and not run_name:
         return []

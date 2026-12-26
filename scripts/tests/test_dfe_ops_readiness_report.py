@@ -449,6 +449,17 @@ def test_an_ec2nodeclass_names_the_condition_it_fails() -> None:
     ]
 
 
+def test_a_nodeclass_nobody_reconciled_is_not_ready() -> None:
+    """A crash-looping Karpenter leaves a new class with no condition to fail."""
+    first, why = report_mod.nodeclass_lines([{"metadata": {"name": "general"}}])
+    assert first == "ec2nodeclass general not ready"
+    assert "no Ready condition" in why
+    ready = {"conditions": [{"type": "Ready", "status": "True"}]}
+    assert report_mod.nodeclass_lines(
+        [{"metadata": {"name": "general"}, "status": ready}]
+    ) == ["ec2nodeclass general ready"]
+
+
 def test_an_object_being_deleted_names_the_finalizers_that_hold_it() -> None:
     going = {
         "name": "general",

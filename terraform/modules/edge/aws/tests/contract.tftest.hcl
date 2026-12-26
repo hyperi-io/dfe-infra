@@ -396,7 +396,7 @@ run "the_forwarder_holds_the_address_and_is_reached_only_through_ssm" {
     error_message = "the forwarder must launch the AMI the resolver wrote, never one this module looks up itself"
   }
 
-  // Bash reads a doubled dollar as its process id, so one left after rendering breaks the script.
+  // Bash reads a doubled dollar as its process id so one left after rendering breaks the script.
   assert {
     condition     = !strcontains(aws_instance.forwarder[0].user_data, "$$")
     error_message = "the rendered boot script must hold no doubled dollar"
@@ -951,6 +951,18 @@ run "rejects_an_extra_self_range_with_no_prefix" {
   expect_failures = [
     var.extra_self_ranges,
   ]
+}
+
+// EC2 answers an apostrophe in a security group description with a 400 at apply.
+run "rejects_a_name_and_env_ec2_would_refuse" {
+  command = plan
+
+  variables {
+    name = "customer's"
+    env  = "customer's"
+  }
+
+  expect_failures = [var.name, var.env]
 }
 
 // Every web exposure group admits self_ranges, so a /0 would open all of them.

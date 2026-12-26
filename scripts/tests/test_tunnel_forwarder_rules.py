@@ -26,12 +26,13 @@ TEMPLATES = (
 RULES = TEMPLATES / "forwarder-rules.sh"
 VPC = "192.0.2.0/24"
 LISTENERS = {"51820": "31820", "1194": "31194"}
+FORWARDING = "sysctl -qw net.ipv4.ip_forward=1"
 
 # Each stand-in logs its arguments. iptables -S answers with the rules a last run left.
 TOOLS = {
     "aws": 'printf "%b" "$NODES"; exit "$AWS_RC"',
     "iptables": 'case " $* " in *" -S "*) printf "%b" "$HELD" ;; *" -C "*) exit 1 ;; esac',
-    "iptables-restore": 'cat >> "$LOG"',
+    "iptables-restore": 'cat >> "$LOG"; exit "$RESTORE_RC"',
     "conntrack": ":",
     "logger": ":",
     "sysctl": ":",
@@ -39,9 +40,9 @@ TOOLS = {
 
 
 def run(
-    tmp_path: Path, nodes: str, held: str = "", aws_rc: int = 0
+    tmp_path: Path, nodes: str, held: str = "", aws_rc: int = 0, restore_rc: int = 0
 ) -> tuple[int, list[str]]:
-    """Run the script with EC2 answering *nodes*, and return its exit code and what the tools were given."""
+    """Run the script with EC2 answering *nodes* and return its exit code and what the tools were given."""
     log = tmp_path / "log"
     for name, body in TOOLS.items():
         tool = tmp_path / name
@@ -57,6 +58,7 @@ def run(
             "NODES": nodes,
             "HELD": held,
             "AWS_RC": str(aws_rc),
+            "RESTORE_RC": str(restore_rc),
             "REGION": "ap-southeast-2",
             "CLUSTER_NAME": "dfe",
             "VPC_ID": "vpc-1",
@@ -82,9 +84,9 @@ def dnat(lines: Sequence[str]) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("name", ["forwarder-rules.sh", "forwarder.sh.tftpl"])
 def test_each_script_parses_and_leaves_no_doubled_dollar(name: str) -> None:
-    """OpenTofu unescapes `$${` alone, and bash reads any other `$$` as its process id."""
+    """OpenTofu unescapes `$${` in a template alone and bash reads `$$` as its process id."""
     text = (TEMPLATES / name).read_text(encoding="utf-8")
-    assert not re.search(r"\$\$(?!\{)", text)
+    assert not re.search(r"\$\$(?!\{)" if name.endswith(".tftpl") else r"\$\$", text)
     done = subprocess.run(
         ["bash", "-n"],
         input=text,
@@ -134,17 +136,26 @@ def test_every_listener_is_shared_evenly_over_the_running_nodes(
 def test_the_rest_of_the_rules_load_before_a_node_is_known(
     tmp_path: Path, answer: str, aws_rc: int, want: int
 ) -> None:
-    """A listener with no node drops what reaches it, and the nodes a last run found stay."""
+    """A listener with no node drops what reaches it and the nodes a last run found stay."""
     rc, lines = run(tmp_path, answer, aws_rc=aws_rc)
     assert rc == want
     assert ":DFE_TUNNEL - [0:0]" not in lines
-    for listen, node_port in LISTENERS.items():
-        assert f"-A DFE_TUNNEL_IN -p udp --dport {listen} -j DROP" in lines
-        to_node = f"-p udp -d {VPC} --dport {node_port}"
-        assert f"-A DFE_TUNNEL_FWD {to_node} -j ACCEPT" in lines
-        assert f"-A DFE_TUNNEL_POST {to_node} -j MASQUERADE" in lines
-    assert "-A DFE_TUNNEL_FWD -j DROP" in lines
-    assert "sysctl -qw net.ipv4.ip_forward=1" in lines
+    to_node = [f"-p udp -d {VPC} --dport {port}" for port in LISTENERS.values()]
+    # In order: the last rule drops what the ones before it did not take.
+    for chain, rules in (
+        ("DFE_TUNNEL_IN", [f"-p udp --dport {port} -j DROP" for port in LISTENERS]),
+        (
+            "DFE_TUNNEL_FWD",
+            [
+                "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+                *(f"{rule} -j ACCEPT" for rule in to_node),
+                "-j DROP",
+            ],
+        ),
+        ("DFE_TUNNEL_POST", [f"{rule} -j MASQUERADE" for rule in to_node]),
+    ):
+        loaded = [line for line in lines if line.startswith(f"-A {chain} ")]
+        assert loaded == [f"-A {chain} {rule}" for rule in rules]
     for table, chain, ours in (
         ("filter", "INPUT", "DFE_TUNNEL_IN"),
         ("filter", "FORWARD", "DFE_TUNNEL_FWD"),
@@ -152,6 +163,19 @@ def test_the_rest_of_the_rules_load_before_a_node_is_known(
         ("nat", "POSTROUTING", "DFE_TUNNEL_POST"),
     ):
         assert f"iptables -t {table} -I {chain} 1 -j {ours}" in lines
+    # A packet that meets tracking before the drop pins its client to no node.
+    drop = lines.index("iptables -t filter -I INPUT 1 -j DFE_TUNNEL_IN")
+    assert drop < lines.index("iptables-restore --noflush")
+    fence = lines.index("iptables -t filter -I FORWARD 1 -j DFE_TUNNEL_FWD")
+    assert fence < lines.index(FORWARDING), "it forwards before the drop is in"
+
+
+def test_expected_fail_a_host_whose_rules_did_not_load_forwards_nothing(
+    tmp_path: Path,
+) -> None:
+    rc, lines = run(tmp_path, "192.0.2.11\\n", restore_rc=1)
+    assert rc == 1
+    assert FORWARDING not in lines
 
 
 def test_clients_of_a_node_that_has_gone_are_let_go(tmp_path: Path) -> None:

@@ -996,13 +996,40 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
     assert findings == []
 
 
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        ("layers.md#record-layers", "layers.md"),
+        ("<layers.md#record-layers>", "<layers.md>"),
+        ("/docs/layers.md?plain=1#record-layers", "layers.md?plain=1"),
+        ("layers.md#reading-one", "layers.md#reading-one"),
+    ],
+)
+def test_a_link_to_a_pages_title_goes_to_the_page(
+    tmp_path: Path, link: str, expected: str
+) -> None:
+    docs = tmp_path / "docs"
+    write_tree(
+        docs,
+        {
+            "README.md": f"# M\n\n[layers]({link})\n",
+            "layers.md": "# Record `layers`\n\n## Reading one\n",
+        },
+    )
+    dest = tmp_path / "out"
+    member = Member("m", "o/m", "consumers", 10)
+    assert aggregate.copy_docs(docs, dest, member=member, ref="v2") == []
+    assert f"[layers]({expected})" in (dest / "README.md").read_text()
+
+
 def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     write_tree(
         docs,
         {
             "README.md": "# M\n\n[cycle](testing-cycle.md) [old](archive/x.md)\n"
-            "[bare](moves/) [move](moves/1.md) [read](kafka/) [index](tls/)\n",
+            "[bare](moves/) [named](moves) [gone](moves/README.md) "
+            "[move](moves/1.md) [read](kafka/) [index](tls/)\n",
             "moves/1.md": "# 1\n",
             "kafka/README.md": "# K\n",
             "tls/index.md": "# T\n",
@@ -1028,6 +1055,9 @@ def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> No
     assert "(https://github.com/o/m/blob/v2/docs/archive/x.md)" in text
     # A directory with no landing page has nothing on the site to open.
     assert "[bare](https://github.com/o/m/tree/v2/docs/moves)" in text
+    assert "[named](https://github.com/o/m/tree/v2/docs/moves)" in text
+    # A page that isn't there stays a broken link, which fails the build.
+    assert "[gone](moves/README.md)" in text
     assert "[move](moves/1.md) [read](kafka/) [index](tls/)" in text
 
 
@@ -1081,6 +1111,12 @@ def test_the_root_pages_leave_editor_files_behind(
         ),
         pytest.param("../m/operations.md", "../m/operations.md", id="already-right"),
         pytest.param("../m/missing.md", "../m/missing.md", id="no-match-left"),
+        pytest.param(
+            "../lib/core/moved.md#x",
+            "https://github.com/o/lib/blob/HEAD/docs/core/moved.md#x",
+            id="library-page-moved",
+        ),
+        pytest.param("../lib/kept.md", "../lib/kept.md", id="library-page-kept"),
         pytest.param("../../outside.md", "../../outside.md", id="escapes-build"),
         pytest.param("https://x.io/A.md", "https://x.io/A.md", id="external"),
     ],
@@ -1091,10 +1127,17 @@ def test_root_page_links_take_the_builds_spelling(
     root = tmp_path / "build"
     write_tree(
         root,
-        {"m/operations.md": "#", "m/ops/guide.md": "#", "m/ops/index.md": "#"},
+        {
+            "m/operations.md": "#",
+            "m/ops/guide.md": "#",
+            "m/ops/index.md": "#",
+            "lib/kept.md": "#",
+        },
     )
     text = f"See [it]({link}) and `[code]({link})`.\n"
-    out = aggregate.match_case(text, page="operate/day.md", root=root)
+    out = aggregate.match_case(
+        text, page="operate/day.md", root=root, libraries={"lib": "o/lib"}
+    )
     assert out == f"See [it]({expected}) and `[code]({link})`.\n"
 
 
@@ -1277,6 +1320,64 @@ def test_a_transient_fetch_failure_is_retried_and_a_real_one_is_not(
         assert fetch_stderr[-1].split("\n")[-1] in str(caught.value)
     assert seen.count("fetch") == fetches
     assert seen.count("init") == fetches
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        ([TIMED_OUT, ""], ({"lib": "v2.0.0"}, [])),
+        ([NOT_FOUND], ({}, ["lib"])),
+        ([TIMED_OUT] * 3, aggregate.TransientError),
+    ],
+    ids=["timeout-then-ok", "refused", "timeout-every-attempt"],
+)
+def test_a_library_tag_lookup_fails_the_way_a_fetch_does(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stderr: list[str],
+    expected: tuple | type[Exception],
+) -> None:
+    monkeypatch.setattr(aggregate, "RETRY_BACKOFF", (0.0, 0.0))
+    scripted = list(stderr)
+
+    def run(cmd: list[str], env: object = None, timeout: float | None = None):
+        said = scripted.pop(0)
+        tags = "a\trefs/tags/v1.9.0\na\trefs/tags/v2.0.0\n"
+        return subprocess.CompletedProcess(cmd, 1 if said else 0, tags, said)
+
+    monkeypatch.setattr(aggregate, "_run", run)
+    libraries = [Member("lib", "o/lib", "producers", 10)]
+    fetcher = aggregate.Fetcher(tmp_path, "https://example.invalid")
+    if isinstance(expected, tuple):
+        assert aggregate.newest_tags(fetcher, libraries) == expected
+    else:
+        with pytest.raises(expected):
+            aggregate.newest_tags(fetcher, libraries)
+    assert scripted == []
+
+
+def test_a_local_library_is_read_without_its_remote(tmp_path: Path) -> None:
+    fetcher = aggregate.Fetcher(
+        tmp_path, "https://example.invalid", {"o/lib": tmp_path}
+    )
+    assert fetcher.newest_release("o/lib") == aggregate.HEAD
+
+
+def test_a_second_tree_reads_the_libraries_at_the_first_ones_tags(
+    tmp_path: Path,
+) -> None:
+    """A library tagged between the two would read as this pull request's findings."""
+    lib, app = {"name": "lib", "ref": "v2.0.0"}, {"name": "app", "ref": "v1.0.0"}
+    site = {
+        "builds": [
+            {"name": "2.2.1", "listed": True, "members": [lib, app]},
+            {"name": "next", "listed": False, "members": [{**lib, "ref": "c" * 40}]},
+        ]
+    }
+    site_file = tmp_path / "site.json"
+    site_file.write_text(json.dumps(site), encoding="utf-8")
+    recorded = aggregate.recorded_tags(site_file, ["lib", "untagged"])
+    assert recorded == {"lib": "v2.0.0"}
 
 
 def test_a_git_call_past_its_cap_is_killed_and_reports_a_timeout() -> None:
@@ -1891,25 +1992,43 @@ SCOPED = ["--report-only", "--fail-on", "register", "--fail-on-build", "next,new
         ("2.2.1", SCOPED, 0),
         ("2.2.2", SCOPED, 1),
         ("next", SCOPED, 1),
+        # A library is read at its newest tag so its words come with no commit here.
+        ("2.2.2/scalo-rs", SCOPED, 0),
+        ("next/scalo-rs", SCOPED, 1),
         ("2.2.1", ["--report-only", "--fail-on", "register"], 1),
         ("2.2.1", [*SCOPED[:-1], "2.2.1"], 1),
         ("2.2.1", [*SCOPED[:-1], "next,2.2.9"], "not a build"),
     ],
-    ids=["old-release", "newest", "next", "unscoped", "named", "unknown-build"],
+    ids=[
+        "old-release",
+        "newest",
+        "next",
+        "newest-library",
+        "next-library",
+        "unscoped",
+        "named",
+        "unknown-build",
+    ],
 )
 def test_fail_on_build_reads_only_the_builds_named(
     tmp_path: Path, seam_in: str, args: list[str], outcome: int | str
 ) -> None:
-    members = [{"name": "dfe-ui", "repo": "o/dfe-ui"}]
+    members = [
+        {"name": name, "repo": f"o/{name}", "path": name}
+        for name in ("dfe-ui", "scalo-rs")
+    ]
     names = ["2.2.2", "2.2.1", "next"]
     site = {
         "newest": "2.2.2",
-        "builds": [{"name": n, "members": members, "openapi": None} for n in names],
+        "own_search": ["scalo-rs"],
+        "builds": [
+            {"name": n, "listed": n != "next", "members": members, "openapi": None}
+            for n in names
+        ],
     }
-    pages = {
-        f"{n}/dfe-ui/a.md": "# A\n\nA deployment seam.\n" if n == seam_in else "# A\n"
-        for n in names
-    }
+    pages = {f"{n}/{m['path']}/a.md": "# A\n" for n in names for m in members}
+    build, _, member = seam_in.partition("/")
+    pages[f"{build}/{member or 'dfe-ui'}/a.md"] = "# A\n\nA deployment seam.\n"
     content = tmp_path / "content"
     write_tree(content, {"site.json": json.dumps(site), **pages})
     if isinstance(outcome, str):

@@ -224,8 +224,8 @@ run "confluent_cloud_contract_outputs" {
   }
 
   assert {
-    condition     = output.bootstrap_iam == "" && output.bootstrap_role_arn == ""
-    error_message = "a body with no IAM mechanism must return empty for bootstrap_iam and bootstrap_role_arn"
+    condition     = output.bootstrap_iam == ""
+    error_message = "a body with no IAM mechanism must return empty for bootstrap_iam"
   }
 }
 

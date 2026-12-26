@@ -63,16 +63,6 @@ template reads it.
 {{- end -}}
 
 {{/*
-dfe-extras.ingestDoors -- the doors exposure.groups.ingest.door names, one or a list, as {"items": [...]}.
-*/}}
-{{- define "dfe-extras.ingestDoors" -}}
-{{- $ingest := .Values.exposure.groups.ingest | default dict -}}
-{{- $doors := list -}}
-{{- range ternary $ingest.door (list (toString $ingest.door)) (kindIs "slice" $ingest.door) }}{{ $doors = append $doors (toString .) }}{{ end -}}
-{{- dict "items" (uniq $doors) | toJson -}}
-{{- end -}}
-
-{{/*
 dfe-extras.receiverExposureGuard -- the receiver's door, refused where it would
 not do what it says.
 
@@ -103,8 +93,8 @@ onto the pod network and it dials the ClusterIP, and the load balancer carries e
 {{- if not (kindIs "bool" $ingest.enabled) }}
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.enabled is %v (a %s), not a bool -- a quoted \"false\" is truthy and would open the door. Write true or false unquoted" $ingest.enabled (kindOf $ingest.enabled)) }}
 {{- end }}
-{{- $doors := (include "dfe-extras.ingestDoors" . | fromJson).items }}
-{{- if not $doors }}
+{{- $doors := (include "dfe-common.ingestDoors" . | fromJson).items }}
+{{- if and $ingest.enabled (not $doors) }}
 {{- fail "dfe-receiver: exposure.groups.ingest.door is an empty list -- name loadbalancer, gateway or tunnel, or set exposure.groups.ingest.enabled: false for no door" }}
 {{- end }}
 {{- range $door := $doors }}
@@ -240,7 +230,8 @@ the old. A rule with a `guard` fails the render while its old key holds a value
 and its new key holds none (guard empty), or a different one (guard equal, for a
 new key an integration layer always sets). Rendered on, such an overlay renames
 each per-config workload, prunes the fetcher's cursor claim and empties the
-transforms' file sets. A failed render leaves the Application's live objects as they are.
+transforms' file sets. A `copy` rule's old key is still read, so its message asks
+for both. A failed render leaves the Application's live objects as they are.
 */}}
 {{- define "dfe-extras.valuesMigrationGuard" -}}
 {{- $map := .Files.Get "files/values-migrations.yaml" | fromYaml -}}
@@ -256,7 +247,9 @@ transforms' file sets. A failed render leaves the Application's live objects as 
 {{- if eq $guard "equal" -}}
 {{- $stale = and (not (empty $old)) (ne (toJson $old) (toJson $new)) -}}
 {{- end -}}
-{{- if $stale -}}
+{{- if and $stale (eq (toString $rule.kind) "copy") -}}
+{{- fail (printf "%s: %s is set and %s is not -- the app charts read %s and every other chart reads %s, so set both to the same value" $service $rule.from $rule.to $rule.to $rule.from) -}}
+{{- else if $stale -}}
 {{- fail (printf "%s: %s is set and %s is not -- the overlay was written for the charts before %s, and the charts from %s read %s in its place. Run dfe-ops upgrade migrate-values --deploy <deploy repo checkout>, then commit and push (docs/deployment/upgrades.md#migrate-values)" $service $rule.from $rule.to (toString $map.since) (toString $map.since) $rule.to) -}}
 {{- end -}}
 {{- end -}}

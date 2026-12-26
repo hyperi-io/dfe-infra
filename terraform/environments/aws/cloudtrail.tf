@@ -14,7 +14,7 @@ locals {
 
 // The bucket's ARN is built from its name because the module's arn is unknown before the bucket exists.
 locals {
-  cloudtrail_bucket_name = "${var.s3_bucket_prefix}${local.cloudtrail_name}"
+  cloudtrail_bucket_name = "${var.s3_bucket_prefix}${local.cloudtrail_name}-${var.provision.account}"
   cloudtrail_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${local.cloudtrail_bucket_name}"
 }
 
@@ -138,9 +138,4 @@ resource "aws_cloudtrail" "this" {
 
   // CreateTrail validates the bucket policy and that CloudTrail can write to the log group, so both must exist first.
   depends_on = [module.cloudtrail_bucket, aws_iam_role_policy.cloudtrail_cloudwatch]
-}
-
-moved {
-  from = aws_cloudtrail.this
-  to   = aws_cloudtrail.this[0]
 }

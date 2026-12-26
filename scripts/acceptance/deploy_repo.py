@@ -13,10 +13,12 @@ and a file of another shape is left as it is rather than overwritten.
 """
 
 import io
+import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from argo_sync import last_line
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
@@ -87,7 +89,7 @@ def listed(path: str, node: CommentedMap, key: str) -> CommentedSeq:
 def admitting(
     original: str | None, cidrs: Sequence[str], doors: Sequence[str] = ()
 ) -> tuple[str, list[str]]:
-    """Return infra/common.yaml admitting *cidrs* too, and the allow list it now has.
+    """Return infra/common.yaml admitting *cidrs* too and the allow list it now has.
 
     Args:
         original: The file as the deploy repo holds it, None when it holds none.
@@ -112,21 +114,40 @@ def admitting(
     return edited(COMMON, original, change), allow
 
 
+def run_text(
+    argv: list[str], env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
+    """Run a command and return (exit code, stdout, stderr)."""
+    done = subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=env,
+    )
+    return done.returncode, done.stdout, done.stderr
+
+
 class DeployRepo:
     """The deploy repo behind `dfe-ops deploy-values`, remembering each file it changes."""
 
     def __init__(
-        self, argv: Sequence[str], run: Run, env: Mapping[str, str] | None = None
+        self,
+        argv: Sequence[str],
+        run: Run = run_text,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self._argv = list(argv)
         self._run = run
         self._env = env
         self._found: dict[str, str | None] = {}
+        self._changed: list[str] = []
 
     @staticmethod
     def _refusal(code: int, out: str, err: str) -> str:
-        said = [line for line in (err or out).splitlines() if line.strip()]
-        return said[-1] if said else f"exit {code}"
+        return last_line(err or out) or f"exit {code}"
 
     def original(self, path: str) -> str | None:
         """Return the file as the run found it, None when the repo held none.
@@ -139,7 +160,7 @@ class DeployRepo:
             if code == 0:
                 # deploy-values prints the file, which adds one newline of its own.
                 self._found[path] = out.removesuffix("\n")
-            elif out.startswith("absent: "):
+            elif last_line(err).startswith("absent: "):
                 self._found[path] = None
             else:
                 raise DeployRepoError(
@@ -162,6 +183,9 @@ class DeployRepo:
             DeployRepoError: The repo refused the read or the write.
         """
         self.original(path)
+        # Listed before the write, because one whose answer is lost may still have landed.
+        if path not in self._changed:
+            self._changed.append(path)
         refused = self._put(path, text, message)
         if refused:
             raise DeployRepoError(
@@ -169,9 +193,10 @@ class DeployRepo:
             )
 
     def restore(self) -> tuple[bool, list[str]]:
-        """Put every file back as it was found, last changed first, and say how each went."""
+        """Put every changed file back, last changed first, and say how each went."""
         restored, said = True, []
-        for path, text in reversed(self._found.items()):
+        for path in reversed(self._changed):
+            text = self._found[path]
             if text is None:
                 argv = [*self._argv, "delete", path, "-m", f"acceptance: remove {path}"]
                 code, out, err = self._run(argv, env=self._env)

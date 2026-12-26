@@ -125,6 +125,7 @@ import registry_pins  # noqa: E402
 import stack_freeze  # noqa: E402
 import suite_graph  # noqa: E402
 import version_range  # noqa: E402
+import yaml_subset  # noqa: E402
 from stack_comments import strip_held_comments  # noqa: E402
 from stack_images import annotated_images  # noqa: E402
 from stack_images import block_span as _block_span  # noqa: E402
@@ -144,57 +145,18 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     )
 
 
-# ---------------------------------------------------------------------------
-# versions.yaml reading (tiny indent-aware reader; stdlib only, like
-# check_versions_drift.py). Handles the nested `stacks:` shape -- nested maps of
-# scalar leaves. Lists / multiline values are out of scope by design.
-# ---------------------------------------------------------------------------
-
-
-def parse_simple_yaml(text: str) -> dict:
-    """Parse a restricted YAML subset: indentation-nested maps of scalar leaves.
-
-    Handles exactly the shape versions.yaml / pins.yaml use -- indentation-
-    nested ``key: "value"`` lines with comments, to arbitrary depth.
-    """
-    root: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, root)]
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        m = re.match(
-            r'^([A-Za-z0-9_.-]+):\s*(?:"([^"]*)"|([^#]*?))?\s*(?:#.*)?$', raw.strip()
-        )
-        if not m:
-            continue
-        key = m.group(1)
-        quoted = m.group(2)
-        value = quoted if quoted is not None else (m.group(3) or "").strip()
-        while stack and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        # An UNQUOTED empty value opens a nested map; a quoted "" is a scalar.
-        if value == "" and quoted is None:
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = value
-    return root
-
-
 def load_root(tag: str | None = None) -> dict:
     """Full versions.yaml (top-level pointers + `stacks:`) from the working tree
     or a git tag."""
     if tag is None:
-        return parse_simple_yaml((REPO_ROOT / "versions.yaml").read_text())
+        text = (REPO_ROOT / "versions.yaml").read_text(encoding="utf-8")
+        return yaml_subset.parse(text, source="versions.yaml")
     out = _run(["git", "-C", str(REPO_ROOT), "show", f"{tag}:versions.yaml"])
     if out.returncode != 0:
         raise SystemExit(
             f"error: cannot read versions.yaml at tag {tag!r}: {out.stderr.strip()}"
         )
-    return parse_simple_yaml(out.stdout)
+    return yaml_subset.parse(out.stdout, source=f"{tag}:versions.yaml")
 
 
 # ---------------------------------------------------------------------------
@@ -825,19 +787,16 @@ DOCKER_FOOTPRINT_KEYS = {
 }
 
 
-def _profile_values(mode: str) -> dict:
-    """The k8s profile's values: argocd/values/common.yaml under profile-<mode>."""
-    merged: dict = {}
-    for name in ("common.yaml", f"profile-{mode}.yaml"):
-        path = REPO_ROOT / "argocd" / "values" / name
-        if not path.is_file():
-            raise SystemExit(f"error: {path} not found")
-        for key, value in parse_simple_yaml(path.read_text()).items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key].update(value)
-            else:
-                merged[key] = value
-    return merged
+def _profile_value(mode: str, path: tuple[str, ...], default: str) -> str:
+    """The k8s profile's value at `path`: profile-<mode>.yaml's over common.yaml's."""
+    for name in (f"profile-{mode}.yaml", "common.yaml"):
+        file = REPO_ROOT / "argocd" / "values" / name
+        if not file.is_file():
+            raise SystemExit(f"error: {file} not found")
+        value = yaml_subset.value_at(file.read_text(encoding="utf-8"), path)
+        if value is not None:
+            return value
+    return default
 
 
 def _truthy(value: str) -> bool:
@@ -869,10 +828,9 @@ def render_docker_profile(mode: str) -> str:
             f"(have: {', '.join(DOCKER_PROFILES)})"
         )
     profile = DOCKER_PROFILES[mode]
-    values = _profile_values(mode)
-    kafka_mode = str(values.get("kafka", {}).get("mode", "")).strip()
+    kafka_mode = _profile_value(mode, ("kafka", "mode"), "")
     transport = "grpc" if kafka_mode == "disabled" else "kafka"
-    kafbat = _truthy(values.get("kafbat", {}).get("enabled", "true"))
+    kafbat = _truthy(_profile_value(mode, ("kafbat", "enabled"), "true"))
 
     deployed = composition.default_apps(profile)
     footprint = {
@@ -1198,7 +1156,8 @@ def cmd_route(args: argparse.Namespace) -> int:
 
 def cmd_resolve(args: argparse.Namespace) -> int:
     root = load_root(args.tag)
-    pins = parse_simple_yaml(Path(args.pins).read_text())
+    text = Path(args.pins).read_text(encoding="utf-8")
+    pins = yaml_subset.parse(text, source=args.pins)
     base = pins.get("base")
     pinned = base.get("dfe-infra") if isinstance(base, dict) else None
     name, v = stack_pins(root, args.stack or pinned)
@@ -1320,7 +1279,7 @@ def repin_charts(
     Returns:
         One line per entry moved.
     """
-    pins = next(iter(parse_simple_yaml("".join(block)).values()), {})
+    pins = next(iter(yaml_subset.parse("".join(block)).values()), {})
     moved: list[str] = []
     for service, chart, version, current in chart_pins(
         pins if isinstance(pins, dict) else {}
@@ -1583,7 +1542,7 @@ def rewrite_digests(
 def cmd_refresh_digests(args: argparse.Namespace) -> int:
     path = REPO_ROOT / "versions.yaml"
     text = path.read_text(encoding="utf-8")
-    name, pins = stack_pins(parse_simple_yaml(text), args.stack)
+    name, pins = stack_pins(yaml_subset.parse(text, source="versions.yaml"), args.stack)
     if getattr(args, "skip_released", False) and stack_freeze.is_tagged(
         name, REPO_ROOT
     ):
@@ -1669,7 +1628,7 @@ def cmd_compat_check(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"error: constraints file {cpath} not found (referenced by stack {name})"
         )
-    con = parse_simple_yaml(cfile.read_text())
+    con = yaml_subset.parse(cfile.read_text(encoding="utf-8"), source=cpath)
     if con.get("stack") and con["stack"] != name:
         raise SystemExit(
             f"error: {cpath} declares stack {con['stack']!r} != referencing stack {name!r}"
@@ -1836,7 +1795,7 @@ def cmd_bump_app(args: argparse.Namespace) -> int:
     )
 
     block = lines[block_start:block_end]
-    pinned = next(iter(parse_simple_yaml("".join(block)).values()), {}).get(
+    pinned = next(iter(yaml_subset.parse("".join(block)).values()), {}).get(
         "chart-digests", {}
     )
     service = next((s for s in pinned if _CHART_NAMES.get(s, s) == name), None)
@@ -1996,7 +1955,10 @@ def deploy_pin_finding(name: str, v: dict, org: str) -> tuple[str, str]:
         text = registry_pins.repo_file(org, DEPLOY_REPO, pinned, "pins.yaml")
     except registry_pins.RegistryError as exc:
         return "FAIL", f"cannot read {where}: {exc}"
-    base = parse_simple_yaml(text).get("base")
+    try:
+        base = yaml_subset.parse(text, source=where).get("base")
+    except yaml_subset.YamlSubsetError as exc:
+        return "FAIL", f"cannot read {exc}"
     named = base.get("dfe-infra", "") if isinstance(base, dict) else ""
     if named and _norm_version(named) == _norm_version(name):
         return "ok", f"content.{DEPLOY_REPO} {pinned} pins.yaml names stack {name}"
@@ -3131,7 +3093,7 @@ def cmd_cut(args: argparse.Namespace) -> int:
     # Read the source's previous from the lines, not `root`: _drop_withdrawn has
     # already rewritten it when this cut replaces a withdrawn stack.
     source_previous = stack_previous(
-        parse_simple_yaml("".join(lines))["stacks"][from_name]
+        yaml_subset.parse("".join(lines))["stacks"][from_name]
     )
     maturity = args.maturity or stacks[from_name].get("maturity", "")
     chain = cut_previous(from_name, source_previous)
@@ -3225,7 +3187,7 @@ def cmd_cut(args: argparse.Namespace) -> int:
 
     # A held, --apps-excluded or cloned content pin carries over as it was, which may be an rc.
     if not want_rc:
-        rc_pins = non_release_pins(parse_simple_yaml("".join(block)).get(new, {}))
+        rc_pins = non_release_pins(yaml_subset.parse("".join(block)).get(new, {}))
         if rc_pins:
             raise SystemExit(
                 f"error: a release stack must pin plain vX.Y.Z DFE builds, but {new} would "
@@ -3565,7 +3527,10 @@ def main() -> int:
     p.set_defaults(func=cmd_record_gate)
 
     args = parser.parse_args()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except yaml_subset.YamlSubsetError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 if __name__ == "__main__":

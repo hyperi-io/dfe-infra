@@ -43,7 +43,6 @@ import pytest
 import yaml
 
 from _gate import (
-    APPSETS,
     CLOUDS,
     INSTANCE,
     PROFILES,
@@ -73,9 +72,6 @@ COMPONENTS = (
     "dfe-engine",
 )
 
-# The components whose env dfe-extras carries in a <fullname>-env ConfigMap.
-ENV_CONFIGMAP = ("dfe-engine", "dfe-hyperdx", "dfe-receiver", "dfe-loader", "culvert")
-
 # Each component's object name prefix where it is not its deploy.service.
 FULLNAMES = {"culvert": "dfe-culvert"}
 
@@ -99,16 +95,6 @@ THIN_SUFFIXES: dict[str, tuple[str, ...]] = {
 # which fails the render when a layer switches the thin chart's copy on.
 GUARDED_KINDS = {"culvert": {"NetworkPolicy"}}
 
-# argocd/values/local.yaml restates `listeners` for the receiver, and culvert reads
-# the same key, so a culvert on local restates its own in its instance file.
-CULVERT_LISTENERS = {
-    "listeners": [
-        {"name": "wireguard", "port": 51820, "protocol": "UDP", "exposed": True},
-        {"name": "openvpn-udp", "port": 1194, "protocol": "UDP", "exposed": True},
-        {"name": "metrics", "port": 9090, "protocol": "TCP", "exposed": False},
-    ]
-}
-
 # What helm refuses a render with, as dfe-weave raises it.
 RenderError = weave().WeaveError
 
@@ -130,7 +116,7 @@ def thin_ids(name: str) -> set[ObjectId]:
 
 def base_overlay(service: str, cloud: str) -> dict | None:
     """The instance values a component needs before it renders at all."""
-    return CULVERT_LISTENERS if (service, cloud) == ("culvert", "local") else None
+    return INSTANCE.get(service, {}).get(cloud)
 
 
 # ----------------------------------------------------------------- the renders
@@ -207,10 +193,8 @@ def collisions(extras: list[dict], service: str) -> list[ObjectId]:
 def test_dfe_extras_renders_its_part_of_each_golden(
     service: str, profile: str, cloud: str
 ) -> None:
-    """Rendered with the instance values and appset the golden's cell takes."""
-    options = {"appset": APPSETS[service]} if service in APPSETS else {}
-    overlay = INSTANCE.get(service, {}).get(cloud)
-    extras = render(service, profile, cloud, overlay=overlay, **options)
+    """Rendered with the instance values the golden's cell takes."""
+    extras = render(service, profile, cloud, overlay=base_overlay(service, cloud))
     whole = golden(service, profile, cloud)
     guarded = {k for k in keyed(whole) if k[0] in GUARDED_KINDS.get(service, set())}
     thin = thin_ids(fullname(service)) - guarded
@@ -395,7 +379,8 @@ SCENARIOS = [
             "env": {
                 "DFE_AUTH_HEADER_EMAIL": "x-oidc-subject",
                 "DFE_LOCAL_AUTH_PAGES": "true",
-                "NODE_EXTRA_CA_CERTS": "/etc/dfe/clickhouse-ca/ca.crt",
+                "NODE_CA_SOURCES": "/etc/dfe/clickhouse-ca/ca.crt /etc/dfe-tls/ca.crt",
+                "NODE_EXTRA_CA_CERTS": "/etc/dfe/node-ca/ca.crt",
             },
             # The admin user stays the engine's: HyperDX reads as each team's connection.
             "unset": ["DFE_ENGINE_JWKS_URL", "CLICKHOUSE_USER"],
@@ -414,7 +399,7 @@ SCENARIOS = [
                 }
             }
         },
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest")]},
+        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-loadbalancer",
     ),
     pytest.param(
@@ -425,14 +410,17 @@ SCENARIOS = [
         {"present": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
         id="receiver-tunnel",
     ),
-    # No public door renders no tunnel policy either.
-    pytest.param(
-        "dfe-receiver",
-        "single",
-        "local",
-        {"exposure": {"groups": {"ingest": {"enabled": False, "door": "tunnel"}}}},
-        {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
-        id="receiver-ingest-off",
+    # No public door renders no tunnel policy either and a group that's off may name no door.
+    *(
+        pytest.param(
+            "dfe-receiver",
+            "single",
+            "local",
+            {"exposure": {"groups": {"ingest": {"enabled": False, "door": door}}}},
+            {"absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")]},
+            id=f"receiver-ingest-off-{case}",
+        )
+        for case, door in (("tunnel", "tunnel"), ("no-door", []))
     ),
     pytest.param(
         "dfe-receiver",
@@ -502,9 +490,14 @@ SCENARIOS = [
         "dfe-receiver",
         "mesh",
         "aws",
-        {"exposure": {"networkPolicy": {"enabled": False}}},
         {
-            "absent": [("NetworkPolicy", "dfe-receiver-ingest")],
+            "exposure": {
+                "networkPolicy": {"enabled": False},
+                "groups": {"ingest": {"door": "tunnel"}},
+            }
+        },
+        {
+            "absent": [("NetworkPolicy", "dfe-receiver-ingest-tunnel")],
             "present": [("GRPCRoute", "dfe-receiver-mesh")],
         },
         id="receiver-policy-off",
@@ -596,7 +589,7 @@ SCENARIOS = [
         "local",
         {
             "listeners": [
-                *CULVERT_LISTENERS["listeners"],
+                *INSTANCE["culvert"]["local"]["listeners"],
                 {
                     "name": "openvpn-tcp",
                     "port": 1194,
@@ -743,6 +736,16 @@ def test_the_engine_may_hard_refresh_argo_applications_and_nothing_else_there(
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
     (subject,) = binding["subjects"]
     assert subject["kind"] == "ServiceAccount"
+    (policy,) = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"]
+    (held,) = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"]
+    (engine,) = policy["spec"]["matchConditions"]
+    who = f"system:serviceaccount:{subject['namespace']}:{subject['name']}"
+    assert engine["expression"] == f"request.userInfo.username == '{who}'"
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    assert held["spec"] == {
+        "policyName": policy["metadata"]["name"],
+        "validationActions": ["Deny"],
+    }
     assert subject["name"] == "dfe-engine"
 
 
@@ -1070,6 +1073,7 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
     ("overlay", "message"),
     [
         ({"replicaCount": 2}, "several pods with a wireguard listener"),
+        ({"autoscaling": {"enabled": True}}, "several pods with a wireguard listener"),
         (
             {"pki": {"mode": "external"}},
             "pki.mode is external with no pki.existingSecret",
@@ -1125,7 +1129,9 @@ def test_a_culvert_on_the_receivers_listeners_is_refused() -> None:
 def test_culverts_refusals(overlay: dict, message: str) -> None:
     """The thin chart cannot refuse a value, so dfe-extras makes each refusal culvert needs."""
     with pytest.raises(RenderError, match=re.escape(message)):
-        render("culvert", "scale", "aws", overlay=overlay)
+        render(
+            "culvert", "scale", "aws", overlay={**INSTANCE["culvert"]["aws"], **overlay}
+        )
 
 
 @pytest.mark.parametrize(
@@ -1154,11 +1160,31 @@ def test_a_culvert_protocol_in_its_profile_is_refused(
     assert "through CULVERT_PROTOCOL" in str(refused.value)
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "port"),
+    [
+        ("https://otel-collector.otel.svc:14318", 14318),
+        ("http://otel-collector.otel.svc:14318/v1", 14318),
+        ("https://otel-collector.otel.svc", 4318),
+    ],
+)
+def test_culvert_reaches_the_collector_on_its_endpoints_port(
+    endpoint: str, port: int
+) -> None:
+    overlay = {**INSTANCE["culvert"]["aws"], "otel": {"endpoint": endpoint}}
+    docs = render("culvert", "scale", "aws", overlay=overlay)
+    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
+    collector = {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "otel"}}
+    }
+    rules = [r for r in policy["spec"]["egress"] if r.get("to") == [collector]]
+    assert [r["ports"] for r in rules] == [[{"port": port, "protocol": "TCP"}]]
+
+
 def test_an_openvpn_profile_protocol_renders() -> None:
     """The control: a protocol that opens no gated port is left alone."""
-    assert render(
-        "culvert", "scale", "aws", overlay={"config": {"protocol": "openvpn"}}
-    )
+    overlay = {**INSTANCE["culvert"]["aws"], "config": {"protocol": "openvpn"}}
+    assert render("culvert", "scale", "aws", overlay=overlay)
 
 
 @pytest.mark.parametrize(
@@ -1374,7 +1400,13 @@ def test_receiver_mode_renders_once_something_listens(
 def test_culvert_in_receiver_mode_reaches_the_receivers_otlp_port_not_the_collector() -> (
     None
 ):
-    docs = render("culvert", "scale", "aws", infra={"telemetry": {"mode": "receiver"}})
+    docs = render(
+        "culvert",
+        "scale",
+        "aws",
+        overlay=INSTANCE["culvert"]["aws"],
+        infra={"telemetry": {"mode": "receiver"}},
+    )
     (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
     otlp = [
         rule
@@ -1382,7 +1414,8 @@ def test_culvert_in_receiver_mode_reaches_the_receivers_otlp_port_not_the_collec
         if {"port": 4318, "protocol": "TCP"} in rule.get("ports", [])
     ]
     receiver = {
-        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "dfe-receiver"}}
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dfe"}},
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "dfe-receiver"}},
     }
     assert [rule["to"] for rule in otlp] == [[receiver]]
 

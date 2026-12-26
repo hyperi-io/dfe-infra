@@ -11,9 +11,10 @@
 #   - kubectl configured and pointing at the target cluster
 #   - helm 3.x installed
 #   - tofu is not needed here: its outputs arrive as DFE_* env vars
-#   - python3 and openssl, and the aws CLI on DFE_CLOUD=aws for destroy.sh's
-#     sweep. bootstrap/check_tools.py holds the list and runs first, so a
-#     missing tool stops the deploy before any cluster call.
+#   - Python 3.14 or later with PyYAML and ruamel.yaml as python3
+#   - openssl and the aws CLI on DFE_CLOUD=aws for destroy.sh's sweep.
+#     bootstrap/check_tools.py holds the list and runs first so a missing tool
+#     stops the deploy before any cluster call.
 #
 # Required environment variables (export from Terraform outputs):
 #   DFE_ENV                  dev | test | staging | prod | local | customer-<id>
@@ -48,16 +49,9 @@
 #                            MSK bootstrap Job connects to, from the aws root's
 #                            managed-kafka/msk output. Empty on every provider
 #                            but msk, and on an msk deployment predating this.
-#   DFE_KAFKA_BOOTSTRAP_ROLE_ARN  the role the bootstrap Job's Pod Identity
-#                            association names, from the same output. Carried
-#                            onto the cluster secret for completeness; the Job
-#                            itself needs no role ARN in its own pod spec --
-#                            EKS Pod Identity resolves the credential by
-#                            namespace + service account alone.
 #   DFE_KAFKA_CREDENTIAL_REF where the broker's own copy of the SCRAM
-#                            credential lives, from the same output. Carried
-#                            onto the cluster secret for completeness; no
-#                            current consumer reads it back.
+#                            credential lives, from the same output. The kafka
+#                            chart reads the apps' credential from it.
 #   DFE_KAFKA_MESSAGE_MAX_BYTES  the message size a managed broker was built
 #                            with, from the aws root's output. The engine
 #                            creates its own topics at the same size, and the
@@ -85,17 +79,14 @@
 #                            true|false for TLS on both, and the account the
 #                            apps connect as. Required with external, empty
 #                            otherwise.
-#   DFE_OTEL_ENDPOINT        Optional: recorded on the cluster secret, which no
-#                            chart reads (dfe-common.otelEndpoint derives it)
 #   DFE_VAULT_ADDR           OpenBao/Vault address (DFE_SECRETS_BACKEND=openbao)
 #   DFE_VAULT_ROLE_ID        ESO AppRole role_id  (DFE_SECRETS_BACKEND=openbao)
-#   DFE_WORKLOAD_IDENTITY_ANNOTATIONS  JSON map of service → cloud identity annotations
 #
 # Optional:
 #   DFE_VAULT_CA_FINGERPRINT SHA-384 of the CA OpenBao's certificate chains to
 #                            (openssl x509 -fingerprint -sha384). Unset, the
 #                            first run trusts the chain OpenBao sends and prints
-#                            its fingerprints, and later runs hold it to that CA
+#                            its fingerprints and later runs hold it to that CA
 #   DFE_VAULT_CA_BUNDLE      that CA as base64 PEM, used as given
 #   DFE_SECRETS_BACKEND      which body the ESO ClusterSecretStore gets: openbao
 #                            (needs DFE_VAULT_ADDR + DFE_VAULT_ROLE_ID and an
@@ -334,6 +325,16 @@ dfe_apply_secret() {
   run kubectl apply --server-side --field-manager=dfe-bootstrap --force-conflicts -f -
 }
 
+# The private mirror's docker config on stdout, its token never an argument.
+dfe_docker_config() {
+  DFE_PULL_SECRET_SERVER="${DFE_PULL_SECRET_SERVER}" DFE_PULL_SECRET_USER="${DFE_PULL_SECRET_USER:-token}" \
+    DFE_PULL_SECRET_TOKEN="${DFE_PULL_SECRET_TOKEN}" python3 -c '
+import base64, json, os
+server, user, token = (os.environ[f"DFE_PULL_SECRET_{k}"] for k in ("SERVER", "USER", "TOKEN"))
+auth = base64.b64encode(f"{user}:{token}".encode()).decode()
+print(json.dumps({"auths": {server: {"username": user, "password": token, "auth": auth}}}))'
+}
+
 # Fills DFE_RELEASE_VALUES with the values helm_releases.py holds for one install,
 # the same ones `dfe-ops upgrade` prints. Expanded as ${A[@]+"${A[@]}"} because
 # bash 3.2 reads an empty array as unbound under set -u.
@@ -371,8 +372,7 @@ dfe_installed_by_bootstrap() {
 # -- once to pick its branch, once after the branches to decide whether the AWS
 # class it creates may claim default too.
 dfe_have_default_storageclass() {
-  kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null \
-    | grep -q true
+  grep -q true <<<"$(kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null)"
 }
 
 # rc 0 when <ns> holds a deployment with a Ready replica matching any of the label
@@ -492,7 +492,6 @@ required_vars=(
   DFE_REGISTRY
   DFE_REPO_URL DFE_TARGET_REVISION
   DFE_NAMESPACE
-  DFE_WORKLOAD_IDENTITY_ANNOTATIONS
 )
 # Blank on-prem means the cluster's default StorageClass. AWS names the class it creates (gp3).
 : "${DFE_STORAGE_CLASS:=}"
@@ -529,13 +528,11 @@ if [[ -n "${DFE_KAFKA_BOOTSTRAP}" ]]; then
   unset _dfe_bootstrap_entries _dfe_broker_hosts _dfe_entry
 fi
 export DFE_KAFKA_BROKER_HOSTS
-# The IAM bootstrap endpoint, its Pod Identity role and the broker's own
-# credential reference -- tofu outputs on an msk deployment, empty everywhere
+# The IAM bootstrap endpoint and the broker's own credential reference -- tofu outputs on an msk deployment, empty everywhere
 # else. Defaulted the same way as DFE_KAFKA_BOOTSTRAP/DFE_KAFKA_PROVIDER above,
 # so the cluster-secret annotations below always render rather than reference
 # an unset variable.
 export DFE_KAFKA_BOOTSTRAP_IAM="${DFE_KAFKA_BOOTSTRAP_IAM:-}"
-export DFE_KAFKA_BOOTSTRAP_ROLE_ARN="${DFE_KAFKA_BOOTSTRAP_ROLE_ARN:-}"
 export DFE_KAFKA_CREDENTIAL_REF="${DFE_KAFKA_CREDENTIAL_REF:-}"
 # The managed broker's message size. A managed topic left at the provider
 # default refuses a record above it (2,097,164 bytes on Confluent Cloud).
@@ -595,7 +592,6 @@ export DFE_KAFKA_TLS12
 # reaches the appsets on the cluster secret, empty from a root that emits none.
 export DFE_CLICKHOUSE_MODE="${DFE_CLICKHOUSE_MODE:-}"
 export DFE_CLICKHOUSE_HOST="${DFE_CLICKHOUSE_HOST:-}"
-export DFE_OTEL_ENDPOINT="${DFE_OTEL_ENDPOINT:-}"
 export DFE_CLICKHOUSE_PORT="${DFE_CLICKHOUSE_PORT:-}"
 export DFE_CLICKHOUSE_NATIVE_PORT="${DFE_CLICKHOUSE_NATIVE_PORT:-}"
 export DFE_CLICKHOUSE_SECURE="${DFE_CLICKHOUSE_SECURE:-}"
@@ -1017,7 +1013,7 @@ echo "==> [1b/7] StorageClass (detect-or-install)"
 #      add-on makes gp3 POSSIBLE but creates no StorageClass object of its own
 #                                                         -> CREATE it (checked
 #      after this if/elif/else, once the state above is known)
-if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -q true; then
+if dfe_have_default_storageclass; then
   echo "  default StorageClass present -> ADOPT"
 elif [[ -n "$(kubectl get storageclass -o name 2>/dev/null)" ]]; then
   if [[ "${DFE_CLOUD}" == "aws" ]]; then
@@ -1077,7 +1073,7 @@ if [[ "${DFE_CLOUD}" == "aws" ]] && ! kubectl get storageclass "${DFE_STORAGE_CL
   # local-path class it installs. Claiming default on top of an existing one
   # gives the cluster two, and since Kubernetes 1.26 the newest wins -- which
   # would re-point every unannotated PVC in the cluster, DFE's or not.
-  if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -q true; then
+  if dfe_have_default_storageclass; then
     export DFE_STORAGE_CLASS_IS_DEFAULT="false"
   else
     export DFE_STORAGE_CLASS_IS_DEFAULT="true"
@@ -1136,7 +1132,7 @@ fi
 # detect-or-install gate so an existing install still gets the secret.
 if [[ -n "${DFE_CERTMANAGER_SECRET_ID:-}" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   kubectl -n cert-manager create secret generic cert-manager-approle \
-    --from-literal=secretId="${DFE_CERTMANAGER_SECRET_ID}" \
+    --from-file=secretId=<(printf '%s' "${DFE_CERTMANAGER_SECRET_ID}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Seeded cert-manager AppRole SecretID (cert-manager-approle)"
 fi
@@ -1227,7 +1223,7 @@ else
   if [[ -n "${DFE_VAULT_SECRET_ID:-}" ]]; then
     kubectl create namespace external-secrets --dry-run=client -o yaml | kubectl apply -f -
     kubectl -n external-secrets create secret generic dfe-vault-approle-secret \
-      --from-literal=roleSecretID="${DFE_VAULT_SECRET_ID}" \
+      --from-file=roleSecretID=<(printf '%s' "${DFE_VAULT_SECRET_ID}") \
       --dry-run=client -o yaml | dfe_apply_secret
     echo "  Seeded ESO AppRole SecretID (dfe-vault-approle-secret)"
   else
@@ -1239,7 +1235,7 @@ else
   python3 "${SCRIPT_DIR}/render_env.py" < "${ESO_STORE_TEMPLATE}" | kubectl apply -f -
   # ESO's vault provider cannot skip TLS verify (the env's VAULT_SKIP_VERIFY is for
   # terraform, which ESO ignores), so a private CA goes into the store. A CA already
-  # there stays, and vault_ca.py stops the run when OpenBao no longer matches it.
+  # there stays and vault_ca.py stops the run when OpenBao no longer matches it.
   if [[ -z "${DFE_VAULT_CA_BUNDLE:-}" ]] && [[ -n "${DFE_VAULT_ADDR:-}" ]]; then
     stored_ca=$(kubectl get clustersecretstore dfe-secret-store -o jsonpath='{.spec.provider.vault.caBundle}')
     DFE_VAULT_CA_BUNDLE=$(python3 "${SCRIPT_DIR}/vault_ca.py" --addr "${DFE_VAULT_ADDR}" \
@@ -1330,13 +1326,16 @@ fi
 echo "==> [4b/7] Creating the DFE namespaces"
 # A private mirror's pull secret is namespace-scoped, so it goes in every
 # namespace a DFE image runs in, the schema Job's `clickhouse` included.
-for ns in argocd "${DFE_NAMESPACE}" strimzi clickhouse otel hyperdx forgejo; do
+pull_namespaces=(argocd "${DFE_NAMESPACE}" strimzi clickhouse otel hyperdx forgejo)
+# The tunnel's namespace otherwise comes with its Application, too late for the secret.
+if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" && "${DFE_EDGE_ENABLED}" == "true" ]]; then
+  pull_namespaces+=(culvert)
+fi
+for ns in "${pull_namespaces[@]}"; do
   kubectl create namespace "$ns" --dry-run=client -o yaml | run kubectl apply -f -
   if [[ -n "${DFE_PULL_SECRET_TOKEN:-}" ]]; then
     kubectl -n "$ns" create secret docker-registry "${DFE_IMAGE_PULL_SECRET}" \
-      --docker-server="${DFE_PULL_SECRET_SERVER}" \
-      --docker-username="${DFE_PULL_SECRET_USER:-token}" \
-      --docker-password="${DFE_PULL_SECRET_TOKEN}" \
+      --from-file=.dockerconfigjson=<(dfe_docker_config) \
       --dry-run=client -o yaml | dfe_apply_secret
   fi
 done
@@ -1362,12 +1361,12 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
   kubectl create namespace forgejo --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n forgejo create secret generic dfe-forgejo-admin \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | dfe_apply_secret
   kubectl create namespace "${DFE_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n "${DFE_NAMESPACE}" create secret generic dfe-deploy-repo-auth \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Forgejo admin secret (forgejo ns) + engine write cred dfe-deploy-repo-auth (${DFE_NAMESPACE}) ready"
 
@@ -1398,7 +1397,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
     ARGO_WEBHOOK_SECRET=$(openssl rand -hex 24)
   fi
   kubectl -n forgejo create secret generic dfe-argo-webhook \
-    --from-literal=secret="${ARGO_WEBHOOK_SECRET}" \
+    --from-file=secret=<(printf '%s' "${ARGO_WEBHOOK_SECRET}") \
     --dry-run=client -o yaml | dfe_apply_secret
   echo "  Argo push webhook secret minted (forgejo ns)"
 
@@ -1408,7 +1407,7 @@ if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" !=
     --from-literal=type=git \
     --from-literal=url="${DFE_CONFIG_REPO_URL}" \
     --from-literal=username="${FORGEJO_ADMIN_USER}" \
-    --from-literal=password="${FORGEJO_ADMIN_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${FORGEJO_ADMIN_PASSWORD}") \
     --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
   echo "  Argo repo cred registered for ${DFE_CONFIG_REPO_URL}"
 elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
@@ -1431,7 +1430,7 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
       --from-literal=type=git \
       --from-literal=url="${DFE_CONFIG_REPO_URL}" \
       --from-literal=username="${DFE_CONFIG_REPO_USER:-oauth2}" \
-      --from-literal=password="${DFE_CONFIG_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_CONFIG_REPO_TOKEN}") \
       --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
     echo "  Argo repo cred (HTTPS+token) registered for ${DFE_CONFIG_REPO_URL}"
   else
@@ -1444,7 +1443,7 @@ elif [[ "${DFE_BUNDLED_DEPLOY_REPO}" != "true" ]] && [[ "${DFE_DRY_RUN:-false}" 
     kubectl create namespace "${DFE_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
     kubectl -n "${DFE_NAMESPACE}" create secret generic dfe-deploy-repo-auth \
       --from-literal=username="${DFE_CONFIG_REPO_USER:-oauth2}" \
-      --from-literal=password="${DFE_CONFIG_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_CONFIG_REPO_TOKEN}") \
       --dry-run=client -o yaml | dfe_apply_secret
     echo "  Engine write cred dfe-deploy-repo-auth ready in ${DFE_NAMESPACE}"
   else
@@ -1536,7 +1535,7 @@ fi
 # PATCHED, never applied over: the Secret also holds Argo's signing key and admin hash.
 if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]] && [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   if kubectl -n argocd patch secret argocd-secret --type merge \
-      -p "{\"stringData\":{\"webhook.gogs.secret\":\"${ARGO_WEBHOOK_SECRET}\"}}" >/dev/null 2>&1; then
+      --patch-file <(printf '{"stringData":{"webhook.gogs.secret":"%s"}}' "${ARGO_WEBHOOK_SECRET}") >/dev/null 2>&1; then
     echo "  Argo push webhook secret ready (argocd-secret webhook.gogs.secret)"
   else
     echo "  ERROR: could not patch argocd-secret with webhook.gogs.secret."
@@ -1565,7 +1564,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
       --from-literal=type=git \
       --from-literal=url="${DFE_REPO_URL}" \
       --from-literal=username="${DFE_REPO_USER:-git}" \
-      --from-literal=password="${DFE_REPO_TOKEN}" \
+      --from-file=password=<(printf '%s' "${DFE_REPO_TOKEN}") \
       --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
   else
     echo "  [chart repo] no DFE_REPO_TOKEN/DFE_REPO_SSH_KEY -- assuming ${DFE_REPO_URL} is PUBLIC"
@@ -1586,7 +1585,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
         --from-literal=name="${chart}" \
         --from-literal=url="oci://${DFE_REGISTRY}/charts/${chart}" \
         --from-literal=username="${DFE_PULL_SECRET_USER:-token}" \
-        --from-literal=password="${DFE_PULL_SECRET_TOKEN}" \
+        --from-file=password=<(printf '%s' "${DFE_PULL_SECRET_TOKEN}") \
         --dry-run=client -o yaml | kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml | dfe_apply_secret
     done
     echo "  [thin charts] private mirror: Argo OCI credential registered for each chart under oci://${DFE_REGISTRY}/charts"
@@ -1597,11 +1596,14 @@ fi
 
 echo "==> [7/7] Applying ArgoCD AppProjects + bootstrap ApplicationSet"
 run kubectl apply -f "${SCRIPT_DIR}/../argocd/bootstrap/appproject-bootstrap.yaml"
-# Argo CD runs a hook on a sync alone, so a Forgejo with nothing out of sync is asked for one.
+# Argo CD runs a hook on a sync alone so a Forgejo with nothing out of sync is asked for one.
 dfe_resync_forgejo() {
-  local app
-  for app in $(kubectl -n argocd get applications -o name | grep '/forgejo-' || true); do
-    if [[ "$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')" == "Synced" ]]; then
+  local app apps state
+  apps="$(kubectl -n argocd get applications -o name)"
+  for app in ${apps}; do
+    [[ "${app}" == */forgejo-* ]] || continue
+    state="$(kubectl -n argocd get "${app}" -o jsonpath='{.status.sync.status}{.operation}')"
+    if [[ "${state}" == "Synced" ]]; then
       kubectl -n argocd patch "${app}" --type merge -p \
         '{"operation":{"initiatedBy":{"username":"dfe-bootstrap"},"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true"]}}}'
     fi
@@ -1618,7 +1620,13 @@ dfe_argocd_notifications() {
     else
       python3 "${SCRIPT_DIR}/render_env.py" < "${TEMPLATES_DIR}/argocd-notifications-webhook.yaml.tpl" | kubectl apply -f -
     fi
-    echo "  [argocd] notices: a broken app posts to the webhook at ${DFE_NOTIFICATIONS_WEBHOOK_REF}"
+    # Argo CD posts nothing until External Secrets has read the URL.
+    if run kubectl -n argocd wait --for=condition=Ready externalsecret/argocd-notifications-webhook --timeout=60s; then
+      echo "  [argocd] notices: a broken app posts to the webhook at ${DFE_NOTIFICATIONS_WEBHOOK_REF}"
+    else
+      echo "  [argocd] WARNING: no webhook URL read from ${DFE_NOTIFICATIONS_WEBHOOK_REF}, so a broken app tells nobody." >&2
+      echo "           kubectl -n argocd describe externalsecret argocd-notifications-webhook" >&2
+    fi
   else
     run kubectl -n argocd delete externalsecret argocd-notifications-webhook --ignore-not-found
     echo "  [argocd] notices: OFF, so an app that breaks after a deploy tells nobody (notifications.webhook_ref)"
@@ -1693,7 +1701,7 @@ if [[ "${DFE_DRY_RUN:-false}" != "true" ]]; then
   fi
   echo "  [ok] chart repo readable"
 
-  # The setup Job reads the sizing seed after a sync, and a Forgejo already Synced has none due.
+  # The setup Job reads the sizing seed after a sync and a Forgejo already Synced has none due.
   if [[ "${DFE_BUNDLED_DEPLOY_REPO}" == "true" ]]; then
     dfe_resync_forgejo
   fi

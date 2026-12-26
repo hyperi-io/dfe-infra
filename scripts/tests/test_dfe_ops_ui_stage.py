@@ -20,10 +20,12 @@ this stage is what sets them.
 import argparse
 import importlib.machinery
 import importlib.util
+import ssl
 import sys
 from pathlib import Path
 
 import pytest
+from test_vault_ca import _authority
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "dfe-ops"
@@ -217,3 +219,29 @@ def test_a_non_numeric_budget_is_refused_at_parse_time(capsys) -> None:
 
     assert refused.value.code == 2
     assert "--test-timeout-ms" in capsys.readouterr().err
+
+
+def test_the_suite_trusts_an_engine_that_serves_https(monkeypatch, tmp_path) -> None:
+    """Its CA is the cluster's own so without it every seed call fails verification."""
+    ca, _key = _authority(tmp_path, "in-cluster-ca")
+    seen = _stub_cluster(monkeypatch, "minted")
+    # A host whose Python finds no public roots has to name them.
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    monkeypatch.setattr(
+        dfeops, "_engine_api", lambda *a: (f"https://localhost:{a[3]}", str(ca))
+    )
+    opened: list[object] = []
+
+    def mounted(_url: str, *, opener) -> bool:
+        opened.append(opener.keywords["context"])
+        return True
+
+    monkeypatch.setattr(dfeops, "e2e_routes_mounted", mounted)
+    assert dfeops.cmd_ui(_parse()) == 0
+    assert isinstance(opened[0], ssl.SSLContext)
+    env = seen["env"]
+    assert env["NEXT_PUBLIC_API_URL"].startswith("https://")
+    assert env["NODE_EXTRA_CA_CERTS"] == str(ca)
+    assert ca.read_text(encoding="utf-8") in Path(env["SSL_CERT_FILE"]).read_text(
+        encoding="utf-8"
+    )

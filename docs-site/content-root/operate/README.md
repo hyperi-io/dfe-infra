@@ -22,7 +22,7 @@ In this order:
 
 A source has one origin. Either the receiver matches pushed events to it, or a fetcher pulls them.
 
-- Pushed: your agents and devices send to dfe-receiver, which terminates their protocols at the edge. Start at [the source definition](../dfe-engine/data-plane/source-definition.md), then [webhook callers](../dfe-receiver/WEBHOOK-SETUP.md) for products that push alerts.
+- Pushed: your agents and devices send to dfe-receiver, which terminates their protocols at the edge. Start at [the source definition](../dfe-engine/data-plane/source-definition.md), then [webhook callers](../dfe-receiver/webhook-setup.md) for products that push alerts.
 - Fetched: dfe-fetcher dials out to a SaaS or cloud API on an interval. Start at the [cloud and SaaS setup guides](../dfe-fetcher/cloud-setup/README.md).
 
 [Sources](sources.md) is how you browse the catalogue of ready-made ones and create them in one call.
@@ -33,7 +33,7 @@ A source is active, dormant or disabled. [Storing and operating a source](../dfe
 
 ## Everything else
 
-- [Configuration](configuration.md) is where each setting comes from, and where to change it.
+- [Configuration](configuration.md) is where each setting comes from and where to change it.
 - [Transforms](transforms.md) reshape events on the way in.
 - [Users and OIDC](users-and-oidc.md) lets people in and decides what they can do.
 - [The console](../dfe-ui/console-and-the-flow.md) is where you search, build dashboards and define rules and hunts. Its menu runs in the order the data moves: Observe, Data flow, Detect, Stack, Access.

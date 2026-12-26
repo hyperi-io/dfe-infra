@@ -1,7 +1,7 @@
 #  Project:      dfe-infra
 #  File:         acceptance/edgestream/pods.py
 #  Purpose:      Put a tunnel's identity in a Secret so several culvert pods can
-#                serve it, and find which pod holds each client.
+#                serve it and find which pod holds each client.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -17,14 +17,18 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 
-from acceptance.edge.steps import kubectl, kubectl_json
+from kubectl_cli import kubectl_json
+
+from acceptance.edge.steps import kubectl
 from acceptance.edgestream import hub, overlay, steps
 
 SECRET = "acceptance-culvert-pki"
 PKI = "/etc/vpn/pki"
 CRL = "crl.pem"
 PEERS = "wg-peers.conf"
-# The key culvert reads each file under, and where the pod that minted it keeps it.
+# culvert rejects an empty peers file and keeps its last good one so a comment lists nobody.
+NOBODY = "# no clients\n"
+# The key culvert reads each file under and where the pod that minted it keeps it.
 IDENTITY = {
     "ca.crt": f"{PKI}/ca.crt",
     "server.crt": f"{PKI}/issued/server.crt",
@@ -36,7 +40,7 @@ IDENTITY = {
 ALLOCATIONS = f"{PKI}/wireguard/allocations.json"
 # Set on a pod that reads its WireGuard clients from the Secret.
 SHARED_PEERS_ENV = "CULVERT_SECRETS_WG_PEERS_PATH"
-# A dial lands on a pod at random, so with two pods ten miss one time in 1,024.
+# A dial lands on a pod at random so with two pods ten miss one time in 1,024.
 DIALS = 10
 PEERS_TIMEOUT = 120
 
@@ -188,7 +192,7 @@ def apart(
     for dials in range(1, DIALS + 1):
         if dials > 1:
             pair[1].restart()
-        # One at a time: each pod hands out OpenVPN addresses of its own, so two clients can match.
+        # One at a time: each pod hands out OpenVPN addresses of its own so two clients can match.
         up, detail = every(connected(tunnel, one) for one in pair)
         if not up:
             return False, detail

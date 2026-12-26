@@ -53,7 +53,13 @@ import json, os, sys
 args = sys.argv[1:]
 if "secret" in args and "dfe-cluster" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
-    print(json.dumps(fixture.get("cluster_meta", {})))
+    meta = fixture.get("cluster_meta", {})
+    if meta is None:
+        sys.exit(1)
+    if args[-1].startswith("jsonpath="):
+        print(meta.get("metadata", {}).get("labels", {}).get("dfe.hyperi.io/edge", ""), end="")
+    else:
+        print(json.dumps(meta))
     sys.exit(0)
 if "httproute" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
@@ -336,6 +342,35 @@ def test_a_namespace_the_deploy_does_own_is_judged() -> None:
         "a crashlooping pod in an owned namespace fails",
         out.returncode != 0 and "clickhouse/dfe-clickhouse-0" in out.stdout,
         f"rc={out.returncode} {out.stdout}",
+    )
+
+
+def test_the_tunnel_is_judged_with_the_edge_on() -> None:
+    """culvert comes with the edge module alone and a READINESS_WATCH_NS is taken as written."""
+    crashing = {"pods": ["culvert dfe-culvert-0 0/1 CrashLoopBackOff 9 (30s ago) 5d"]}
+
+    def judged(edge: str | None, **env: str) -> bool:
+        labels = {} if edge is None else {"dfe.hyperi.io/edge": edge}
+        meta = {**_cluster_meta("local")["metadata"], "labels": labels}
+        out = run_gate({**crashing, "cluster_meta": {"metadata": meta}}, **env)
+        return out.returncode != 0 and "culvert/dfe-culvert-0" in out.stdout
+
+    got = [judged("true"), judged("false"), judged(None)]
+    expect(
+        "a crashlooping tunnel fails the gate only where the edge is on",
+        got == [True, False, False],
+        str(got),
+    )
+    expect(
+        "the caller's own list wins",
+        not judged("true", READINESS_WATCH_NS="dfe-*"),
+        "culvert was judged",
+    )
+    out = run_gate({**crashing, "cluster_meta": None})
+    expect(
+        "a cluster secret nothing can read has the tunnel judged",
+        "culvert/dfe-culvert-0" in out.stdout,
+        out.stdout,
     )
 
 
@@ -770,28 +805,32 @@ def _kube_api_up(**uses: int) -> str:
 
 
 def test_an_engine_whose_kubernetes_api_calls_fail_fails_the_gate() -> None:
-    mirror = [{"name": "DFE_ENGINE_INGEST_BEARER_SECRET", "value": "tokens"}]
+    # As the chart renders it: the value is in the ConfigMap the pod takes its env from.
+    mirror = [{"configMapRef": {"name": "dfe-engine-env"}}]
+    data = {"DFE_ENGINE_INGEST_BEARER_SECRET": "tokens"}
     rows = (
         (mirror, _kube_api_up(bearer_token_mirror=0), 1, "bearer_token_mirror failed"),
         (mirror, _kube_api_up(bearer_token_mirror=1), 0, "reaches the"),
         (mirror, "process_open_fds 9", 1, "no kubernetes_api_up for bearer_token"),
         (mirror, _kube_api_up(argo_applications=1), 1, "no kubernetes_api_up for"),
         (mirror, None, 1, "cannot read dfe-engine-abc's metrics"),
-        # A Secrets Manager store: no mirror, so no call until a config changes.
+        # A Secrets Manager store: no mirror so no call until a config changes.
         ([], "process_open_fds 9", 0, "has made no Kubernetes API call"),
         ([], _kube_api_up(argo_applications=1), 0, "reaches the"),
         ([], _kube_api_up(argo_applications=0), 1, "argo_applications failed"),
     )
-    for env, metrics, wanted, said in rows:
+    for env_from, metrics, wanted, said in rows:
+        engine = {"name": "dfe-engine", "envFrom": env_from}
         pod = {
             "metadata": {"name": "dfe-engine-abc", "namespace": "dfe-local"},
-            "spec": {"containers": [{"name": "dfe-engine", "env": env}, {"name": "x"}]},
+            "spec": {"containers": [engine, {"name": "x"}]},
         }
+        config = {"metadata": {"name": "dfe-engine-env"}, "data": data}
         out = run_gate(
             {
                 **HEALTHY,
                 "setup_status": "False",
-                "json": {"pods": [pod]},
+                "json": {"pods": [pod], "configmaps": [config]},
                 "engine_metrics": metrics,
             },
             DFE_NS="dfe-local",
@@ -1013,7 +1052,8 @@ def destroyed_namespaces() -> set[str]:
         )
         if single:
             names.add(single.group(1))
-    if 'grep "namespace/dfe-"' in text:
+    # The gate's dfe-* glob stands in for the app namespace while DFE_NS is unset.
+    if 'delete_namespace "${APP_NAMESPACE}"' in text:
         names.add("dfe-*")
     return names
 

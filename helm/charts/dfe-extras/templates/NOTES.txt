@@ -1,7 +1,7 @@
 {{- define "dfe-extras.receiver.notes" -}}
 {{- $ingest := .Values.exposure.groups.ingest | default dict }}
 {{- $allow := $ingest.allow | default list }}
-{{- $doors := (include "dfe-extras.ingestDoors" . | fromJson).items }}
+{{- $doors := (include "dfe-common.ingestDoors" . | fromJson).items }}
 {{- if and $ingest.enabled (has "loadbalancer" $doors) }}
 {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) }}
 {{- $everyone := list }}

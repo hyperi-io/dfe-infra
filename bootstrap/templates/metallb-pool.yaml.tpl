@@ -1,4 +1,4 @@
-# MetalLB front-door pool -- the addresses this deployment publishes, so a
+# MetalLB front-door pool -- the addresses this deployment publishes so a
 # rebuild lands on the same IPs the DNS records already point at.
 # Rendered by bootstrap.sh with bootstrap/render_env.py, on-prem only (DFE_CLOUD=local).
 apiVersion: metallb.io/v1beta1
@@ -12,7 +12,7 @@ spec:
     - "${DFE_GATEWAY_IP}/32"
     - "${DFE_RECEIVER_IP}/32"
     ${DFE_TUNNEL_POOL_ENTRY}
-  # Every Service asks for its address by name, and an automatic assignment
+  # Every Service asks for its address by name and an automatic assignment
   # would let whichever Service asked first take another one's.
   autoAssign: false
 ---

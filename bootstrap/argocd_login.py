@@ -34,10 +34,13 @@ synced yet -- Argo keeps its local admin and Dex stays as the chart ships it.
 import argparse
 import base64
 import json
-import subprocess
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from kubectl_cli import kubectl_text
 
 NAMESPACE = "argocd"
 # templates/security-policy-infra.yaml names each route's policy
@@ -243,18 +246,11 @@ def summary(
 def _kubectl(argv: list[str], kube: list[str]) -> tuple[int, str, str]:
     """(rc, stdout, last stderr line) for one read-only kubectl call."""
     try:
-        done = subprocess.run(
-            ["kubectl", *kube, *argv],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        rc, out, err = kubectl_text(["kubectl", *kube], *argv)
     except FileNotFoundError:
         return 127, "", "kubectl is not on PATH"
-    lines = done.stderr.strip().splitlines()
-    return done.returncode, done.stdout, lines[-1] if lines else ""
+    lines = err.strip().splitlines()
+    return rc, out, lines[-1] if lines else ""
 
 
 def read_policy(kube: list[str]) -> tuple[dict | None, str]:

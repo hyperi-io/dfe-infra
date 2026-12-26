@@ -117,7 +117,7 @@ The cluster secret's `dfe.hyperi.io/profile` picks the tier. Values merge in thi
 | 3 | dfe-infra | `argocd/values/<cloud or site>.yaml` | per-target overrides |
 | 4 | dfe-infra | `argocd/values/profile-<tier>.yaml` | tier composition |
 | 5 | dfe-infra | `argocd/values/apps/` (`_common.yaml`, `<app>/`) | per-app defaults, Layer 2 apps |
-| 6 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data |
+| 6 | deploy repo | `sizing/<tier>.data-charts.values.yaml` | resolver sizing, layer2-data and the engine's `kafka.topicPartitions` |
 | 7 | deploy repo | `infra/common.yaml` | deployment-wide, data, platform, edge, apps |
 | 8 | deploy repo | `infra/<chart>.yaml` | one data-layer or platform chart |
 | 9 | deploy repo | `values/<app>-...yaml` | engine-authored overlay, Layer 2 apps |
@@ -145,11 +145,11 @@ Which apps a tier deploys comes from `apps.yaml`, not the profile file. The tabl
 Only `scale` reads the secrets store by default:
 
 - `slim` and `single` read nothing from the secrets store. Set nothing: under `stack-deploy` `DFE_SECRETS_BACKEND` resolves to `none` and no ClusterSecretStore is created.
-- `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`.
+- `scale` reads the Strimzi broker's client credential. Set `DFE_SECRETS_BACKEND=openbao` with `DFE_VAULT_ADDR`, `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`, or `aws-sm` with `DFE_SECRETS_REGION`. For an OpenBao behind a private CA, set [`DFE_VAULT_CA_FINGERPRINT`](on-prem.md#deploy) before the first run.
 
 `dfe-ops stack-deploy` checks each store-referencing template's render condition and rejects `none` where one fires. `DFE_CA_PERSIST=true`, gateway OIDC (on in `aws.yaml`), an external or managed broker, an external ClickHouse and object storage each add a consumer on any tier. So can a deploy-repo overlay, and `stack-deploy` can't see that one before the deploy. On AWS the backend is `aws-sm` and `openbao` is rejected. Elsewhere an unnamed backend is `openbao`, as is any OpenBao value, and a bare `bootstrap.sh` run defaults to `openbao` off AWS ([managed-backends.md](managed-backends.md)).
 
-By default every DFE image and thin chart pulls anonymously from `DFE_REGISTRY`, so no pod names a pull secret. A private mirror that needs a login takes `DFE_PULL_SECRET_TOKEN`, with `DFE_PULL_SECRET_USER` (default `token`) and `DFE_PULL_SECRET_SERVER` (default `DFE_REGISTRY`'s host). Bootstrap then creates `ghcr-pull-secret` in the namespaces it creates (`argocd`, the DFE namespace, `strimzi`, `clickhouse`, `otel`, `hyperdx` and `forgejo`), records it on the cluster secret (`dfe.hyperi.io/image_pull_secret`) for the appsets to hand their charts, and registers the token as Argo CD's read credential for each thin chart.
+By default every DFE image and thin chart pulls anonymously from `DFE_REGISTRY` so no pod names a pull secret. A private mirror that needs a login takes `DFE_PULL_SECRET_TOKEN`, with `DFE_PULL_SECRET_USER` (default `token`) and `DFE_PULL_SECRET_SERVER` (default `DFE_REGISTRY`'s host). Bootstrap then creates `ghcr-pull-secret` in the namespaces it creates (`argocd`, the DFE namespace, `strimzi`, `clickhouse`, `otel`, `hyperdx` and `forgejo`, with `culvert` while the edge module is on), records it on the cluster secret (`dfe.hyperi.io/image_pull_secret`) for the appsets to hand their charts and registers the token as Argo CD's read credential for each thin chart.
 
 The stack mints the secrets nothing outside needs, such as the engine's JWT signing key and the admin passwords. [state-and-repos.md](state-and-repos.md#secrets-the-stack-generates) says how and what keeps them.
 

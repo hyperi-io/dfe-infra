@@ -461,7 +461,7 @@ def test_every_component_renders_from_its_thin_chart() -> None:
 
 
 def test_exactly_one_applicationset_fans_out_the_tunnels_values_file() -> None:
-    """Two would have the controllers fight over one Application; zero deletes it."""
+    """Two would have the controllers fight over one Application. Zero deletes it."""
     including = [
         appset["metadata"]["name"]
         for name in DEPLOY_REPO_APPSETS

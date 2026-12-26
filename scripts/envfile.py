@@ -17,7 +17,7 @@ anything that could execute is out of scope by design.
 The shape it accepts (matching bootstrap/local.env.example):
 
   * ``KEY=value``, with an optional ``export `` prefix
-  * ``#`` comment lines, and blank lines
+  * ``#`` comment lines, blank lines, and a comment after a space at a value's end
   * one layer of surrounding single or double quotes stripped off the value
   * a line with no ``=`` is skipped rather than raising
 
@@ -42,10 +42,13 @@ stdlib only.
 """
 
 import os
+import re
 import shlex
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+
+QUOTED = re.compile(r"""(["'])(?P<value>.*?)\1\s*(?:#.*)?""")
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -70,10 +73,12 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if "=" not in line:
             continue
         key, val = line.split("=", 1)
-        key, val = key.strip(), val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-            val = val[1:-1]
-        out[key] = val
+        val = val.strip()
+        if quoted := QUOTED.fullmatch(val):
+            val = quoted["value"]
+        else:
+            val = re.split(r"\s+#", val, maxsplit=1)[0]
+        out[key.strip()] = val
     return out
 
 
@@ -115,7 +120,8 @@ def export_lines(values: Mapping[str, str], environ: Mapping[str, str]) -> list[
     lines = []
     for key, value in values.items():
         if not (key.isascii() and key.isidentifier()):
-            raise ValueError(f"not a variable name: {key!r}")
+            # The text before the = may be part of a secret that ran onto a second line.
+            raise ValueError("a line has no variable name before its =")
         if not environ.get(key):
             lines.append(f"export {key}={shlex.quote(value)}")
     return lines

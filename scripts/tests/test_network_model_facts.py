@@ -111,8 +111,11 @@ def _bootstrap_block() -> str:
 
 
 def _run_block(**env: str) -> subprocess.CompletedProcess:
+    # A shell function wins over PATH so no test reaches a kubectl on this host unless it brings its own.
+    offline = "" if "PATH" in env else "kubectl() { return 1; }\n"
     script = (
-        _bootstrap_block()
+        offline
+        + _bootstrap_block()
         + '\nprintf "%s\\n%s\\n" "$DFE_POD_CIDR_ANNOTATION" "$DFE_SERVICE_CIDR_ANNOTATION"'
     )
     return subprocess.run(
@@ -294,6 +297,23 @@ def test_a_broker_in_the_vpc_stays_reachable() -> None:
         assert not any(IN_VPC_BROKER in ipaddress.ip_network(cidr) for cidr in found), (
             found
         )
+
+
+def test_redpanda_egress_opens_the_port_the_apps_dial() -> None:
+    """layer2-apps.yaml names Redpanda's TLS listener inline, above a deploy repo that clears kafka.tls."""
+    cleared = ("common.yaml", "kafka: {tls: {bootstrapServers: ''}}")
+    rendered = policies(
+        "rancher", (("dfe.hyperi.io/kafka_provider", "redpanda"),), (cleared,)
+    )
+    (backing,) = [
+        p for p in rendered if p["metadata"]["name"] == "allow-dfe-backing-egress"
+    ]
+    (ports,) = [
+        [port["port"] for port in rule["ports"]]
+        for rule in backing["spec"]["egress"]
+        if "strimzi" in str(rule["to"])
+    ]
+    assert ports == [9093]
 
 
 def test_a_cluster_with_no_facts_keeps_the_common_ranges() -> None:

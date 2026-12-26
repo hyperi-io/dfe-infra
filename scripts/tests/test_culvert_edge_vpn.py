@@ -29,20 +29,17 @@ scalo-service library (_weave.library).
     python3 scripts/tests/test_culvert_edge_vpn.py
 """
 
-import functools
 import ipaddress
-import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import yaml
 
 from _charts import chart_dir
 from _expect import expect, standalone, summary
-from _gate import APPSETS, CLOUDS, INSTANCE, PROFILES, effective_env, golden
-from _weave import CONTRACTS, render_app, weave
+from _gate import CLOUDS, INSTANCE, PROFILES, effective_env, golden
+from _weave import render_app, weave
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 VALUES = REPO_ROOT / "argocd" / "values"
@@ -89,26 +86,13 @@ def default() -> list[dict]:
 def render(overlay: dict, **options: object) -> list[dict]:
     """culvert on slim, on-prem, with ``overlay`` over the instance values it needs there."""
     body = {**INSTANCE["culvert"]["local"], **overlay}
-    return render_app(
-        "culvert", "slim", "local", appset=APPSETS["culvert"], overlay=body, **options
-    )
+    return render_app("culvert", "slim", "local", overlay=body, **options)
 
 
-@functools.cache
-def _scalable() -> tuple[tempfile.TemporaryDirectory, Path]:
-    """culvert's contract without its one-pod flag, in a scratch directory."""
-    contract = json.loads((CONTRACTS / "culvert.json").read_text(encoding="utf-8"))
-    contract["singleton"] = False
-    scratch = tempfile.TemporaryDirectory(prefix="dfe-culvert-")
-    path = Path(scratch.name) / "culvert.json"
-    path.write_text(json.dumps(contract), encoding="utf-8", newline="\n")
-    return scratch, path
-
-
-def fails(overlay: dict, **options: object) -> str:
+def fails(overlay: dict) -> str:
     """The message of a render that MUST fail."""
     try:
-        render(overlay, **options)
+        render(overlay)
     except weave().WeaveError as refused:
         return str(refused)
     raise SystemExit(f"culvert was expected to refuse {overlay}")
@@ -214,7 +198,7 @@ def test_the_source_range_dial_reaches_the_load_balancer() -> None:
 
 
 def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
-    """MetalLB hands out only the pool's own addresses, and only to a Service that asks for one."""
+    """MetalLB hands out only the pool's own addresses and only to a Service that asks for one."""
     fact = {"dfe.hyperi.io/tunnel_address": "192.0.2.12"}
     for docs, wanted in (
         (render({}, annotations=fact), "192.0.2.12"),
@@ -228,7 +212,6 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
         "culvert",
         "slim",
         "aws",
-        appset=APPSETS["culvert"],
         overlay=overlay,
         annotations=fact,
     )
@@ -237,8 +220,19 @@ def test_the_tunnel_takes_the_address_the_cluster_secret_names() -> None:
     assert "loadBalancerIP" not in node_port
 
 
+def test_the_tunnel_names_the_pull_secret_a_private_mirror_needs() -> None:
+    """bootstrap.sh records the name only where it created the secret so without one the pod names none."""
+    fact = {"dfe.hyperi.io/image_pull_secret": "ghcr-pull-secret"}
+    for facts, wanted in ((fact, [{"name": "ghcr-pull-secret"}]), ({}, [])):
+        pod = one(render({}, annotations=facts), "Deployment", "dfe-culvert")["spec"]
+        named = pod["template"]["spec"].get("imagePullSecrets") or []
+        expect(
+            f"{len(facts)} facts: the pod names {wanted}", named == wanted, f"{named}"
+        )
+
+
 def test_clients_are_routed_at_the_clusters_own_service_range() -> None:
-    """The receiver's ClusterIP sits in that range, so the default routes a client nowhere on another."""
+    """The receiver's ClusterIP sits in that range so the default routes a client nowhere on another."""
     fact = {"dfe.hyperi.io/service_cidr": "198.51.100.0/24"}
     stale = {"networkModel": {"serviceCIDR": "203.0.113.0/24"}}
     chosen = {"routes": {"destinations": ["192.0.2.0/24"]}}
@@ -308,6 +302,26 @@ def test_the_pods_reach_the_receiver_and_nothing_else() -> None:
                 open_ports == INGEST_PORTS | {53, 4318},
                 f"got {open_ports}",
             )
+
+
+def test_the_collector_reaches_the_metrics_port_from_its_own_namespace() -> None:
+    overlay = {"telemetry": {"collectorNamespace": "monitoring"}}
+    policy = one(render(overlay), "NetworkPolicy", "dfe-culvert")["spec"]
+    scrape = [
+        rule["ports"]
+        for rule in policy["ingress"]
+        if "monitoring" in str(rule.get("from"))
+    ]
+    expect(
+        "the scrape opens the metrics port and no other",
+        scrape == [[{"port": 9090, "protocol": "TCP"}]],
+        str(scrape),
+    )
+    expect(
+        "the traces go to the same namespace",
+        "monitoring" in str(policy["egress"]),
+        str(policy["egress"]),
+    )
 
 
 def test_the_pods_opt_out_of_the_namespace_baseline() -> None:
@@ -511,7 +525,7 @@ def test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart() -> None:
 
 
 def test_no_flavour_admits_an_admin_range() -> None:
-    """A source range culvert admits reaches every appliance, so a deployment asks for it."""
+    """A source range culvert admits reaches every appliance so a deployment asks for it."""
     for flavour in ("aws", "gcp", "azure", "onprem"):
         tree = yaml.safe_load(
             (VALUES / f"edge-{flavour}.yaml").read_text(encoding="utf-8")
@@ -689,17 +703,17 @@ def test_several_pods_are_refused_where_only_one_can_work() -> None:
             "mint its own CA",
         ),
     ):
-        err = fails(overlay, contract=_scalable()[1])
+        err = fails(overlay)
         expect(f"several pods with {case} are refused", reason in err, err[-300:])
 
 
 def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
-    """The Secret carries the key and the peer list, so every pod is one server."""
+    """The Secret carries the key and the peer list so every pod is one server."""
     listeners = INSTANCE["culvert"]["local"]["listeners"]
     shared = {**SEVERAL_PODS["pki"], "sharedWireguard": True}
     overlay = {**SEVERAL_PODS, "listeners": listeners, "pki": shared}
     paths = ("CULVERT_SECRETS_WG_SERVER_KEY_PATH", "CULVERT_SECRETS_WG_PEERS_PATH")
-    env = env_of(render(overlay, contract=_scalable()[1]))
+    env = env_of(render(overlay))
     expect(
         "the pods read wg.key and wg-peers.conf from the PKI mount",
         [env.get(path) for path in paths]
@@ -715,11 +729,10 @@ def test_several_pods_serve_wireguard_on_a_shared_key() -> None:
 
 
 def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
-    """The scale profile sets two replicas for every app, and WireGuard can't take them."""
-    options = {"appset": APPSETS["culvert"], "contract": _scalable()[1]}
+    """The scale profile sets two replicas for every app and WireGuard can't take them."""
     for cloud in CLOUDS:
         alone = INSTANCE["culvert"].get(cloud, {})
-        still = render_app("culvert", "scale", cloud, overlay=alone, **options)
+        still = render_app("culvert", "scale", cloud, overlay=alone)
         kinds = {doc["kind"] for doc in still}
         replicas = one(still, "Deployment", "dfe-culvert")["spec"]["replicas"]
         expect(
@@ -727,7 +740,7 @@ def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
             replicas == 1 and "ScaledObject" not in kinds,
             f"got {replicas} replicas, {sorted(kinds)}",
         )
-        several = render_app("culvert", "scale", cloud, overlay=SEVERAL_PODS, **options)
+        several = render_app("culvert", "scale", cloud, overlay=SEVERAL_PODS)
         scaler = one(several, "ScaledObject", "dfe-culvert-scaler")["spec"]
         bounds = (scaler["minReplicaCount"], scaler["maxReplicaCount"])
         expect(
@@ -746,8 +759,44 @@ def test_an_openvpn_tunnel_scales_only_where_it_asks_to() -> None:
         )
 
 
+# Every way an instance asks for several pods: the guard (culvert-guards.yaml) counts each so the appset has to as well.
+SCALING = {
+    "KEDA": {"keda": {"enabled": True}},
+    "an HPA": {"keda": {}, "autoscaling": {"enabled": True}},
+    "a fixed count": {"keda": {}, "replicaCount": 2},
+}
+
+
+def test_a_scaled_tunnel_on_a_cloud_mounts_no_claim() -> None:
+    """One node at a time mounts it so the appset turns it off for every way of scaling."""
+    for case, scaling in SCALING.items():
+        for profile in ("slim", "scale"):
+            docs = render_app(
+                "culvert", profile, "aws", overlay={**SEVERAL_PODS, **scaling}
+            )
+            claims = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+            expect(f"{profile}/aws: {case} holds no claim", claims == [], str(claims))
+    # Scaling set for every app reaches the guard and not the appset so the refusal says where to put it.
+    try:
+        render_app(
+            "culvert",
+            "slim",
+            "aws",
+            overlay={**SEVERAL_PODS, "keda": {}},
+            infra={"replicaCount": 2},
+        )
+        err = ""
+    except weave().WeaveError as refused:
+        err = str(refused)
+    expect(
+        "scaling set in infra/common.yaml is refused by name",
+        "in the tunnel's own values file" in err,
+        err[-300:],
+    )
+
+
 def test_it_replaces_in_place_and_rolls_on_a_config_change() -> None:
-    """One pod holding its volume can't run beside its replacement, and a config
+    """One pod holding its volume can't run beside its replacement and a config
     change checksums into the pod template."""
     for profile in PROFILES:
         for cloud in CLOUDS:
@@ -893,31 +942,9 @@ def test_the_vpn_is_not_seeded_into_any_deployment() -> None:
 
 def main() -> int:
     with standalone():
-        test_the_tunnels_sit_in_the_reserved_client_range()
-        test_the_client_range_is_declared_once()
-        test_both_protocols_are_public_and_the_metrics_port_is_not()
-        test_the_source_range_dial_reaches_the_load_balancer()
-        test_the_pods_reach_the_receiver_and_nothing_else()
-        test_the_pods_opt_out_of_the_namespace_baseline()
-        test_peer_isolation_is_the_appliance_classs_own_switch()
-        test_the_admin_class_renders_without_weakening_the_appliance_class()
-        test_the_admin_class_needs_a_port_to_reach()
-        test_the_admin_hole_takes_a_source_off_the_pods_ethernet_side()
-        test_an_admin_range_inside_the_client_range_is_refused()
-        test_the_hole_stays_shut_until_a_range_names_it()
-        test_a_cloud_flavour_keeps_its_pki_directory_across_a_restart()
-        test_no_flavour_admits_an_admin_range()
-        test_the_tunnels_own_oidc_lives_under_vpn()
-        test_oidc_without_its_secret_is_refused()
-        test_every_moved_oidc_field_is_refused_on_the_old_path()
-        test_the_cascades_edge_oidc_switch_is_harmless_to_the_tunnel()
-        test_the_old_oidc_path_is_refused_by_name()
-        test_several_pods_are_refused_where_only_one_can_work()
-        test_an_openvpn_tunnel_scales_only_where_it_asks_to()
-        test_it_replaces_in_place_and_rolls_on_a_config_change()
-        test_it_renders_on_every_profile_it_is_offered_in()
-        test_the_receiver_gains_a_third_exposure_rendering()
-        test_the_vpn_is_not_seeded_into_any_deployment()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

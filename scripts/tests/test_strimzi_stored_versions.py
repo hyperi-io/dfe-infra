@@ -123,6 +123,18 @@ def _cluster(crds: list[dict]) -> Callable[..., tuple[int, str, str]]:
     return run_text
 
 
+def json_reader(run_text):
+    """The `_kubectl_json` that reads the cluster `run_text` stands in for."""
+
+    def kubectl_json(
+        kube: list[str], *argv: str, env: dict | None = None
+    ) -> tuple[int, dict, str]:
+        rc, out, err = run_text([*kube, *argv, "-o", "json"], env)
+        return rc, json.loads(out) if rc == 0 else {}, err
+
+    return kubectl_json
+
+
 def run_preflight(crds: list[dict], *flags: str) -> tuple[int, str]:
     """(exit code, stderr) of `dfe-ops preflight` against a cluster carrying `crds`."""
     args = dfeops.build_parser().parse_args(
@@ -142,6 +154,7 @@ def run_preflight(crds: list[dict], *flags: str) -> tuple[int, str]:
     err = io.StringIO()
     with (
         mock.patch.object(dfeops, "_run_text", _cluster(crds)),
+        mock.patch.object(dfeops, "_kubectl_json", json_reader(_cluster(crds))),
         mock.patch.object(dfeops.shutil, "which", return_value="/usr/bin/kubectl"),
         mock.patch.object(argocd_release, "read", return_value=(False, "no release")),
         mock.patch.object(
@@ -277,6 +290,7 @@ def run_stack_deploy(
             ),
             mock.patch.object(dfeops, "_run_streaming", bootstrap),
             mock.patch.object(dfeops, "_run_text", run_text),
+            mock.patch.object(dfeops, "_kubectl_json", json_reader(run_text)),
             mock.patch.object(dfeops, "_strimzi_deploy_gate", gate),
             mock.patch.object(
                 dfeops.shutil,
@@ -489,7 +503,7 @@ def test_stack_deploy_refuses_when_kubectl_is_missing_and_a_context_is_named() -
 FAKE_KUBECTL = """#!/usr/bin/env python3
 import json, os, sys
 
-args = sys.argv[1:]
+args = [arg for arg in sys.argv[1:] if not arg.startswith("--request-timeout=")]
 with open(os.environ["FAKE_KUBECTL_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\\n")
 fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
@@ -536,6 +550,7 @@ def run_teardown(
         log.touch()
         env = dict(os.environ)
         env.pop("DFE_DRY_RUN", None)
+        env["DFE_NAMESPACE"] = "dfe-test"
         env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
         env["FAKE_KUBECTL_FIXTURE"] = str(fixture)
         env["FAKE_KUBECTL_LOG"] = str(log)

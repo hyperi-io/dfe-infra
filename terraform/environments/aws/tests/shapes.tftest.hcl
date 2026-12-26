@@ -206,7 +206,6 @@ variables {
   endpoints = {
     clickhouse_host = "dfe-clickhouse.clickhouse.svc.cluster.local"
     kafka_bootstrap = "dfe-kafka-bootstrap.strimzi.svc.cluster.local:9092"
-    otel_endpoint   = "otel-collector-gateway.otel.svc.cluster.local:4317"
   }
 
   repo_url        = "https://github.com/example/dfe-deploy.git"
@@ -241,8 +240,8 @@ run "the_toolbox_and_the_forwarder_launch_on_the_resolved_shape" {
   }
 
   assert {
-    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs"
-    error_message = "the session-log bucket takes the deployment's name, or two deployments of one env in an account share it"
+    condition     = module.toolbox_session_logs.arn == "arn:aws:s3:::dfe-example-toolbox-session-logs-000000000000"
+    error_message = "the session-log bucket takes the deployment's name and account, or two deployments share it"
   }
 }
 
@@ -314,6 +313,25 @@ run "a_plan_with_no_resolved_node_image_is_refused" {
   }
 
   expect_failures = [var.node_image]
+}
+
+// Read as persistent, any other word would keep a test run's KMS key and buckets.
+run "an_unknown_lifecycle_is_refused" {
+  command = plan
+
+  variables {
+    tags = {
+      service-name      = "dfe"
+      service-namespace = "example"
+      environment       = "test"
+      owner             = "owner@example.com"
+      cost-center       = "experiments"
+      lifecycle         = "throwaway"
+      iac-source        = "dfe-infra/terraform/environments/aws"
+    }
+  }
+
+  expect_failures = [var.tags]
 }
 
 run "the_mesh_profile_is_refused" {

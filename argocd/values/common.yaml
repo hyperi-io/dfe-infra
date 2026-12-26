@@ -91,7 +91,7 @@ telemetry:
 # versionCheck is unset, so the apps default to on. See docs/deployment/values-shared.md#telemetry.
 
 otel:
-  # Overrides the resolved endpoint. Needs a scheme, https://host:4317.
+  # Overrides the resolved endpoint. Needs a scheme, https://host:4317. The four OTLP/HTTP apps need https://host:4318 in their own overlays.
   endpoint: ""
   tls: false
   # OTLP ingest from outside the cluster, off by default. See docs/deployment/values-shared.md#telemetry.
@@ -116,7 +116,7 @@ alertDestinations:
 # The single tier's broker Service. profile-scale.yaml overrides it for the cluster tier.
 kafka:
   bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9092"
-  # Dialled only where kafka.tls names no listener, which no profile leaves unset. See docs/deployment/values-shared.md#kafka-and-clickhouse-endpoints.
+  # Dialled on a managed broker (kafka.mode external) and where kafka.tls names no listener. See docs/deployment/values-shared.md#kafka-and-clickhouse-endpoints.
   securityProtocol: SASL_PLAINTEXT
 
 # Pool balancer for the direct transport, on in the mesh profile. See docs/deployment/values-shared.md#mesh-pool-balancer.
@@ -201,12 +201,12 @@ inClusterTls:
   issuerRef:
     name: ""
     kind: ClusterIssuer
-  # Each hop turns on once both its ends speak TLS. grpc is the Push listeners on the direct transport, and every sender that dials them.
+  # Each hop turns on once both its ends speak TLS. grpc is the Push listeners on the direct transport and every sender that dials them.
   grpc: true
   # The collector's OTLP/gRPC port, 4317. Its HTTP port, 4318, stays plain.
   otlp: true
   engine: true
-  # dfe-hyperdx's app and API. Turned off, its three probes go back to HTTP too.
+  # dfe-hyperdx's app and API. Turning it off needs its three probe schemes set to HTTP too, or the render fails.
   hyperdx: true
 
 # Peers the engine dials whose chain cnsa2 rejects, each named with its reason. See docs/deployment/values-shared.md#engine-tls-exceptions.

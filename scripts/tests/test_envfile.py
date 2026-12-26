@@ -53,7 +53,11 @@ def test_quotes_export_and_comments(tmp_path):
         'export EXPORTED_QUOTED="five"\n'
         "  SPACED  =  six  \n"
         "NO_EQUALS_HERE\n"
-        "# TRAILING=comment-not-a-key\n",
+        "# TRAILING=comment-not-a-key\n"
+        "NOTED=seven  # why\n"
+        'NOTED_QUOTED="eight" # it\'s "why"\n'
+        "HASH=nine#ten\n"
+        "HASH_QUOTED='eleven # twelve'\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -65,6 +69,10 @@ def test_quotes_export_and_comments(tmp_path):
         "EXPORTED": "four",
         "EXPORTED_QUOTED": "five",
         "SPACED": "six",
+        "NOTED": "seven",
+        "NOTED_QUOTED": "eight",
+        "HASH": "nine#ten",
+        "HASH_QUOTED": "eleven # twelve",
     }
 
 

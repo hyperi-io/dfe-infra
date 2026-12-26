@@ -47,7 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from kubectl_cli import run_kubectl
+from kubectl_cli import READ_TIMEOUT, run_kubectl
 from read_versions import load_versions
 
 # The DocumentDB operator's image volume needs this gate, which Kubernetes turns on by
@@ -57,7 +57,6 @@ IMAGE_VOLUME_DEFAULT_FROM = "1.35"
 # "true" says the gate is on in the API server and every kubelet, for a control plane
 # whose /metrics cannot be read.
 IMAGE_VOLUME_OVERRIDE_ENV = "DFE_IMAGE_VOLUME_ENABLED"
-METRICS_TIMEOUT_SECONDS = 60
 # One line of the Prometheus text format: the series name, its labels, its value.
 GATE_SERIES = re.compile(
     r"^kubernetes_feature_enabled\{([^}]*)\}[ \t]+(\S+)[ \t]*$", re.MULTILINE
@@ -103,7 +102,9 @@ def above_ceiling(actual: tuple[int, ...], ceiling: tuple[int, ...]) -> bool:
 
 def cluster_version() -> tuple[str, str]:
     """The target cluster's (major.minor, gitVersion), via kubectl."""
-    out = run_kubectl(["version", "-o", "json"], check=True).stdout
+    out = run_kubectl(
+        ["version", "-o", "json"], check=True, timeout=READ_TIMEOUT
+    ).stdout
     server = json.loads(out)["serverVersion"]
     return f"{server['major']}.{server['minor']}", server.get("gitVersion", "")
 
@@ -130,7 +131,7 @@ def read_gate(name: str, kubectl_args: Sequence[str] = ()) -> bool | None:
     """
     try:
         done = run_kubectl(
-            [*kubectl_args, "get", "--raw", "/metrics"], timeout=METRICS_TIMEOUT_SECONDS
+            [*kubectl_args, "get", "--raw", "/metrics"], timeout=READ_TIMEOUT
         )
     except FileNotFoundError, subprocess.TimeoutExpired:
         return None
@@ -246,6 +247,7 @@ def main() -> int:
         )
     except (
         subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
         FileNotFoundError,
         KeyError,
         json.JSONDecodeError,

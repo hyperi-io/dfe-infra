@@ -15,7 +15,6 @@ readonly SCRIPT_DIR REPO_ROOT
 # Defaults
 CLOUD="${DFE_CLOUD:-local}"
 TF_DIR="${REPO_ROOT}/terraform/environments/${CLOUD}"
-DRY_RUN="${DFE_DRY_RUN:-false}"
 
 usage() {
     echo "Usage: ${0} [OPTIONS]"
@@ -46,17 +45,19 @@ while [[ $# -gt 0 ]]; do
     case "${1}" in
         --cloud) CLOUD="${2}"; TF_DIR="${REPO_ROOT}/terraform/environments/${2}"; shift 2 ;;
         --tf-dir) TF_DIR="${2}"; shift 2 ;;
-        --dry-run) DRY_RUN=true; export DFE_DRY_RUN=true; shift ;;
+        --dry-run) export DFE_DRY_RUN=true; shift ;;
         --skip-terraform) SKIP_TF=true; shift ;;
         --help) usage; exit 0 ;;
         *) echo "Unknown option: ${1}"; usage; exit 1 ;;
     esac
 done
 
+# Before OpenTofu so a missing tool is found while nothing has been created.
+python3 "${SCRIPT_DIR}/check_tools.py" --cloud "${CLOUD}"
+
 echo "=== DFE Deploy ==="
 echo "  Cloud:     ${CLOUD}"
 echo "  TF dir:    ${TF_DIR}"
-echo "  Dry run:   ${DRY_RUN}"
 echo ""
 
 if [[ ! -d "${TF_DIR}" ]]; then
@@ -71,6 +72,8 @@ if [[ -f "${TF_DIR}/.env" ]]; then
   env_defaults="$(python3 "${REPO_ROOT}/scripts/envfile.py" "${TF_DIR}/.env")"
   eval "${env_defaults}"
 fi
+DRY_RUN="${DFE_DRY_RUN:-false}"
+echo "  Dry run:   ${DRY_RUN}"
 
 # One store choice for the root and bootstrap. A root that declares no
 # secrets_backend ignores it.

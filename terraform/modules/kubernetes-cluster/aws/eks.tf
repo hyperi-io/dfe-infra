@@ -56,12 +56,6 @@ resource "aws_cloudwatch_log_group" "cluster" {
   retention_in_days = var.telemetry.sink == "otel" ? var.telemetry.forced_retention_days : var.telemetry.retention_days
 }
 
-// Keeps an existing group from being deleted and recreated, which would drop its audit history.
-moved {
-  from = aws_cloudwatch_log_group.cluster
-  to   = aws_cloudwatch_log_group.cluster[0]
-}
-
 resource "aws_eks_cluster" "this" {
   name     = var.name
   role_arn = aws_iam_role.cluster.arn
@@ -400,12 +394,6 @@ resource "aws_eks_addon" "vpc_cni" {
       error_message = "addon_versions names no version for vpc-cni. Give every add-on one, from `aws eks describe-addon-versions --kubernetes-version ${var.kubernetes_version} --addon-name vpc-cni`."
     }
   }
-}
-
-// Keeps an existing vpc-cni add-on from being deleted and recreated.
-moved {
-  from = aws_eks_addon.this["vpc-cni"]
-  to   = aws_eks_addon.vpc_cni
 }
 
 // Deletes pod network interfaces the VPC CNI leaked, once the node groups and vpc-cni are gone

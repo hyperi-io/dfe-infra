@@ -11,7 +11,7 @@ workingDir: /tmp
 extraEnvFrom:
   - configMapRef:
       name: '{{ include "scalo-service.fullname" . }}-env'
-# reload names are not templated, so an instance with its own fullname is left to reloader.stakater.com/auto.
+# reload names are not templated so an instance with its own fullname is left to reloader.stakater.com/auto.
 reload:
   configmaps:
     - dfe-archiver-env
@@ -41,10 +41,10 @@ extraVolumes:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'
       optional: true
       defaultMode: 288  # 0440, it holds the private key
-  # Required on the in-cluster TLS listener (dfe-extras.kafkaListener names it), so the pod waits for the kafka chart to copy the CA.
+  # Required on the in-cluster TLS listener (kafkaCa.requiredTemplate) so the pod waits for the kafka chart to copy the CA.
   - name: dfe-kafka-ca
-    '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secret{{ else }}emptyDir{{ end }}':
-      '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}secretName{{ else }}sizeLimit{{ end }}': '{{ if and (dig "tls" "bootstrapServers" "" (.Values.kafka | default dict)) (not (has (toString .Values.kafka.mode) (list "external" "disabled"))) }}{{ dig "tls" "caSecretName" "dfe-kafka-ca" .Values.kafka }}{{ else }}1Mi{{ end }}'
+    '{{ if tpl .Values.kafkaCa.requiredTemplate . }}secret{{ else }}emptyDir{{ end }}':
+      '{{ if tpl .Values.kafkaCa.requiredTemplate . }}secretName{{ else }}sizeLimit{{ end }}': '{{ if tpl .Values.kafkaCa.requiredTemplate . }}{{ dig "tls" "caSecretName" "dfe-kafka-ca" .Values.kafka }}{{ else }}1Mi{{ end }}'
   # Optional: bootstrap.sh writes it only where Kafka runs TLS 1.2, and OPENSSL_CONF names it there.
   - name: dfe-kafka-openssl
     configMap:
@@ -72,7 +72,7 @@ keda:
 initContainers:
   # BEGIN fragment wait-for-engine -- rendered by `python3 scripts/composition.py --write-fragments`
   - name: wait-for-engine
-    image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ .digest }}{{ end }}'
+    image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ required "waitForEngine.image.digest is unset" .digest }}{{ end }}'
     imagePullPolicy: '{{ .Values.waitForEngine.image.pullPolicy }}'
     securityContext:
       allowPrivilegeEscalation: false

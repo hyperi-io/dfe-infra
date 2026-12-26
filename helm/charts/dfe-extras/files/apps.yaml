@@ -107,8 +107,9 @@
 #   direct-transport stage sends records to, and declaring it is ALSO how the
 #   engine knows the app has one: an app with no entry cannot be sent to, and
 #   nothing invents a port for it. The engine renders the entry two ways - the
-#   sender dials http://<Service>:<port> (or the pool's listener alias, see
-#   `mesh` below), the app itself binds 0.0.0.0:<port> - so a chart that moves
+#   sender dials <Service>:<port> (or the pool's listener alias, see `mesh`
+#   below), over https where DFE_ENGINE_DIRECT_TLS_CA is set and http where it
+#   isn't, the app itself binds 0.0.0.0:<port> - so a chart that moves
 #   its listener is a manifest edit. Fields:
 #     port     the port the listener answers on
 #     service  Kubernetes Service, ONLY where the chart's is not named after the
@@ -466,8 +467,9 @@ apps:
       config.grpc.listen: DFE_ARCHIVER_GRPC_LISTEN
       config.kafka.brokers: DFE_ARCHIVER_KAFKA_BROKERS
       config.kafka.security_protocol: DFE_ARCHIVER_KAFKA_SECURITY_PROTOCOL
-      # Sets kafka.tls.trust to bundle as well.
+      # One variable sets both.
       config.kafka.tls.ca_paths: DFE_ARCHIVER_KAFKA_TLS_CA_PATHS
+      config.kafka.tls.trust: DFE_ARCHIVER_KAFKA_TLS_CA_PATHS
       config.kafka.sasl_username: DFE_ARCHIVER_KAFKA_SASL_USER
       config.kafka.sasl_password: DFE_ARCHIVER_KAFKA_SASL_PASSWORD
       config.kafka.sasl_mechanism: DFE_ARCHIVER_KAFKA_SASL_MECHANISM

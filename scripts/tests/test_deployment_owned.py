@@ -72,13 +72,20 @@ NOT_APP_CONFIG: dict[str, dict[str, str]] = {
     },
 }
 
-# Env vars that render empty once the overlay sets the config path they supply,
-# so the overlay's value is the one the app reads and the path stays writable.
+# Env vars that render empty, or not at all, once the overlay sets the config path they
+# supply so the overlay's value is the one the app reads and the path stays writable.
+# A transform's goes by the address: test_push_tls.py holds that another loader's is kept.
 YIELDS_TO_THE_OVERLAY: dict[str, dict[str, str]] = {
     "dfe-fetcher": {"DFE_FETCHER_KAFKA_BROKERS": "config.kafka.brokers"},
+    **{
+        f"dfe-transform-{name}": {
+            f"DFE_TRANSFORM_{name.upper()}_SINK__ENDPOINT": "config.sink.endpoint"
+        }
+        for name in ("elastic", "vector", "vrl")
+    },
 }
 
-# The env ConfigMaps carry some variables only on a TLS broker listener, and others only off TLS.
+# The env ConfigMaps carry some variables only on a TLS broker listener and others only off TLS.
 INFRA_VARIANTS = (
     None,
     {"kafka": {"securityProtocol": "SASL_SSL"}},
@@ -245,7 +252,9 @@ def test_a_variable_that_yields_to_the_overlay_leaves_its_path_writable(
 ) -> None:
     owned = set(_apps()[service].get("deployment_owned") or {})
     for name, path in YIELDS_TO_THE_OVERLAY[service].items():
-        assert name in _extra_env(service), f"{service}: nothing sets {name} any more"
+        assert name in _extra_env(service) | _env_configmap(service), (
+            f"{service}: nothing sets {name} any more"
+        )
         assert path not in owned, (
             f"{service}: {path} is listed, so its write is refused"
         )

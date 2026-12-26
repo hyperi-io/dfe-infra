@@ -230,7 +230,7 @@ def test_openbao_is_required_only_when_the_backend_is_openbao() -> None:
 def test_the_clickhouse_host_is_required_only_for_an_external_server(
     mode: str, needs_host: bool
 ) -> None:
-    """An in-cluster deploy from the wizard's dial leaves both endpoints blank, and nothing reads them."""
+    """An in-cluster deploy from the wizard's dial leaves the host blank and nothing reads it."""
     sys.path.insert(0, str(REPO_ROOT / "bootstrap"))
     import bridge
 
@@ -239,7 +239,22 @@ def test_the_clickhouse_host_is_required_only_for_an_external_server(
     theirs = bridge._required_vars(env)
     assert ("DFE_CLICKHOUSE_HOST" in ours) is needs_host
     assert ("DFE_CLICKHOUSE_HOST" in theirs) is needs_host
-    assert "DFE_OTEL_ENDPOINT" not in ours | theirs
+
+
+@pytest.mark.parametrize(
+    ("cloud", "needs_class"),
+    [("aws", True), ("local", False), ("rancher", False), ("gcp", False)],
+)
+def test_the_storage_class_is_required_only_on_aws(
+    cloud: str, needs_class: bool
+) -> None:
+    """bootstrap.sh reads a blank one off aws as the cluster's default class."""
+    sys.path.insert(0, str(REPO_ROOT / "bootstrap"))
+    import bridge
+
+    env = {"DFE_CLOUD": cloud, "DFE_STORAGE_CLASS": ""}
+    assert ("DFE_STORAGE_CLASS" in dfeops._bootstrap_required(env)) is needs_class
+    assert ("DFE_STORAGE_CLASS" in bridge._required_vars(env)) is needs_class
 
 
 def test_an_unset_or_empty_backend_reads_as_openbao() -> None:
@@ -343,8 +358,6 @@ _OUTSIDER_ENV = {
     "DFE_STORAGE_CLASS": "local-path",
     "DFE_NAMESPACE": "dfe-local",
     "DFE_CLICKHOUSE_HOST": "clickhouse.clickhouse.svc.cluster.local",
-    "DFE_OTEL_ENDPOINT": "otel-collector-gateway.otel.svc.cluster.local:4317",
-    "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
 }
 
 
@@ -557,6 +570,11 @@ def test_the_store_consumers_follow_the_charts() -> None:
     # aws.yaml turns the gateway's OIDC on, and its client secret lives in the store.
     aws = dfeops._store_consumers("single", {"DFE_CLOUD": "aws"})
     assert any("OIDC" in use for use in aws), aws
+    # A webhook the dial names lives in the store so a blank backend picks one.
+    webhook = {**on_prem, "DFE_NOTIFICATIONS_WEBHOOK_REF": "notify/deploy"}
+    backend, uses = dfeops._resolve_store_backend(webhook, "single")
+    assert backend == "openbao"
+    assert any("webhook" in use for use in uses), uses
 
 
 def test_the_on_prem_root_refuses_none_on_exactly_the_tiers_that_read_the_store() -> (

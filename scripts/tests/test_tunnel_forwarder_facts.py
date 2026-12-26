@@ -200,7 +200,7 @@ def test_the_module_admits_the_listen_ports_the_chart_exposes() -> None:
 
 
 def test_the_aws_root_never_hands_a_null_down_from_a_disabled_edge() -> None:
-    """`one([])` is null and `try` catches only an error, so a disabled edge
+    """`one([])` is null and `try` catches only an error so a disabled edge
     would write a null output that bootstrap reads as the text `null`."""
     main = AWS_ROOT_MAIN.read_text(encoding="utf-8")
     outputs = AWS_ROOT_OUTPUTS.read_text(encoding="utf-8")

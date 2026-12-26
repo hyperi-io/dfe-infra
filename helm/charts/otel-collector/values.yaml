@@ -20,11 +20,12 @@ podSecurityContext:
 # Served by both collector configs and probed by their workloads.
 healthCheckPort: 13133
 
-# When an exporter sends a batch: at minimum records, or flushTimeout after the first. An OTLP
-# batch stays small because a gRPC message is capped at 4 MiB. ClickHouse writes a part an insert.
+# When an exporter sends a batch: at its minimum, or flushTimeout after the first record. An OTLP
+# batch over the maximum is split, because a gRPC message is capped at 4 MiB. ClickHouse writes a part an insert.
 batching:
   flushTimeout: 5s
-  otlpMinRecords: 1024
+  otlpMinBytes: 1048576
+  otlpMaxBytes: 3145728
   clickhouseMinRecords: 8192
 
 gateway:
@@ -91,6 +92,7 @@ waitForEngine:
   port: 9090  # the engine's /readyz on its observability port, plain HTTP when the API serves TLS
   timeoutSeconds: 600
   intervalSeconds: 5
+  # The collector image has no shell, so the wait runs on busybox's wget.
   # argocd/values/common.yaml sets the same image for every wait, over this default.
   image:
     repository: public.ecr.aws/docker/library/busybox
@@ -239,7 +241,7 @@ operatorNamespaces:
   strimzi: strimzi
   cnpg: cnpg-system
 
-# Read-only here, owned by argocd/values/common.yaml: whether 4317 and dfe-hyperdx serve TLS, and the CA that signs for them.
+# Read-only here, owned by argocd/values/common.yaml: whether 4317 and dfe-hyperdx serve TLS and the CA that signs for them.
 inClusterTls:
   enabled: false
   issuerRef:
@@ -290,6 +292,8 @@ exporters:
   hyperdx:
     enabled: false
     endpoint: ""
+    # Off, the endpoint's certificate is verified against the image's public roots.
+    insecure: false
   # Writes the otel_logs, otel_traces and otel_metrics tables HyperDX reads. The default sink.
   clickhouse:
     enabled: true

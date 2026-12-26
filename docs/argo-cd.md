@@ -125,7 +125,7 @@ flowchart LR
 
 Layer 2 apps make one Application per `values/<service>-<instance>-values.yaml` in the deploy repo. Add a file and the app appears. Remove it and the app goes. dfe-engine turns the dials and this repo decides which dials exist, so every dial has to be a chart value.
 
-Each app's Application has four sources. Two Helm charts render side by side, and two refs supply the value files both charts read, last one winning:
+Each app's Application has several sources. Two Helm charts render side by side and two refs supply the value files both charts read, last one winning:
 
 - the app's thin chart over OCI, pinned by `chart-digests` in `versions.yaml`
 - `helm/charts/dfe-extras`, a second chart that renders the app's DFE objects
@@ -148,15 +148,15 @@ These behaviours show up on a live cluster, and the first two clear on their own
 
 ## Notices when an app breaks
 
-Argo CD can POST a JSON notice to a webhook when an app breaks after a deploy. Store the webhook's URL in the secrets store under the key `url`, and name its path in the dial as `notifications.webhook_ref`. A production dial (`tags.environment: prod`) with a secrets store is refused until it names one.
+Argo CD can POST a JSON notice to a webhook when an app breaks after a deploy. Store the webhook's URL in the secrets store under the key `url` and name its path in the dial as `notifications.webhook_ref`. A production dial (`tags.environment: prod`) with a secrets store is rejected until it names one.
 
 | Trigger | Sent when |
 |---|---|
-| `on-health-degraded` | the app is Degraded fifteen minutes or more after its last sync ended |
+| `on-health-degraded` | the app is Degraded with no sync, or fifteen minutes after one ended |
 | `on-sync-failed` | the last sync failed |
 | `on-comparison-error` | Argo CD has been unable to render the app for ten minutes |
 
-The body holds `text`, `app`, `health`, `sync`, `lastSync`, `message`, `errors` and `url`, the app's page in Argo CD. A receiver that needs another format, email included, takes a relay of your own.
+The body holds `text`, `app`, `health`, `sync`, `lastSync`, `revision` and `url`, the app's page in Argo CD. It carries no error text, because an error can quote a value and everyone in the channel would read it. The page shows the error. A receiver that needs another format, email included, takes a relay of your own.
 
 Bootstrap sets this up only on an Argo CD it installed. On one it adopted, the notifications stay with that Argo CD's owner.
 

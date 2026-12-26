@@ -8,7 +8,8 @@ head, and the Application reports Synced until the next poll. The engine sets ar
 Applications it changed, which starts a compare of its own.
 
 The Role lives in Argo's namespace because Applications do, and grants nothing on Secrets, AppProjects or
-ApplicationSets.
+ApplicationSets. RBAC can't limit a patch to one field, so an admission policy rejects any other change this
+ServiceAccount makes to an Application.
 */ -}}
 {{- $argocd := (.Values.operatorNamespaces | default dict).argocd | default "argocd" }}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -38,5 +39,49 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "dfe-common.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "dfe-common.fullname" . }}-argo-refresh.{{ .Release.Namespace }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["applications"]
+  matchConditions:
+    - name: engine
+      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "dfe-common.serviceAccountName" .) | squote }}
+  variables:
+    - name: before
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: after
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        object.spec == oldObject.spec
+        && object.?operation == oldObject.?operation
+        && object.?status == oldObject.?status
+        && object.metadata.?labels == oldObject.metadata.?labels
+        && object.metadata.?finalizers == oldObject.metadata.?finalizers
+        && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences
+        && variables.after.all(k, k == 'argocd.argoproj.io/refresh' || (k in variables.before && variables.before[k] == variables.after[k]))
+        && variables.before.all(k, k == 'argocd.argoproj.io/refresh' || k in variables.after)
+      message: dfe-engine may set argocd.argoproj.io/refresh on an Application and change nothing else
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "dfe-common.fullname" . }}-argo-refresh.{{ .Release.Namespace }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "dfe-common.fullname" . }}-argo-refresh.{{ .Release.Namespace }}
+  validationActions: ["Deny"]
 {{- end }}
 {{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-engine") "body" "dfe-extras.engine.argoRefresh") }}

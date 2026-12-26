@@ -80,7 +80,7 @@ def _charts() -> list[Path]:
         chart.parent
         for tree in CHART_TREES
         for chart in sorted(tree.glob("*/Chart.yaml"))
-        # Emits no object, and refuses to render without a cluster secret's facts
+        # Emits no object and refuses to render without a cluster secret's facts
         if chart.parent.name != "required-values"
     ]
 

@@ -77,7 +77,9 @@ spec:
                 sha=$(curl -s -u "$AUTH" "$API/${file}?ref=${BRANCH}" \
                   | grep -o '"sha":"[^"]*"' | head -1 | cut -d'"' -f4)
                 if [ -n "${sha}" ]; then
-                  if [ "$(curl -s -u "$AUTH" "$REPO_API/raw/${file}?ref=${BRANCH}" | yaml_body)" != "{}" ] \
+                  repo_copy=$(curl -sf -u "$AUTH" "$REPO_API/raw/${file}?ref=${BRANCH}") \
+                    || { echo "  FAILED to read ${file} from the deploy repo"; exit 1; }
+                  if [ "$(printf '%s\n' "${repo_copy}" | yaml_body)" != "{}" ] \
                     || [ "$(yaml_body < "${path}")" = "{}" ]; then
                     echo "  ${file} already in the deploy repo -- left as it is"
                     continue
@@ -107,7 +109,9 @@ spec:
               marker_sha=$(curl -s -u "$AUTH" "$API/${MARKER}?ref=${BRANCH}" \
                 | grep -o '"sha":"[^"]*"' | head -1 | cut -d'"' -f4)
               if [ -n "${marker_sha}" ]; then
-                seeded=$(curl -s -u "$AUTH" "$REPO_API/raw/${MARKER}?ref=${BRANCH}")
+                # Read as empty, it would seed again every app an operator removed.
+                seeded=$(curl -sf -u "$AUTH" "$REPO_API/raw/${MARKER}?ref=${BRANCH}") \
+                  || { echo "FAILED to read ${MARKER} from the deploy repo"; exit 1; }
               else
                 # A repo predating the marker: adopt values/ so the upgrade cannot
                 # resurrect an app someone removed.
@@ -183,7 +187,7 @@ spec:
               echo "deploy repo seeding up to date"
 
               # The push hook that tells Argo CD to refresh, instead of waiting
-              # out its 300 s poll. Idempotent by URL: a hook already pointing
+              # for its poll (docs/deploy-helpers.md). Idempotent by URL: a hook already pointing
               # there is left alone rather than duplicated on every resync.
               #
               # A deploy repo set up while argocd-server served TLS carries a

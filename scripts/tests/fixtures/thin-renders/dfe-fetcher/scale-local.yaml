@@ -371,6 +371,9 @@ spec:
     rotationPolicy: Always
     size: 384
   secretName: dfe-fetcher-tls
+  secretTemplate:
+    annotations:
+      reloader.stakater.com/ignore: 'true'
   usages:
   - digital signature
   - server auth

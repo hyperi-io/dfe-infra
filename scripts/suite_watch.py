@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
-import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -46,6 +45,7 @@ VERSIONS_FILE = REPO_ROOT / "versions.yaml"
 
 sys.path.insert(0, str(SCRIPTS))
 import suite_graph  # noqa: E402
+import yaml_subset  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # The one boundary to GitHub. Every other function in this file takes plain
@@ -108,44 +108,8 @@ def _gh(args: list[str]) -> object:
     return rows
 
 
-# ---------------------------------------------------------------------------
-# versions.yaml reading -- the same indentation-nested-scalar-maps reader as
-# scripts/dfe-stack and scripts/check_versions_drift.py. Copied rather than
-# imported: dfe-stack carries no .py suffix and is a CLI, not a library, so
-# every reader of this shape keeps its own copy rather than a fourth parser.
-# ---------------------------------------------------------------------------
-
-
-def parse_simple_yaml(text: str) -> dict:
-    """Indent-aware parse of the versions.yaml subset (nested maps of scalars)."""
-    root: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, root)]
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        m = re.match(
-            r'^([A-Za-z0-9_.-]+):\s*(?:"([^"]*)"|([^#]*?))?\s*(?:#.*)?$', raw.strip()
-        )
-        if not m:
-            continue
-        key = m.group(1)
-        quoted = m.group(2)
-        value = quoted if quoted is not None else (m.group(3) or "").strip()
-        while stack and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if value == "" and quoted is None:
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = value
-    return root
-
-
 def load_versions(path: Path) -> dict:
-    return parse_simple_yaml(path.read_text(encoding="utf-8", errors="replace"))
+    return yaml_subset.parse(path.read_text(encoding="utf-8"), source=str(path))
 
 
 def resolve_stack(root: dict, stack: str | None) -> tuple[str, dict | None]:

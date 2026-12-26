@@ -170,7 +170,7 @@ data:
           {{- range splitList "," (include "otel-collector.kafkaBrokers" .) }}
           - {{ trim . | quote }}
           {{- end }}
-        # No protocol_version: the receiver takes it as a floor too, and Redpanda's ListOffsets is older than Kafka 3.6's.
+        # No protocol_version: the receiver takes it as a floor too and Redpanda's ListOffsets is older than Kafka 3.6's.
         collection_interval: {{ .Values.clusterTelemetry.kafka.collectionInterval }}
         scrapers:
           {{- toYaml .Values.clusterTelemetry.kafka.scrapers | nindent 10 }}
@@ -208,7 +208,7 @@ data:
             - job_name: dfe-services
               scrape_interval: {{ .Values.clusterTelemetry.dfeServices.collectionInterval }}
               {{- if include "otel-collector.hyperdxTls" . }}
-              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address, so the name comes from here.
+              # dfe-hyperdx alone serves /metrics over TLS. A pod is dialled by address so the name comes from here.
               tls_config:
                 ca_file: {{ include "otel-collector.otlpTlsDir" . }}/ca.crt
                 server_name: dfe-hyperdx
@@ -257,8 +257,14 @@ data:
             {{- if .Values.clusterTelemetry.platformComponents.enabled }}
             # The data operators' controller metrics. Endpoint discovery, so an
             # operator joins by exposing a metrics Service and needs no edit here.
-            - job_name: platform-components
-              scrape_interval: {{ .Values.clusterTelemetry.platformComponents.collectionInterval }}
+            # controller-runtime serves HTTPS on a port named `https` and the port
+            # number carries no scheme so the name picks the job. The other job
+            # speaks plain HTTP and never sends the token.
+            {{- range $scheme := list "https" "http" }}
+            - job_name: platform-components{{ ternary "" "-http" (eq $scheme "https") }}
+              scrape_interval: {{ $.Values.clusterTelemetry.platformComponents.collectionInterval }}
+              scheme: {{ $scheme }}
+              {{- if eq $scheme "https" }}
               # controller-runtime authorises the scrape against the /metrics
               # nonResourceURL (see rbac.yaml); without a token it returns 403.
               authorization:
@@ -268,24 +274,21 @@ data:
                 # The serving cert is issued by the operator's own cert-manager
                 # Issuer, which is not in the collector's trust store.
                 insecure_skip_verify: true
+              {{- end }}
               kubernetes_sd_configs:
                 - role: endpoints
                   namespaces:
                     names:
-                      {{- range $operator, $operatorNamespace := .Values.operatorNamespaces }}
+                      {{- range $operator, $operatorNamespace := $.Values.operatorNamespaces }}
                       - {{ $operatorNamespace }}
                       {{- end }}
               relabel_configs:
                 - source_labels: [__meta_kubernetes_endpoint_port_name]
                   action: keep
-                  regex: {{ .Values.clusterTelemetry.platformComponents.portNames | quote }}
-                # controller-runtime serves HTTPS on a port named `https`, and the
-                # port number carries no scheme, so the name is the only signal.
+                  regex: {{ $.Values.clusterTelemetry.platformComponents.portNames | quote }}
                 - source_labels: [__meta_kubernetes_endpoint_port_name]
-                  action: replace
+                  action: {{ ternary "keep" "drop" (eq $scheme "https") }}
                   regex: https
-                  replacement: https
-                  target_label: __scheme__
                 - source_labels: [__meta_kubernetes_service_name]
                   action: replace
                   target_label: job
@@ -295,6 +298,7 @@ data:
                 - source_labels: [__meta_kubernetes_namespace]
                   action: replace
                   target_label: k8s_namespace_name
+            {{- end }}
             {{- end }}
             {{- if and .Values.clusterTelemetry.mskOpenMonitoring.enabled (eq (include "otel-collector.kafkaProvider" .) "msk") .Values.kafka.brokerHosts }}
             # MSK's own open_monitoring, in Prometheus text format on every
@@ -377,8 +381,8 @@ data:
       otlp/hyperdx:
         endpoint: {{ required "exporters.hyperdx.endpoint is required when enabled" .Values.exporters.hyperdx.endpoint }}
         tls:
-          insecure: true
-        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" 1024000 "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
+          insecure: {{ .Values.exporters.hyperdx.insecure }}
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.gatewayQueueRecords" .)) | nindent 8 }}
         # An unreachable destination drops after this instead of retrying for
         # ever behind a full queue: self-monitoring degrades to loss, not a crash.
         retry_on_failure:
@@ -413,7 +417,7 @@ data:
           {{- end }}
         {{- end }}
         timeout: 10s
-        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" 1024000 "minRecords" .Values.batching.clickhouseMinRecords) | nindent 8 }}
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.gatewayQueueRecords" .) "minRecords" .Values.batching.clickhouseMinRecords) | nindent 8 }}
         # Bounded, so a ClickHouse that has gone (a deleted Service, a rebuild)
         # costs the queued batches rather than backing the whole gateway up.
         retry_on_failure:
@@ -774,10 +778,10 @@ data:
 
     exporters:
       otlp/gateway:
-        endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:4317
+        endpoint: {{ include "dfe-common.fullname" . }}-gateway.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.gateway.service.grpcPort }}
         {{- include "otel-collector.gatewayClientTls" . | nindent 8 }}
         # Bounded against this container's own memory limit.
-        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.daemonsetMemory" .)) "minRecords" .Values.batching.otlpMinRecords) | nindent 8 }}
+        {{- include "otel-collector.sendingQueue" (dict "batching" .Values.batching "records" (include "otel-collector.queueRecords" (include "otel-collector.daemonsetMemory" .))) | nindent 8 }}
         # A gateway refusing data (its own memory_limiter) or gone drops after
         # this rather than being retried until the queue fills the container.
         retry_on_failure:

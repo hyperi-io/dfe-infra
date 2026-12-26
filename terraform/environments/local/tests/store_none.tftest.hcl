@@ -7,10 +7,9 @@
 // object it creates is tf-naming's local null_resource, which the test destroys.
 
 variables {
-  domain     = "dfe.example.com"
-  profile    = "slim"
-  nfs_server = "storage.example.com"
-  repo_url   = "https://git.example.invalid/dfe-infra.git"
+  domain   = "dfe.example.com"
+  profile  = "slim"
+  repo_url = "https://git.example.invalid/dfe-infra.git"
 }
 
 run "slim_runs_with_no_store" {
@@ -29,11 +28,6 @@ run "slim_runs_with_no_store" {
   assert {
     condition     = output.DFE_VAULT_ADDR == "" && output.DFE_VAULT_ROLE_ID == "" && output.DFE_VAULT_SECRET_ID == ""
     error_message = "none hands bootstrap no OpenBao inputs"
-  }
-
-  assert {
-    condition     = output.DFE_WORKLOAD_IDENTITY_ANNOTATIONS == "{}"
-    error_message = "bootstrap requires the annotations map, empty on-prem"
   }
 }
 

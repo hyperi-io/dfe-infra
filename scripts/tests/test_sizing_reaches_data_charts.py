@@ -35,7 +35,8 @@ import pytest
 import yaml
 
 from _forgejo_job import run_job
-from _weave import data_application, helm, render_data
+from _gate import effective_env
+from _weave import data_application, helm, render_app, render_data
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -234,6 +235,28 @@ def test_the_base_carries_the_sizing_and_none_of_the_first_sync_keys(
         }
 
 
+def test_the_engine_and_the_broker_get_one_partition_count(tmp_path: Path) -> None:
+    """At the default throughput both read 12 so this resolves one that needs more."""
+    assert _resolve(tmp_path, estimate=20_000) == 0
+    deploy = tmp_path / "deploy"
+    (deploy / "sizing").mkdir(parents=True)
+    (deploy / "values").mkdir()
+    (deploy / "sizing" / BASE).write_text(
+        _seed(tmp_path)[BASE], encoding="utf-8", newline="\n"
+    )
+    (deploy / "values" / "dfe-engine-default-values.yaml").write_text(
+        "deploy: {service: dfe-engine, instance: default}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    broker = _kind(data_docs("kafka", deploy, _facts(tmp_path)), "Kafka")
+    engine = render_app("dfe-engine", "scale", "aws", deploy_repo=deploy)
+    got = effective_env(engine, "Deployment/dfe-engine")
+    partitions = int(broker["spec"]["kafka"]["config"]["num.partitions"])
+    assert partitions > 12
+    assert got["DFE_ENGINE_KAFKA_TOPIC_PARTITIONS"] == str(partitions)
+
+
 # -------------------------------------------------- the bundled repo's first commit
 
 
@@ -382,7 +405,7 @@ def test_bootstrap_carries_the_resolve_into_the_configmap(resolved: Path) -> Non
 def test_bootstrap_seeds_an_empty_sizing_when_nothing_was_resolved(
     tmp_path: Path,
 ) -> None:
-    """An earlier resolve's file can't seed, and the scale profile requires the file."""
+    """An earlier resolve's file can't seed and the scale profile requires the file."""
     configmap = _run_configmap_block(tmp_path / "sizing" / BASE)
     assert configmap["data"] == {BASE: "{}"}
 

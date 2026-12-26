@@ -15,23 +15,25 @@ Two doors, both on one public LoadBalancer:
 | WireGuard | 51820/udp | the fast one, and the one a small appliance can run |
 | OpenVPN | 1194/udp | the compatible one, and the one with OIDC login |
 
-The chart defaults to the LoadBalancer. `DFE_TUNNEL_ADDRESS` in the deployment's env file fixes its address, and `exposure.loadBalancerIP` in the tunnel's values file does where that is empty. On AWS a load balancer bills by the GB, so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)). `argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external`, so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
+The chart defaults to the LoadBalancer. `DFE_TUNNEL_ADDRESS` in the deployment's env file fixes its address and `exposure.loadBalancerIP` in the tunnel's values file does where that is empty. On AWS a load balancer bills by the GB so `argocd/values/edge-aws.yaml` points culvert at a NodePort instead, reached through an address you bring (see [aws.md](aws.md#receiver-ingress)).
+
+`argocd/appsets/layer2-edge.yaml` layers that file after the cloud overlay. It sets `pki.mode: external` so a tunnel on a cloud flavour names the Secret holding its CA, server certificate and key, or the chart fails the render.
 
 A client on a network that blocks UDP needs the OpenVPN TCP fallback. Add `{ name: openvpn-tcp, port: 1194, protocol: TCP, exposed: true }` to `listeners`. It's off by default because TCP inside TCP is slow and a second door to defend. culvert's HTTPS tunnelling stays off because it needs a publicly trusted certificate and buys an ingest fleet nothing.
 
-Tunnel clients live in `100.64.0.0/10`, the CGNAT range RFC 6598 reserves, declared once in `argocd/values/common.yaml` as `vpn.clientCIDR`. Pod and service CIDRs never use it, so an appliance's LAN and the cluster can't collide with client addresses. The chart carves one /24 per tunnel, in listener order, and fails the render on a range with no room for that.
+Tunnel clients live in `100.64.0.0/10`, the CGNAT range RFC 6598 reserves, declared once in `argocd/values/common.yaml` as `vpn.clientCIDR`. Pod and service CIDRs never use it so an appliance's LAN and the cluster can't collide with client addresses. Each protocol has a fixed /24 in it, whatever order the listeners are in: OpenVPN over UDP the first, OpenVPN over TCP the second and WireGuard the third. The render fails on a range longer than /16.
 
 ## The tunnel's address on AWS
 
 A NodePort has no address, so `edge.ingest.tunnel.address.mode` decides where one comes from: `byo`, the default, is an address you hold in front of the cluster, and `forwarder` is the tier-2 opt-in where `terraform/modules/edge/aws` builds one. The forwarder is built and not tested in this release.
 
-The forwarder is a small SSM-managed instance in a public subnet holding an Elastic IP, with no inbound ssh rule. It admits the tunnel's UDP listeners from `edge.ingest.tunnel.loadBalancerSourceRanges` (empty is 0.0.0.0/0) and DNATs each to the nodePort `argocd/values/apps/culvert/values.yaml` pins, across the running nodes it reads from `ec2:DescribeInstances` once a minute. So the flavour overlay sets `externalTrafficPolicy: Cluster`, because any node has to forward. EKS's cluster security group admits its own members alone, so the module adds one rule per listener sourced from the forwarder's security group: the hole is this one instance, and it closes on a return to `byo`.
+The forwarder is a small SSM-managed instance in a public subnet holding an Elastic IP, with no inbound ssh rule. It admits the tunnel's UDP listeners from `edge.ingest.tunnel.loadBalancerSourceRanges` (empty is 0.0.0.0/0) and DNATs each to the nodePort `argocd/values/apps/culvert/values.yaml` pins, across the running nodes it reads from `ec2:DescribeInstances` once a minute. So the flavour overlay sets `externalTrafficPolicy: Cluster`, because any node has to forward. An answer with no running node is logged and leaves the last rules in place. EKS's cluster security group admits its own members alone, so the module adds one rule per listener sourced from the forwarder's security group: the hole is this one instance, and it closes on a return to `byo`.
 
 The instance sits in one availability zone (`edge.ingest.tunnel.address.zone`, default the network's first). The zone and the Elastic IP go onto the cluster secret: the zone becomes culvert's `nodeSelector`, so the hop stays in one zone, and external-dns publishes `vpn.serverCN` at the address. `edge.ingest.tunnel.address.shape_ref` (`toolbox` by default) picks the newest arm64 type from `shapes/compute-shapes.yaml`. A larger type goes in `sizing.overrides.<shape>.instance_type`, and it has to be Graviton to match the AL2023 arm64 AMI.
 
 ## The receiver and nothing else, in two layers
 
-Two independent layers limit tunnel clients to the receiver: the NetworkPolicy and culvert's routing each deny every other destination. They fail differently, so both are there.
+Two independent layers limit tunnel clients to the receiver. The NetworkPolicy admits the receiver's pods alone. culvert's routing is coarser: it admits the service range on the receiver's ports and DNS. The policy also lets the pod reach port 53 on any address, because a node-local DNS cache answers on an address no selector matches.
 
 ```mermaid
 ---
@@ -142,30 +144,33 @@ The NetworkPolicy bites because the culvert pods have `dfe.hyperi.io/egress-scop
 
 Past that, culvert authenticates each client:
 
-- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`. With one pod, BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory, so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for a one-pod tunnel on every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
+- PKI. Every client holds a certificate of its own. `pki.mode: local` mints a CA in the pod on first start, which is fine for a trial. Without `persistence.enabled` every restart mints a fresh CA and every issued client config stops working. A rebuildable deployment uses `pki.mode: external` with a Secret carrying `ca.crt`, `server.crt`, `server.key` and optionally `crl.pem` and `tc.key`.
+- PKI volume. With one pod, BOTH modes want the volume, because culvert writes its revocations and its WireGuard peer allocations into the same directory so a restart without it re-issues a revoked peer's address. `argocd/appsets/layer2-edge.yaml` turns it on for a one-pod tunnel on every cloud flavour, there and not in the flavour file because other charts read `persistence.enabled`.
 - OIDC. `vpn.oidc.enabled` with the issuer and client id, the client secret riding a pre-created Secret. It sits under `vpn` so the cloud overlays' top-level `oidc.enabled`, the gateway's edge OIDC ([aws-operations.md](aws-operations.md#admin-ui-exposure)), can't reach the tunnel. The client completes its login against the server's callback port, so add `{ name: oauth2-udp, port: 9000, protocol: TCP, exposed: true }` to `listeners`. The chart fails the render without it, and fails it outright if a values file still sets the old `oidc.issuer` or `oidc.clientId`.
 
 ## Reaching an appliance from the bastion
 
-An appliance holds its tunnel open, so you reach it down that tunnel and open nothing on its network. `dfe-ops bastion hub` puts one of its ports on your own machine:
+An appliance holds its tunnel open so you reach it down that tunnel and open nothing on its network. `dfe-ops bastion hub` puts one of its ports on your own machine:
 
 ```bash
-dfe-ops bastion peers                   # the clients, when each was last seen and its pod
+dfe-ops bastion peers                   # the clients, their last handshake or connect time and pod
 dfe-ops bastion hub <peer>              # its ssh, on a free local port
 dfe-ops bastion hub <peer> --port 443   # its web console
 ```
 
-Each connection is one `kubectl exec` into the culvert pod that holds the appliance's tunnel, where a small relay connects to that one appliance. The local port binds 127.0.0.1. It works for WireGuard and OpenVPN, with one culvert pod or several, on any cluster. The appliance has to accept the port on its tunnel interface, and it still asks for its own login. With no live tunnel `hub` fails and says when the appliance was last seen.
+Each connection is one `kubectl exec` into the culvert pod that holds the appliance's tunnel, where a small relay connects to that one appliance. The local port binds 127.0.0.1. It works for WireGuard and OpenVPN, with one culvert pod or several, on any cluster.
 
-Anyone Kubernetes lets exec into the culvert pod can use it, so `pods/exec` in the `culvert` namespace is the grant to guard. The toolbox operator's own grant is view-only and can't. Where the API server is private, hold `dfe-ops bastion forward eks-api <port>` open and give `hub` a kubeconfig for an identity that can.
+The appliance has to accept the port on its tunnel interface and it still asks for its own login. With no live tunnel `hub` fails, and gives a WireGuard appliance's last handshake.
 
-The Kubernetes audit log records each connection, where the cluster keeps one: who, which pod, and the relay's command with the appliance's address and port. Session Manager's shell log has none of it.
+Anyone Kubernetes lets exec into the culvert pod can use it so `pods/exec` in the `culvert` namespace is the grant to guard. The toolbox operator's own grant is view-only and can't. Where the API server is private, hold `dfe-ops bastion forward eks-api <port>` open and give `hub` a kubeconfig for an identity that can.
+
+The Kubernetes audit log records each connection, where the cluster keeps one: who, which pod and the relay's command with the appliance's address and port. Session Manager's shell log has none of it.
 
 `peers.classes.admin` is a separate setting for a service that reaches many appliances from its own network, off by default with no range named.
 
 ## One pod or several
 
-A tunnel runs one pod unless you ask for more, and an upgrade then drops every client until the new pod is up. On external PKI it can run several. An upgrade or a lost node then costs an OpenVPN client a few seconds and a WireGuard client about 16 seconds, which is WireGuard's own handshake timer. Give the tunnel's values file:
+A tunnel runs one pod unless you ask for more and an upgrade then drops every client until the new pod is up. On external PKI it can run several. On an upgrade its clients then reconnect to another pod. After a lost node they wait until Kubernetes marks it NotReady. Give the tunnel's values file:
 
 ```yaml
 keda:
@@ -185,11 +190,13 @@ The last setting is for a load balancer that sends an address to one node, such 
 
 With `Cluster`, culvert sees a node's address in place of the client's:
 
-- Its logs and OpenVPN's client list name the node, so they no longer say where a client dialled from.
+- Its logs and OpenVPN's client list name the node, not the address a client dialled from.
 - WireGuard limits handshakes to 20 a second from one address while the server is under load. Clients that come in through one node share that limit.
 - culvert has no other limit or ban by address.
 
 `exposure.loadBalancerSourceRanges` still filters on the client's own address, because Kubernetes applies it first.
+
+## The WireGuard peer list
 
 `wg.key` is the WireGuard server's private key (`wg genkey`). `wg-peers.conf` lists the clients, one block each, with addresses from the tunnel's third `/24` (`100.64.2.0/24` by default) and never the server's own `.1`:
 
@@ -200,15 +207,15 @@ PublicKey = <the client's public key>
 AllowedIPs = 100.64.2.10/32
 ```
 
-The Secret is the only peer list, so `generate-client` and `revoke-client` don't issue or revoke WireGuard clients on this tunnel. A file with any other setting, a duplicate or an address outside the range is rejected whole, and the pods keep the last good list.
+The Secret is the only peer list so `generate-client` and `revoke-client` don't issue or revoke WireGuard clients on this tunnel. A file with any other setting, a duplicate or an address outside the range is rejected whole and the pods keep the last good list.
 
 To revoke an OpenVPN client, update `crl.pem` in the Secret. To revoke a WireGuard client, remove its block from `wg-peers.conf`. Each pod picks either up in about two minutes.
 
-Annotate the Secret `reloader.stakater.com/ignore: "true"`. Without it Reloader restarts every tunnel pod on each change to the Secret, so adding one client drops all the others. With it, a new CA, server certificate or server key takes effect after `kubectl -n culvert rollout restart deployment/dfe-culvert`.
+Annotate the Secret `reloader.stakater.com/ignore: "true"`. Without it Reloader restarts every tunnel pod on each change to the Secret so adding one client drops all the others. With it, a new CA, server certificate or server key takes effect after `kubectl -n culvert rollout restart deployment/dfe-culvert`.
 
 The render fails where several pods can't work: a WireGuard listener without `pki.sharedWireguard`, local PKI, `vpn.oidc.enabled`, or the PKI volume.
 
-The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that, so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
+The pod runs as uid 0 with `NET_ADMIN`, `SETPCAP`, `SETGID`, `SETUID` and `KILL`, a hostPath `/dev/net/tun` and a privileged init container for `ip_forward`. The baseline Pod Security level every other DFE namespace enforces rejects that so the tunnel runs in a `culvert` namespace the Application labels `pod-security.kubernetes.io/enforce=privileged`. The Secrets it reads (`dfe-culvert-pki`, the OIDC client secret) are created there.
 
 ## Turning it on
 
@@ -227,8 +234,10 @@ The tunnel is part of the edge module. With `edge.enabled` off, `argocd/appsets/
 
 `vpn.serverCN` is the name clients dial and the name the server certificate is issued for, so it has to resolve to the LoadBalancer's address. Left empty it derives `{hostnames.vpn}.{domain}` from the deploy-config SSoT.
 
-Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP, and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path. For senders on the internet as well, name both doors: `[tunnel, loadbalancer]`. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
+Point the receiver at the tunnel with `exposure.groups.ingest.door: tunnel` in the deploy repo's `infra/common.yaml`. It then sits on a ClusterIP and its ingest NetworkPolicy admits the VPN pods instead of the world. Without the VPN that door leaves the receiver no external path.
+
+For senders on the internet as well, name both doors: `[tunnel, loadbalancer]`. A cloud deployment sets it explicitly, because the cloud default door, `loadbalancer`, doesn't admit the tunnel pods.
 
 Client and key management (issuing a config, revoking one, per-client routes) is culvert's CLI, and the engine and console don't drive it. This chart ships enable, disable and the deployment dials.
 
-The receiver's other two doors, opening several at once, and what an open ingest door means, are in [the ingest edge](../ingest-edge.md).
+The receiver's other two doors, opening several at once and what an open door means are in [the ingest edge](../ingest-edge.md).

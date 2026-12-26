@@ -108,7 +108,7 @@ from pathlib import Path
 
 import dfe_ops_failure_evidence as fe
 import yaml_subset
-from dfe_ops_readiness_report import kubectl_prefix
+from kubectl_cli import kubectl_prefix
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KAFKA_VALUES = REPO_ROOT / "helm" / "charts" / "kafka" / "values.yaml"
@@ -135,6 +135,7 @@ LOGGED_APPS = (
     "dfe-engine",
     "dfe-hunt-runner",
     "dfe-hyperdx",
+    "dfe-ui",
     "dfe-fetcher",
     "dfe-transform",
     # The ClickHouse servers, whose logs carry a memory-limit or replication fault.

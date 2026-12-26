@@ -110,6 +110,20 @@ def pytest_runtest_setup(item):
 
 
 @pytest.fixture
+def no_cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kubectl first on PATH that reaches no cluster, whatever context the host has."""
+    kubectl = tmp_path / "no-cluster" / "kubectl"
+    kubectl.parent.mkdir()
+    kubectl.write_text(
+        "#!/bin/sh\necho 'no cluster in this test' >&2\nexit 1\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{kubectl.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.fixture
 def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeForge]:
     """A forgejo the acceptance suites merge reviews through, named by the DFE_E2E_FORGE_* env."""
     with FakeForge() as server:

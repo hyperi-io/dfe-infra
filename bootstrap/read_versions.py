@@ -28,53 +28,17 @@ Usage:
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import yaml_subset
 
 
 def load_versions(versions_file: Path) -> dict:
-    """Load versions.yaml, with or without PyYAML."""
-    text = versions_file.read_text()
-    if yaml:
-        return yaml.safe_load(text)
-    return _parse_simple_yaml(text)
-
-
-def _parse_simple_yaml(text: str) -> dict:
-    """Indent-aware parse of the versions.yaml subset (nested maps of scalars).
-
-    Handles the nested `stacks:` shape to arbitrary depth WITHOUT PyYAML (for a
-    bare cluster image). Same reader as scripts/dfe-stack.
-    """
-    root: dict = {}
-    stack: list = [(-1, root)]
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indent = len(raw) - len(raw.lstrip())
-        m = re.match(
-            r'^([A-Za-z0-9_.-]+):\s*(?:"([^"]*)"|([^#]*?))?\s*(?:#.*)?$', raw.strip()
-        )
-        if not m:
-            continue
-        key, quoted = m.group(1), m.group(2)
-        value = quoted if quoted is not None else (m.group(3) or "").strip()
-        while stack and indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-        if value == "" and quoted is None:
-            child: dict = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = value
-    return root
+    """versions.yaml, parsed. Every value is the text the file holds."""
+    text = versions_file.read_text(encoding="utf-8")
+    return yaml_subset.parse(text, source=str(versions_file))
 
 
 def get_dotpath(data: dict, path: str) -> str:

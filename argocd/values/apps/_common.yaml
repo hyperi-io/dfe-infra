@@ -28,13 +28,27 @@ telemetry:
     {{- $ep = printf "%s://%s" (ternary "https" "http" ((.Values.otel | default dict).tls | default false)) $ep -}}
     {{- end -}}
     {{- $ep -}}
-  # "true" where the collector DFE deploys serves TLS on 4317, by dfe-extras.inClusterTls's rule. An endpoint a deployment names is left alone.
+  # That endpoint for an OTLP/HTTP exporter, on 4318. The collector DFE deploys serves that port in plaintext so otel.tls never applies to it.
+  otlpHttpEndpointTemplate: |-
+    {{- $t := .Values.telemetry | default dict -}}
+    {{- $ep := regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" -}}
+    {{- if and (eq ($t.mode | default "hyperdx") "hyperdx") (not $t.hyperdxEndpoint) -}}
+    {{- $ep = replace "https://" "http://" $ep -}}
+    {{- end -}}
+    {{- $ep -}}
+  # "true" where the collector DFE deploys serves TLS on 4317, by dfe-common.inClusterTls's rule. An endpoint a deployment names is left alone.
   otlpTlsTemplate: |-
     {{- $t := .Values.telemetry | default dict -}}
     {{- $tls := .Values.inClusterTls | default dict -}}
     {{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false (.Values.clickhouse | default dict))) "true") -}}
     {{- $ours := and (eq ($t.mode | default "hyperdx") "hyperdx") (not $t.hyperdxEndpoint) (not (dig "endpoint" "" (.Values.otel | default dict))) -}}
     {{- if and $ours $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
+
+kafkaCa:
+  # "true" where the app dials the in-cluster TLS listener so its CA Secret has to exist.
+  requiredTemplate: |-
+    {{- $kafka := .Values.kafka | default dict -}}
+    {{- if and (dig "tls" "bootstrapServers" "" $kafka) (not (has (toString $kafka.mode) (list "external" "disabled"))) -}}true{{- end -}}
 
 # otel.endpoint overrides this entry and is exported as written.
 extraEnv:

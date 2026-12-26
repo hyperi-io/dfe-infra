@@ -617,8 +617,10 @@ def load_record(config: ReaperConfig, key: str) -> dict:
         record = cloud_sweep.read_run_record(
             config.state_bucket, config.state_region, key
         )
-    except (cloud_sweep.CloudSweepError, json.JSONDecodeError) as exc:
+    except (cloud_sweep.CloudSweepError, ValueError) as exc:
         raise RunRecordError(f"{key}: unreadable run record: {exc}") from exc
+    if not isinstance(record, dict):
+        raise RunRecordError(f"{key}: unreadable run record: not a JSON object")
     refused = cloud_run.record_problems(
         record, bucket=config.state_bucket, prefix=config.state_prefix
     )

@@ -25,9 +25,7 @@ check now reads that ref via `git show`, not the clone's working tree. A case
 that wants to prove the ref is what gets read, not the checkout, commits one
 Cargo.toml and then dirties the working tree with a different one afterward.
 
-    python3 scripts/tests/test_check_suite_drift.py
-
-No third-party deps and no test runner, matching the tools it tests.
+    python3 -m pytest scripts/tests/test_check_suite_drift.py -q
 """
 
 import os
@@ -38,7 +36,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from _expect import expect, standalone, summary
+from _expect import expect
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -486,8 +484,8 @@ def _one_case(
         expect(name, code == expect_code and needle in output, f"exit {code}\n{output}")
 
 
-def main() -> int:
-    with standalone():
+class TestCheckSuiteDrift:
+    def test_strict_and_absent_clones(self) -> None:
         with tempfile.TemporaryDirectory(prefix="suite-drift-") as tmp:
             root = Path(tmp)
             infra = build(root)
@@ -526,6 +524,7 @@ def main() -> int:
                 f"exit {code}\n{output}",
             )
 
+    def test_which_tree_is_read(self) -> None:
         _one_case(
             "a hand-written diagram the standard refuses FAILs, naming the rule",
             1,
@@ -571,6 +570,7 @@ def main() -> int:
             extra_args=("--strict",),
         )
 
+    def test_image_pins_and_charts(self) -> None:
         _one_case(
             "an in-repo citation whose file is gone FAILs",
             1,
@@ -618,6 +618,8 @@ def main() -> int:
                 '"dfe-infra/versions.yaml"', '"dfe-infra/versions.yaml:99"'
             ),
         )
+
+    def test_cited_lines(self) -> None:
         # An image-pin edge from app-b cites versions.yaml: line 5 is the apps: entry
         # for app-b, line 6 is `digests:`, line 2 is `stacks:`.
         for label, code, needle, cite, extra in (
@@ -703,6 +705,8 @@ def main() -> int:
                 "  app-b:\n    repo: org/app-b\n    package: appb-pkg\n",
             ),
         )
+
+    def test_manifest_citations(self) -> None:
         _one_case(
             "a cargo-dep citation carrying a line number is a structural failure",
             1,
@@ -772,6 +776,8 @@ def main() -> int:
             suite=PY_SUITE,
             clone_files={"pyproject.toml": PYPROJECT.replace("liba>=", "liba-extra>=")},
         )
+
+    def test_the_lock_scan(self) -> None:
         # The lock scan: the case it exists for is a member that resolves a library
         # as an optional dependency while suite.yaml draws no edge to it.
         _one_case(
@@ -836,6 +842,8 @@ def main() -> int:
             clone_files={"Cargo.lock": CARGO_LOCK_WITH_C},
             worktree_files={"Cargo.lock": CARGO_LOCK},
         )
+
+    def test_the_lock_scan_by_ecosystem(self) -> None:
         _one_case(
             "a uv.lock naming a rust node's package is another ecosystem and is not read as it",
             0,
@@ -880,6 +888,7 @@ def main() -> int:
                 f"exit {code}\n{output}",
             )
 
+    def test_generated_pages(self) -> None:
         _one_case(
             "a producer with no package declared FAILs rather than guessing",
             1,
@@ -945,6 +954,8 @@ def main() -> int:
             ),
         ):
             _one_case(label, code, needle, edit=edit)
+
+    def test_members_and_non_members(self) -> None:
         _one_case(
             "a versions.yaml with no apps block is a failure, not an advisory",
             1,
@@ -978,6 +989,7 @@ def main() -> int:
             suite=SUITE + 'non_members:\n  dfe-gone: "no release tag yet"\n',
         )
 
+    def test_the_committed_tree(self) -> None:
         # Held at zero on the committed tree: a new chart joins the graph or
         # records in suite.yaml why it does not.
         proc = subprocess.run(
@@ -993,8 +1005,3 @@ def main() -> int:
             proc.stdout + proc.stderr,
         )
         expect("and still passes", proc.returncode == 0, f"exit {proc.returncode}")
-        return summary()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

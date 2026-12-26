@@ -39,6 +39,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from _gate import INSTANCE
 from _weave import CONTRACTS, helm, render_app, weave
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -153,7 +154,9 @@ def rendered(provider: str) -> tuple[dict, ...]:
     docs: list[dict] = []
     namespace = weave().Target("x", *CELL).namespace
     for contract in sorted(CONTRACTS.glob("*.json")):
-        for d in render_app(contract.stem, *CELL, annotations=facts(provider)):
+        app = contract.stem
+        overlay = INSTANCE.get(app, {}).get(CELL[1])
+        for d in render_app(app, *CELL, annotations=facts(provider), overlay=overlay):
             d.setdefault("metadata", {}).setdefault("namespace", namespace)
             docs.append(d)
     for element in _elements("layer2-data.yaml"):

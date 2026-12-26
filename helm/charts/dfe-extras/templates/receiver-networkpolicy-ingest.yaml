@@ -1,6 +1,6 @@
 {{- define "dfe-extras.receiver.networkPolicyIngest" -}}
 {{- $ingest := .Values.exposure.groups.ingest | default dict }}
-{{- if and (eq (toString $ingest.enabled) "true") (has "tunnel" (include "dfe-extras.ingestDoors" . | fromJson).items) .Values.exposure.networkPolicy.enabled }}
+{{- if and (eq (toString $ingest.enabled) "true") (has "tunnel" (include "dfe-common.ingestDoors" . | fromJson).items) .Values.exposure.networkPolicy.enabled }}
 {{- $exposed := list }}
 {{- range .Values.listeners }}
   {{- if .exposed }}

@@ -112,7 +112,7 @@ template in apps/culvert/values.yaml, so they are not here.
 {{- if and $admin.enabled $admin.adminCIDRs -}}
 {{- $_ := set $env "CULVERT_DOWNSTREAM_ADMIN_CIDRS" (join "," $admin.adminCIDRs) -}}
 {{- end -}}
-{{- /* One /24 per tunnel out of the reserved range, in listener order. */ -}}
+{{- /* One /24 per protocol out of the reserved range, whatever order the listeners are in. */ -}}
 {{- if $udp -}}
 {{- $_ := set $env "CULVERT_UDP_PORT" (toString (int $udp.port)) -}}
 {{- $_ := set $env "CULVERT_UDP_NETWORK" (include "dfe-extras.culvert.subnet" (dict "ctx" . "index" 0)) -}}

@@ -16,7 +16,7 @@ secrets:
   clickhouse:
     enabled: false
 
-# With inClusterTls.hyperdx off, each goes back to HTTP.
+# With inClusterTls.hyperdx off, each goes back to HTTP, and so does prometheus.io/scheme below.
 startupProbe:
   httpGet:
     scheme: HTTPS
@@ -27,9 +27,16 @@ readinessProbe:
   httpGet:
     scheme: HTTPS
 
+# The metrics port is the API's so a scraper has to dial it the way the API is served.
+podAnnotations:
+  prometheus.io/scheme: https
+
+# The image exports OTLP over HTTP so an otel.endpoint must name the collector's HTTP port.
+otel:
+  protocol: http/protobuf
+
 extraEnv:
-  # The collector's OTLP/HTTP port, which the image exports to with no protocol set.
-  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" }}'
+  OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpHttpEndpointTemplate . }}'
   MONGO_PASSWORD:
     valueFrom:
       secretKeyRef:
@@ -64,7 +71,7 @@ initContainers:
       limits:
         cpu: 200m
         memory: 128Mi
-  # Holds the pod until the CA file exists, because Node reads NODE_EXTRA_CA_CERTS once as each process starts.
+  # Holds the pod until each CA exists and joins them, because Node reads one NODE_EXTRA_CA_CERTS file, once, as each process starts.
   - name: wait-for-clickhouse-ca
     image: '{{ include "scalo-service.image" . }}'
     imagePullPolicy: '{{ .Values.image.pullPolicy | default "IfNotPresent" }}'
@@ -87,27 +94,34 @@ initContainers:
       - -c
       - |
         set -eu
-        if [ -z "${NODE_EXTRA_CA_CERTS:-}" ]; then
+        if [ -z "${NODE_CA_SOURCES:-}" ]; then
           exit 0
         fi
         DEADLINE=$(( $(date +%s) + ${WAIT_TIMEOUT_SECONDS} ))
-        echo "waiting for ${NODE_EXTRA_CA_CERTS}"
-        until [ -s "${NODE_EXTRA_CA_CERTS}" ]; do
-          if [ "$(date +%s)" -ge "${DEADLINE}" ]; then
-            echo "no ClickHouse CA at ${NODE_EXTRA_CA_CERTS} after ${WAIT_TIMEOUT_SECONDS}s -- {{ if .Values.clickhouse.tls.ca.secretName }}Secret{{ else }}ConfigMap{{ end }} {{ .Values.clickhouse.tls.ca.secretName | default .Values.clickhouse.tls.ca.configMapName }} has not reached this namespace" >&2
-            exit 1
-          fi
-          sleep "${WAIT_INTERVAL_SECONDS}"
+        : > "${NODE_EXTRA_CA_CERTS}"
+        for ca in ${NODE_CA_SOURCES}; do
+          echo "waiting for ${ca}"
+          until [ -s "${ca}" ]; do
+            if [ "$(date +%s)" -ge "${DEADLINE}" ]; then
+              echo "no CA at ${ca} after ${WAIT_TIMEOUT_SECONDS}s -- ClickHouse's comes from {{ if .Values.clickhouse.tls.ca.secretName }}Secret{{ else }}ConfigMap{{ end }} {{ .Values.clickhouse.tls.ca.secretName | default .Values.clickhouse.tls.ca.configMapName }}, the in-cluster one from Secret {{ include "scalo-service.fullname" . }}-tls" >&2
+              exit 1
+            fi
+            sleep "${WAIT_INTERVAL_SECONDS}"
+          done
+          # A file with no last newline would run its END line into the next BEGIN.
+          { cat "${ca}"; echo; } >> "${NODE_EXTRA_CA_CERTS}"
         done
-        echo "ClickHouse CA present"
+        echo "CA bundle written"
     volumeMounts:
       - name: clickhouse-ca
         mountPath: /etc/dfe/clickhouse-ca
         readOnly: true
-      # NODE_EXTRA_CA_CERTS names the in-cluster CA here when ClickHouse is plaintext and the engine hop is on.
+      # The in-cluster CA, for the engine's https JWKS.
       - name: dfe-tls
         mountPath: /etc/dfe-tls
         readOnly: true
+      - name: node-ca
+        mountPath: /etc/dfe/node-ca
     resources:
       requests:
         cpu: 10m
@@ -118,6 +132,8 @@ initContainers:
 
 extraVolumes:
   - name: dashboards
+    emptyDir: {}
+  - name: node-ca
     emptyDir: {}
   # The CA the document store's gateway chains to, which MONGO_URI's tlsCAFile names.
   - name: documentdb-ca
@@ -139,6 +155,9 @@ extraVolumes:
       defaultMode: 288  # 0440, it holds the private key
 
 extraVolumeMounts:
+  - name: node-ca
+    mountPath: /etc/dfe/node-ca
+    readOnly: true
   - name: dashboards
     mountPath: '{{ .Values.dashboards.mountPath }}'
     readOnly: true

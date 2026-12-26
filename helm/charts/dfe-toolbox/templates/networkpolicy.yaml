@@ -6,8 +6,9 @@ surface rather than an addition to some other policy.
 
 No ingress rules at all -- nothing needs to dial this pod, `kubectl exec`
 and `kubectl logs` go through the API server and kubelet, not a connection
-this policy would see. Egress is DNS plus the DFE namespaces, and nothing
-else -- no internet egress, matching the design brief.
+this policy would see. Egress is port 53 plus the DFE namespaces. Port 53 is
+open to any address, internet included, because a node-local DNS cache answers
+on a link-local address no selector matches.
 
 CAVEAT, not enforced by this file: NetworkPolicy is a request to the CNI, not
 self-enforcing. On EKS it does nothing unless the vpc-cni add-on has
@@ -29,14 +30,14 @@ spec:
     - Ingress
     - Egress
   egress:
-    # Cluster DNS.
+    # DNS, see above.
     - to: []
       ports:
         - port: 53
           protocol: UDP
         - port: 53
           protocol: TCP
-    {{- $namespaces := concat (list .Values.appNamespace) .Values.dataNamespaces (list .Values.otelNamespace) }}
+    {{- $namespaces := concat (list .Values.appNamespace) .Values.dataNamespaces (list .Values.telemetry.collectorNamespace) }}
     {{- range $ns := $namespaces }}
     {{- if $ns }}
     - to:

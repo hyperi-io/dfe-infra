@@ -66,6 +66,7 @@ using the second.
 | `eks_cluster_name`, `pod_identity`, `pod_identity_trust_policy_json` | | The workload identity the bootstrap Job runs as, for a body whose provider needs one. |
 | `autoscaling` | `object({ enabled, max_brokers, step, per_broker_capacity_mb_s, headroom, period_seconds, evaluation_periods })` | `msk`-only, from tfvars: broker-count scaling, since AWS gives Express no native equivalent. On by default on Express, off on Standard, where it is refused: an added Standard broker takes no partition. `period_seconds` is how often the scaler runs and `evaluation_periods` how many consecutive periods it judges. Ignored by both SaaS bodies, whose vendor already elastic-scales. |
 | `broker_scaler_runtime` | `string` | `msk`-only, from tfvars: the Lambda runtime the broker scaler's inline handler runs on, rendered from `versions.yaml`'s `lambda-runtimes`. No default, and a value that is not a `python3.N` runtime is refused at plan. |
+| `account` | `string` | `msk`-only. The AWS account id, which ends the broker-log bucket's name because S3 names are global |
 | `telemetry` | `object({ sink, retention_days, forced_retention_days })` | `msk`-only, from tfvars: where the broker logs land. `otel` ships them to an S3 bucket this body creates, for DFE's own OTel feed; `cloudwatch` is the opt-in AWS-native path. `forced_retention_days` is the broker scaler's Lambda log group, CloudWatch under either sink. Neither SaaS body emits a CloudWatch-shaped broker log, so neither takes this input. |
 | `secret_recovery_window_days` | `number` | `msk`-only. Secrets Manager's deletion delay for the SCRAM credential, set by the root from `tags.lifecycle`: the vendor's own window for a persistent deployment, 0 for an ephemeral one torn down and rebuilt under the same name, where a window would fail the second create on a name that still exists. |
 | `region` | `string` | `confluent-cloud`-only, and read only on `connectivity = public`: on `private` the region is discovered from the VPC's own provider configuration, because a private attachment has to sit in the same region as the network it attaches to. `basic` tier has no VPC to discover it from, so this is that path's only source. The aws root passes the deployment's own region. |
@@ -84,7 +85,6 @@ using the second.
 | `credential_ref` | `string` | A REFERENCE into the secrets store, never a value. |
 | `network_attachment` | `object({ security_group_id, subnet_ids })` | The cloud-side half of the private handshake, so the caller can route to it and a later module can reach it. |
 | `cluster_arn` | `string` | The vendor's handle on the cluster, for the IAM policies and CloudWatch alarms a caller adds outside this module. |
-| `bootstrap_role_arn` | `string` | The identity the in-cluster bootstrap Job assumes. The chart renders the Job; the module mints what it runs as. |
 | `broker_log_bucket` | `string` | `msk`-only. The S3 bucket broker logs land in under `telemetry.sink = otel`. Empty under `cloudwatch`, and empty on both SaaS bodies. |
 | `dfe_api_key`, `dfe_api_secret` | `string` | `confluent-cloud`-only. The DFE principal's API key id and secret, which SASL PLAIN takes as username and password. The secret is `sensitive`; the root hands both to the secrets module and re-exports neither. |
 
@@ -138,7 +138,7 @@ live in the data plane, so tofu cannot write them, and once the cluster stops
 granting by default nothing can create the FIRST ACL unless it is already
 permitted. Under SASL/IAM the IAM policy is the authorisation and no ACL has to
 exist, which is the way in. The Job writes ACLs, not topics, and is chart
-work. This module outputs the role it runs as.
+work. This module binds its role by Pod Identity.
 
 Three MSK-specific traps the body honours, and one that does not apply:
 
@@ -198,7 +198,7 @@ body writes, and applies the message size per topic.
 Both add a `cluster_id` output, the vendor's own handle. `msk/` needs none: its
 handle IS an ARN and `cluster_arn` carries it.
 
-Both return empty for `bootstrap_iam` and `bootstrap_role_arn`. There is no
+Both return empty for `bootstrap_iam`. There is no
 in-cluster bootstrap Job on either path -- the vendor's provider writes the
 ACLs itself. That is also why the data-plane resources reach the
 vendor's own API, and on private connectivity that API is private: **tofu itself

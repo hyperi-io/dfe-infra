@@ -57,34 +57,40 @@ The remaining components are outbound only or not exposed:
 
 - dfe-fetcher reaches external APIs, but it initiates every connection. Its ingest port is off by default.
 - dfe-loader, dfe-archiver and dfe-transform-* consume from the broker and write to a datastore.
-  - On the direct transport, dfe-loader, dfe-archiver, dfe-transform-vrl, dfe-transform-vector and dfe-transform-elastic each bind a gRPC Push listener on a ClusterIP Service, port 6000 (the `push` port of the app's thin-chart Service). It serves TLS and takes no credential.
+  - On the direct transport, dfe-loader, dfe-archiver, dfe-transform-vrl, dfe-transform-vector and dfe-transform-elastic each bind a gRPC Push listener on a ClusterIP Service, port 6000 (the `push` port of the app's thin-chart Service). It serves TLS by default and takes no credential.
   - The namespace baseline NetworkPolicy (`dfe-ingress-policy`, `helm/charts/network-policies`) admits the gateway namespace and every DFE and otel namespace, so the listener is reachable from pods in those namespaces alone, never from outside the cluster.
 - ClickHouse, Kafka and the collector are cluster-internal. On Kubernetes the apps reach ClickHouse over verified TLS ([in-cluster transport](#in-cluster-transport)). dfe-docker's `docs/operating.md` covers the Compose bindings. <!-- doc-paths: ignore -->
 - The DocumentDB store is dfe-hyperdx's state, in `cnpg`. Only dfe-hyperdx reaches its gateway on 10260. Its other access rules are in [the reference](threat-model-reference.md#the-documentdb-store).
+
+## The deploy repo
+
+**Write access to the deploy repo is cluster-admin on that cluster.** Argo CD applies the repo's values over each DFE chart's own. DFE's AppProjects (`argocd/bootstrap/appproject-bootstrap.yaml`) allow every kind of cluster-scoped object. dfe-engine and the hunt runner hold a write login, `dfe-deploy-repo-auth`, which on the bundled Forgejo is its admin's. On your own git host, protect the branch Argo CD reads and limit write access and approval to people who may administer the cluster.
 
 ## The gateway's proxy ranges and OTLP ingress
 
 No gateway listener believes `X-Forwarded-For` by default. The CIDR filter judges the TCP peer, which every flavour's load balancer delivers unchanged ([edge-auth-cloud.md](edge-auth-cloud.md#the-client-address-the-fence-judges)). So a forged header from a client, the tunnel forwarder in an AWS public subnet, or any other host beside the load balancer passes nothing.
 
-`ui.trusted_proxy_cidrs` is the one way to change that. The public listeners (`https-public-*`) then read the header when the TCP peer is inside the list. Every host in a listed range can claim any client address, so list a CDN's ranges and nothing shared. Treat a deployment that lists anything else as fenced to that whole range.
+`ui.trusted_proxy_cidrs` is the one way to change that. The public listeners (`https-public-*`) then read the header when the TCP peer is inside the list. Every host in a listed range can claim any client address, so list a CDN's ranges and nothing shared.
 
-The receiver route through the gateway is refused on an internet-facing Service unless `routes.receiver.authMode` says the receiver checks callers (`header` or `bearer`). The gateway can't read the receiver's values, so that key is what the operator declared and no more. If the two values disagree, grade the deployment by the receiver's.
+The receiver route through the gateway is refused on an internet-facing Service unless `routes.receiver.authMode` says the receiver checks callers (`header` or `bearer`). The gateway can't read the receiver's values so if the two disagree, grade the deployment by the receiver's.
 
 The collector's OTLP ingress is off by default. When a deployment sets `otel.ingress.enabled`, it's reachable from outside the cluster and authenticated:
 
 - `otel.<domain>` on the gateway reaches a second OTLP/HTTP receiver that refuses any request without the bearer token from the deployment's secret store. The check is the collector's (`bearertokenauth`), so it holds however that port is reached.
-- Before the token is checked, the collector's HTTP server and the extension parse an outsider's request, so on such a deployment grade an advisory in either as reachable.
-- The in-cluster receiver on 4317/4318 stays unauthenticated and no route publishes it.
+- The collector's HTTP server and the extension parse an outsider's request before that, so there grade an advisory in either as reachable.
+- The in-cluster receiver on 4317/4318 takes no credential and no route publishes it.
 
 ## The edge tunnel
 
-culvert is off unless a deployment asks for it. On-prem it's a public LoadBalancer on UDP 51820 (WireGuard) and 1194 (OpenVPN). On AWS it's a NodePort (31820, 31194) behind the tunnel forwarder's address or one the deployer brings. Empty source ranges mean every address. `openvpn-tcp` and `oauth2-udp` exist where `listeners` adds them, and nowhere else.
+culvert is off unless a deployment asks for it. On-prem it's a public LoadBalancer on UDP 51820 (WireGuard) and 1194 (OpenVPN). On AWS it's a NodePort (31820, 31194) behind the tunnel forwarder's address or one the deployer brings. Empty source ranges mean every address. `openvpn-tcp` and `oauth2-udp` exist where `listeners` adds them.
 
-A client authenticates with a PKI certificate of its own, and with OIDC when `vpn.oidc.enabled`. Before that, an outsider's packets reach the VPN daemons, so grade an advisory in OpenVPN, WireGuard or the culvert image as reachable. The pod runs as uid 0 with `NET_ADMIN`. By design an authenticated client reaches the receiver's ingest port and cluster DNS on port 53, and no other port, service or client.
+A client authenticates with a PKI certificate of its own, and with OIDC when `vpn.oidc.enabled`. An outsider's packets reach the VPN daemons first, so grade an advisory in OpenVPN, WireGuard or culvert as reachable. The pod runs as uid 0 with `NET_ADMIN`. By design an authenticated client reaches the receiver's ingest port and cluster DNS on port 53, and no other port, service or client.
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317 as well. The gateway's other backends and the OTel export over HTTP stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager and its `dfe-internal-ca` ClusterIssuer signs. By default it signs ClickHouse, Keeper's 2281, the brokers' 9093, the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's.
+
+The gateway's other backends and the OTel export over HTTP stay plain and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -107,7 +113,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Strimzi broker -> broker | mTLS 9091, RSA |
 | Kafbat -> in-cluster Kafka | SASL_SSL 9093, verified |
 | Kafka clients -> a Redpanda cluster, scale tier | SASL_SSL 9093, verified |
-| Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset, and no tier leaves it unset |
+| Kafka 9092 | Closed. A broker listens there only where a deployment clears `kafka.tls` |
 | Sender -> Push listener, direct transport | gRPC over TLS 6000, verified |
 | Rust apps, the collector's agents and gnmic -> OTel collector | OTLP/gRPC over TLS 4317, verified |
 
@@ -116,8 +122,14 @@ These hops stay plain:
 | Hop | Transport |
 |---|---|
 | Vector agent or EdgeStream Hub -> receiver, in the cluster or the edge tunnel | Plaintext gRPC 6000 |
-| Edge gateway -> dfe-ui, Argo CD, receiver | Plain HTTP |
+| Sender in the edge tunnel -> receiver | Plain HTTP 8080 |
+| Edge gateway -> its other backends: dfe-ui, Argo CD, the receiver, Forgejo and the Kafka UIs among them | Plain HTTP |
+| dfe-engine, the hunt runner and Argo CD -> the bundled Forgejo | Git over HTTP 3000, plaintext, with its admin login |
+| OTel collector -> the services' `/metrics`, except dfe-hyperdx | Plain HTTP |
+| Edge gateway -> OTel collector, where `otel.ingress` is on | OTLP/HTTP 4319, plaintext, with a bearer token |
 | dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
+| KEDA -> keda shim | The scaling score over HTTP 8080, plaintext |
+| The `wait-for-engine` init containers -> dfe-engine | `/readyz` over HTTP 9090, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |
 | Redpanda operator -> broker, scale tier | Admin API over HTTP 9644, with a login |
 
@@ -127,13 +139,17 @@ Two collector scrapes use TLS without verifying the peer: [the kubelet scrape](t
 
 `clickhouse.tls.required` closes 8123, 9000 and Keeper's 2181 wherever TLS is on. Single mode keeps 8123 and 9000 on loopback for the server's own use, and the embedded Keeper is loopback alone. Cluster mode keeps the operator's management ports 9001 and 9002 and interserver 9009 in plaintext. In-cluster clients dial Kafka through `kafka.tls`, and every managed broker is SASL over TLS.
 
-The server keypair (`dfe-clickhouse-tls`, with `tls.key`) is readable from the clickhouse namespace alone. The apps get a copy of the CA alone, through a ClusterSecretStore that serves the namespaces it copies into and no others. Issuer choice: [deploy-tls-trust.md](deploy-tls-trust.md).
+The server keypair (`dfe-clickhouse-tls`, with `tls.key`) is readable from the clickhouse namespace alone. The apps get a copy of the CA alone, through a ClusterSecretStore that serves their namespaces. Issuer choice: [deploy-tls-trust.md](deploy-tls-trust.md).
 
 ## Secrets dfe-engine mints
 
-The engine alone reaches the engine's JWT signing key, its ClickHouse service and tenant passwords, and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key, and the engine's Pod Identity role alone can read or write that prefix. external-secrets is denied it. Elsewhere they're files on the engine's volume. On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token, so none of the engine's grants reaches them. Grade a flaw that exposes them as an engine compromise.
+The engine alone reaches its tenant ClickHouse passwords and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key. The engine's Pod Identity role alone can read or write that prefix. Elsewhere they're files on the engine's volume. Each ClickHouse service password is a Kubernetes Secret that the engine and the app using it mount.
 
-dfe-receiver's ingest bearer tokens follow the same store. Off AWS the engine writes them into the `dfe-ingest-bearer-tokens` Secret as well, through a Role granting its service account `get` and `update` on that one Secret and nothing else, and the receiver mounts it read-only. A flaw that reads that Secret yields every ingest credential, so grade it as a receiver authentication bypass.
+On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token so none of the engine's grants reaches them. Both do hold the key to the engine's login session cookie, from the `dfe-engine-jwt` Secret. Neither holds the ES384 key that signs tokens.
+
+Grade a flaw that exposes any of these secrets, or that takes over the hunt runner or the shim, as an engine compromise.
+
+dfe-receiver's ingest bearer tokens follow the same store. Off AWS the engine writes them into the `dfe-ingest-bearer-tokens` Secret as well, through a Role on that one Secret, and the receiver mounts it read-only. Grade a flaw that reads that Secret as a receiver authentication bypass.
 
 ## Grading and recording a finding
 

@@ -23,7 +23,6 @@ import importlib.util
 import ipaddress
 import json
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
@@ -137,16 +136,16 @@ def test_serving_nodes_counts_approved_serving_csrs_only() -> None:
 def test_a_node_whose_csr_is_gone_is_asked_itself(
     answers: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def kubectl(_kubeconfig: Path, *argv: str) -> subprocess.CompletedProcess:
+    def kubectl_text(_kube: list[str], *argv: str, **_: object) -> tuple:
         if argv[:2] == ("get", "nodes"):
-            return subprocess.CompletedProcess(argv, 0, "n1 n2", "")
+            return 0, "n1 n2", ""
         if argv[:2] == ("get", "csr"):
             held = {"items": [_csr("a", "n1", SERVING, APPROVED)]}
-            return subprocess.CompletedProcess(argv, 0, json.dumps(held), "")
+            return 0, json.dumps(held), ""
         assert argv == ("get", "--raw", "/api/v1/nodes/n2/proxy/healthz")
-        return subprocess.CompletedProcess(argv, 0 if answers else 1, "", "")
+        return 0 if answers else 1, "", ""
 
-    monkeypatch.setattr(kind, "_kubectl", kubectl)
+    monkeypatch.setattr(kind.kubectl_cli, "kubectl_text", kubectl_text)
     monkeypatch.setattr(kind, "CSR_WAIT_SECONDS", 0)
     if answers:
         kind._approve_kubelet_serving(Path("kubeconfig"))
@@ -334,7 +333,6 @@ def test_kind_facts_are_forced_over_the_operator_files() -> None:
     assert facts["DFE_DNS_PROVIDER"] == "none"
     assert facts["DFE_CONFIG_REPO_URL"] == ""
     assert facts["DFE_CA_PERSIST"] == "false"
-    assert facts["DFE_WORKLOAD_IDENTITY_ANNOTATIONS"] == "{}"
     assert not set(defaults) & set(facts)
 
 
@@ -380,12 +378,10 @@ def test_no_base_domain_is_added_beside_a_declared_domain() -> None:
 def test_in_cluster_service_names_come_from_the_refs_env_template() -> None:
     template = {
         "DFE_CLICKHOUSE_HOST": "ch.clickhouse.svc.cluster.local",
-        "DFE_OTEL_ENDPOINT": "otel.otel.svc.cluster.local:4317",
         "DFE_VAULT_ADDR": "https://bao.example.com:8200",
     }
     defaults, facts = kind.plan_env(_up_args(), {}, template, "a", "b", "c")
     assert defaults["DFE_CLICKHOUSE_HOST"] == "ch.clickhouse.svc.cluster.local"
-    assert defaults["DFE_OTEL_ENDPOINT"] == "otel.otel.svc.cluster.local:4317"
     # A template placeholder for anything else would reach a real deploy.
     assert "DFE_VAULT_ADDR" not in defaults
     assert "DFE_VAULT_ADDR" not in facts
@@ -394,7 +390,6 @@ def test_in_cluster_service_names_come_from_the_refs_env_template() -> None:
 def test_env_file_round_trips_and_is_private(tmp_path: Path) -> None:
     values = {
         "DFE_CONFIG_REPO_URL": "",
-        "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
         "DFE_ENV": "local",
     }
     path = tmp_path / "facts.env"
@@ -591,6 +586,46 @@ def test_a_cluster_on_another_docker_daemon_is_out_of_reach(
     state: dict, refused: bool
 ) -> None:
     assert bool(kind.other_daemon(state, HERE)) is refused
+
+
+@pytest.mark.parametrize(
+    ("clusters", "refused"), [([], False), (["dfe-kind"], True)], ids=["lost", "listed"]
+)
+def test_a_reset_daemon_that_lost_the_cluster_leaves_a_stale_state(
+    monkeypatch: pytest.MonkeyPatch, clusters: list[str], refused: bool
+) -> None:
+    """The ID changes with /var/lib/docker and no other daemon exists to go back to."""
+    monkeypatch.setattr(kind, "_docker_daemon", lambda: HERE)
+    monkeypatch.setattr(kind, "_clusters", lambda: clusters)
+    state = {"name": "dfe-kind", "docker": {**HERE, "id": "before-the-reset"}}
+    if refused:
+        with pytest.raises(kind.KindError):
+            kind._require_own_daemon(state)
+    else:
+        kind._require_own_daemon(state)
+
+
+DERIVED = ("192.0.2.254", "192.0.2.253", "192.0.2.252")
+
+
+@pytest.mark.parametrize(
+    ("named", "planned"),
+    [
+        ((None, None, None), list(DERIVED)),
+        ((DERIVED[2], None, None), [DERIVED[2], DERIVED[0], DERIVED[1]]),
+        ((None, "192.0.2.10", None), [DERIVED[0], "192.0.2.10", DERIVED[1]]),
+        (("192.0.2.10", None, "192.0.2.10"), None),
+    ],
+    ids=["none named", "names a derived one", "names another", "names one twice"],
+)
+def test_each_front_door_gets_an_address_of_its_own(
+    named: tuple[str | None, ...], planned: list[str] | None
+) -> None:
+    if planned is None:
+        with pytest.raises(kind.KindError, match="an address each"):
+            kind.front_door_plan(named, DERIVED)
+    else:
+        assert kind.front_door_plan(named, DERIVED) == planned
 
 
 @pytest.mark.parametrize("action", ["status", "down"])

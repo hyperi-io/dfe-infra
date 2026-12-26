@@ -18,7 +18,9 @@ setup() {
         printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "${tool}" "${CALLS}" > "${TOOL_DIR}/${tool}"
         chmod +x "${TOOL_DIR}/${tool}"
     done
-    ln -s "$(command -v python3)" "${TOOL_DIR}/python3"
+    # A link to a venv's python3 from outside the venv loses its packages.
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "${TOOL_DIR}/python3"
+    chmod +x "${TOOL_DIR}/python3"
     ln -s "$(command -v dirname)" "${TOOL_DIR}/dirname"
 }
 

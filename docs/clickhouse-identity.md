@@ -48,7 +48,7 @@ The hunt runner's worker runs `INSERT ... SELECT` built from rule text, so its u
 
 Each app needs an engine whose contract names its password and a dfe-schemas role catalogue that mints `otel_writer` (1.2.0 or later). On an older pair the user never exists and the app can't connect. The apps and the keda shim wait for the engine to answer ready, and the engine reconciles its service users before it does.
 
-The collector's gateway waits as well. It reads the logs table's columns once, at start, so a gateway that started before its user existed would write every log row without `EventName` until the pod restarted.
+The collector's gateway waits as well. It reads the logs table's columns once at start, so a gateway that started before its user existed would write every log row without `EventName` until the pod restarted.
 
 ## The always-deployed set
 

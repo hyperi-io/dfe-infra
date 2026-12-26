@@ -36,11 +36,6 @@ output "cluster_arn" {
   value       = aws_msk_cluster.this.arn
 }
 
-output "bootstrap_role_arn" {
-  description = "The IAM role the in-cluster bootstrap Job assumes through Pod Identity. The chart renders the Job; this is the identity it runs as."
-  value       = aws_iam_role.bootstrap.arn
-}
-
 output "autoscaler_schedule_arn" {
   description = "The EventBridge rule that runs the broker scaler every autoscaling.period_seconds. Empty when the scaler is off, which it is on standard unless enabled."
   value       = join("", aws_cloudwatch_event_rule.broker_scaler[*].arn)

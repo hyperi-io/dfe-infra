@@ -35,7 +35,7 @@ from _weave import render_app
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 NAMESPACE = "dfe"
 
-TRANSFORMS = ("dfe-transform-vrl", "dfe-transform-vector")
+TRANSFORMS = ("dfe-transform-elastic", "dfe-transform-vector", "dfe-transform-vrl")
 DIRECT_PROFILES = ("slim", "mesh")
 BUS_PROFILES = ("single", "scale")
 

@@ -285,7 +285,7 @@ edge:
       ## family, its source ranges `allow` -- tier 2, billed per GB processed,
       ## bucket L against terabytes a day. gateway: receiver.<domain> on the
       ## gateway, http only, the on-prem default. tunnel: no public door.
-      ## A list opens several, so [tunnel, loadbalancer] takes senders over
+      ## A list opens several so [tunnel, loadbalancer] takes senders over
       ## the VPN and the internet.
       door: loadbalancer       # loadbalancer | gateway | tunnel, or a list
       ## CIDRs. EMPTY IS CLOSED on door loadbalancer (no load balancer renders)
@@ -793,7 +793,7 @@ secrets:
 
 ## NOTIFICATIONS -- where Argo CD posts a JSON notice when an app is Degraded, its
 ## sync failed or its chart will not render. webhook_ref is the secrets-store path
-## of the webhook URL, held under the key url. Empty sends nothing, and is refused
+## of the webhook URL, held under the key url. Empty sends nothing and is refused
 ## when tags.environment is prod and secrets.backend is not none.
 notifications:
   webhook_ref: ""
@@ -840,7 +840,6 @@ k8s:
   storage_class: ""  # DFE_STORAGE_CLASS -- blank = the cluster default (on-prem), gp3 on AWS
   repo_url: ""               # DFE_REPO_URL -- the dfe-infra chart repo Argo reads, with DFE_REPO_TOKEN only if your copy is private
   target_revision: main      # DFE_TARGET_REVISION -- the ref under deployment (versionSet ref)
-  workload_identity_annotations: "{}"  # DFE_WORKLOAD_IDENTITY_ANNOTATIONS -- IRSA / WI, cloud
   ## Cloud-swap dials. Blank = the cluster/chart default (local-path, ClusterIP).
   ## Set per cloud (see the AWS worked example below). These layer onto the
   ## per-cloud argocd/values/<cloud>.yaml the chart already carries.
@@ -882,5 +881,4 @@ k8s:
 endpoints:
   clickhouse_host: ""        # DFE_CLICKHOUSE_HOST
   kafka_bootstrap: ""        # DFE_KAFKA_BOOTSTRAP (empty in slim -- gRPC transport)
-  otel_endpoint: ""          # DFE_OTEL_ENDPOINT
   vault_addr: ""             # DFE_VAULT_ADDR -- the OpenBao address for this estate

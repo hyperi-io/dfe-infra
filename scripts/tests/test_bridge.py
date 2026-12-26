@@ -219,8 +219,6 @@ _BASE_ENV = {
     "DFE_NAMESPACE": "dfe-prod",
     "DFE_CLICKHOUSE_HOST": "clickhouse.example.com",
     "DFE_KAFKA_BOOTSTRAP": "broker:9092",
-    "DFE_OTEL_ENDPOINT": "otel:4317",
-    "DFE_WORKLOAD_IDENTITY_ANNOTATIONS": "{}",
 }
 
 

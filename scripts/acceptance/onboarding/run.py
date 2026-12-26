@@ -580,7 +580,7 @@ def add_source(driver: Driver, engine: Engine | None = None) -> str:
 
 
 def argo_status(engine: Engine) -> wizard.StepResult:
-    """Read an app's status, and say whether the engine could read its Argo CD Application.
+    """Read an app's status and say whether the engine could read its Argo CD Application.
 
     Args:
         engine: The client to read with.

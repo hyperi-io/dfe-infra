@@ -1,6 +1,6 @@
 # Copied into each app file's marked block by scripts/composition.py. See docs/deployment/values-tiers-apps.md#fragments-and-culvert.
 - name: wait-for-engine
-  image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ .digest }}{{ end }}'
+  image: '{{ with .Values.waitForEngine.image }}{{ .repository }}:{{ .tag }}@{{ required "waitForEngine.image.digest is unset" .digest }}{{ end }}'
   imagePullPolicy: '{{ .Values.waitForEngine.image.pullPolicy }}'
   securityContext:
     allowPrivilegeEscalation: false

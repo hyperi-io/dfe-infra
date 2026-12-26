@@ -1268,8 +1268,14 @@ def read_admin_links(kube: list[str], namespace: str) -> list[AdminLink] | None:
 
 
 def gateway_address(kube: list[str], name: str = DEFAULT_GATEWAY) -> str:
-    """The address Gateway `name` is programmed on, else any Gateway's, else empty."""
-    doc, _error = _kubectl_json(kube, "get", "gateway", "-A")
+    """The address Gateway `name` is programmed on, else any Gateway's, else empty.
+
+    Raises:
+        EdgeProbeError: The Gateways can't be listed, so whether one has an address is unknown.
+    """
+    doc, error = _kubectl_json(kube, "get", "gateway", "-A")
+    if error:
+        raise EdgeProbeError(f"cannot list the Gateways: {error}")
     addressed = [
         ((item.get("metadata") or {}).get("name"), str(address["value"]))
         for item in doc.get("items") or []

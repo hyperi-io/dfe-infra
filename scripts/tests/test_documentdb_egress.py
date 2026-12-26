@@ -498,7 +498,12 @@ def outside_pods() -> list[Pod]:
             proxy_labels,
             address(60),
         ),
-        Pod("collector", str(policy_value("otelNamespace")), {}, address(61)),
+        Pod(
+            "collector",
+            str(POLICY_VALUES["telemetry"]["collectorNamespace"]),
+            {},
+            address(61),
+        ),
         Pod(
             "clickhouse operator",
             policy_value("operatorNamespaces")["clickhouse"],

@@ -277,8 +277,13 @@ def state_key(prefix: str, run_id: str) -> str:
     return f"{validate_state_prefix(prefix)}/{validate_run_id(run_id)}/{STATE_OBJECT}"
 
 
-# The secrets path's first segment when a dial names no secrets.ref: `project` in terraform/environments/aws/main.tf.
+# `project` in terraform/environments/aws/main.tf.
 SECRETS_PROJECT = "dfe"
+
+
+def secrets_path(ref: str, env: str) -> str:
+    """The folder a deployment keeps its secrets in, joined as the secrets module's `local.path` is."""
+    return "/".join(part for part in (ref, SECRETS_PROJECT, env) if part)
 
 
 def account_names(tfvars: Mapping[str, object]) -> dict[str, str]:
@@ -292,7 +297,7 @@ def account_names(tfvars: Mapping[str, object]) -> dict[str, str]:
 
     names = {
         "deployment name": text("name"),
-        "secrets path": text("secrets", "ref") or f"{SECRETS_PROJECT}/{text('env')}",
+        "secrets path": secrets_path(text("secrets", "ref"), text("env")),
         "registry cache namespace": text("registry_cache", "namespace") or text("name"),
         "public zone": text("dns", "public_zone"),
     }

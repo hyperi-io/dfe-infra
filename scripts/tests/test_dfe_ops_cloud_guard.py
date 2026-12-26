@@ -240,7 +240,9 @@ def _tools(directory: Path, tools: tuple[str, ...] = DEPLOY_TOOLS) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     for tool in tools:
         stand_in = directory / tool
-        stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        # check_tools.py runs on the python3 it finds.
+        body = f'exec "{sys.executable}" "$@"' if tool == "python3" else "exit 0"
+        stand_in.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         stand_in.chmod(0o755)
     return directory
 
@@ -975,7 +977,7 @@ APART = {"name": "dfe-example-r2", "secrets": {"ref": "dfe/dev/r2"}}
     ("other", "shared"),
     [
         ({}, "deployment name dfe-example"),
-        ({"name": "dfe-example-r2"}, "secrets path dfe/"),
+        ({"name": "dfe-example-r2"}, "secrets path dfe"),
         (
             {**APART, "registry_cache": {"namespace": "dfe-example"}},
             "registry cache namespace dfe-example",
@@ -1086,6 +1088,33 @@ def test_the_deploy_tools_check_names_what_it_found(root: Path) -> None:
     check = _check(_preflight(root, FakeGuard()), "(e) deploy tools")
     assert check.ok
     assert check.detail == "deploy tools on PATH: kubectl helm python3 openssl aws"
+
+
+@pytest.mark.parametrize(
+    ("python3", "said"),
+    [
+        (None, "python3 is not on PATH"),
+        (
+            "echo 'DFE needs Python 3.14 or later.' >&2; exit 1",
+            "check_tools.py exited 1: DFE needs Python 3.14 or later.",
+        ),
+    ],
+)
+def test_the_tools_are_checked_by_the_python3_bootstrap_will_run(
+    python3: str | None,
+    said: str,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _path_without(monkeypatch, tmp_path, "python3")
+    if python3 is not None:
+        stand_in = tmp_path / "partial-tools" / "python3"
+        stand_in.write_text(f"#!/bin/sh\n{python3}\n", encoding="utf-8")
+        stand_in.chmod(0o755)
+    check = _check(_preflight(root, FakeGuard()), "(e) deploy tools")
+    assert not check.ok
+    assert check.detail.startswith(said)
 
 
 def test_a_tool_check_that_cannot_run_fails_rather_than_passing(
@@ -2061,6 +2090,19 @@ def test_a_refused_endpoint_cidr_creates_nothing(
     assert not (root / guard_mod.OVERLAY_NAME).exists()
 
 
+def test_a_second_run_from_one_checkout_leaves_the_first_ones_overlay(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    held = root / guard_mod.OVERLAY_NAME
+    held.write_text('{"name": "first"}\n', encoding="utf-8")
+    guard, runner = FakeGuard(), FakeRunner()
+    assert _cycle(root, monkeypatch, guard, runner) == 2
+    assert runner.commands == []
+    assert guard.records == {}
+    assert held.read_text(encoding="utf-8") == '{"name": "first"}\n'
+    assert "its own checkout" in capsys.readouterr().err
+
+
 def test_the_run_applies_and_records_the_api_open_to_its_own_address(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2322,6 +2364,9 @@ def test_sigterm_during_the_cycle_removes_workloads_then_destroys(
     # The cluster secret may not exist yet, so destroy.sh gets the root's facts to sweep a test run by.
     teardown = runner.commands[runner.words().index("teardown")]
     assert teardown[teardown.index("--from-terraform") + 1] == str(root.resolve())
+    # tofu destroy takes the cluster next so a kept tunnel would orphan its disk.
+    assert "--with-tunnel" in teardown
+    assert "--cluster-goes-next" in teardown
 
 
 # --- the run length is a deadline, and the teardown keeps its margin -------------------------------
@@ -3165,7 +3210,7 @@ def test_an_edgestream_cycle_needs_a_dial_that_gives_the_tunnel_an_address(
     edge: dict[str, object] | None,
     why: str,
 ) -> None:
-    """Its appliances dial the VPN from outside, and the apply builds no address on byo."""
+    """Its appliances dial the VPN from outside and the apply builds no address on byo."""
     _ingest_allow(monkeypatch, INGEST_SENDER)
     dial = {**TFVARS, "edge": edge} if edge is not None else TFVARS
     (root / "dial.auto.tfvars.json").write_text(json.dumps(dial), encoding="utf-8")

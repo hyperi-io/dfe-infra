@@ -30,10 +30,11 @@ SENDERS = {
     "dfe-transform-vector": "DFE_TRANSFORM_VECTOR_SINK__ENDPOINT_TLS__",
     "dfe-transform-vrl": "DFE_TRANSFORM_VRL_SINK__ENDPOINT_TLS__",
 }
-PLAIN = {"inClusterTls": {"grpc": False}}
 ALL_PLAIN = {
     "inClusterTls": {"grpc": False, "otlp": False, "engine": False, "hyperdx": False}
 }
+GRPC_PLAIN = {"inClusterTls": {"grpc": False}}
+GRPC_ALONE = {"inClusterTls": {**ALL_PLAIN["inClusterTls"], "grpc": True}}
 
 
 def _of(docs: list[dict], kind: str) -> list[dict]:
@@ -71,6 +72,23 @@ def test_each_end_reads_files_its_certificate_mounts(app: str, cell: tuple) -> N
         assert env[f"{sender}CA_PATHS"] in files
 
 
+@pytest.mark.parametrize("profile", ["slim", "mesh"])
+def test_the_receiver_sees_no_key_only_the_ca_it_checks_the_loader_with(
+    profile: str,
+) -> None:
+    docs = golden("dfe-receiver", profile, "local")
+    assert _files(docs, "dfe-receiver") == {"/etc/dfe-tls/ca.crt"}
+
+
+@pytest.mark.parametrize("profile", ["single", "scale"])
+def test_the_receiver_waits_for_the_kafka_ca_to_be_copied(profile: str) -> None:
+    (deployment,) = _of(golden("dfe-receiver", profile, "local"), "Deployment")
+    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    (ca,) = [v for v in volumes if v["name"] == "dfe-kafka-ca"]
+    assert ca["secret"]["secretName"] == "dfe-kafka-ca"
+    assert not ca["secret"].get("optional")
+
+
 @pytest.mark.parametrize("app", sorted(SENDERS))
 def test_slim_senders_dial_a_name_on_the_loader_certificate(app: str) -> None:
     (config,) = [
@@ -85,20 +103,75 @@ def test_slim_senders_dial_a_name_on_the_loader_certificate(app: str) -> None:
     assert urlsplit(endpoint).hostname in cert["spec"]["dnsNames"]
 
 
+@pytest.mark.parametrize("infra", [ALL_PLAIN, GRPC_PLAIN], ids=["every-hop", "grpc"])
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS, "dfe-engine"}))
-def test_the_switch_off_leaves_no_end_on_tls(app: str) -> None:
-    docs = render_app(app, "mesh", "local", infra=ALL_PLAIN)
+def test_the_switch_off_leaves_no_end_on_tls(app: str, infra: dict) -> None:
+    docs = render_app(app, "mesh", "local", infra=infra)
     env = effective_env(docs, f"Deployment/{app}")
     assert not [n for n in env if "GRPC_TLS" in n or "LISTEN_TLS" in n]
     assert not [n for n in env if "ENDPOINT_TLS" in n or "DIRECT_TLS_CA" in n]
-    assert not _of(docs, "Certificate")
+    # The other hops may still need one.
+    assert infra is GRPC_PLAIN or not _of(docs, "Certificate")
     assert not _of(docs, "BackendTLSPolicy")
     if listener := LISTENERS.get(app):
         assert env[f"{listener}ALLOW_INSECURE_TRANSPORT"] == "true"
 
 
+def _endpoint(docs: list[dict], app: str) -> str:
+    """The address the app dials: its config file's, unless its environment names one."""
+    (config,) = [
+        yaml.safe_load(next(iter(configmap_files(d).values())))
+        for d in _of(docs, "ConfigMap")
+        if d["metadata"]["name"] == f"{app}-config"
+    ]
+    name = SENDERS[app].removesuffix("_TLS__")
+    env = effective_env(docs, f"Deployment/{app}")
+    return env.get(name, config["sink"]["endpoint"])
+
+
+LOADER = {
+    "slim": "dfe-loader:6000",
+    "mesh": "dfe-loader-mesh.envoy-gateway-system.svc.cluster.local:6000",
+}
+ELSEWHERE = "https://loader.example.com:6000"
+
+
+@pytest.mark.parametrize("profile", sorted(LOADER))
+@pytest.mark.parametrize("app", sorted(set(SENDERS) - {"dfe-receiver"}))
+def test_a_transform_dials_the_loader_as_the_switch_says(
+    app: str, profile: str
+) -> None:
+    assert _endpoint(golden(app, profile, "local"), app) == f"https://{LOADER[profile]}"
+    plain = f"http://{LOADER[profile]}"
+    for overlay, wanted in (
+        (None, plain),
+        # What dfe-engine compiles with the switch off and an instance's own loader.
+        (plain, plain),
+        (ELSEWHERE, ELSEWHERE),
+    ):
+        docs = render_app(
+            app,
+            profile,
+            "local",
+            infra=GRPC_PLAIN,
+            overlay={"config": {"sink": {"endpoint": overlay}}} if overlay else None,
+        )
+        assert _endpoint(docs, app) == wanted
+
+
+@pytest.mark.parametrize(("profile", "certificates"), [("mesh", 1), ("scale", 0)])
+def test_the_push_hop_alone_gives_the_engine_a_certificate(
+    profile: str, certificates: int
+) -> None:
+    """On the bus no Push listener runs so the engine has no endpoint to verify."""
+    docs = render_app("dfe-engine", profile, "local", infra=GRPC_ALONE)
+    env = effective_env(docs, "Deployment/dfe-engine")
+    assert len(_of(docs, "Certificate")) == certificates
+    assert ("DFE_ENGINE_DIRECT_TLS_CA" in env) == bool(certificates)
+
+
 @pytest.mark.parametrize("app", sorted({*LISTENERS, *SENDERS}))
 def test_the_mesh_proxy_verifies_each_pool_but_the_receivers(app: str) -> None:
-    """The edge gateway dials the receiver's Service over HTTP, so no policy may cover it."""
+    """The edge gateway dials the receiver's Service over HTTP so no policy may cover it."""
     policies = _of(golden(app, "mesh", "local"), "BackendTLSPolicy")
     assert len(policies) == (app in LISTENERS)

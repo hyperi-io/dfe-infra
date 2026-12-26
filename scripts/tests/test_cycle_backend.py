@@ -101,7 +101,7 @@ def test_the_merge_keeps_every_key_the_overlay_does_not_name(tmp_path: Path) -> 
     assert after == before
 
 
-# STRIMZI_DIAL leaves these empty, and each is a name an account holds once.
+# STRIMZI_DIAL leaves these empty and each is a name an account holds once.
 OPTIONAL_NAMES = """
 registry_cache:
   namespace: dfe-cache
@@ -182,6 +182,18 @@ def test_a_runs_zones_sit_beside_the_dials_and_keep_their_nesting() -> None:
     assert at(overlay, ("edge", "product", "domain")) == "r1-logs.example.net"
 
 
+@pytest.mark.parametrize("path", cycle_backend.PUBLIC_ZONES)
+def test_expected_fail_a_registered_domain_gets_no_run_zone(path: tuple) -> None:
+    """The run's zone would sit beside it, under a registry's own suffix."""
+    dial = {"metadata": {"name": "dfe"}}
+    node = dial
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = "example.com"
+    with pytest.raises(cycle_backend.BackendError, match=r"r1-example\.com"):
+        cycle_backend.name_overlay(dial, "r1")
+
+
 def test_the_cache_limit_is_the_one_the_module_checks() -> None:
     module = REPO_ROOT / "terraform/modules/registry-cache/aws/variables.tf"
     assert 'length("${var.namespace}/${prefix}") <= 30' in module.read_text(
@@ -194,6 +206,32 @@ def test_the_shared_secrets_folders_are_the_secrets_modules_own() -> None:
     text = module.read_text(encoding="utf-8")
     for folder in cycle_backend.SECRET_FOLDERS:
         assert f'_name_prefix = "${{local.path}}/{folder}"' in text
+
+
+@pytest.mark.parametrize("ref", ["", "team/dfe-secrets"])
+def test_a_runs_secrets_sit_outside_the_dials_own_folder(ref: str) -> None:
+    dial = {
+        "metadata": {"name": "dfe"},
+        "k8s": {"env": "staging"},
+        "secrets": {"ref": ref},
+    }
+    held = cloud_run.secrets_path(ref, "staging")
+    moved = at(cycle_backend.name_overlay(dial, "r1"), ("secrets", "ref"))
+    assert not cloud_run.secrets_path(moved, "staging").startswith(f"{held}/")
+    assert moved.startswith(ref or "dfe/")
+
+
+def test_a_run_named_for_the_environment_is_refused_where_it_would_nest() -> None:
+    dial = {"metadata": {"name": "dfe"}, "k8s": {"env": "dev"}}
+    with pytest.raises(cycle_backend.BackendError, match="inside the dial's own"):
+        cycle_backend.name_overlay(dial, "dev")
+
+
+def test_the_secrets_path_is_joined_as_the_module_joins_it() -> None:
+    module = REPO_ROOT / "terraform/modules/secrets/aws-sm/main.tf"
+    assert 'join("/", compact([var.prefix, var.project, var.env]))' in module.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_the_default_secrets_path_is_the_roots_own() -> None:
@@ -381,12 +419,12 @@ def test_an_env_value_is_read_from_the_environment_and_never_committed() -> None
     tree = {
         "endpoints": {
             "clickhouse_host": "env:DFE_CYCLE_TEST_HOST",
-            "otel_endpoint": "x",
+            "kafka_bootstrap": "x",
         }
     }
     resolved = cycle_backend.resolve(tree, {"DFE_CYCLE_TEST_HOST": "ch.example.com"})
     assert resolved == {
-        "endpoints": {"clickhouse_host": "ch.example.com", "otel_endpoint": "x"}
+        "endpoints": {"clickhouse_host": "ch.example.com", "kafka_bootstrap": "x"}
     }
 
 

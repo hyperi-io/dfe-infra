@@ -141,9 +141,15 @@ for chart in ${CHARTS}; do
     helm dependency build "${dir}" >/dev/null 2>&1 || true
   fi
 
+  # A chart that refuses a render without a cluster's own facts ships a sample of them.
+  CHART_ARGS=("${VALUES_ARGS[@]}")
+  if [ -f "${dir}/ci/cluster-values.yaml" ]; then
+    CHART_ARGS+=(-f "${dir}/ci/cluster-values.yaml")
+  fi
+
   if ! helm template "${chart}" "${dir}" --namespace "${RENDER_NS}" \
         --set "appNamespace=${APP_NS}" \
-        "${VALUES_ARGS[@]}" > "${OUT}/${chart}.yaml" 2>"${OUT}/${chart}.err"; then
+        "${CHART_ARGS[@]}" > "${OUT}/${chart}.yaml" 2>"${OUT}/${chart}.err"; then
     echo "  [RENDER-FAIL] ${chart}"
     head -5 "${OUT}/${chart}.err" | sed 's/^/      /'
     FAIL=$((FAIL+1)); FAILED="${FAILED} ${chart}(render)"

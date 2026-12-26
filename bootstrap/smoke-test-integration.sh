@@ -54,9 +54,7 @@ set -uo pipefail
 # Namespace defaults MUST match the layout bootstrap.sh actually creates (see its
 # namespace loop: argocd ${DFE_NAMESPACE} strimzi clickhouse otel hyperdx forgejo).
 # A default that names a namespace the deploy never creates does not fail loudly --
-# the checks below just find nothing, and the kafka check SKIPS itself as "no broker"
-# (live-proven 2026-07-16: NS_KAFKA defaulted to `kafka` while the broker was in
-# `strimzi`, so CORE 3 reported a reassuring SKIP and the kafka path went untested).
+# the checks below just find nothing, and the kafka check SKIPS itself as "no broker".
 NS_CNPG="${DFE_CNPG_NS:-cnpg}"
 NS_CH="${DFE_CH_NS:-clickhouse}"
 NS_APP="${DFE_NS:-${DFE_NAMESPACE:-dfe}}"
@@ -86,12 +84,11 @@ OTEL_LOGS_TABLE="${DFE_OTEL_LOGS_TABLE:-otel_logs}"
 # stale rows from a previous run cannot mask a dead pipeline. Default 10 min.
 FRESH_WINDOW="${DFE_FRESH_WINDOW:-600}"
 
-# How to find the marker row. TWO live-proven traps here:
+# How to find the marker row:
 #   1. NOT _raw: a JSON POST lands with _raw = NULL unless the payload carries its
 #      own _raw field, so a `_raw LIKE` match finds nothing on a working pipeline.
 #   2. toString() is REQUIRED: _json is a ClickHouse JSON column, and LIKE on it
-#      errors "Illegal type JSON of argument of function like" (code 43) -- the check
-#      would have failed on a query error, not on the data.
+#      errors "Illegal type JSON of argument of function like" (code 43).
 # __MARK__ is substituted by the caller.
 MARK_PREDICATE="${DFE_MARK_PREDICATE:-toString(_json) LIKE '%__MARK__%'}"
 
@@ -297,11 +294,7 @@ CH_CLIENT_SH='if IFS= read -r pw; then export CLICKHOUSE_PASSWORD="$pw"; fi; exe
 
 # ClickHouse auth, RESOLVED once against the live cluster rather than assumed.
 #
-# This used to hardcode `--user admin --password $(clickhouse-admin-password)`, and on
-# a deploy where that user does not exist EVERY ClickHouse check failed with
-# "admin: Authentication failed ... or there is no user with such name" (code 516) --
-# so the gate reported a dead pipeline against a perfectly healthy one, which is the
-# exact false signal it exists to prevent. Live-proven 2026-07-17.
+# A deploy may have no `admin` user, and a login it rejects reads as a dead pipeline.
 #
 # Order: an explicit DFE_CH_USER/DFE_CH_PASSWORD wins; else the admin secret IF it
 # actually authenticates; else the default user (how dfe-loader itself connects here).
@@ -376,12 +369,9 @@ chq() {
 
 # Assert a marker row is present on EVERY ClickHouse node.
 #
-# This is the check the 2026-07-16 "green" did not do, and it is the whole point of
-# the scale tier. Querying ONE node cannot tell a replicated cluster from a
-# split-brained one: with unreplicated MergeTree tables behind the round-robin
-# headless service, rows scatter -- live-proven 2026-07-17, the same SELECT returned
-# 2 / 2 / 3 across the three nodes. A single-node count would have passed and called
-# it green. Per-node counts make a split brain impossible to miss.
+# Querying ONE node cannot tell a replicated cluster from a split-brained one: with
+# unreplicated MergeTree tables behind the round-robin headless service, rows scatter.
+# So this counts on every node.
 marker_on_all_nodes() {
   local mark="$1" pods node_count=0 hit=0 n c
   pods="$(ch_nodes)"
@@ -422,7 +412,7 @@ kafka_ca() {
   kubectl -n "$NS_APP" get secret "${DFE_KAFKA_CA:-dfe-kafka-ca}" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 --decode 2>/dev/null
 }
 
-# Strimzi names its own bootstrap Service, and the single broker's is the chart's name.
+# Strimzi names its own bootstrap Service and the single broker's is the chart's name.
 kafka_bootstrap_service() {
   if kubectl -n "$NS_KAFKA" get service dfe-kafka-kafka-bootstrap >/dev/null 2>&1; then
     echo dfe-kafka-kafka-bootstrap
@@ -639,9 +629,8 @@ echo "=== CORE 1: self-telemetry pipeline (infra OTel -> collector gateway -> Cl
 # self-monitoring assert.
 #
 # POLL, do not sample once: a stack whose collectors became Ready seconds ago has
-# exported nothing yet, so one SELECT reports a streaming pipeline as a dead one
-# (live-proven on rc.13: FAIL here, PASS on an unchanged re-run four minutes
-# later). DFE_OTEL_WAIT=0 samples once, for a test.
+# exported nothing yet, so one SELECT reports a streaming pipeline as a dead one.
+# DFE_OTEL_WAIT=0 samples once, for a test.
 OTEL_WAIT="${DFE_OTEL_WAIT:-180}"
 OTEL_WAIT_INTERVAL="${DFE_OTEL_WAIT_INTERVAL:-5}"
 otel_logs_fresh() {
@@ -749,7 +738,8 @@ silent_apps() {
   names="$(metric_service_names)" || { printf '%s\n' "$1"; return 0; }
   while IFS= read -r app; do
     [ -z "$app" ] && continue
-    printf '%s\n' "$names" | grep -qE -- "^${app}(-.*)?$" || echo "$app"
+    # A here-string: grep -q closes a pipe on its first match, and pipefail would name a reporting app silent.
+    grep -qE -- "^${app}(-.*)?$" <<<"$names" || echo "$app"
   done <<<"$1"
 }
 
@@ -899,24 +889,11 @@ if [ -n "$KPOD" ]; then
     rpk_produced_check
     loader_group_check "rpk group describe" rpk_group_read
   else
-    # Kafka, single mode or Strimzi's. Two things the first cut got wrong, both
-    # live-proven broken on Strimzi 2026-07-17 (see scripts/deploy_matrix.py
-    # _accept_kafka_strimzi, which already had this right):
-    #   1. the kafka-*.sh tools are NOT on PATH -- they live in /opt/kafka/bin
-    #      (bare `kafka-topics.sh` -> "not found").
-    #   2. DFE brokers require SASL/SCRAM-SHA-512 on EVERY listener, so an
-    #      unauthenticated client just hangs until "Timed out waiting for a node
-    #      assignment" -- every check would fail for the wrong reason.
-    # SCRAM creds: the operator mints them into the broker's own namespace. The props
-    # file is written INSIDE the pod so the password never lands in a host-side
-    # process arg. Empty password -> the checks fail loudly (correct: no credential
-    # means the kafka path cannot be proven).
-    #
-    # kafka_cli() exists because the previous form inlined the JAAS string -- which
-    # itself contains double quotes -- through `check`'s eval and a nested sh -c. The
-    # quoting did not survive, so every CORE 3 check failed on mangled args while the
-    # kafka path underneath was fine (live-proven 2026-07-17: the same commands run by hand
-    # listed main_land immediately). One layer of quoting, one place to get right.
+    # Kafka, single mode or Strimzi's. The kafka-*.sh tools are in /opt/kafka/bin and off PATH, and every
+    # listener takes a SCRAM login, so a client without one hangs until it times out.
+    # The operator mints the login into the broker's own namespace. The props file is written inside the pod
+    # so the password never reaches a process argument here, and an empty password fails the checks.
+    # kafka_cli() leaves one layer of quoting, because a JAAS string has quotes of its own.
     #
     # A managed broker serves SASL_SSL only, and its client reads dfe-kafka-user's
     # mechanism, username and password from the Secret mounted in its own pod, so
@@ -976,10 +953,7 @@ KSH
     # matching check FAILS.
     check "topic ${KAFKA_TOPIC} exists (created)" \
       "printf '%s' \"\$(kafka_cli '/opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_ADDR} --command-config \$P --list')\" | grep -qw '${KAFKA_TOPIC}'"
-    # kafka-get-offsets.sh, NOT `kafka-run-class.sh kafka.tools.GetOffsetShell`: that
-    # class is GONE in Kafka 4.x (the DFE broker line), so the old check errored and
-    # summed to 0 -- reporting "receiver never produced" while the topic was in fact
-    # being written to and drained. Output is topic:partition:offset.
+    # kafka-get-offsets.sh, because Kafka 4.x has no GetOffsetShell class. Output is topic:partition:offset.
     check "topic ${KAFKA_TOPIC} has messages (receiver PRODUCED)" \
       "test \"\$(kafka_cli '/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server ${KAFKA_ADDR} --command-config \$P --topic ${KAFKA_TOPIC}' | awk -F: '{s+=\$3} END{print s+0}')\" -gt 0"
     loader_group_check kafka-consumer-groups.sh loader_group_read
@@ -990,7 +964,7 @@ KSH
       check "DLQ topic ${DLQ_TOPIC} pre-created" \
         "printf '%s' \"\$(kafka_cli '/opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_ADDR} --command-config \$P --list')\" | grep -qw '${DLQ_TOPIC}'"
     done
-    # Dead letters must outlive a weekend, against the 72h data-topic default.
+    # Dead letters must outlive a weekend, and data topics keep 24h by default.
     # The DFE user holds DescribeConfigs on every broker (kafka-user.yaml), so a
     # describe that shows no retention is a FAIL, never a skip.
     check "DLQ retention is longer than the data-topic default (dfe_loader_dlq retention.ms=604800000)" \

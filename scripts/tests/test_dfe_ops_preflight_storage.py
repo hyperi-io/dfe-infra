@@ -15,7 +15,6 @@
 Offline: the StorageClass list arrives as arguments, so nothing calls kubectl.
 
     python3 -m pytest scripts/tests/test_dfe_ops_preflight_storage.py -q
-    python3 scripts/tests/test_dfe_ops_preflight_storage.py
 """
 
 import importlib.machinery
@@ -23,7 +22,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from _expect import expect, standalone, summary
+import pytest
+
+from _expect import expect
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -60,6 +61,7 @@ BROKER_POOL = {
     "value": "kafka-broker",
     "effect": "NoSchedule",
 }
+KEEPER_POOL = {**BROKER_POOL, "value": "clickhouse-keeper"}
 
 
 def test_each_redpanda_broker_needs_a_node_it_can_take() -> None:
@@ -70,11 +72,49 @@ def test_each_redpanda_broker_needs_a_node_it_can_take() -> None:
         ("cordoned", [{}, {}, {"unschedulable": True}], "warn", 2),
         ("control plane", [{}, {}, {"taints": [CONTROL_PLANE]}], "warn", 2),
         ("none", [], "warn", 0),
+        # The chart requires the pool's label once a tainted pool exists.
+        ("a pool beside", [{}, {}, {}, {"taints": [BROKER_POOL]}], "warn", 1),
+        ("another pool", [{}, {}, {"taints": [KEEPER_POOL]}], "warn", 2),
     ):
         nodes = [{"spec": spec} for spec in specs]
         said, msg = dfeops._redpanda_nodes_verdict(3, nodes)
         held = said == level and f"redpanda: {count} node(s)" in msg
         expect(f"{name}: {level} on {count} node(s)", held, f"got {said}: {msg}")
+
+
+@pytest.mark.usefixtures("no_cluster")
+def test_preflight_counts_the_nodes_when_redpanda_is_chosen(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """stack-deploy takes the provider from either place so preflight has to."""
+    ready = {"conditions": [{"type": "Ready", "status": "True"}]}
+    node = {
+        "metadata": {"name": "one"},
+        "spec": {},
+        "status": {**ready, "allocatable": {"cpu": "4", "memory": "8Gi"}},
+    }
+
+    def answer(base: list[str], *argv: str) -> tuple[int, dict, str]:
+        return 0, {"items": [node] if "nodes" in argv else []}, ""
+
+    monkeypatch.setattr(dfeops, "_kubectl_json", answer)
+    env_file = tmp_path / "cloud.env"
+    for case, exported, written in (
+        ("exported", "redpanda", ""),
+        ("in the env file", "", "redpanda"),
+        ("strimzi", "strimzi", ""),
+    ):
+        monkeypatch.setenv("DFE_KAFKA_PROVIDER", exported)
+        env_file.write_text(
+            f'DFE_KAFKA_PROVIDER="{written}"\n' if written else "", encoding="utf-8"
+        )
+        argv = ["preflight", "--mode", "scale", "--env-file", str(env_file)]
+        dfeops.cmd_preflight(dfeops.build_parser().parse_args(argv))
+        said = capsys.readouterr()
+        warned = "1 node(s) can take a broker and scale runs 3" in said.out + said.err
+        assert warned == ("strimzi" not in case), (case, said)
 
 
 def test_an_existing_named_class_passes() -> None:
@@ -97,15 +137,3 @@ def test_no_named_class_uses_the_default() -> None:
 def test_no_named_class_and_no_default_warns() -> None:
     level, _ = verdict("", "", [], [])
     expect("no class at all only warns", level == "warn", f"got {level}")
-
-
-def main() -> int:
-    with standalone():
-        for name, fn in sorted(globals().items()):
-            if name.startswith("test_") and callable(fn):
-                fn()
-        return summary()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

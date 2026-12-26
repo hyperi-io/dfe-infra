@@ -145,7 +145,7 @@ What the cluster must supply:
 | An API server leaf the engine's cnsa2 profile takes (ECDSA P-384, SHA-384), or the `engineTls.exceptions.kubernetes` entry `common.yaml` sets by default | the engine refuses any other chain. EKS serves RSA 2048 and RKE2 ECDSA P-256 | WARN where the running engine has no entry and the leaf needs one |
 | Admin-ish RBAC (create ns/CRD/clusterrole/deploy/secret) | bootstrap installs operators | FAIL if not |
 | >= 1 Ready node (3 for `scale`) with headroom | scheduling | WARN under guidance floors |
-| On `scale` with Redpanda, a node for each broker (3) | its operator keeps two brokers off one node, so the rest stay Pending | WARN |
+| On `scale` with Redpanda, a node for each broker (3) | its operator keeps two brokers off one node so the rest stay Pending | WARN |
 | The workload node label, when the overlay selects on one | pods sit Pending forever without it -- looks like a chart fault, is the wrong cluster | FAIL if no Ready node has it |
 | A default StorageClass -- or none at all | PVCs. Bootstrap falls back to local-path when absent | WARN/FAIL as applicable |
 | A LoadBalancer path on cloud targets | on-prem gets MetalLB from bootstrap, pooled on `DFE_GATEWAY_IP`, `DFE_RECEIVER_IP` and `DFE_TUNNEL_ADDRESS` | WARN |
@@ -179,7 +179,7 @@ A throwaway cluster on the machine you run it from comes from `dfe-ops kind up -
 
 `DFE_*` comes from the env files alone. DNS, an external deploy repo and CA persistence are forced off. single and slim need no env file at all, because the published images pull anonymously and nothing those tiers deploy reads a secrets store. Pass one for a private chart repo, scale's store, or a private mirror.
 
-On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health, and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone. Both stop when docker points at a different daemon from the one `kind up` used.
+On Linux the front door answers from the host. On Docker Desktop use the port-forwards `acceptance` and `ui` open. `kind status` reports health and `kind down` removes the cluster, its network and `.tmp/kind/<name>`, then confirms each is gone. Both stop when docker points at a different daemon from the one `kind up` used.
 
 ## What the stages run
 

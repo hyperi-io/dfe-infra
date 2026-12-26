@@ -11,7 +11,7 @@ setup() {
     {
         echo 'set -euo pipefail'
         echo 'run() { "$@"; }'
-        echo 'kubectl() { echo "$*" >> "${CALLS}"; if [[ "$1" == apply ]]; then cat > "${APPLIED}"; fi; }'
+        echo 'kubectl() { echo "$*" >> "${CALLS}"; case "$*" in apply*) cat > "${APPLIED}" ;; *" wait "*) return "${WAIT:-0}" ;; esac; }'
         sed -n '/^dfe_argocd_notifications() {$/,/^}$/p' "${REPO_ROOT}/bootstrap/bootstrap.sh"
         echo 'dfe_argocd_notifications'
     } > "${DRIVER}"
@@ -29,6 +29,14 @@ setup() {
         grep -qF "notifications.argoproj.io/subscribe.${trigger}.deploy= " "${CALLS}"
         grep -qF "trigger.${trigger}: |" "${SCRIPT_DIR}/argocd-notifications.yaml"
     done
+}
+
+@test "a webhook URL External Secrets can't read is a warning, not a promise" {
+    export DFE_NOTIFICATIONS_WEBHOOK_REF="notify/deploy" WAIT=1
+    run bash "${DRIVER}"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: no webhook URL read from notify/deploy"* ]]
+    [[ "$output" != *"posts to the webhook"* ]]
 }
 
 @test "an empty ref unsubscribes, removes the ExternalSecret and says nobody is told" {

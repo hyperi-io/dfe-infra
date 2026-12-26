@@ -51,8 +51,3 @@ output "cluster_id" {
   description = "The vendor's handle on the cluster, for the alarms, the console link and the follow-on resources a caller adds outside this module."
   value       = confluent_kafka_cluster.this.id
 }
-
-output "bootstrap_role_arn" {
-  description = "Empty. There is no in-cluster bootstrap Job on this path -- the manager service account writes the ACLs from tofu, so no workload identity is minted for one."
-  value       = ""
-}

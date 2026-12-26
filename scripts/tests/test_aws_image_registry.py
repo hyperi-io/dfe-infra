@@ -34,6 +34,7 @@ which needs the scalo-service library (_weave.library). No test runner, matching
 the other checks here.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -327,6 +328,38 @@ def test_bootstrap_records_the_pull_secret_only_when_it_creates_one() -> None:
     )
 
 
+def test_the_tunnels_namespace_gets_the_pull_secret_only_with_the_edge_on() -> None:
+    """The tunnel's own namespace otherwise comes with its Application, after a secret is due."""
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+    block = re.search(r"^pull_namespaces=.*?^fi$", script, re.M | re.S)
+    expect("bootstrap.sh lists the namespaces that pull", block is not None)
+    for token, edge, want in (
+        ("placeholder", "true", True),
+        ("placeholder", "false", False),
+        ("", "true", False),
+    ):
+        out = subprocess.run(
+            [
+                "env",
+                f"DFE_PULL_SECRET_TOKEN={token}",
+                f"DFE_EDGE_ENABLED={edge}",
+                "DFE_NAMESPACE=dfe-test",
+                "bash",
+                "-c",
+                f'set -euo pipefail\n{block.group(0) if block else ""}\nprintf "%s\\n" "${{pull_namespaces[@]}}"',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        listed = out.stdout.split()
+        expect(
+            f"token {token!r}, edge {edge}: culvert listed is {want}",
+            ("culvert" in listed) is want and "dfe-test" in listed,
+            f"{listed} {out.stderr}",
+        )
+
+
 def test_every_pull_secret_bootstrap_creates_is_the_one_the_charts_name() -> None:
     """The appsets name only DFE_IMAGE_PULL_SECRET, so a pull secret bootstrap
     creates under any other name reaches no pod."""
@@ -361,7 +394,11 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
     private registry pulls anonymously and fails with ImagePullBackOff."""
     script = BOOTSTRAP.read_text(encoding="utf-8")
     line = re.search(r"^DFE_PULL_SECRET_SERVER=.*$", script, re.M)
-    expect("bootstrap.sh derives DFE_PULL_SECRET_SERVER", line is not None)
+    config = re.search(r"^dfe_docker_config\(\) \{.*?^\}$", script, re.M | re.S)
+    expect(
+        "bootstrap.sh derives DFE_PULL_SECRET_SERVER and writes the config for it",
+        line is not None and config is not None,
+    )
     cases = (
         ("ghcr.io/hyperi-io", None, "ghcr.io"),
         ("registry.example.com:5000/dfe/images", None, "registry.example.com:5000"),
@@ -371,6 +408,7 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
     )
     for registry, server, want in cases:
         env = ["env", "-u", "DFE_PULL_SECRET_SERVER", f"DFE_REGISTRY={registry}"]
+        env.append("DFE_PULL_SECRET_TOKEN=example")
         if server is not None:
             env.append(f"DFE_PULL_SECRET_SERVER={server}")
         out = subprocess.run(
@@ -378,7 +416,7 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
                 *env,
                 "bash",
                 "-c",
-                f'{line.group(0) if line else ""}\nprintf %s "$DFE_PULL_SECRET_SERVER"',
+                f"{line.group(0)}\n{config.group(0)}\ndfe_docker_config",
             ],
             capture_output=True,
             text=True,
@@ -388,12 +426,12 @@ def test_the_pull_secret_server_defaults_to_the_registry_host() -> None:
         )
         expect(
             f"registry {registry!r}, server {server!r} -> {want!r}",
-            out.stdout == want,
-            f"got {out.stdout!r}",
+            out.returncode == 0 and list(json.loads(out.stdout)["auths"]) == [want],
+            f"got {out.stdout!r} {out.stderr!r}",
         )
     expect(
-        "the pull secret is created for DFE_PULL_SECRET_SERVER",
-        '--docker-server="${DFE_PULL_SECRET_SERVER}"' in script,
+        "the pull secret takes that config",
+        "--from-file=.dockerconfigjson=<(dfe_docker_config)" in script,
         "the created secret does not use the derived server",
     )
 

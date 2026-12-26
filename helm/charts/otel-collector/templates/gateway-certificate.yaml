@@ -1,6 +1,5 @@
 {{- if include "otel-collector.gatewayTls" . }}
 {{- $name := printf "%s-gateway" (include "dfe-common.fullname" .) }}
-{{- $tls := .Values.inClusterTls }}
 # The gateway's OTLP/gRPC certificate, named for its Service in every in-cluster spelling. Its CA verifies dfe-hyperdx.
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -27,7 +26,5 @@ spec:
     - digital signature
     - server auth
   issuerRef:
-    name: {{ dig "issuerRef" "name" "" $tls | default (dig "tls" "internalCA" "issuerName" "dfe-internal-ca" (.Values.clickhouse | default dict)) }}
-    kind: {{ dig "issuerRef" "kind" "ClusterIssuer" $tls }}
-    group: cert-manager.io
+    {{- include "dfe-common.tlsIssuer" . | nindent 4 }}
 {{- end }}

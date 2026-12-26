@@ -10,12 +10,21 @@
 #                      Application stays until the patch lands
 #   argocd-held        the argocd namespace outlives its delete timeout, and
 #                      this file is the condition message it carries
+#   argocd-goes        the held argocd namespace has gone by the end
+#   app-held           the app namespace, dfe-test, outlives its delete
+#   unreadable         substrings, one a line: a request holding one fails
+#   stalled            a substring: a request holding it uses up its limit, then fails
+#   tunnel             the culvert namespace exists, holding what this file lists
+#   tunnel-unreadable  listing what the culvert namespace holds fails
+#   claimed-volumes    "<volume>|<namespace>|<claim>|<disk>|<reclaim policy>|<size>|<driver>|<store>"
+#                      lines the claimed-volume listing prints
+#   claimed-polls      how many of those listings show them, or every one when absent
 #   call-seconds       how long every kubectl call takes, in seconds of the clock
 #   applications       "<name> <charts>" lines the Application listing prints
 #   lb-services        "<namespace>|<name>|<finalizers>" LoadBalancer Services
 #   held-polls         how many Service listings a deleted Service still shows
 #   services-unreadable  listing the Services fails
-#   cluster-facts      the five annotation lines read off the cluster secret
+#   cluster-facts      the six annotation lines read off the cluster secret
 #   nodeclaim-polls    how many NodeClaim listings still show two NodeClaims once
 #                      karpenter-pools is deleted; before that they always show
 #   nodeclaims-unreadable  listing the NodeClaims fails
@@ -47,11 +56,28 @@ setup() {
     echo 1000000 > "${STUB_DIR}/clock"
     cat > "${STUB_DIR}/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
+limit=forever
+if [[ "${!#}" == --request-timeout=* ]]; then
+    limit="${!#}"
+    limit="${limit#*=}"
+    set -- "${@:1:$#-1}"
+elif [[ "$*" == *--timeout=* ]]; then
+    limit=waits
+fi
 printf '%s\n' "$*" >> "${STUB_DIR}/kubectl.log"
 now="$(cat "${STUB_DIR}/clock")"
+printf '%s %s %s\n' "${now}" "${limit}" "$*" >> "${STUB_DIR}/limits.log"
 printf '%s %s\n' "${now}" "$*" >> "${STUB_DIR}/trace.log"
 if [[ -f "${STUB_DIR}/call-seconds" ]]; then
     echo $((now + $(cat "${STUB_DIR}/call-seconds"))) > "${STUB_DIR}/clock"
+fi
+if [[ -f "${STUB_DIR}/stalled" && "$*" == *"$(cat "${STUB_DIR}/stalled")"* ]]; then
+    echo $((now + ${limit%s})) > "${STUB_DIR}/clock"
+    exit 1
+fi
+if [[ -f "${STUB_DIR}/unreadable" ]] && grep -qF -f "${STUB_DIR}/unreadable" <<<"$*"; then
+    echo "Unable to connect to the server" >&2
+    exit 1
 fi
 case "$*" in
     "-n keda get pods "*)
@@ -67,6 +93,15 @@ case "$*" in
         if [[ -f "${STUB_DIR}/stuck" && ! -f "${STUB_DIR}/patched" ]]; then
             cat "${STUB_DIR}/stuck"
         fi
+        ;;
+    "get persistentvolumes -o jsonpath="*)
+        [[ -f "${STUB_DIR}/volumes-unreadable" ]] && exit 1
+        if [[ -f "${STUB_DIR}/claimed-polls" ]]; then
+            left="$(cat "${STUB_DIR}/claimed-polls")"
+            (( left > 0 )) || exit 0
+            echo $((left - 1)) > "${STUB_DIR}/claimed-polls"
+        fi
+        [[ -f "${STUB_DIR}/claimed-volumes" ]] && cat "${STUB_DIR}/claimed-volumes"
         ;;
     "get persistentvolumes "*)
         [[ -f "${STUB_DIR}/volumes-unreadable" ]] && exit 1
@@ -147,8 +182,24 @@ case "$*" in
     "delete ns argocd "*)
         [[ -f "${STUB_DIR}/argocd-held" ]] && exit 1
         ;;
+    "get ns argocd "*--ignore-not-found*)
+        [[ -f "${STUB_DIR}/argocd-held" && ! -f "${STUB_DIR}/argocd-goes" ]] && echo namespace/argocd
+        ;;
     "get ns argocd "*)
         [[ -f "${STUB_DIR}/argocd-held" ]] && cat "${STUB_DIR}/argocd-held"
+        ;;
+    "get ns culvert "*)
+        [[ -f "${STUB_DIR}/tunnel" ]] && echo namespace/culvert
+        ;;
+    "-n culvert get persistentvolumeclaims,secrets"*)
+        [[ -f "${STUB_DIR}/tunnel-unreadable" ]] && exit 1
+        cat "${STUB_DIR}/tunnel"
+        ;;
+    "delete ns dfe-test "*)
+        [[ -f "${STUB_DIR}/app-held" ]] && exit 1
+        ;;
+    "get ns dfe-test "*)
+        [[ -f "${STUB_DIR}/app-held" ]] && echo namespace/dfe-test
         ;;
     "get ns cert-manager "*|"get ns external-secrets "*)
         # Installed by bootstrap, unless the test says the cluster carried it.
@@ -203,7 +254,8 @@ STUB
     chmod +x "${STUB_DIR}/bin/"*
     export STUB_DIR
     export PATH="${STUB_DIR}/bin:${PATH}"
-    unset DFE_DRY_RUN DFE_CLOUD DFE_REGION DFE_KUBE_CLUSTER_NAME DFE_VPC_ID DFE_RUN_TAGS
+    unset DFE_DRY_RUN DFE_CLOUD DFE_REGION DFE_KUBE_CLUSTER_NAME DFE_VPC_ID DFE_RUN_TAGS DFE_DELETE_TUNNEL DFE_CLUSTER_DESTROYED
+    export DFE_NAMESPACE=dfe-test
 }
 
 stick() {
@@ -238,7 +290,7 @@ gateway_behind_the_controller() {
 
 # The cluster secret of an AWS test run, with ${1} as its run tags when given.
 a_test_run() {
-    printf '%s\n' aws us-west-2 dfe-cycle vpc-0run "${1-${RUN_TAGS}}" > "${STUB_DIR}/cluster-facts"
+    printf '%s\n' aws us-west-2 dfe-cycle vpc-0run "${1-${RUN_TAGS}}" dfe-test > "${STUB_DIR}/cluster-facts"
 }
 
 # The run's own group, one carrying no run tag, one from another run, and one
@@ -281,7 +333,7 @@ log() {
     touch "${STUB_DIR}/operator-running"
     stick '["finalizer.keda.sh"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "$(log)" != *"patch ScaledObject.keda.sh"* ]]
     [[ "${output}" == *"WARN: ArgoCD Applications still present"* ]]
 }
@@ -290,7 +342,7 @@ log() {
     touch "${STUB_DIR}/pods-unreadable"
     stick '["finalizer.keda.sh"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "$(log)" != *"patch ScaledObject.keda.sh"* ]]
     [[ "${output}" == *"WARN: ArgoCD Applications still present"* ]]
 }
@@ -298,7 +350,7 @@ log() {
 @test "a terminating resource without finalizer.keda.sh is left alone" {
     stick '["example.com/other"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "$(log)" != *"patch ScaledObject.keda.sh"* ]]
     [[ "${output}" == *"WARN: ArgoCD Applications still present"* ]]
 }
@@ -309,7 +361,7 @@ log() {
     # shellcheck disable=SC2016 # the stub expands $* when it runs, not here
     printf '#!/usr/bin/env bash\nprintf "helm %%s\\n" "$*" >> "${STUB_DIR}/kubectl.log"\n' > "${STUB_DIR}/bin/helm"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local log_text patched uninstalled
     log_text="$(log)"
     patched="$(line_of '-n argocd patch application.argoproj.io/dfe-receiver --type merge -p {"metadata":{"finalizers":null}}' "${log_text}")"
@@ -318,6 +370,7 @@ log() {
     [ -n "${uninstalled}" ]
     [ "${patched}" -lt "${uninstalled}" ]
     [[ "${output}" == *"cleared the finalizers on application.argoproj.io/dfe-receiver"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what application.argoproj.io/dfe-receiver deployed, which Argo never finished deleting"* ]]
 }
 
 @test "no namespace delete can wait forever" {
@@ -333,10 +386,199 @@ log() {
     echo "Some content in the namespace has finalizers remaining: resources-finalizer.argocd.argoproj.io in 1 resource instances" \
         > "${STUB_DIR}/argocd-held"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: namespace argocd still terminating after 120s, continuing: Some content in the namespace has finalizers remaining: resources-finalizer.argocd.argoproj.io"* ]]
     [[ "$(log)" == *"delete ns cert-manager --ignore-not-found --timeout=120s"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace argocd"* ]]
+}
+
+@test "a namespace that goes after its timeout leaves the teardown complete" {
+    echo "terminating" > "${STUB_DIR}/argocd-held"
+    touch "${STUB_DIR}/argocd-goes"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"WARN: namespace argocd still terminating after 120s"* ]]
     [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "an app namespace that never goes fails the teardown" {
+    touch "${STUB_DIR}/app-held"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - namespace dfe-test"* ]]
+}
+
+@test "the app namespace is the one the deployment chose, and another dfe-* one is never touched" {
+    printf '%s\n' 'acme|dfe-receiver' 'dfe-other|theirs' > "${STUB_DIR}/pdbs"
+    printf '%s\n' local "" dfe-local "" "" acme > "${STUB_DIR}/cluster-facts"
+    run env DFE_NAMESPACE=dfe-other bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete ns acme --ignore-not-found --timeout=120s"* ]]
+    [[ "$(log)" == *"-n acme delete poddisruptionbudgets.policy dfe-receiver"* ]]
+    [[ "$(log)" != *"dfe-other"* ]]
+}
+
+@test "with no cluster secret the environment names the app namespace, and with neither it is left behind" {
+    run env DFE_NAMESPACE=acme bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete ns acme --ignore-not-found --timeout=120s"* ]]
+    run env -u DFE_NAMESPACE bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the app namespace, which neither the cluster secret nor DFE_NAMESPACE names"* ]]
+}
+
+# One teardown a row: a request that fails, then the exit code and a line of what is left.
+@test "a listing that fails is left behind, never read as empty" {
+    local failed="" request status_want line
+    while IFS='~' read -r request status_want line; do
+        echo "${request}" > "${STUB_DIR}/unreadable"
+        run bash "${DESTROY}" --force
+        if [[ "${status}" -ne "${status_want}" || "${output}" != *"=== Teardown incomplete ==="*"  - ${line}"* ]]; then
+            failed="${failed}${request}: exit ${status}"$'\n'"${output}"$'\n'
+        fi
+    done <<'ROWS'
+get ns culvert~3~namespace culvert, which could not be read
+get crd~3~the Strimzi CRDs, which could not be listed
+get applications.argoproj.io~3~the Applications, which could not be listed
+get persistentvolumes -o~4~the volumes the deleted namespaces claimed, which could not be listed
+ROWS
+    [[ -z "${failed}" ]] || { echo "${failed}"; false; }
+}
+
+@test "every request to the cluster has a limit, and a stalled listing ends with its wait" {
+    echo 'get persistentvolumes -o jsonpath=' > "${STUB_DIR}/stalled"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 4 ]
+    [[ "${output}" == *"  - the volumes the deleted namespaces claimed, which could not be listed"* ]]
+    [[ "$(grep -c ' forever ' "${STUB_DIR}/limits.log")" -eq 0 ]]
+    local waited
+    [[ "${output}" =~ claimed\ are\ still\ there\ after\ ([0-9]+)s ]]
+    waited="${BASH_REMATCH[1]}"
+    [ "${waited}" -le 190 ]
+}
+
+@test "a test run nothing can sweep for want of the aws CLI is not a complete teardown" {
+    a_test_run
+    rm "${STUB_DIR}/bin/aws"
+    mkdir "${STUB_DIR}/tools"
+    local tool
+    for tool in bash cat cut dirname env grep head python3 sort tail; do
+        ln -s "$(command -v "${tool}")" "${STUB_DIR}/tools/${tool}"
+    done
+    run env PATH="${STUB_DIR}/bin:${STUB_DIR}/tools" bash "${DESTROY}" --force
+    [ "$status" -eq 3 ]
+    [[ "${output}" == *"WARN: no aws CLI or python3 on PATH, so nothing was swept"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"nodes and load balancer security groups in vpc-0run"* ]]
+}
+
+# The culvert namespace once its Application has gone, holding the PKI claim Argo keeps.
+a_kept_tunnel() {
+    echo persistentvolumeclaim/dfe-culvert-pki > "${STUB_DIR}/tunnel"
+    echo 'pvc-4e5f|culvert|dfe-culvert-pki|vol-0tunnel|Delete|1Gi|ebs.csi.aws.com|' > "${STUB_DIR}/claimed-volumes"
+}
+
+@test "the fleet tunnel stays on a cluster that stays, without its pull secret, and the teardown says so" {
+    a_kept_tunnel
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"-n culvert delete secret ghcr-pull-secret --ignore-not-found"* ]]
+    [[ "$(log)" != *"delete ns culvert"* ]]
+    [[ "${output}" == *"culvert left in place with persistentvolumeclaim/dfe-culvert-pki -- DFE_DELETE_TUNNEL=true (dfe-ops teardown --with-tunnel) deletes it, with any CA and client allocations"*"its disk outlives a destroyed cluster otherwise"* ]]
+    [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "a kept tunnel whose cluster goes next names its disk and exits 4" {
+    a_kept_tunnel
+    run env DFE_CLUSTER_DESTROYED=true bash "${DESTROY}" --force
+    [ "$status" -eq 4 ]
+    [[ "$(log)" != *"delete ns culvert"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the fleet tunnel's volume pvc-4e5f and its disk vol-0tunnel, claimed by culvert/dfe-culvert-pki"* ]]
+}
+
+@test "a tunnel deleted before its cluster goes leaves nothing once its disk has gone" {
+    a_kept_tunnel
+    echo 2 > "${STUB_DIR}/claimed-polls"
+    run env DFE_CLUSTER_DESTROYED=true DFE_DELETE_TUNNEL=true bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"delete ns culvert"* ]]
+    [[ "${output}" == *"=== Teardown complete ==="* ]]
+}
+
+@test "a culvert namespace holding only the pull secret goes with it" {
+    touch "${STUB_DIR}/tunnel"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    local log_text secret ns
+    log_text="$(log)"
+    secret="$(line_of '-n culvert delete secret ghcr-pull-secret' "${log_text}")"
+    ns="$(line_of 'delete ns culvert --ignore-not-found --timeout=120s' "${log_text}")"
+    [ -n "${secret}" ]
+    [ -n "${ns}" ]
+    [ "${secret}" -lt "${ns}" ]
+    [[ "${output}" != *"culvert left in place"* ]]
+}
+
+@test "a culvert namespace holding its PKI in a Secret, or that cannot be read, stays" {
+    echo secret/dfe-culvert-pki > "${STUB_DIR}/tunnel"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"culvert left in place with secret/dfe-culvert-pki"* ]]
+    touch "${STUB_DIR}/tunnel-unreadable"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"culvert left in place with contents that could not be listed"* ]]
+    [[ "$(log)" != *"delete ns culvert"* ]]
+}
+
+# One teardown a row: the volumes claimed, how many listings show them, whether the cluster goes
+# next, then the exit code, how many times they are listed and a line the report ends with.
+@test "a volume that should go is waited for and exits 4, and one its class retains does neither" {
+    local delete='kubectl patch persistentvolume/pvc-0a1b --type merge -p '"'"'{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'"'"
+    local ebs='100Gi|ebs.csi.aws.com|' failed="" what volumes polls destroyed status_want listed_want line
+    while IFS='~' read -r what volumes polls destroyed status_want listed_want line; do
+        : > "${STUB_DIR}/kubectl.log"
+        echo 1000000 > "${STUB_DIR}/clock"
+        printf '%b\n' "${volumes}" > "${STUB_DIR}/claimed-volumes"
+        rm -f "${STUB_DIR}/claimed-polls"
+        [[ "${polls}" == "always" ]] || echo "${polls}" > "${STUB_DIR}/claimed-polls"
+        run env DFE_CLUSTER_DESTROYED="${destroyed}" DFE_CLOUD=aws DFE_REGION=us-west-2 bash "${DESTROY}" --force
+        if [[ "${status}" -ne "${status_want}" || "${output}" != *"${line}"* ]] \
+            || [[ "$(grep -c '^get persistentvolumes -o jsonpath=' "${STUB_DIR}/kubectl.log")" -ne "${listed_want}" ]]; then
+            failed="${failed}${what}: exit ${status}"$'\n'"${output}"$'\n'
+        fi
+    done <<ROWS
+goes while waited for~pvc-0a1b|clickhouse|data-0|vol-0a1b|Delete|${ebs}~3~false~0~4~=== Teardown complete ===
+another tenant's~pvc-9z|tenant|data-0|vol-9z|Delete|${ebs}~always~false~0~1~=== Teardown complete ===
+never goes~pvc-0a1b|clickhouse|data-0|vol-0a1b|Delete|${ebs}~always~false~4~37~  - volume pvc-0a1b and its disk vol-0a1b, claimed by clickhouse/data-0
+never goes, no disk named~pvc-2c3d|keda|spool-0||Delete|1Gi||~always~false~4~37~  - volume pvc-2c3d, claimed by keda/spool-0
+retained by its class~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}~always~false~0~1~  - volume pvc-0a1b and its disk vol-0a1b, 100Gi, claimed by clickhouse/data-0: ${delete}
+retained, on an EBS disk whose cluster goes next~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}~always~true~0~2~  - volume pvc-0a1b and its disk vol-0a1b, 100Gi, claimed by clickhouse/data-0: aws ec2 delete-volume --region us-west-2 --volume-id vol-0a1b
+one retained beside one that never goes~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}\\npvc-2c3d|otel|spool-0|vol-2c3d|Delete|${ebs}~always~false~4~37~  - volume pvc-2c3d and its disk vol-2c3d, claimed by otel/spool-0
+HyperDX's store still on Retain~pvc-0a1b|cnpg|dfe-documentdb-1|vol-0a1b|Retain|${ebs}dfe-documentdb~always~false~4~37~  - volume pvc-0a1b and its disk vol-0a1b, claimed by cnpg/dfe-documentdb-1
+a retained tunnel whose cluster goes next~pvc-4e5f|culvert|dfe-culvert-pki|vol-0tunnel|Retain|${ebs}~always~true~0~2~  - volume pvc-4e5f and its disk vol-0tunnel, 100Gi, claimed by culvert/dfe-culvert-pki: aws ec2 delete-volume
+ROWS
+    [[ -z "${failed}" ]] || { echo "${failed}"; false; }
+}
+
+@test "a volume left behind and its stuck namespace are both named" {
+    touch "${STUB_DIR}/app-held"
+    echo 'pvc-2c3d|dfe-test|spool-0||Delete|1Gi||' > "${STUB_DIR}/claimed-volumes"
+    run bash "${DESTROY}" --force
+    [ "$status" -eq 4 ]
+    [[ "${output}" == *"WARN: volumes the deleted namespaces claimed are still there after 180s"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - volume pvc-2c3d, claimed by dfe-test/spool-0"*"  - namespace dfe-test"* ]]
+}
+
+@test "DFE_DELETE_TUNNEL=true deletes the fleet tunnel's namespace, its load balancer and its PodDisruptionBudget" {
+    echo persistentvolumeclaim/dfe-culvert-pki > "${STUB_DIR}/tunnel"
+    echo 'culvert|dfe-culvert-public-udp|[]' > "${STUB_DIR}/lb-services"
+    echo 'culvert|dfe-culvert' > "${STUB_DIR}/pdbs"
+    run env DFE_DELETE_TUNNEL=true bash "${DESTROY}" --force
+    [ "$status" -eq 0 ]
+    [[ "$(log)" == *"-n culvert delete services dfe-culvert-public-udp"* ]]
+    [[ "$(log)" == *"-n culvert delete poddisruptionbudgets.policy dfe-culvert"* ]]
+    [[ "$(log)" == *"delete ns culvert --ignore-not-found --timeout=120s"* ]]
+    [[ "${output}" != *"culvert left in place"* ]]
 }
 
 @test "a healthy teardown patches nothing and reports no warning" {
@@ -402,7 +644,7 @@ applications_wait_seconds() {
     echo 2 > "${STUB_DIR}/call-seconds"
     stick '["example.com/other"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local waited
     waited="$(applications_wait_seconds)"
     # A poll is five calls of 2s, and the one under way at the deadline finishes.
@@ -415,7 +657,7 @@ applications_wait_seconds() {
 @test "quick polls still get the whole 300s budget" {
     stick '["example.com/other"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local waited
     waited="$(applications_wait_seconds)"
     [ "${waited}" -ge 300 ]
@@ -459,12 +701,12 @@ applications_wait_seconds() {
 @test "a load balancer the controller never releases is named, and the teardown goes on at 300s" {
     gateway_behind_the_controller 1000
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ the\ load\ balancer\ controller\ still\ holds\ services/envoy-gateway-system/envoy-gw\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 300 ]
     [ "${BASH_REMATCH[1]}" -le 305 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io --all --wait=false"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what the load balancer controller holds: services/envoy-gateway-system/envoy-gw"* ]]
 }
 
 @test "a load balancer in a namespace the teardown keeps is never touched" {
@@ -478,16 +720,17 @@ applications_wait_seconds() {
 @test "a Service list the cluster will not answer is never read as released" {
     touch "${STUB_DIR}/services-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ the\ load\ balancer\ controller\ still\ holds\ \(the\ cluster\ did\ not\ list\ every\ Service\ and\ Ingress\)\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 300 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what the load balancer controller holds: (the cluster did not list every Service and Ingress)"* ]]
 }
 
 @test "the sweep deletes the run's load balancer security group and refuses one without the run tags" {
     a_test_run
     security_groups
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local aws_text
     aws_text="$(aws_log)"
     [[ "${aws_text}" == *"ec2 describe-security-groups --region us-west-2 --output json --filters Name=vpc-id,Values=vpc-0run Name=tag:elbv2.k8s.aws/cluster,Values=dfe-cycle"* ]]
@@ -497,6 +740,9 @@ applications_wait_seconds() {
     [[ "${output}" == *"left security group sg-other-run: it does not carry dfe-e2e"* ]]
     [[ "${output}" == *"left security group sg-elsewhere: it is outside the run VPC"* ]]
     [[ "${output}" == *"deleted security group sg-run"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - security group sg-untagged: it does not carry dfe-e2e,expires-at"* ]]
+    # Outside the VPC so tofu destroy never meets it.
+    [[ "${output}" != *"  - security group sg-elsewhere"* ]]
     # Last, once every namespace and its load balancers are gone.
     [ "$(line_of '==> [8/9]' "${output}")" -lt "$(line_of 'deleted security group sg-run' "${output}")" ]
 }
@@ -506,7 +752,7 @@ applications_wait_seconds() {
     security_groups
     interfaces
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local aws_text eni group
     aws_text="$(aws_log)"
     [[ "${aws_text}" == *"ec2 describe-network-interfaces --region us-west-2 --output json --filters Name=vpc-id,Values=vpc-0run Name=group-id,Values=sg-run"* ]]
@@ -529,7 +775,7 @@ applications_wait_seconds() {
 }
 
 @test "a cluster that is not on AWS makes no aws call" {
-    printf '%s\n' local local dfe-local "" "" > "${STUB_DIR}/cluster-facts"
+    printf '%s\n' local local dfe-local "" "" dfe-test > "${STUB_DIR}/cluster-facts"
     run bash "${DESTROY}" --force
     [ "$status" -eq 0 ]
     [ ! -s "${STUB_DIR}/aws.log" ]
@@ -553,7 +799,7 @@ run_facts_in_the_environment() {
     run_facts_in_the_environment
     security_groups
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"the cluster secret names no cloud, so the run's facts come from DFE_CLOUD, DFE_REGION, DFE_KUBE_CLUSTER_NAME, DFE_VPC_ID and DFE_RUN_TAGS"* ]]
     [[ "$(aws_log)" == *"ec2 describe-security-groups --region us-west-2 --output json --filters Name=vpc-id,Values=vpc-0run Name=tag:elbv2.k8s.aws/cluster,Values=dfe-cycle"* ]]
     [[ "${output}" == *"deleted security group sg-run"* ]]
@@ -576,7 +822,7 @@ run_facts_in_the_environment() {
     export DFE_VPC_ID=vpc-other DFE_REGION=eu-west-1
     security_groups
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "$(aws_log)" == *"--region us-west-2 --output json --filters Name=vpc-id,Values=vpc-0run"* ]]
     [[ "$(aws_log)" != *"vpc-other"* ]]
     [[ "$(aws_log)" != *"eu-west-1"* ]]
@@ -588,10 +834,10 @@ run_facts_in_the_environment() {
     security_groups
     touch "${STUB_DIR}/aws-refuses"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: could not delete security group sg-run: DependencyViolation"* ]]
     [[ "${output}" != *"000000000000"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - security group sg-run"* ]]
 }
 
 @test "the dry run names the load balancer release and the sweep, and calls neither kubectl nor aws" {
@@ -756,12 +1002,12 @@ instances() {
 @test "NodeClaims that never go are named, and the teardown goes on at 600s" {
     karpenter_deployment 100000
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ nodeclaim.karpenter.sh/general-x7k2p\ nodeclaim.karpenter.sh/general-q9m4d\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
     [ "${BASH_REMATCH[1]}" -le 605 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io --all --wait=false"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: nodeclaim.karpenter.sh/general-x7k2p nodeclaim.karpenter.sh/general-q9m4d"* ]]
 }
 
 @test "Karpenter's controller goes only once the pools' Application is gone, as it alone clears their finalizers" {
@@ -787,20 +1033,21 @@ instances() {
     echo '{"items": [{"metadata": {"name": "general", "deletionTimestamp": "2026-12-24T10:54:18Z", "finalizers": ["karpenter.k8s.aws/termination"]}}]}' > "${STUB_DIR}/nodeclasses.json"
     echo '{"level": "ERROR", "message": "Reconciler error", "error": "deleting launch templates"}' > "${STUB_DIR}/karpenter.log"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"deleting since 2026-12-24T10:54:18Z, held by karpenter.k8s.aws/termination"* ]]
     [[ "${output}" == *"Reconciler error: deleting launch templates"* ]]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ karpenter-pools-dfe-aws-test\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
     [ "${BASH_REMATCH[1]}" -le 605 ]
     [[ "${output}" != *"Applications still present"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: karpenter-pools-dfe-aws-test"* ]]
 }
 
 @test "an Application step 1 gave up on is named, and step 3 doesn't wait for it again" {
     data_operators
     stick '["example.com/other"]'
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "$(log)" == *"-n argocd delete applications.argoproj.io strimzi-kafka-operator-dfe-aws-test"* ]]
     [ "$(grep -c -- 'WARN: ArgoCD Applications still present after [0-9]*s, continuing: dfe-receiver$' <<<"${output}")" -eq 1 ]
 }
@@ -809,9 +1056,10 @@ instances() {
     karpenter_deployment 0
     touch "${STUB_DIR}/nodeclaims-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" =~ WARN:\ Karpenter\ still\ holds\ NodeClaims\ the\ cluster\ would\ not\ list\ after\ ([0-9]+)s ]]
     [ "${BASH_REMATCH[1]}" -ge 600 ]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - what Karpenter held: NodeClaims the cluster would not list"* ]]
 }
 
 # The same Applications as layer1-addons.yaml and layer2-platform.yaml render them: a
@@ -1060,7 +1308,7 @@ TO_DELETE='--type merge -p {"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
     [ "${first}" -lt "${second}" ]
     [ "${second}" -lt "${ns}" ]
     # One labelled listing, and no delete of a volume, which would leave its disk behind.
-    [ "$(grep -c -- '^get persistentvolumes' <<<"${log_text}")" -eq 1 ]
+    [ "$(grep -c -- '^get persistentvolumes -l' <<<"${log_text}")" -eq 1 ]
     [[ "${log_text}" != *"delete persistentvolume"* ]]
     [[ "${log_text}" != *"delete pv"* ]]
     [[ "${output}" == *"persistentvolume/pvc-0a1b of HyperDX's store set to Delete, so it goes with its disk"* ]]
@@ -1070,21 +1318,22 @@ TO_DELETE='--type merge -p {"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 @test "a volume that refuses Delete is named, and the store's other volumes still go" {
     documentdb_store
     echo persistentvolume/pvc-0a1b > "${STUB_DIR}/volume-patch-refused"
+    echo 'pvc-0a1b|cnpg|dfe-documentdb-1|vol-0a1b|Retain|100Gi|ebs.csi.aws.com|dfe-documentdb' > "${STUB_DIR}/claimed-volumes"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: could not set persistentvolume/pvc-0a1b of HyperDX's store to Delete, so it and its disk stay"* ]]
     [[ "${output}" == *"persistentvolume/pvc-2c3d of HyperDX's store set to Delete, so it goes with its disk"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - volume pvc-0a1b and its disk vol-0a1b, claimed by cnpg/dfe-documentdb-1"* ]]
 }
 
 @test "a volume list the cluster will not answer patches nothing, says so, and the teardown goes on" {
     documentdb_store
     touch "${STUB_DIR}/volumes-unreadable"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: could not list the volumes labelled ${STORE_VOLUMES}, so any the store kept stay"* ]]
     [[ "$(log)" != *"patch persistentvolume"* ]]
-    [[ "${output}" == *"=== Teardown complete ==="* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - the volumes the deleted namespaces claimed, which could not be listed"* ]]
 }
 
 @test "the dry run names the store's volumes after the operators and before their namespace, and calls no kubectl" {
@@ -1172,7 +1421,7 @@ data_operators_on_karpenter() {
     instances
     security_groups
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     local aws_text terminate wait_line group
     aws_text="$(aws_log)"
     [[ "${aws_text}" == *"ec2 describe-instances --region us-west-2 --output json --filters Name=vpc-id,Values=vpc-0run Name=tag:kubernetes.io/cluster/dfe-cycle,Values=owned Name=tag-key,Values=karpenter.sh/nodepool Name=instance-state-name,Values=pending,running,stopping,stopped"* ]]
@@ -1191,6 +1440,9 @@ data_operators_on_karpenter() {
     [[ "${output}" == *"left instance i-elsewhere: it is outside the run VPC"* ]]
     [[ "${output}" == *"left instance i-going: it is already terminating"* ]]
     [[ "${output}" == *"terminated i-run"* ]]
+    # Only this cluster's own node counts as left behind.
+    [ "$(grep -c -- '^  - node ' <<<"${output}")" -eq 1 ]
+    [[ "${output}" == *"  - node i-no-run-tags: it does not carry dfe-e2e,expires-at"* ]]
 }
 
 @test "no instance is looked for without the run tags on the cluster secret" {
@@ -1217,11 +1469,12 @@ data_operators_on_karpenter() {
     security_groups
     touch "${STUB_DIR}/terminate-refuses"
     run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 3 ]
     [[ "${output}" == *"WARN: could not terminate i-run: UnauthorizedOperation"* ]]
     [[ "${output}" != *"000000000000"* ]]
     [[ "$(aws_log)" != *"ec2 wait"* ]]
     [[ "${output}" == *"deleted security group sg-run"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - nodes i-"* ]]
 }
 
 @test "the dry run names the NodeClaim wait before the controllers go, and the node backstop before the group sweep" {

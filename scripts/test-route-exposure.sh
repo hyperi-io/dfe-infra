@@ -51,9 +51,10 @@ render_names() {
 
 # -F throughout: a needle is a literal name or a literal path, and a path
 # carries a dot that would otherwise be a regex wildcard.
+# A here-string, because grep -q closes a pipe on its first match and pipefail reads that as no match.
 assert_has() {
   local label="$1" needle="$2" haystack="$3"
-  if printf '%s\n' "${haystack}" | grep -qxF -- "${needle}"; then
+  if grep -qxF -- "${needle}" <<<"${haystack}"; then
     echo "  [PASS] ${label}: ${needle} present"
     PASS=$((PASS+1))
   else
@@ -64,7 +65,7 @@ assert_has() {
 
 assert_absent() {
   local label="$1" needle="$2" haystack="$3"
-  if printf '%s\n' "${haystack}" | grep -qxF -- "${needle}"; then
+  if grep -qxF -- "${needle}" <<<"${haystack}"; then
     echo "  [FAIL] ${label}: ${needle} STILL PRESENT"
     FAIL=$((FAIL+1))
   else

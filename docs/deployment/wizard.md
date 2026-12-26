@@ -277,14 +277,12 @@ k8s:
   storage_class: ""
   repo_url: ""
   target_revision: main
-  workload_identity_annotations: "{}"
   load_balancer_type: ""
   config_storage: ""
 
 endpoints:
   clickhouse_host: ""
   kafka_bootstrap: ""
-  otel_endpoint: ""
   vault_addr: ""
 ```
 

@@ -763,10 +763,8 @@ def test_clickhouse_cached_object_reaches_single_mode() -> None:
 
 
 def test_wait_for_async_insert_guard_catches_every_falsy_spelling() -> None:
-    """gate-3-correctness.md P3: the guard used to compare toString(value) to
-    the literal "0" alone, so a values file writing an unquoted `false` (the
-    Go bool, not the string) sailed through -- ClickHouse itself reads either
-    as the same fire-and-forget setting."""
+    """ClickHouse reads an unquoted `false` (the Go bool) as the same
+    fire-and-forget setting as "0", so the guard has to catch both."""
     for value in ("false", "no", "off"):
         err = render_error(
             "clickhouse-cluster", f"clickhouse.userProfile.waitForAsyncInsert={value}"
@@ -780,6 +778,18 @@ def test_wait_for_async_insert_guard_catches_every_falsy_spelling() -> None:
         "the shipped default (1) still passes",
         render_error("clickhouse-cluster") == "",
     )
+
+
+def test_json_dates_keep_the_text_they_were_sent_as() -> None:
+    """ClickHouse's best_effort default reads an RFC 3339 string in a JSON column as a date."""
+    for mode, where in (
+        ("cluster", "date_time_input_format: basic"),
+        ("single", "<date_time_input_format>basic</"),
+    ):
+        text = yaml.safe_dump_all(
+            render("clickhouse-cluster", f"clickhouse.mode={mode}"), width=4096
+        )
+        expect(f"{mode} mode parses dates the basic way", where in text, where)
 
 
 def test_clickhouse_storage_model_guards() -> None:
@@ -1189,39 +1199,9 @@ def test_the_overlay_reaches_the_tiered_block_dials() -> None:
 
 def main() -> int:
     with standalone():
-        test_clickhouse_local_adds_nothing()
-        test_clickhouse_cached_object_renders_the_disks()
-        test_the_cache_disk_sorts_after_the_disk_it_wraps()
-        test_the_credential_binding_defaults_to_the_dfe_seeded_path()
-        test_the_credential_binding_follows_an_existing_store_entry()
-        test_clickhouse_cached_object_keeps_credentials_out_of_git()
-        test_clickhouse_cached_object_pod_identity_skips_the_static_key()
-        test_clickhouse_cached_object_pod_identity_reaches_single_mode()
-        test_clickhouse_renders_its_own_service_account()
-        test_clickhouse_external_mode_renders_no_service_account()
-        test_clickhouse_keeper_gets_its_own_service_account_too()
-        test_the_aws_cascade_is_what_turns_pod_identity_on()
-        test_the_endpoint_alone_derives_cached_object()
-        test_the_object_store_request_dials_are_unset_by_default_and_settable()
-        test_clickhouse_tiered_block_ranks_two_local_volumes()
-        test_the_cold_volume_sorts_after_the_hot_one()
-        test_clickhouse_tiered_block_needs_no_object_store()
-        test_clickhouse_tiered_block_reaches_single_mode()
-        test_clickhouse_tiered_block_guards()
-        test_clickhouse_cached_object_reaches_single_mode()
-        test_wait_for_async_insert_guard_catches_every_falsy_spelling()
-        test_clickhouse_storage_model_guards()
-        test_an_instance_store_cache_stops_short_of_its_volume()
-        test_storage_model_dial_the_six_cases()
-        test_the_unclaimed_cells_are_refused_rather_than_rendered_inert()
-        test_the_object_store_batch_delete_switch_is_tri_state()
-        test_kafka_local_adds_nothing()
-        test_kafka_tiered_object_renders_the_plugin_and_the_switches()
-        test_kafka_tiered_object_keeps_credentials_out_of_git()
-        test_kafka_tiered_object_version_gate()
-        test_kafka_tiered_object_other_guards()
-        test_deploy_repo_overlay_beats_the_profile()
-        test_the_overlay_reaches_the_tiered_block_dials()
+        for name, fn in sorted(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
         return summary()
 
 

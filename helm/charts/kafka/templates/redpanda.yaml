@@ -56,8 +56,8 @@ spec:
       {{- $selector := include "dfe-kafka.poolSelector" (dict "root" $ "pool" "kafka-broker") | fromYaml }}
       {{- $tolerations := dig "tolerations" list (.Values.nodeScheduling | default dict) }}
       {{- $image := .Values.kafka.redpanda.image }}
-      {{- $pinned := printf "%s:%s@%s" $image.repository $image.tag $image.digest }}
-      # The operator's chart merges this into its own pod spec by container name. It refuses scheduling at the top of clusterSpec, and a digest in image.tag.
+      {{- $pinned := printf "%s:%s%s" $image.repository $image.tag (empty $image.digest | ternary "" (printf "@%s" $image.digest)) }}
+      # The operator's chart merges this into its own pod spec by container name. It refuses scheduling at the top of clusterSpec and a digest in image.tag.
       podTemplate:
         spec:
           containers:
@@ -108,9 +108,9 @@ spec:
             name: {{ .Values.kafka.name }}-tls
           caEnabled: true
       {{- end }}
-    # external.enabled above drops the external Service alone, so each listener turns its own external port off.
+    # external.enabled above drops the external Service alone so each listener turns its own external port off.
     listeners:
-      # No TLS: the operator dials every broker the same way, so turning it on stalls a running cluster with no broker ready.
+      # No TLS: the operator dials every broker the same way so turning it on stalls a running cluster with no broker ready.
       admin:
         external:
           default:

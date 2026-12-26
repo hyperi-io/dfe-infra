@@ -37,7 +37,7 @@ On a verified path, bump `pins.yaml` in the deployment repo. One pin selects the
 2. The data services, Keeper before ClickHouse, then the Kafka brokers under the operator's rolling update, with `metadata.version` finalised after a soak.
 3. The apps.
 
-Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operator Application renders from the cluster secret's `dfe.hyperi.io/target_revision`, and `pins.yaml` reaches `dfe-stack resolve` alone, so a pin bump alone leaves a tag-pinned deployment on its old charts. `dfe-ops upgrade apply` rewrites that annotation, with `dfe.hyperi.io/stack_version` beside it. It also misses a [file the profile requires](appsets.md#required-values): a scale deploy repo with no sizing file stops syncing until you commit one, or `{}` to keep the chart defaults.
+Moving the Argo CD ref by hand isn't a supported upgrade. Every chart and operator Application renders from the cluster secret's `dfe.hyperi.io/target_revision` and `pins.yaml` reaches `dfe-stack resolve` alone so a pin bump alone leaves a tag-pinned deployment on its old charts. `dfe-ops upgrade apply` rewrites that annotation, with `dfe.hyperi.io/stack_version` beside it. A hand move also skips the check for a [file the profile requires](appsets.md#required-values): a scale deploy repo with no sizing file stops syncing until you commit one, or `{}`.
 
 A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because the 1.x operator's chart won't apply over a CRD that still stores a pre-v1 version. So `preflight` and `apply` stop when any of the ten Strimzi CRDs stores one.
 
@@ -52,6 +52,8 @@ A hand retarget across the Strimzi 0.x to 1.x lift also breaks Kafka, because th
 - `migrate-values` is covered [below](#migrate-values).
 
 Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `apply` and `rollback` take `--bundled-forgejo`. It reads the admin credential from the cluster in-process and clones the repo into `--deploy` when that directory is absent.
+
+## What preflight checks
 
 `preflight` prints `PASS` or `FAIL` with the evidence for each check:
 
@@ -68,27 +70,33 @@ Where the deploy repo is the bundled in-cluster Forgejo, `plan`, `preflight`, `a
 
 With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two ClickHouse checks report as skipped, since an external ClickHouse runs no pods for preflight to query. `apply` takes the same flag.
 
-`plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. `dfe-ops init` wrote "1.2" up to 2.2.5. The upgrade never changes it.
+`plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. An older `dfe-ops init` wrote "1.2". The upgrade never changes it.
 
-An upgrade from 2.2.6 or earlier loses each fetcher's cursor once, on single, scale and mesh, because it moves from the pod to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
+## Fetcher cursors and the Redpanda user
 
-On `scale` with Redpanda, `kafka` can't sync from 2.2.6 or earlier until its `User` is gone, because the operator won't change which cluster a live one names. While `apply` waits for `kafka`, Argo shows it as Unknown with "ClusterSource is immutable". Delete the `User` then. Argo makes it again within seconds, and no app can open a new Kafka connection until it does:
+An upgrade from 2.2.6 or earlier loses a cursor kept in the pod once, on single, scale and mesh, because it moves to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
+
+On `scale` with Redpanda, `kafka` can't sync from 2.2.6 or earlier until its `User` is gone, because the operator won't change which cluster a live one names. While `apply` waits for `kafka`, Argo shows it as Unknown with "ClusterSource is immutable". Delete the `User` then. Argo makes it again within seconds and no app can open a new Kafka connection until it does:
 
 ```bash
 kubectl -n strimzi delete users.cluster.redpanda.com dfe-kafka-user
 ```
 
-Brokers that never started on 2.2.6 need two more things. Every app that waits on Kafka is unhealthy, so name each one Argo doesn't show as Healthy with `--accept-unhealthy`, `kafka` and the collector included, or `apply` stops before it moves anything. Then once `kafka` is Synced, delete the empty StatefulSet and the operator makes it again:
+Brokers that never started on 2.2.6 need two more things. Every app that waits on Kafka is unhealthy so name each one Argo doesn't show as Healthy with `--accept-unhealthy`, `kafka` and the collector included, or `apply` stops before it moves anything. Then once `kafka` is Synced, delete the empty StatefulSet and the operator makes it again:
 
 ```bash
 kubectl -n strimzi delete statefulset dfe-kafka
 ```
 
+## When an Application is broken
+
 `--accept-unsynced <app>` passes that Application while it is Healthy but not Synced, and the PASS line names it. Use it when the running release ships a manifest Argo can't sync and the target release replaces it. Repeat it for each app. Both verbs take it. In `apply` it also covers each stage's wait, but not the wait after the retarget, where the app has to sync on the target release.
 
-`--accept-unhealthy <app>` passes that Application whatever its state, so an upgrade can move forward off a release that broke it. It takes the DFE apps when this upgrade moves their own chart, and Kafka on Redpanda, Kafbat and the collector, whose charts move with every release. The PASS line names the app, its state and what replaces it. In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
+`--accept-unhealthy <app>` passes that Application whatever its state so an upgrade can move forward off a release that broke it. It takes any app whose own chart this upgrade moves, unless that step needs a healthy start. Kafbat, the collector and Redpanda on `scale` move with every release. The PASS line names the app, its state and what replaces it.
 
-The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that when the broken Application is any other, because ClickHouse, Kafka on Strimzi and the other services have to be Healthy before they move.
+In `apply` the stage waits also skip its rollouts, up to the retarget. After that the app has to be Healthy on the target release or `apply` fails.
+
+The other way out of a broken release is [`dfe-ops upgrade rollback`](upgrade-rollback.md#the-rollback-command) to the stack before it, then an upgrade past it. Use that for an Application the flag doesn't take, such as ClickHouse or Kafka on Strimzi.
 
 ## What apply does
 

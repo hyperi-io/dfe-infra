@@ -156,7 +156,7 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _MDX_SPECIAL = re.compile(r"(?<!\\)([{}]|<(?=[A-Za-z/!]))")
 _MDX_REFERENCE = {"{": "&#123;", "}": "&#125;", "<": "&lt;"}
 _FRONT_MATTER = re.compile(r"\A---\r?\n.*?\r?\n---[ \t]*\r?\n", re.DOTALL)
-# Docusaurus counts an anchor by its id only, so a link to an <a name> fails the build.
+# Docusaurus counts an anchor by its id only so a link to an <a name> fails the build.
 _NAMED_ANCHOR = re.compile(r"(<a\s+)name(?=\s*=)")
 _LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->[ \t]*(?:\r?\n)*", re.DOTALL)
 _TITLE_FIELD = re.compile(r"^title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
@@ -529,23 +529,29 @@ class Fetcher:
             FetchError: A failure that trying again won't fix, such as a missing ref,
                 or the last transient failure once every attempt is spent.
         """
-        attempts = len(RETRY_BACKOFF) + 1
-        for attempt in range(1, attempts):
+
+        def attempt() -> Checkout:
             if dest.exists():
                 shutil.rmtree(dest)
+            return self._attempt(repo, ref, dest)
+
+        return self._retrying(f"{repo}@{ref}", attempt)
+
+    @staticmethod
+    def _retrying[T](what: str, attempt: Callable[[], T]) -> T:
+        """Call `attempt`, again after each transient network failure while attempts last."""
+        attempts = len(RETRY_BACKOFF) + 1
+        for number, delay in enumerate(RETRY_BACKOFF, start=1):
             try:
-                return self._attempt(repo, ref, dest)
+                return attempt()
             except TransientError as exc:
-                delay = RETRY_BACKOFF[attempt - 1]
                 print(
-                    f"retry: {repo}@{ref} attempt {attempt}/{attempts} failed "
+                    f"retry: {what} attempt {number}/{attempts} failed "
                     f"({exc}), next in {delay:g} s",
                     file=sys.stderr,
                 )
                 time.sleep(delay)
-        if dest.exists():
-            shutil.rmtree(dest)
-        return self._attempt(repo, ref, dest)
+        return attempt()
 
     def _attempt(self, repo: str, ref: str, dest: Path) -> Checkout:
         url = f"{self._base}/{repo}.git"
@@ -582,11 +588,21 @@ class Fetcher:
             repo: The owner/name path under the git base.
 
         Returns:
-            The highest vX.Y.Z or X.Y.Z tag, pre-releases left out.
+            The highest vX.Y.Z or X.Y.Z tag, pre-releases left out. HEAD for a repo
+            served from a working tree, which holds one version.
+
+        Raises:
+            RefusedError: The repository is private, renamed or gone. Never retried.
+            FetchError: Any other git failure, once every attempt is spent.
         """
+        if repo in self._local:
+            return HEAD
         url = f"{self._base}/{repo}.git"
-        out = self._git(
-            "ls-remote", "--tags", "--refs", url, timeout=GIT_NETWORK_TIMEOUT
+        out = self._retrying(
+            f"{repo} tags",
+            lambda: self._git(
+                "ls-remote", "--tags", "--refs", url, timeout=GIT_NETWORK_TIMEOUT
+            ),
         )
         tags = [line.rsplit("refs/tags/", 1)[-1] for line in out.splitlines()]
         return newest_release_tag(tags)
@@ -636,6 +652,58 @@ def with_latest(builds: Iterable[Build], latest: Mapping[str, str]) -> list[Buil
         replace(build, refs={**latest, **build.refs}) if build.listed else build
         for build in builds
     ]
+
+
+def recorded_tags(site_file: Path, libraries: Iterable[str]) -> dict[str, str]:
+    """The library tags another assembly put in its listed builds.
+
+    Args:
+        site_file: The site.json that assembly wrote.
+        libraries: The members read at their newest release.
+
+    Returns:
+        member -> the tag, without a member that assembly left out.
+    """
+    site = json.loads(site_file.read_text(encoding="utf-8"))
+    listed = (build for build in site["builds"] if build["listed"])
+    return {
+        member["name"]: member["ref"]
+        for build in listed
+        for member in build["members"]
+        if member["name"] in set(libraries)
+    }
+
+
+def newest_tags(
+    fetcher: Fetcher, libraries: Iterable[Member]
+) -> tuple[dict[str, str], list[str]]:
+    """Look up each library's newest release tag.
+
+    Args:
+        fetcher: Where the tags are read.
+        libraries: The members read at their newest release.
+
+    Returns:
+        member -> its tag, and the members whose lookup was refused. A library with
+        no release tag is in neither, and is left out of the listed builds.
+
+    Raises:
+        FetchError: A lookup failed for any other reason.
+    """
+    latest: dict[str, str] = {}
+    refused: list[str] = []
+    for member in libraries:
+        try:
+            tag = fetcher.newest_release(member.repo)
+        except RefusedError as exc:
+            print(f"  {member.name}: left out, {exc}", file=sys.stderr)
+            refused.append(member.name)
+            continue
+        if tag:
+            latest[member.name] = tag
+        else:
+            print(f"  {member.name}: no release tag, left out", file=sys.stderr)
+    return latest, refused
 
 
 def released_stacks(tree: Mapping[str, object]) -> list[str]:
@@ -971,6 +1039,8 @@ def relink(
     repo: str,
     ref: str,
     internal: frozenset[str] = frozenset(),
+    unlanded: frozenset[str] = frozenset(),
+    titles: Mapping[str, str] | None = None,
     mount: str = "",
 ) -> tuple[str, bool]:
     """Point one link target that leaves the published docs at the file on GitHub, at `ref`.
@@ -982,6 +1052,10 @@ def relink(
         ref: The tag or commit the file was fetched at.
         internal: The member's internal paths, which are linked on GitHub like any
             file outside docs/.
+        unlanded: The member's directories with no landing page, which GitHub lists and
+            the site can't open.
+        titles: Page -> the anchor GitHub gives its title. Docusaurus gives a title none
+            so a link to one goes to the page.
         mount: Where the member's docs/ lands in the build, set for STACK_REPO_MEMBER
             only. A link into the site's own pages then stays on the site.
 
@@ -1016,10 +1090,16 @@ def relink(
         and not WORKING_DIRS.intersection(parts[1:])
         and not is_internal(resolved, internal)
         and not is_internal(landing, internal)
+        and resolved not in unlanded
     )
     if published:
+        titled = bool(fragment) and (titles or {}).get(resolved) == fragment
+        if titled:
+            suffix = f"{query_mark}{query}"
         if not absolute:
-            return target, False
+            if not titled:
+                return target, False
+            return (f"<{path}{suffix}>" if bracketed else path + suffix), False
         local = posixpath.relpath(resolved, doc_dir) + (
             "/" if path.endswith("/") else ""
         )
@@ -1029,7 +1109,8 @@ def relink(
     elif resolved.lower().endswith(IMAGES):
         new = f"{RAW_GITHUB}/{repo}/{ref}/{resolved}{suffix}"
     else:
-        kind = "tree" if path.endswith("/") else "blob"
+        directory = path.endswith("/") or resolved in unlanded
+        kind = "tree" if directory else "blob"
         new = f"{GITHUB}/{repo}/{kind}/{ref}/{resolved}{suffix}"
     return (f"<{new}>" if bracketed else new), False
 
@@ -1041,6 +1122,8 @@ def rewrite_links(
     repo: str,
     ref: str,
     internal: frozenset[str] = frozenset(),
+    unlanded: frozenset[str] = frozenset(),
+    titles: Mapping[str, str] | None = None,
     mount: str = "",
 ) -> tuple[str, list[str]]:
     """Rewrite every link in a markdown file that leaves the published docs, outside code.
@@ -1054,6 +1137,8 @@ def rewrite_links(
         repo: The member's owner/name.
         ref: The tag or commit the file was fetched at.
         internal: The member's internal paths.
+        unlanded: The member's directories with no landing page.
+        titles: Page -> its title's anchor, as `relink` takes it.
         mount: Where the member's docs/ lands in the build, as `relink` takes it.
 
     Returns:
@@ -1069,6 +1154,8 @@ def rewrite_links(
             repo=repo,
             ref=ref,
             internal=internal,
+            unlanded=unlanded,
+            titles=titles,
             mount=mount,
         )
         if escapes:
@@ -1251,12 +1338,17 @@ def copy_docs(
         A LINK finding for each link that escaped the repository.
     """
     findings: list[Finding] = []
-    # A subdirectory with no landing page is a 404 on the site, so a link to it goes to GitHub.
+    # A subdirectory with no landing page is a 404 on the site so a link to it goes to GitHub.
     unlanded = frozenset(
-        f"docs/{path.relative_to(docs).as_posix()}/{LANDING}"
+        f"docs/{path.relative_to(docs).as_posix()}"
         for path in docs.rglob("*/")
         if not any(child.name.lower() in _LANDINGS for child in path.iterdir())
     )
+    titles = {
+        f"docs/{path.relative_to(docs).as_posix()}": title_anchor(path)
+        for path in docs.rglob("*.md")
+        if not path.is_symlink()
+    }
     # rglob does not descend into a linked directory, so the entry itself is the only check.
     for path in sorted(docs.rglob("*")):
         relative = path.relative_to(docs)
@@ -1284,7 +1376,9 @@ def copy_docs(
             doc_path=repo_path,
             repo=member.repo,
             ref=ref,
-            internal=internal | unlanded,
+            internal=internal,
+            unlanded=unlanded,
+            titles=titles,
             mount=mount,
         )
         target.write_text(rewritten, encoding="utf-8", newline="\n")
@@ -1487,7 +1581,8 @@ def assemble(
     quickstart = docker_quickstart(build, newest)
     if quickstart is not None:
         write_json(out / QUICKSTART_DIR / f"{build.name}.json", quickstart)
-    copy_root(root, {member.name for member in members}, quickstart)
+    libraries = {m.name: m.repo for m in members if m.name in policy.latest}
+    copy_root(root, {member.name for member in members}, quickstart, libraries)
     if tables:
         for page in root.rglob("*"):
             if page.is_file() and page.name.lower().endswith(MARKDOWN):
@@ -1521,6 +1616,12 @@ def page_title(text: str, fallback: str) -> str:
         elif not fence and (heading := _H1.match(line)):
             return heading.group(1)
     return fallback
+
+
+def title_anchor(page: Path) -> str:
+    """The anchor GitHub gives a page's title, empty for a page with none."""
+    title = page_title(page.read_text(encoding="utf-8", errors="replace"), "")
+    return re.sub(r"[^\w\- ]", "", title.lower()).strip().replace(" ", "-")
 
 
 def write_section_index(dest: Path, name: str) -> None:
@@ -1930,7 +2031,10 @@ def fill_generated(text: str, tables: Mapping[str, str]) -> str:
 
 
 def copy_root(
-    root: Path, member_names: set[str], quickstart: dict | None = None
+    root: Path,
+    member_names: set[str],
+    quickstart: dict | None = None,
+    libraries: Mapping[str, str] | None = None,
 ) -> None:
     """Copy the suite's own pages to the top of a build, refusing to overwrite a member.
 
@@ -1938,6 +2042,7 @@ def copy_root(
         root: The build's directory.
         member_names: Every member's name, none of which a root entry may take.
         quickstart: The build's dfe-docker quickstart.json, which fills the pages' install regions.
+        libraries: As `match_case` takes them.
 
     Raises:
         SystemExit: content-root/ is missing, or one of its entries takes a member's name.
@@ -1955,7 +2060,10 @@ def copy_root(
         target.parent.mkdir(parents=True, exist_ok=True)
         if relative.lower().endswith(MARKDOWN):
             text = match_case(
-                path.read_text(encoding="utf-8"), page=relative, root=root
+                path.read_text(encoding="utf-8"),
+                page=relative,
+                root=root,
+                libraries=libraries,
             )
             target.write_text(
                 fill_quickstart(text, quickstart), encoding="utf-8", newline="\n"
@@ -1964,18 +2072,22 @@ def copy_root(
             shutil.copyfile(path, target)
 
 
-def match_case(text: str, *, page: str, root: Path) -> str:
+def match_case(
+    text: str, *, page: str, root: Path, libraries: Mapping[str, str] | None = None
+) -> str:
     """Point each relative link in a root page at the spelling this build carries.
 
     The root pages serve every build, and a member renames a page between pins
     (``OPERATIONS.md`` at one, ``operations.md`` at the next). A link that names a
     file the build lacks is matched case-insensitively, one segment at a time, and
-    left as written where no single file matches.
+    left as written where no single file matches, which fails the build.
 
     Args:
         text: The page's markdown.
         page: The page's path in the build, as posix.
         root: The build's directory, with every member already copied in.
+        libraries: member -> owner/name for each member no stack pins. A page one of them
+            has moved is linked on GitHub instead, because its release changes nothing here.
 
     Returns:
         The markdown with each such link respelled.
@@ -1990,16 +2102,19 @@ def match_case(text: str, *, page: str, root: Path) -> str:
             return match.group(0)
         path, hash_mark, fragment = raw.partition("#")
         path, query_mark, query = path.partition("?")
-        found = (
-            _respell(posixpath.normpath(posixpath.join(page_dir, path)), root)
-            if path
-            else None
-        )
-        if found is None:
+        if not path:
             return match.group(0)
-        new = posixpath.relpath(found, page_dir or ".") + (
-            "/" if path.endswith("/") else ""
-        )
+        resolved = posixpath.normpath(posixpath.join(page_dir, path))
+        found = _respell(resolved, root)
+        member, _, inside = resolved.partition("/")
+        if found:
+            new = posixpath.relpath(found, page_dir or ".") + (
+                "/" if path.endswith("/") else ""
+            )
+        elif member in (libraries or {}) and not (root / resolved).exists():
+            new = f"{GITHUB}/{libraries[member]}/blob/{HEAD}/docs/{inside}"
+        else:
+            return match.group(0)
         new += f"{query_mark}{query}{hash_mark}{fragment}"
         closing = match.group(3) if match.re is _HTML_TARGET else ""
         return match.group(1) + (f"<{new}>" if bracketed else new) + closing
@@ -2310,7 +2425,7 @@ def main(argv: list[str] | None = None) -> int:
         "--next-refs",
         type=Path,
         metavar="SITE_JSON",
-        help="fetch /next/ at the member commits this site.json recorded, so two trees match",
+        help="fetch /next/ at the member commits and the libraries at the tags this site.json recorded, so two trees match",
     )
     parser.add_argument(
         "--require-members",
@@ -2343,16 +2458,15 @@ def main(argv: list[str] | None = None) -> int:
         work.mkdir(parents=True, exist_ok=True)
         fetcher = Fetcher(work, args.git_base, parse_local(args.local, members))
         latest: dict[str, str] = {}
-        for member in members:
-            if member.name not in policy.latest:
-                continue
-            tag = fetcher.newest_release(member.repo)
-            if tag:
-                latest[member.name] = tag
-            else:
-                print(f"  {member.name}: no release tag, left out", file=sys.stderr)
-        builds = with_latest(builds, latest)
+        untagged: list[str] = []
         try:
+            if args.next_refs:
+                latest = recorded_tags(args.next_refs, policy.latest)
+            elif any(build.listed for build in builds):
+                latest, untagged = newest_tags(
+                    fetcher, [m for m in members if m.name in policy.latest]
+                )
+            builds = with_latest(builds, latest)
             results = [
                 assemble(build, members, fetcher, args.out, policy, journeys, newest)
                 for build in builds
@@ -2365,7 +2479,7 @@ def main(argv: list[str] | None = None) -> int:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(stray_report(result), encoding="utf-8", newline="\n")
         summarise(result)
-    refused = refused_members(results)
+    refused = sorted({*refused_members(results), *untagged})
     if args.require_members and refused:
         print(
             f"error: {', '.join(refused)} refused an anonymous fetch, so the site would"

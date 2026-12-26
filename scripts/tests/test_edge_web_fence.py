@@ -741,6 +741,12 @@ def test_expected_fail_a_door_list_the_gateway_chart_refuses(
     assert message in " ".join(out.stderr.split())
 
 
+def test_an_ingest_group_that_is_off_may_name_no_door() -> None:
+    off = 'exposure.groups.ingest={"enabled":false,"door":[]}'
+    docs = render("onprem", "--set-json", off)
+    assert not INGEST & {r["metadata"]["name"] for r in of_kind(docs, "HTTPRoute")}
+
+
 def test_an_on_prem_ingest_deny_list_refuses_only_its_own_addresses() -> None:
     docs = render("onprem", *OTEL_ON, *deny("ingest", [f"{DENIED_SENDER}/32"]))
     assert not passes(docs, "receiver", DENIED_SENDER)
@@ -1492,20 +1498,19 @@ def test_the_allow_public_refusal_names_the_routes_the_edge_login_fronts() -> No
 
 
 # --- the receiver route on an internet-facing Service ------------------------------
+@pytest.mark.parametrize("door", ["gateway", "{tunnel,gateway}"])
 @pytest.mark.parametrize("mode", [None, "none", "mtls", "both"])
 def test_the_receiver_route_is_refused_on_an_internet_facing_service_without_caller_auth(
-    mode: str | None,
+    mode: str | None, door: str
 ) -> None:
     out = helm(
         "aws",
-        *RECEIVER_ON,
+        *("--set", f"exposure.groups.ingest.door={door}"),
         *(("--set", f"routes.receiver.authMode={mode}") if mode else ()),
     )
     assert out.returncode != 0, f"authMode {mode} rendered"
-    assert (
-        "exposure.groups.ingest.door is gateway on an internet-facing Service"
-        in out.stderr
-    ), out.stderr
+    assert "on an internet-facing Service" in out.stderr, out.stderr
+    assert "exposure.groups.ingest.door" in out.stderr, out.stderr
 
 
 @pytest.mark.parametrize("flavour", ["aws", "gcp", "azure"])

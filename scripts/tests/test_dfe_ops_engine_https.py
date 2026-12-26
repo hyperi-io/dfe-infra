@@ -66,7 +66,7 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(chain, key)
     server = http.server.ThreadingHTTPServer(("localhost", 0), _Answers)
-    # The handshake runs on the handler's thread, so a client that stalls in it can't hold up accept().
+    # The handshake runs on the handler's thread so a client that stalls in it can't hold up accept().
     server.socket = context.wrap_socket(
         server.socket, server_side=True, do_handshake_on_connect=False
     )
@@ -77,7 +77,7 @@ def engine(tmp_path: Path) -> Iterator[tuple[int, Path]]:
 
 
 def _cluster(monkeypatch: pytest.MonkeyPatch, cert_file: str, ca: str) -> list[str]:
-    """Answer the engine's config with *cert_file* and its Secret with *ca*, and return the names read."""
+    """Answer the engine's config with *cert_file* and its Secret with *ca* and return the names read."""
     read: list[str] = []
 
     def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -131,8 +131,49 @@ def test_an_https_engine_is_verified_here_and_by_the_suites(
     assert Path(handed["NODE_EXTRA_CA_CERTS"]).read_bytes() == ca.read_bytes()
 
 
+def test_a_refused_config_read_is_not_a_plain_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guessing HTTP reports a working engine as never ready."""
+
+    def refused(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "Error: configmaps is forbidden")
+
+    monkeypatch.setattr(dfeops.subprocess, "run", refused)
+    with pytest.raises(SystemExit, match="configmaps is forbidden"):
+        dfeops._engine_api(["kubectl"], "dfe", "svc/dfe-engine", 18000)
+    monkeypatch.setattr(dfeops, "_cluster_annotation", lambda *_args: "")
+    _console, engine = dfeops._console_urls(["kubectl"], "dfe")
+    assert engine.startswith("https://localhost:8000 ")
+    assert "configmaps is forbidden" in engine
+
+
+def test_a_callers_own_node_ca_is_kept(tmp_path: Path) -> None:
+    """NODE_EXTRA_CA_CERTS names one file and an inspecting proxy's CA may be in it."""
+    files = {}
+    for name in ("roots", "proxy", "ca"):
+        files[name] = tmp_path / f"{name}.pem"
+        files[name].write_text(name, encoding="utf-8")
+    env = {
+        "SSL_CERT_FILE": str(files["roots"]),
+        "NODE_EXTRA_CA_CERTS": str(files["proxy"]),
+    }
+    handed = dfeops._trusting(str(files["ca"]), env)
+    extra = Path(handed["NODE_EXTRA_CA_CERTS"]).read_text(encoding="utf-8")
+    assert extra.split("\n") == ["proxy", "ca"]
+
+
+@pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"])
+def test_expected_fail_a_stale_ca_path_is_named(tmp_path: Path, variable: str) -> None:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("ca", encoding="utf-8")
+    env = {"SSL_CERT_FILE": str(ca), variable: str(tmp_path / "gone.pem")}
+    with pytest.raises(SystemExit, match=f"{variable} names .*gone.pem"):
+        dfeops._trusting(str(ca), env)
+
+
 def test_the_suites_keep_the_public_roots(tmp_path: Path) -> None:
-    """SSL_CERT_FILE replaces a client's roots, so the bundle has to hold both."""
+    """SSL_CERT_FILE replaces a client's roots so the bundle has to hold both."""
     roots, ca = tmp_path / "roots.pem", tmp_path / "ca.pem"
     roots.write_text("public roots", encoding="utf-8")
     ca.write_text("in-cluster CA", encoding="utf-8")
@@ -145,14 +186,18 @@ def test_the_suites_keep_the_public_roots(tmp_path: Path) -> None:
 def test_the_public_roots_come_from_a_directory_where_there_is_no_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_env: bool
 ) -> None:
-    """A uv-managed Python's OpenSSL names a certificate directory and no file."""
-    (tmp_path / "0a1b2c3d.0").write_text("root one", encoding="utf-8")
-    (tmp_path / "4e5f6071.0").write_text("root two", encoding="utf-8")
-    (tmp_path / "ca-certificates.crt").write_text("the same roots", encoding="utf-8")
-    capath = None if by_env else str(tmp_path)
+    """A uv-managed Python's OpenSSL names certificate directories and no file."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "0a1b2c3d.0").write_text("root one", encoding="utf-8")
+    (second / "4e5f6071.0").write_text("root two", encoding="utf-8")
+    (first / "ca-certificates.crt").write_text("the same roots", encoding="utf-8")
+    both = os.pathsep.join([str(first), str(second)])
+    capath = None if by_env else both
     found = types.SimpleNamespace(cafile=None, capath=capath)
     monkeypatch.setattr(dfeops.ssl, "get_default_verify_paths", lambda: found)
-    env = {"SSL_CERT_DIR": str(tmp_path)} if by_env else {}
+    env = {"SSL_CERT_DIR": both} if by_env else {}
     assert dfeops._public_roots(env) == "root one\nroot two"
 
 

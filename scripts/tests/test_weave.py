@@ -377,6 +377,7 @@ def test_the_render_puts_the_app_layers_after_the_profile_and_before_the_deploy_
         "<apps-dir>/dfe-ui/values.yaml",
         "<apps-dir>/dfe-ui/aws.yaml",
         "<apps-dir>/dfe-ui/profile-scale.yaml",
+        "<deploy-repo>/sizing/scale.data-charts.values.yaml",
         "<deploy-repo>/infra/common.yaml",
         "<deploy-repo>/values/dfe-ui-default-values.yaml",
     ]

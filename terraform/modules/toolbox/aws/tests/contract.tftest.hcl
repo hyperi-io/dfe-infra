@@ -219,6 +219,16 @@ run "a_disabled_toolbox_needs_no_ami" {
   }
 }
 
+run "rejects_a_name_systems_manager_reserves" {
+  command = plan
+
+  variables {
+    name = "aws-prod"
+  }
+
+  expect_failures = [var.name]
+}
+
 run "rejects_an_ami_id_that_is_not_one" {
   command = plan
 

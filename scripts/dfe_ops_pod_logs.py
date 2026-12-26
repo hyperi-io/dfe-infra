@@ -15,7 +15,7 @@
                      [--context C] [--server S] [--max-seconds 21600] [--stop-on-eof]
 
 `dfe-ops acceptance --diagnostics-dir DIR` runs one on the app namespace from the stage's
-start to its end, and keeps what it wrote only when the stage fails. The diagnostics bundle
+start to its end. The diagnostics bundle
 read after a failure sees only the pods still alive, and by then a per-source fetcher or
 transform the suite removed, or the crashed run of a container that restarted, is gone:
 
@@ -67,8 +67,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 import dfe_ops_failure_evidence as fe
-from dfe_ops_readiness_report import kubectl_prefix
 from dfe_ops_redact import redact_stream
+from kubectl_cli import kubectl_prefix
 
 HEAD_BYTES = 1024 * 1024  # bytes of a run kept from its start, written as they arrive
 TAIL_BYTES = (
@@ -757,8 +757,8 @@ def spawn(
     return Owned(proc, out)
 
 
-def finish(owned: Owned, *, keep: bool) -> None:
-    """Close the follower's input, wait for it to write its tails, and remove `out` unless `keep`.
+def finish(owned: Owned) -> None:
+    """Close the follower's input and wait for it to write its tails.
 
     A follower that has not exited after FOLLOWER_STOP is sent SIGTERM, then killed.
     """
@@ -775,8 +775,6 @@ def finish(owned: Owned, *, keep: bool) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-    if not keep:
-        shutil.rmtree(owned.out, ignore_errors=True)
 
 
 def _seconds(raw: str) -> float:

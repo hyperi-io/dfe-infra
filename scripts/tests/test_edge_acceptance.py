@@ -315,7 +315,7 @@ class DeployRepo:
             if self.get_rc:
                 return 1, "", "lookup failed: HTTP 500"
             if self.content is None:
-                return 1, f"absent: {path}\n", ""
+                return 1, "", f"absent: {path}\n"
             return 0, self.content + "\n", ""
         if action == "put":
             if self.put_rc:
@@ -405,6 +405,7 @@ def test_files_go_back_in_the_reverse_of_the_order_they_changed() -> None:
     ours = deploy_repo.DeployRepo(DEPLOY_VALUES, repo)
     for path in ("first.yaml", "second.yaml"):
         ours.change(path, "a: 1\n", "acceptance: change it")
+    ours.original("only-read.yaml")
     before = len(repo.calls)
     ours.restore()
     paths = [cmd[cmd.index("put") + 1] for cmd in repo.calls[before:]]
@@ -425,7 +426,7 @@ def test_deploy_values_reads_its_credential_from_the_cluster_acceptance_names(
 
     def fake_run(cmd: list[str], **_kwargs: object) -> types.SimpleNamespace:
         seen.append(cmd)
-        return types.SimpleNamespace(stdout=json.dumps(secret), returncode=0)
+        return types.SimpleNamespace(stdout=json.dumps(secret), stderr="", returncode=0)
 
     monkeypatch.setattr(dfeops.subprocess, "run", fake_run)
     args = dfeops.build_parser().parse_args(
@@ -527,13 +528,13 @@ def _acceptance(
     seen: dict[str, object] = {}
 
     def fake_run(cmd, *, env=None, **_kwargs):
+        rc = 0
         if "run.py" in str(cmd[1]):
+            rc = runner_rc
             seen["argv"] = list(cmd)
             seen["env"] = dict(env or {})
             seen["repo_while_running"] = repo.content
-        return types.SimpleNamespace(
-            returncode=runner_rc, stdout='{"items": []}', stderr=""
-        )
+        return types.SimpleNamespace(returncode=rc, stdout='{"items": []}', stderr="")
 
     monkeypatch.setattr(dfeops, "_forward", lambda *args, **_k: forwards.append(args))
     monkeypatch.setattr(dfeops, "_forward_ready", lambda *_a, **_k: True)
@@ -1224,6 +1225,10 @@ class Kube:
             return 0, self.logs, ""
         return 0, "", ""
 
+    def read(self, kube: list[str], *argv: str) -> tuple[int, dict, str]:
+        rc, out, err = self(kube, *argv)
+        return rc, json.loads(out), err
+
     def verbs(self) -> list[str]:
         return [
             " ".join(a for a in argv if not a.startswith("edge"))
@@ -1240,6 +1245,8 @@ def _refused(
     console_url: str = CONSOLE_URL,
 ) -> list[wizard.StepResult]:
     monkeypatch.setattr(edge, "kubectl", kube)
+    monkeypatch.setattr(edge, "kubectl_text", kube)
+    monkeypatch.setattr(edge, "kubectl_json", kube.read)
     monkeypatch.setattr(edge.time, "sleep", lambda _s: None)
     results: list[wizard.StepResult] = []
     edge.record_refused(
@@ -1714,6 +1721,7 @@ def test_expected_fail_a_rejected_send_fails_the_landing_without_waiting(
     ]
 
 
+@pytest.mark.usefixtures("no_cluster")
 def test_the_runner_reads_the_datastore_acceptance_names_and_fails_every_row_behind_a_dead_door(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1924,7 +1932,7 @@ class Engine:
 
 
 def _minted(monkeypatch: pytest.MonkeyPatch, engine: Engine) -> list[wizard.StepResult]:
-    monkeypatch.setattr(edge, "kubectl", engine.kubectl_call)
+    monkeypatch.setattr(edge, "kubectl_text", engine.kubectl_call)
     monkeypatch.setattr(edge.subprocess, "run", engine.run)
     results: list[wizard.StepResult] = []
     edge.record_minted_secrets(results, ["kubectl"])

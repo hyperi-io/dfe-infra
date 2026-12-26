@@ -63,11 +63,7 @@ COMPONENTS = (
 )
 APPS = "layer2-apps.yaml"
 EDGE = "layer2-edge.yaml"
-# culvert from the edge module, and from layer2-apps' bridge for a cluster it does not reach.
-CASES = [(s, APPS) for s in COMPONENTS if s != "culvert"] + [
-    ("culvert", EDGE),
-    ("culvert", APPS),
-]
+CASES = [(s, EDGE if s == "culvert" else APPS) for s in COMPONENTS]
 IDS = [f"{service}@{name}" for service, name in CASES]
 
 EXTRAS_PATH = "helm/charts/dfe-extras"
@@ -124,6 +120,11 @@ def layers(service: str, appset_name: str, profile: str, cloud: str) -> list[str
         f"{apps}/{service}/values.yaml",
         f"{apps}/{service}/{cloud}.yaml",
         f"{apps}/{service}/profile-{profile}.yaml",
+        *(
+            []
+            if appset_name == EDGE
+            else [f"$values/sizing/{profile}.data-charts.values.yaml"]
+        ),
         "$values/infra/common.yaml",
         f"$values/values/{service}-default-values.yaml",
     ]
@@ -221,7 +222,7 @@ def test_both_helm_sources_read_the_value_layers_in_order(
 ) -> None:
     app = application(service, appset_name, profile=profile, cloud=cloud)
     want = layers(service, appset_name, profile, cloud)
-    assert len(want) == (10 if appset_name == EDGE else 9)
+    assert len(want) == 10
     for source in helm_sources(app):
         assert source["helm"]["valueFiles"] == want
         assert source["helm"]["ignoreMissingValueFiles"] is True
@@ -323,10 +324,9 @@ def test_the_pin_maps_carry_exactly_the_versions_yaml_digests() -> None:
         path: (REPO_ROOT / path).read_text(encoding="utf-8")
         for path in d.CHART_PIN_APPSETS
     }
+    edge = {"culvert": pinned.pop("culvert")}
     assert d.chart_pin_map(texts[Path("argocd/appsets") / APPS]) == pinned
-    assert d.chart_pin_map(texts[Path("argocd/appsets") / EDGE]) == {
-        "culvert": pinned["culvert"]
-    }
+    assert d.chart_pin_map(texts[Path("argocd/appsets") / EDGE]) == edge
     assert d.chart_pin_problems(versions, texts) == []
 
 
@@ -457,7 +457,9 @@ def test_bootstrap_registers_a_pull_credential_for_every_chart() -> None:
     loop = text[listed.end() : text.index("done", listed.end())]
     assert "--from-literal=type=oci" in loop
     assert '--from-literal=url="oci://${DFE_REGISTRY}/charts/${chart}"' in loop
-    assert '--from-literal=password="${DFE_PULL_SECRET_TOKEN}"' in loop
+    assert "--from-file=password=<(printf '%s' \"${DFE_PULL_SECRET_TOKEN}\")" in loop, (
+        "the token must never be an argument"
+    )
     assert "argocd.argoproj.io/secret-type=repository" in loop
     assert text.index("DFE_THIN_CHARTS=") < text.index("==> [7/7]"), (
         "the credentials must exist before the ApplicationSets are applied"

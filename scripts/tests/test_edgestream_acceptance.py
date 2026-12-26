@@ -1,7 +1,7 @@
 #  Project:      dfe-infra
 #  File:         scripts/tests/test_edgestream_acceptance.py
 #  Purpose:      Regression for the edgestream suite: what it writes to the
-#                deploy repo, and what each row decides from an answer.
+#                deploy repo and what each row decides from an answer.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -15,6 +15,7 @@ import re
 import sys
 import tarfile
 import types
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,74 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(steps, name, 0.0)
 
 
+# --- what it removes --------------------------------------------------------------
+
+
+def _quick(wait: Callable) -> Callable:
+    return lambda check, deadline: wait(check, deadline, 0.0)
+
+
+class Values:
+    """A deploy repo that restores and says whether it held a tunnel."""
+
+    def __init__(self, tunnel: str | None) -> None:
+        self._tunnel = tunnel
+
+    def original(self, path: str) -> str | None:
+        return self._tunnel if path == overlay.TUNNEL else "exposure: {}\n"
+
+    def change(self, path: str, _text: str, _message: str) -> None:
+        if path == overlay.TUNNEL:
+            raise DeployRepoError("far enough")
+
+    def restore(self) -> tuple[bool, list[str]]:
+        return True, ["restored"]
+
+
+@pytest.mark.parametrize(
+    ("tunnel", "namespace", "applications", "deleted", "held"),
+    [
+        (None, (0, "", ""), (0, "", ""), True, True),
+        (None, (0, "namespace/culvert", ""), (0, "", ""), False, None),
+        (None, (1, "", "refused"), (0, "", ""), False, None),
+        ("pki: {}\n", (0, "", ""), (0, "", ""), False, None),
+        (None, (0, "", ""), (1, "", "no route to host"), False, False),
+    ],
+    ids=["ours", "already there", "unread", "theirs", "applications unread"],
+)
+def test_the_tunnels_namespace_goes_only_when_the_run_made_it(
+    tunnel: str | None,
+    namespace: tuple,
+    applications: tuple,
+    deleted: bool,
+    held: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def kubectl(_kube: list[str], *argv: str) -> tuple[int, str, str]:
+        calls.append(argv)
+        if argv[:2] == ("get", "namespace"):
+            return namespace
+        return applications if "applications" in argv else (0, "", "")
+
+    monkeypatch.setattr(run.edge, "kubectl", kubectl)
+    monkeypatch.setattr(run.edge, "kubectl_text", kubectl)
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.argo_sync, "hard_refresh", lambda *_: None)
+    monkeypatch.setattr(run, "CLOSE_DEADLINE", 0.0)
+    args = types.SimpleNamespace(
+        kubectl="kubectl", argocd_namespace="argocd", allow=[SENDER], keep=False
+    )
+    suite = run.Suite(args, Values(tunnel), None)
+    with pytest.raises(DeployRepoError, match="far enough"):
+        suite.open()
+    suite.close()
+    assert any(argv[0] == "delete" for argv in calls) is deleted
+    removed = [one for one in suite.results if one.slug == "tunnel-removed"]
+    assert [one.status == "done" for one in removed] == ([] if held is None else [held])
+
+
 # --- what it writes ---------------------------------------------------------------
 
 
@@ -131,6 +200,81 @@ def test_a_deployments_own_tunnel_keeps_its_ca_and_its_ports() -> None:
     assert "# ours" in text
     assert _yaml(text)["pki"] == {"mode": "external"}
     assert [p["port"] for p in _yaml(text)["ingest"]["ports"]] == [8080, 6000]
+
+
+@pytest.mark.parametrize(
+    ("named", "after"),
+    [("[443/tcp]", ["443/tcp", "8080/tcp", "6000/tcp"]), ("[]", [])],
+    ids=["some ports", "every port"],
+)
+def test_a_tunnel_that_names_its_ports_opens_the_receivers(
+    named: str, after: list[str]
+) -> None:
+    text = overlay.tunnel(f"routes:\n  allowedPorts: {named}\n")
+    assert _yaml(text)["routes"]["allowedPorts"] == after
+
+
+@pytest.mark.parametrize(
+    ("allowed", "open_"),
+    [
+        ("192.0.2.0/24:8080/tcp,192.0.2.0/24:6000/tcp", True),
+        ("192.0.2.0/24", True),
+        ("2001:db8::/64", True),
+        ("192.0.2.0/24:8080/tcp,192.0.2.0/24:6000/udp", False),
+        ("", False),
+    ],
+)
+def test_the_tunnel_pod_opens_the_vector_port(allowed: str, open_: bool) -> None:
+    assert steps.reaches(allowed, 6000) is open_
+
+
+@pytest.mark.parametrize(
+    ("reading", "stored", "held"),
+    [
+        (hub.Reading(0, ""), True, True),
+        (hub.Reading(0, ""), False, False),
+        (hub.Reading(1, "", "bad config"), False, False),
+        (hub.Reading(0, "200"), False, True),
+    ],
+    ids=["vector-landed", "vector-lost", "vector-failed", "http-lost"],
+)
+def test_a_send_nobody_answered_is_judged_by_the_datastore(
+    monkeypatch: pytest.MonkeyPatch, reading: hub.Reading, stored: bool, held: bool
+) -> None:
+    """Vector exits 0 whether or not the far end took the events."""
+    monkeypatch.setattr(run.steps, "wait_until", lambda check, _deadline: check())
+    monkeypatch.setattr(run.steps, "landed", lambda *_: (stored, "rows"))
+    rows: dict[str, tuple[bool, str]] = {}
+    suite = object.__new__(run.Suite)
+    suite.store, suite.run_id = None, "r1"
+    suite.row = rows.__setitem__
+    suite.sends("vpn", (("way", lambda _where, _events: reading, "host"),))
+    assert rows["vpn-way"][0] is held
+    assert rows["vpn-landed"][0] is (stored and reading.exit == 0)
+
+
+def test_a_failure_of_any_kind_still_prints_the_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = types.SimpleNamespace(password="")
+    monkeypatch.setattr(run.Datastore, "from_env", lambda _env: store)
+    monkeypatch.setattr(run.Suite, "close", lambda _self: None)
+    args = types.SimpleNamespace(
+        deploy_values="dfe-ops deploy-values",
+        shots_dir=str(tmp_path),
+        kubectl="kubectl",
+        argocd_namespace="argocd",
+        allow=[SENDER],
+        keep=False,
+    )
+    for error in (ValueError("no JSON"), run.YAMLError("mapping values")):
+
+        def prove(_self: run.Suite, error: Exception = error) -> None:
+            raise error
+
+        monkeypatch.setattr(run.Suite, "prove", prove)
+        assert run.run(args) != 0
+        assert type(error).__name__ in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -313,13 +457,20 @@ def test_the_kill_switch_leaves_no_route_and_takes_no_send(
     [
         ((DROPPED,), (TAKEN,), True, "other appliance still sends"),
         ((TAKEN,), (TAKEN,), False, "still sends after"),
+        ((DROPPED, TAKEN), (TAKEN,), False, "still sends after"),
         ((DROPPED,), (DROPPED,), False, "stopped too"),
     ],
-    ids=["revoked", "not revoked", "everything stopped"],
+    ids=["revoked", "not revoked", "one send lost", "everything stopped"],
 )
 def test_a_revocation_stops_one_appliance_and_not_the_other(
-    gone: tuple, kept: tuple, held: bool, said: str
+    gone: tuple,
+    kept: tuple,
+    held: bool,
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(steps, "REVOKED_DEADLINE", 0.2)
+    monkeypatch.setattr(steps, "wait_until", _quick(steps.wait_until))
     verdict, detail = steps.revoked(
         TUNNEL, Box(sends=gone), Box("100.64.2.3", sends=kept), [{}]
     )
@@ -331,7 +482,7 @@ def test_a_revocation_stops_one_appliance_and_not_the_other(
 
 KUBE = ["kubectl", "--context", "a-context"]
 HUB = """
-import sys, time
+import pathlib, sys, time
 if "gone" in sys.argv:
     sys.exit("dfe-ops bastion: no live tunnel for 'gone'")
 if "rolled" in sys.argv:
@@ -340,15 +491,18 @@ flags = "--context" in sys.argv and "kubectl" not in sys.argv
 print("starting", file=sys.stderr)
 print(f"127.0.0.1:{4000 + flags} reaches", *sys.argv[1:], file=sys.stderr, flush=True)
 time.sleep(60)
+pathlib.Path(__file__).with_name("ran-out").touch()
 """
 
 
 @pytest.fixture
-def a_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def a_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Stand in for `dfe-ops bastion hub`: it listens, or says why it can't."""
     script = tmp_path / "dfe-ops"
     script.write_text(HUB, encoding="utf-8")
     monkeypatch.setattr(steps, "DFE_OPS", script)
+    yield
+    assert not (tmp_path / "ran-out").exists(), "nothing stopped the hub"
 
 
 @pytest.mark.usefixtures("a_hub")
@@ -367,7 +521,7 @@ def test_a_hub_that_hangs_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(steps, "HUB_DEADLINE", 0.5)
     monkeypatch.setattr(steps, "LISTENING", re.compile("never said"))
     with (
-        pytest.raises(steps.SuiteError, match="reaches"),
+        pytest.raises(steps.SuiteError),
         steps.bastion_hub(KUBE, "box", 22),
     ):
         pass
@@ -502,7 +656,7 @@ def test_no_key_of_the_shared_identity_is_on_a_command_line(
     assert "PRIVATE" not in " ".join(argv)
     manifest = _yaml(stdin)
     assert manifest["stringData"] == {"server.key": "PRIVATE"}
-    # Without it Reloader restarts every pod on a revoke, and each client drops.
+    # Without it Reloader restarts every pod on a revoke and each client drops.
     assert manifest["metadata"]["annotations"] == {
         "reloader.stakater.com/ignore": "true"
     }
@@ -571,15 +725,19 @@ def test_expected_fail_two_clients_on_one_pod_prove_nothing(
         return pods.held_on(PEERS.format(one=one, two=two))
 
     monkeypatch.setattr(pods, "holders", holders)
-    # Each pod hands out OpenVPN addresses of its own, so both hold one here.
+    # Each pod hands out OpenVPN addresses of its own so both hold one here.
     assert pair[0].address() == pair[1].address()
     verdict, detail = pods.apart(KUBE, TUNNEL, pair)
     assert verdict is held
     assert said in detail
 
 
-def test_the_revoked_leave_the_secret_and_the_kept_stay(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("breaks", "held"),
+    [(None, True), ("deploy repo", True), ("last write", False)],
+)
+def test_the_revoked_leave_the_secret_and_the_run_ends_with_no_client_valid(
+    breaks: str | None, held: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revoked: list[str] = []
 
@@ -596,16 +754,28 @@ def test_the_revoked_leave_the_secret_and_the_kept_stay(
     written, changed = [], {}
     monkeypatch.setattr(steps, "in_pod", in_pod)
     monkeypatch.setattr(steps, "issue_client", lambda *_: "a client file")
-    monkeypatch.setattr(
-        pods, "write_secret", lambda _kube, files: written.append(files)
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.Suite, "nudge", lambda _self: None)
+
+    def write_secret(_kube: list[str], files: dict[str, str]) -> None:
+        if written and breaks == "last write":
+            raise steps.SuiteError("the shared identity: refused")
+        written.append(files)
+
+    def change(path: str, text: str, _why: str) -> None:
+        if breaks == "deploy repo":
+            raise DeployRepoError("refused")
+        changed[path] = text
+
+    monkeypatch.setattr(pods, "write_secret", write_secret)
+    args = types.SimpleNamespace(
+        kubectl=" ".join(KUBE), allow=[SENDER], keep=False, tunnel_pods=2
     )
-    suite = object.__new__(run.Suite)
-    suite.kube, suite.pod, suite.clients = KUBE, "dfe-culvert-0", ["wireguard-b"]
-    suite.args = types.SimpleNamespace(tunnel_pods=2)
-    suite.repo = types.SimpleNamespace(
-        original=lambda _path: None,
-        change=lambda path, text, _why: changed.update({path: text}),
+    repo = types.SimpleNamespace(
+        original=lambda _path: None, change=change, restore=lambda: (True, ["restored"])
     )
+    suite = run.Suite(args, repo, None)
+    suite.pod, suite.clients = "dfe-culvert-0", ["wireguard-b"]
     names = {
         "gone-a": hub.WIREGUARD,
         "kept-c": hub.WIREGUARD,
@@ -613,16 +783,53 @@ def test_the_revoked_leave_the_secret_and_the_kept_stay(
         "vpn-c": hub.OPENVPN,
     }
 
-    _, after = suite.share(names)
-
+    if breaks == "deploy repo":
+        with pytest.raises(DeployRepoError):
+            suite.share(names)
+    else:
+        _, after = suite.share(names)
+        assert after[pods.CRL] == "CRL ['gone-a', 'vpn-a']"
+        assert "KEYA=" not in after[pods.PEERS]
+        assert "KEYC=" in after[pods.PEERS]
+        assert _yaml(changed[overlay.TUNNEL])["keda"]["enabled"] is True
     (before,) = written
     assert before[pods.CRL] == "CRL []"
-    assert after[pods.CRL] == "CRL ['vpn-a']"
     assert "KEYA=" in before[pods.PEERS]
-    assert "KEYA=" not in after[pods.PEERS]
-    assert "KEYC=" in after[pods.PEERS]
-    assert suite.clients == []
-    assert _yaml(changed[overlay.TUNNEL])["keda"]["enabled"] is True
+
+    suite.close()
+    # The one pod's claim outlives it where the namespace does.
+    assert sorted(revoked) == sorted([*names, "wireguard-b"])
+    failed = [one.slug for one in suite.results if one.status != "done"]
+    assert failed == ([] if held else ["clients"])
+    if held:
+        last = written[-1]
+        assert last[pods.CRL] == f"CRL {revoked}"
+        assert not [peer for peer in names if peer in last[pods.PEERS]]
+        # culvert keeps its last good list over an empty file.
+        assert last[pods.PEERS].startswith("#")
+
+
+def test_a_client_that_was_never_shared_is_revoked_on_its_own_pod(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    revoked: list[str] = []
+
+    def issue(_kube: list[str], _pod: str, name: str, _protocol: str) -> str:
+        if name == "second":
+            raise steps.SuiteError("generate-client: refused")
+        return "a client file"
+
+    monkeypatch.setattr(steps, "issue_client", issue)
+    monkeypatch.setattr(steps, "in_pod", lambda *argv: revoked.append(argv[-1]) or "")
+    monkeypatch.setattr(run.hub, "sweep", lambda _run_id: None)
+    monkeypatch.setattr(run.Suite, "nudge", lambda _self: None)
+    args = types.SimpleNamespace(kubectl="kubectl", keep=False, tunnel_pods=2)
+    repo = types.SimpleNamespace(restore=lambda: (True, ["restored"]))
+    suite = run.Suite(args, repo, None)
+    with pytest.raises(steps.SuiteError, match="refused"):
+        suite.share({"first": hub.OPENVPN, "second": hub.OPENVPN})
+    suite.close()
+    assert "first" in revoked
 
 
 def test_expected_fail_a_deployments_own_tunnel_keeps_its_identity() -> None:
@@ -658,8 +865,12 @@ def test_expected_fail_a_run_with_no_senders_named_is_refused(
 ) -> None:
     for name in (dfeops.INGEST_ALLOW_VAR, dfeops.INGEST_ALLOW_ONE_VAR):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(dfeops, "_checkout_gate", lambda *_args: 0)
-    argv = ["acceptance", "--suite", "edgestream", "--repo", str(SCRIPTS)]
-    args = dfeops.build_parser().parse_args(argv)
+    # On a host with no dfe-engine checkout, which every other suite needs.
+    monkeypatch.setattr(dfeops, "_sibling_repo", lambda _name, _variable: None)
+    parser = dfeops.build_parser()
+    args = parser.parse_args(["acceptance", "--suite", "edgestream"])
     assert dfeops.cmd_acceptance(args) == 1
     assert "edgestream suite cannot run" in capsys.readouterr().err
+    args = parser.parse_args(["acceptance", "--suite", "source"])
+    assert dfeops.cmd_acceptance(args) == 2
+    assert "set DFE_ENGINE_REPO" in capsys.readouterr().err

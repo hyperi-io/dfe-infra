@@ -44,7 +44,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import capacity
-from kubectl_cli import run_kubectl
+from kubectl_cli import kubectl_prefix, run_kubectl
 
 # Karpenter, the load balancer controller and CoreDNS run here, outside the deploy's namespaces.
 ALWAYS_READ = ("kube-system",)
@@ -385,6 +385,9 @@ def nodeclass_lines(classes: list[dict]) -> list[str]:
     lines = []
     for node_class in classes:
         failing = _failing_conditions(node_class)
+        conditions = _status(node_class).get("conditions") or []
+        if not failing and "Ready" not in {c.get("type") for c in conditions}:
+            failing = ["no Ready condition: Karpenter has not reconciled it"]
         lines.append(
             f"ec2nodeclass {_meta(node_class).get('name')} {'not ready' if failing else 'ready'}"
         )
@@ -464,16 +467,6 @@ def application_lines(apps: list[dict]) -> list[str]:
 
 
 # --- reading the cluster ----------------------------------------------------------
-
-
-def kubectl_prefix(args: argparse.Namespace) -> list[str]:
-    """The `--kubeconfig` and `--context` flags `args` names, ahead of every kubectl verb."""
-    prefix = []
-    if args.kubeconfig:
-        prefix += ["--kubeconfig", args.kubeconfig]
-    if args.context:
-        prefix += ["--context", args.context]
-    return prefix
 
 
 def _last_line(text: str) -> str:

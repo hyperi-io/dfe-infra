@@ -79,10 +79,8 @@ _ENV_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
     (("k8s", "storage_class"), "DFE_STORAGE_CLASS"),
     (("k8s", "repo_url"), "DFE_REPO_URL"),
     (("k8s", "target_revision"), "DFE_TARGET_REVISION"),
-    (("k8s", "workload_identity_annotations"), "DFE_WORKLOAD_IDENTITY_ANNOTATIONS"),
     (("endpoints", "clickhouse_host"), "DFE_CLICKHOUSE_HOST"),
     (("endpoints", "kafka_bootstrap"), "DFE_KAFKA_BOOTSTRAP"),
-    (("endpoints", "otel_endpoint"), "DFE_OTEL_ENDPOINT"),
     (("endpoints", "vault_addr"), "DFE_VAULT_ADDR"),
     (("retention", "default_ttl_days"), "DFE_CLICKHOUSE_DEFAULT_TTL_DAYS"),
     # Which store body bootstrap renders, and which variables it then demands:
@@ -133,13 +131,21 @@ def _node(dial: dict[str, object], path: tuple[str, ...]) -> dict[str, object]:
     return node if isinstance(node, dict) else {}
 
 
+WEBHOOK_AT = ("notifications", "webhook_ref")
+
+
 def _env_updates(dial: dict[str, object]) -> dict[str, str]:
-    """Map the dial's k8s fields to the DFE_* keys they set (empty skipped)."""
+    """Map the dial's k8s fields to the DFE_* keys they set (empty skipped).
+
+    Blanking the webhook in the dial blanks its key, because empty is how it is turned off.
+    """
     updates: dict[str, str] = {}
     for path, env_key in _ENV_MAP:
         value = _scalar(dial, path)
         if value is not None:
             updates[env_key] = value
+        elif path == WEBHOOK_AT and at(dial, path) is not None:
+            updates[env_key] = ""
     return updates
 
 
@@ -328,7 +334,8 @@ def _ingest_doors(dial: dict[str, object]) -> tuple[str, ...]:
         or _values_ingest_door(_text(dial, ("k8s", "cloud")))
         or "loadbalancer"
     )
-    named = split_list(value.strip().removeprefix("[").removesuffix("]"))
+    items = split_list(value.strip().removeprefix("[").removesuffix("]"))
+    named = [item.strip("\"'") for item in items]
     unknown = [door for door in named if door not in INGEST_DOORS]
     if unknown or not named:
         raise DialError(
@@ -2025,8 +2032,8 @@ def _tags(dial: dict[str, object], cloud: str) -> dict[str, str]:
 
 
 def _notification_refusals(dial: dict[str, object]) -> None:
-    """Refuse a webhook no store can hold, and a production deployment that names none."""
-    ref = _scalar(dial, ("notifications", "webhook_ref"))
+    """Refuse a webhook no store can hold and a production deployment that names none."""
+    ref = _scalar(dial, WEBHOOK_AT)
     stored = _scalar(dial, ("secrets", "backend")) != "none"
     if ref and not stored:
         raise DialError(
@@ -2035,9 +2042,9 @@ def _notification_refusals(dial: dict[str, object]) -> None:
         )
     if stored and not ref and _scalar(dial, ("tags", "environment")) == "prod":
         raise DialError(
-            "tags.environment is prod and notifications.webhook_ref is empty -- name the "
-            "secrets-store path of a webhook URL, or an app that breaks after a deploy "
-            "tells nobody"
+            "tags.environment is prod and notifications.webhook_ref is empty, so an app that "
+            "breaks after a deploy tells nobody -- name the secrets-store path of a webhook "
+            "URL, or set secrets.backend none where the deployment runs no store"
         )
 
 
@@ -2118,7 +2125,6 @@ def _tofu_vars(dial: dict[str, object]) -> tuple[str, dict[str, object]]:
         "endpoints": {
             "clickhouse_host": _clickhouse_host(dial),
             "kafka_bootstrap": _text(dial, ("endpoints", "kafka_bootstrap")),
-            "otel_endpoint": _text(dial, ("endpoints", "otel_endpoint")),
         },
         "repo_url": _required(dial, ("k8s", "repo_url")),
         "target_revision": _required(dial, ("k8s", "target_revision")),

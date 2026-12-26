@@ -173,7 +173,8 @@ if ! kubectl -n "$NS_HYPERDX" get deploy "$HYPERDX_DEPLOY" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Over TLS the name has to be one the certificate has, and 127.0.0.1 isn't.
+# On plain HTTP the frontend binds IPv4 alone and localhost can resolve to ::1. Over TLS the name has to be one the
+# certificate has and 127.0.0.1 isn't.
 HDX_URL="http://127.0.0.1:${HYPERDX_PORT}"
 if [ -n "$(hdx_env HYPERDX_TLS_CERT_PATH)" ]; then
   HDX_URL="https://localhost:${HYPERDX_PORT}"
@@ -234,7 +235,7 @@ else
         "printf '%s' \"\$TOKEN\" | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
       check "HyperDX refuses a token it did not issue and the engine did not sign" \
         "! printf '%s' 'not.a.jwt' | hdx_probe_bearer '${HDX_URL}/api/me' | grep -q '\"email\"'"
-      # The engine logs a failed HyperDX call and carries on, so nothing else shows one.
+      # The engine logs a failed HyperDX call and carries on so nothing else shows one.
       if [ -n "$JWKS_URL" ]; then
         ENGINE_ORIGIN="$(printf '%s' "$JWKS_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
         check "${ENGINE_DEPLOY} reads its sources back from HyperDX's API" \
@@ -334,7 +335,7 @@ if [ "${DFE_EMBED_BROWSER_TEST:-0}" = "1" ]; then
   echo "--- browser embed proof (DFE_EMBED_BROWSER_TEST=1) ---"
   if python3 "${SCRIPT_DIR}/../scripts/verify_embed.py" \
        --dfeui "${DFE_UI_URL:-http://localhost:3000}" \
-       --hyperdx "${DFE_HYPERDX_URL:-http://localhost:8080}"; then
+       --hyperdx "${DFE_HYPERDX_URL:-https://localhost:8080}"; then
     echo "  [PASS] browser embed proof"; PASS=$((PASS+1))
   else
     echo "  [FAIL] browser embed proof"; FAIL=$((FAIL+1))

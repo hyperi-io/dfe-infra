@@ -507,11 +507,20 @@ STAGED_PATHS = (
 )
 
 
-def _stage(deploy: Path) -> tuple[bool, str]:
+def _stage(
+    deploy: Path, backup_marker: str = DEFAULT_BACKUP_MARKER
+) -> tuple[bool, str]:
+    """Stage the upgrade paths but never the backup marker, which speaks for one upgrade."""
     present = [p for p in STAGED_PATHS if (deploy / p).exists()]
     result = _git(deploy, "add", *present)
     if result.returncode != 0:
         return False, _last_line(result.stderr) or "git add failed"
+    if (deploy / backup_marker).resolve().is_relative_to(deploy.resolve()):
+        unstaged = _git(
+            deploy, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", backup_marker
+        )
+        if unstaged.returncode != 0:
+            return False, _last_line(unstaged.stderr) or "git rm --cached failed"
     return True, " ".join(present)
 
 
@@ -1077,7 +1086,7 @@ def _source_revisions(app: dict) -> list[str]:
     ]
 
 
-# In-repo charts --accept-unhealthy takes. Each moves with the release, and Redpanda's brokers keep every other app here waiting.
+# In-repo charts --accept-unhealthy takes. Each moves with the release and Redpanda's brokers keep every other app here waiting.
 _RELEASE_CHARTS = frozenset({"helm/charts/kafbat", "helm/charts/otel-collector"})
 _KAFKA_CHART = "helm/charts/kafka"
 
@@ -1914,9 +1923,7 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
     exposure.groups.ingest, whose cloud default renders no load balancer or
     carries HTTP alone, so a deploy repo that set neither key moves its door on
     upgrade without an error. An explicit block in infra/common.yaml, even
-    `allow: []`, is the operator's decision and passes. The block is read in
-    block style, or as a flow mapping on the `ingest:` line; any other spelling
-    reads as unset, which refuses. A stack name dfe-stack cannot order counts as
+    `allow: []`, is the operator's decision and passes. A stack name dfe-stack cannot order counts as
     crossing the cutover, so it refuses rather than passes.
 
     Args:
@@ -1940,12 +1947,11 @@ def check_ingest_door(deploy: Path, from_stack: str, to_stack: str) -> tuple[boo
             True,
             f"{to_stack} predates {INGEST_GROUP_STACK}, so the receiver's door does not move",
         )
-    overlay = deploy / COMMON_OVERLAY
-    keys = (
-        yaml_subset.keys_under(overlay.read_text(encoding="utf-8"), INGEST_GROUP_PATH)
-        if overlay.is_file()
-        else []
-    )
+    keys = [
+        key
+        for _name, text in _read_layers(deploy, (deploy / COMMON_OVERLAY,))
+        for key in yaml_subset.keys_under(text, INGEST_GROUP_PATH)
+    ]
     if keys:
         return (
             True,
@@ -2015,15 +2021,22 @@ def _read_layers(root: Path, paths: tuple[Path, ...]) -> list[tuple[str, str]]:
     """(path under `root`, body) of each values file present, in layering order.
 
     A missing file is skipped, as the appsets' ignoreMissingValueFiles skips it.
+
+    Raises:
+        yaml_subset.YamlSubsetError: A file is not YAML.
     """
     layers: list[tuple[str, str]] = []
     for path in paths:
+        name = path.relative_to(root).as_posix()
         try:
-            layers.append(
-                (path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
-            )
+            text = path.read_text(encoding="utf-8")
         except OSError:
             continue
+        try:
+            yaml_subset.load_values(text)
+        except yaml_subset.YamlSubsetError as exc:
+            raise yaml_subset.YamlSubsetError(f"{name} is {exc}") from exc
+        layers.append((name, text))
     return layers
 
 
@@ -2120,19 +2133,9 @@ def read_self_ranges(kubeconfig: str | None, namespace: str) -> str:
 
 
 def _lists_an_entry(text: str, path: tuple[str, ...]) -> bool:
-    """Whether the list a values file sets at `path` holds an entry.
-
-    A spelling this cannot read counts as holding one, so the refusal still names its overlay.
-    """
-    dotted = ".".join(path)
-    inline = values_migration.value_of(text, dotted)
-    if inline is not None:
-        # A flow list opened here and closed on a later line reads back as a bare "[".
-        if inline.strip().startswith("[") and not inline.strip().endswith("]"):
-            return True
-        return inline.strip("[] \t") not in ("", "~", "null", "Null", "NULL")
-    items = values_migration.list_items(text, dotted)
-    return items is None or bool(items)
+    """Whether the list a values file sets at `path` holds an entry."""
+    listed = yaml_subset.at(yaml_subset.load_values(text), path)
+    return bool(listed) and listed not in ("~", "null", "Null", "NULL")
 
 
 def _self_range_reach(
@@ -2375,7 +2378,11 @@ def low_tls_floors(deploy: Path, dial: str | None) -> list[str]:
 def render_tls_floors(deploy: Path, dial: str | None) -> str:
     """The plan's section on edge TLS minimums, with what to do about a low one."""
     heading = "## edge TLS minimum\n\n"
-    unread = "" if dial else "deployment.yaml not read: no --dial given\n"
+    unread = ""
+    if not dial:
+        unread = "deployment.yaml not read: no --dial given\n"
+    elif not Path(dial).is_file():
+        unread = f"[WARN] {dial} not read: there is no such file\n"
     low = low_tls_floors(deploy, dial)
     if not low:
         return f"{heading}nothing sets one below the gateway chart's default\n{unread}"
@@ -3765,11 +3772,11 @@ def release_storage_class_ownership(kubeconfig: str | None) -> tuple[bool, str]:
     Returns:
         (True, what was released), or (False, why a claim could not be read or patched).
     """
-    listed = _kubectl(kubeconfig, "get", "pvc", "-A", "-o", "json")
-    if listed.returncode != 0:
-        return False, f"could not list PVCs: {_last_line(listed.stderr)}"
+    rc, listed, err = _kubectl_json(kubeconfig, "get", "pvc", "-A")
+    if rc != 0:
+        return False, f"could not list PVCs: {_last_line(err)}"
     released = []
-    for claim in json.loads(listed.stdout or "{}").get("items") or []:
+    for claim in listed.get("items") or []:
         meta = claim.get("metadata") or {}
         for index, entry in enumerate(meta.get("managedFields") or []):
             spec = (entry.get("fieldsV1") or {}).get("f:spec") or {}
@@ -4766,7 +4773,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             print(f"dfe-ops upgrade apply: REFUSED -- {err}", file=sys.stderr)
             return EXIT_BLOCKED
         if not retarget:
-            # The cluster already renders TO, so nothing left to replace excuses an app.
+            # The cluster already renders TO so nothing left to replace excuses an app.
             accept_unhealthy = ()
         print(f"  target_revision: {retarget_why}", file=sys.stderr)
         print(f"  kafka holds: {hold_why}", file=sys.stderr)
@@ -4965,7 +4972,7 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         emit(f"git -C {deploy} add {' '.join(STAGED_PATHS)} (those present)")
         emit(f"git -C {deploy} commit -m {message!r}")
         if not args.dry_run:
-            added, detail = _stage(deploy)
+            added, detail = _stage(deploy, args.backup_marker)
             if not added:
                 return _stage_failed(
                     from_name, stage_index, f"git add failed: {detail}", stage_moves
@@ -5220,6 +5227,13 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         return EXIT_OK
     if bootstrap_pending:
         return _report_bootstrap_pending(bootstrap_pending, from_name, to_name)
+    marker = deploy / args.backup_marker
+    if marker.is_file():
+        marker.unlink()
+        print(
+            f"  removed {marker}: the next one-way upgrade needs a backup of its own",
+            file=sys.stderr,
+        )
     print(
         f"\ndfe-ops upgrade apply OK: {from_name} -> {to_name} ({len(walk)} stage(s))",
         file=sys.stderr,

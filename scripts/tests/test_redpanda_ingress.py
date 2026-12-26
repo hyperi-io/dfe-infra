@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 #  Project:      dfe-infra
 #  File:         test_redpanda_ingress.py
-#  Purpose:      Prove who reaches the Redpanda operator's brokers, and on which port.
+#  Purpose:      Prove who reaches the Redpanda operator's brokers and on which port.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -29,6 +29,8 @@ BROKER = {
 }
 STRIMZI_BROKER = {"app.kubernetes.io/name": "kafka", "strimzi.io/kind": "Kafka"}
 KAFKA, ADMIN, RPC = 9093, 9644, 33145
+# The schema registry and the HTTP proxy, which the brokers bind and nothing calls, and a port nothing binds.
+UNUSED = (8081, 8082, 12345)
 
 
 def admits(
@@ -83,7 +85,9 @@ def admits(
 def test_each_source_reaches_only_its_own_broker_ports(
     namespace: str, labels: dict[str, str] | None, ports: set[int]
 ) -> None:
-    reached = {p for p in (KAFKA, ADMIN, RPC) if admits(BROKER, p, namespace, labels)}
+    reached = {
+        p for p in (KAFKA, ADMIN, RPC, *UNUSED) if admits(BROKER, p, namespace, labels)
+    }
     assert reached == ports
 
 

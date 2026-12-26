@@ -64,9 +64,6 @@ PROFILES = ("slim", "single", "scale", "mesh")
 CLOUDS = ("local", "aws")
 MATRIX = [(c, p, k) for c in COMPONENTS for p in PROFILES for k in CLOUDS]
 
-# The appset a component's Application comes from, where it is not layer2-apps.yaml.
-APPSETS: dict[str, Path] = {"culvert": Path("argocd/appsets/layer2-edge.yaml")}
-
 # The instance values a deployer has to write before a component renders at all, per
 # cloud. culvert reads local.yaml's receiver `listeners` unless it restates its own,
 # and edge-aws.yaml's external PKI needs its Secret named.
@@ -201,12 +198,10 @@ POD_DEFAULTS = {
 
 @contextlib.contextmanager
 def _cell_options(service: str, cloud: str, scenario: str) -> Iterator[dict]:
-    """The render options a cell takes: its facts, appset and deploy repo."""
+    """The render options a cell takes: its facts and deploy repo."""
     shape = SCENARIOS.get(scenario, {"facts": {}, "infra": None})
     instance = INSTANCE.get(service, {}).get(cloud)
     options: dict = dict(shape["facts"])
-    if service in APPSETS:
-        options["appset"] = APPSETS[service]
     if shape["infra"] is None and instance is None:
         yield options
         return

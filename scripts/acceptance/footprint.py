@@ -38,10 +38,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+
+import kubectl_cli
 
 from acceptance.onboarding import wizard
 from acceptance.source import beats
@@ -85,25 +86,11 @@ def kubectl_json(kube: list[str], *argv: str) -> dict:
     Raises:
         FootprintError: kubectl failed or printed something that is not JSON.
     """
-    done = subprocess.run(
-        [*kube, *argv, "-o", "json"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if done.returncode != 0:
-        first = (done.stderr or "").strip().splitlines()
-        raise FootprintError(
-            f"kubectl {' '.join(argv)} failed: {first[0] if first else done.returncode}"
-        )
-    try:
-        return json.loads(done.stdout)
-    except json.JSONDecodeError as exc:
-        raise FootprintError(
-            f"kubectl {' '.join(argv)} printed unparseable output: {exc}"
-        ) from exc
+    rc, document, error = kubectl_cli.kubectl_json(kube, *argv)
+    if rc != 0:
+        first = error.splitlines()[0] if error else rc
+        raise FootprintError(f"kubectl {' '.join(argv)} failed: {first}")
+    return document
 
 
 def _items(document: dict) -> list[dict]:

@@ -1255,8 +1255,7 @@ def run_preflight(
 def deploy_tools(provider: str, env: Mapping[str, str]) -> tuple[bool, str]:
     """Whether bootstrap/check_tools.py finds every tool on `env`'s PATH, and what it said.
 
-    It runs as a child with the environment the run's own children get, so it
-    searches the PATH bootstrap.sh and destroy.sh will.
+    It runs on the python3 and the PATH that bootstrap.sh and destroy.sh will use.
 
     Args:
         provider: The run's cloud, which adds its own CLI to the list.
@@ -1266,9 +1265,12 @@ def deploy_tools(provider: str, env: Mapping[str, str]) -> tuple[bool, str]:
         (True, the tools found) when every one is there, else (False, each
         missing tool with what needs it).
     """
+    python = shutil.which("python3", path=env.get("PATH"))
+    if python is None:
+        return False, "python3 is not on PATH. Install it on this machine before a run"
     try:
         done = subprocess.run(
-            [sys.executable, str(CHECK_TOOLS), "--cloud", provider],
+            [python, str(CHECK_TOOLS), "--cloud", provider],
             env=dict(env),
             capture_output=True,
             text=True,
@@ -1327,7 +1329,7 @@ def _run_resource_checks(
         report.add("(c) expired run resources", True, "none in this region")
 
     # (d) no other run that shares a name with this one is still up, since the apply would stop on AlreadyExists
-    # after paying for part of a deployment. A run tag with no readable expiry is never swept, so it counts here.
+    # after paying for part of a deployment. A run tag with no readable expiry is never swept so it counts here.
     live = [
         (
             r,
@@ -1377,7 +1379,7 @@ def _run_resource_checks(
 def _runs_apart(
     config: GuardConfig, guard, records: list[str]
 ) -> tuple[list[str], set[str]]:
-    """Why each unfinished run holds this one up, and the ids of those that share no name with it.
+    """Why each unfinished run holds this one up and the ids of those that share no name with it.
 
     A record that cannot be read or trusted says nothing about its run's names, so
     it holds this one up.
@@ -1743,6 +1745,8 @@ class Teardown:
                         "--force",
                         "--from-terraform",
                         str(self.config.tf_dir),
+                        "--with-tunnel",
+                        "--cluster-goes-next",
                     ],
                     env=env,
                     new_session=True,
@@ -2110,11 +2114,23 @@ def cmd_cloud_cycle(args: argparse.Namespace) -> int:
     )
     child_env = run_env(config, **probe_source)
     returncode = 1
+    # Outside the teardown, which would remove the overlay of the run that holds this root.
+    try:
+        private_file.write_private(
+            config.tf_dir / OVERLAY_NAME,
+            json.dumps(overlay, indent=2) + "\n",
+            exclusive=True,
+        )
+    except FileExistsError:
+        print(
+            f"cloud-cycle refused: {config.tf_dir / OVERLAY_NAME} exists, so another run is using this "
+            "checkout or a failed one left it. Start a second run from its own checkout. Delete the file "
+            "only once that run's resources are destroyed.",
+            file=sys.stderr,
+        )
+        return 2
     try:
         with teardown_on_exit(teardown):
-            private_file.write_private(
-                config.tf_dir / OVERLAY_NAME, json.dumps(overlay, indent=2) + "\n"
-            )
             guard.put_record(
                 config.state_bucket, config.state_region, record_key, json.dumps(record)
             )

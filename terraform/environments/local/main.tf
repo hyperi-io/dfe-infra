@@ -59,23 +59,3 @@ module "iam" {
 
   depends_on = [module.secrets]
 }
-
-# An OpenBao deployment applied before the store became optional keeps its objects,
-# the KV mount above all, which prevent_destroy would otherwise refuse to replace.
-moved {
-  from = module.secrets
-  to   = module.secrets[0]
-}
-
-moved {
-  from = module.iam
-  to   = module.iam[0]
-}
-
-module "storage" {
-  source = "../../modules/tf-storage"
-
-  cloud          = local.cloud
-  nfs_server     = var.nfs_server
-  minio_endpoint = var.minio_endpoint
-}

@@ -31,7 +31,8 @@
 #                                history, not live churn, whatever the count.
 #         READINESS_WATCH_NS  -- space-separated namespace globs the gate judges
 #                                (default: the namespaces destroy.sh removes,
-#                                which is what this deploy creates).
+#                                which is what this deploy creates and culvert
+#                                when the edge module is on).
 #         READINESS_ADMIN_UI_WAIT (default 120s) -- how long an admin UI that
 #                                loops or 5xxs through the gateway is re-probed.
 #         DFE_PROBE_SOURCE    -- the address the gateway sees this machine as;
@@ -54,6 +55,16 @@ DEV_POSTURES="dev development local test ci"
 # tigera-operator, longhorn-system and metallb-system.
 WATCH_NS="${READINESS_WATCH_NS:-argocd cert-manager external-secrets envoy-gateway-system keda strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links dfe-*}"
 [ -n "$DFE_NS" ] && WATCH_NS="$WATCH_NS $DFE_NS"
+
+# Beside the default list, because the fleet tunnel comes with the edge module alone and a teardown keeps
+# its namespace. An unreadable label judges it as well: with no tunnel there is nothing in it to judge.
+watch_the_tunnel() {
+  local edge
+  [ -n "${READINESS_WATCH_NS:-}" ] && return 0
+  if ! edge="$(kubectl -n argocd get secret dfe-cluster -o jsonpath='{.metadata.labels.dfe\.hyperi\.io/edge}' 2>/dev/null)" || [ "$edge" = "true" ]; then
+    WATCH_NS="$WATCH_NS culvert"
+  fi
+}
 
 # Every DFE_NS-scoped check below would otherwise drop out of the run in silence.
 announce_narrowing() {
@@ -171,47 +182,16 @@ check_admin_uis() {
   fi
 }
 
-# Every app pod runs the APP_ENV its deployment's env derives, so a production
-# deploy really runs scalo's production refusals. `dfe-ops app-env` owns the verdicts.
-check_app_env() {
+# Run the dfe-ops check ${1}, failing the gate with ${2}. dfe-ops owns the verdicts.
+check_dfe_ops() {
   local repo_root
   if [[ -z "${DFE_NS}" ]]; then
-    echo "  [skip] APP_ENV check: no DFE_NS"
+    echo "  [skip] ${1} check: no DFE_NS"
     return 0
   fi
   repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-  if ! python3 "${repo_root}/scripts/dfe-ops" app-env --namespace "${DFE_NS}" 2>&1; then
-    echo "=== READINESS GATE FAILED: an app pod does not run the posture the deployment names"
-    return 1
-  fi
-}
-
-# dfe-engine stays Ready with its Kubernetes API calls failing, and a revoked ingest
-# token then keeps working. `dfe-ops engine-kube-api` owns the verdicts.
-check_engine_kube_api() {
-  local repo_root
-  if [[ -z "${DFE_NS}" ]]; then
-    echo "  [skip] engine Kubernetes API check: no DFE_NS"
-    return 0
-  fi
-  repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-  if ! python3 "${repo_root}/scripts/dfe-ops" engine-kube-api --namespace "${DFE_NS}" 2>&1; then
-    echo "=== READINESS GATE FAILED: dfe-engine cannot use the Kubernetes API"
-    return 1
-  fi
-}
-
-# Past 1 MiB the API server refuses an app's ConfigMap and the app keeps its old
-# config. `dfe-ops config-size` fails at half that.
-check_config_size() {
-  local repo_root
-  if [[ -z "${DFE_NS}" ]]; then
-    echo "  [skip] ConfigMap size check: no DFE_NS"
-    return 0
-  fi
-  repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-  if ! python3 "${repo_root}/scripts/dfe-ops" config-size --namespace "${DFE_NS}" 2>&1; then
-    echo "=== READINESS GATE FAILED: an app's ConfigMap is over half the size Kubernetes takes"
+  if ! python3 "${repo_root}/scripts/dfe-ops" "$1" --namespace "${DFE_NS}" 2>&1; then
+    echo "=== READINESS GATE FAILED: $2"
     return 1
   fi
 }
@@ -328,6 +308,7 @@ refresh_comparison_errors() {
 }
 
 echo "=== DFE deploy readiness gate (waiting up to ${TIMEOUT}s for convergence) ==="
+watch_the_tunnel
 announce_narrowing
 SECONDS=0
 while :; do
@@ -337,9 +318,12 @@ while :; do
     # Ready is not the same as safe: a healthy stack on the shipped admin
     # password is open, so the credential verdict decides the exit code too.
     check_default_credentials || exit 1
-    check_app_env || exit 1
-    check_engine_kube_api || exit 1
-    check_config_size || exit 1
+    # So a production deploy really runs scalo's production refusals.
+    check_dfe_ops app-env "an app pod does not run the posture the deployment names" || exit 1
+    # dfe-engine stays Ready with its Kubernetes API calls failing and a revoked ingest token keeps working.
+    check_dfe_ops engine-kube-api "dfe-engine cannot use the Kubernetes API" || exit 1
+    # Past 1 MiB the API server refuses an app's ConfigMap and the app keeps its old config.
+    check_dfe_ops config-size "an app's ConfigMap is over half the size Kubernetes takes" || exit 1
     check_admin_uis || exit 1
     report_issuer_mode
     report_otel_ingress

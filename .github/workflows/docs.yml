@@ -51,6 +51,7 @@ jobs:
         id: tag
         env:
           EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           current="$(sed -n 's/^current: "\([^"]*\)".*/\1/p' versions.yaml)"
           test -n "$current"
@@ -64,7 +65,12 @@ jobs:
               # git's own code for no matching ref.
               2)
                 build=false
-                echo "::notice::$current has no tag yet, so the run after Stack Release deploys this commit"
+                git fetch --quiet --depth 1 origin "$BEFORE"
+                if git show "$BEFORE:versions.yaml" | grep -qxF "$(grep -m 1 '^current: ' versions.yaml)"; then
+                  echo "::warning::$current has no tag, so nothing deploys until a Stack Release run cuts it"
+                else
+                  echo "::notice::$current has no tag yet, so the run after Stack Release deploys this commit"
+                fi
                 ;;
               *) exit "$found" ;;
             esac

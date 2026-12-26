@@ -1183,7 +1183,7 @@ def test_the_ui_pushes_otlp_to_the_http_port() -> None:
 
 
 def test_every_engine_workload_pushes_otlp_to_the_http_port() -> None:
-    """scalo-py's TLS exporters are HTTP alone, so the engine and the two beside it use 4318."""
+    """scalo-py's TLS exporters are HTTP alone so the engine and the two beside it use 4318."""
     override = "https://otlp.example.com"
     for overlay, wanted in (
         (None, "http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"),

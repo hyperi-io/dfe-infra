@@ -425,7 +425,6 @@ variable "endpoints" {
   type = object({
     clickhouse_host = string
     kafka_bootstrap = string
-    otel_endpoint   = string
   })
 }
 
@@ -511,6 +510,11 @@ variable "tags" {
       lookup(var.tags, k, "") != ""
     ])
     error_message = "tags must carry service-name, service-namespace, environment, owner, cost-center, lifecycle and iac-source, each non-empty."
+  }
+
+  validation {
+    condition     = contains(["ephemeral", "persistent", ""], lookup(var.tags, "lifecycle", ""))
+    error_message = "tags.lifecycle must be ephemeral or persistent, because it decides what a destroy keeps."
   }
 }
 

@@ -9,7 +9,6 @@ mock_provider "random" {}
 variables {
   domain     = "dfe.example.com"
   profile    = "slim"
-  nfs_server = "storage.example.com"
   repo_url   = "https://git.example.invalid/dfe-infra.git"
   vault_addr = "https://bao.example.com:8200"
 }
@@ -30,11 +29,6 @@ run "an_address_selects_openbao" {
   assert {
     condition     = output.DFE_VAULT_ADDR == "https://bao.example.com:8200"
     error_message = "bootstrap gets the address ESO dials"
-  }
-
-  assert {
-    condition     = output.DFE_WORKLOAD_IDENTITY_ANNOTATIONS == jsonencode(module.iam[0].workload_identity_annotations)
-    error_message = "openbao keeps tf-iam's per-service annotations"
   }
 }
 

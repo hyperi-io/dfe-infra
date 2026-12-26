@@ -47,7 +47,7 @@ ELSEWHERE = "http://otlp.example.com:4317"
 def test_an_app_trusts_the_in_cluster_ca_only_where_it_dials_our_collector(
     app: str, infra: dict | None, endpoint: str, trusts: bool
 ) -> None:
-    """scalo rejects a tls section beside an http:// endpoint, so the two move together."""
+    """scalo rejects a tls section beside an http:// endpoint so the two move together."""
     cell = ("single", "local")
     docs = render_app(app, *cell, infra=infra) if infra else golden(app, *cell)
     env = effective_env(docs, f"Deployment/{app}")
@@ -100,9 +100,109 @@ def test_the_collector_serves_a_certificate_its_agents_verify() -> None:
     assert gnmic["tls"] == {"ca-file": "/etc/otel-tls/ca.crt"}
 
 
+FLAVOUR = "clusterTelemetry.providerLogs"
+SENDERS = {
+    "aws": (
+        f"{FLAVOUR}.flavour=aws",
+        f"{FLAVOUR}.aws.region=us-west-2",
+        f"{FLAVOUR}.aws.eksAuditLogGroup=/aws/eks/example/cluster",
+    ),
+    "rancher": (f"{FLAVOUR}.flavour=rancher",),
+}
+
+
+@pytest.mark.parametrize("flavour", sorted(SENDERS))
+def test_every_pod_mounts_the_ca_its_config_names(flavour: str) -> None:
+    """The gateway, the node agent, gnmic and the provider's own log reader."""
+    docs = _collector(*SENDERS[flavour])
+    configs = {
+        d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap"
+    }
+    (cert,) = [d for d in docs if d["kind"] == "Certificate"]
+    named = {}
+    for doc in docs:
+        if doc["kind"] not in ("Deployment", "DaemonSet"):
+            continue
+        pod = doc["spec"]["template"]["spec"]
+        text = json.dumps(
+            [
+                configs[v["configMap"]["name"]]
+                for v in pod["volumes"]
+                if v.get("configMap", {}).get("name") in configs
+            ]
+        )
+        if "/etc/otel-tls/" not in text:
+            continue
+        holding = [
+            v["name"]
+            for v in pod["volumes"]
+            if (v.get("secret") or {}).get("secretName") == cert["spec"]["secretName"]
+        ]
+        mounts = {
+            m["mountPath"]
+            for c in pod["containers"]
+            for m in c["volumeMounts"]
+            if m["name"] in holding
+        }
+        named[doc["metadata"]["name"]] = mounts
+    assert len(named) == 4, sorted(named)
+    assert set(map(frozenset, named.values())) == {frozenset({"/etc/otel-tls"})}, named
+    # An unverified sender would never notice a lost mount.
+    senders = [
+        tree["exporters"]["otlp/gateway"]["tls"]
+        for tree in _configs(docs).values()
+        if "otlp/gateway" in tree.get("exporters", {})
+    ]
+    assert len(senders) == 2, senders
+    assert {tls.get("ca_file") for tls in senders} == {"/etc/otel-tls/ca.crt"}
+
+
 def test_the_switch_off_leaves_no_end_on_tls() -> None:
     docs = _collector("inClusterTls.otlp=false", "inClusterTls.hyperdx=false")
     assert "otel-tls" not in json.dumps(docs)
     assert not [d for d in docs if d["kind"] == "Certificate"]
     agent = _configs(docs)["daemonset-config.yaml"]["exporters"]["otlp/gateway"]
     assert agent["tls"] == {"insecure": True}
+
+
+@pytest.mark.parametrize(
+    ("sets", "insecure"), [((), False), (("exporters.hyperdx.insecure=true",), True)]
+)
+def test_the_hyperdx_exporter_is_plaintext_only_when_asked(
+    sets: tuple[str, ...], insecure: bool
+) -> None:
+    on = ("exporters.hyperdx.enabled=true", "exporters.hyperdx.endpoint=x:4317")
+    gateway = _configs(_collector(*on, *sets))["gateway-config.yaml"]
+    assert gateway["exporters"]["otlp/hyperdx"]["tls"] == {"insecure": insecure}
+
+
+def test_the_agents_dial_the_port_the_gateway_service_serves() -> None:
+    configs = _configs(_collector("gateway.service.grpcPort=14317"))
+    ends = {
+        name: tree["exporters"]["otlp/gateway"]["endpoint"]
+        for name, tree in configs.items()
+        if "otlp/gateway" in tree.get("exporters", {})
+    }
+    assert ends
+    assert {end.rsplit(":", 1)[1] for end in ends.values()} == {"14317"}, ends
+
+
+def test_the_collectors_token_goes_to_https_operator_ports_alone() -> None:
+    gateway = _configs(_collector())["gateway-config.yaml"]
+    jobs = {
+        j["scheme"]: j
+        for j in gateway["receivers"]["prometheus"]["config"]["scrape_configs"]
+        if j["job_name"].startswith("platform-components")
+    }
+    port = "__meta_kubernetes_endpoint_port_name"
+    picks = {
+        scheme: [
+            r["action"]
+            for r in job["relabel_configs"]
+            if r["source_labels"] == [port] and r["regex"] == "https"
+        ]
+        for scheme, job in jobs.items()
+    }
+    assert picks == {"https": ["keep"], "http": ["drop"]}
+    assert "authorization" in jobs["https"]
+    assert "authorization" not in jobs["http"]

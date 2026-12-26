@@ -29,6 +29,8 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from kubectl_cli import kubectl_json, kubectl_text
+
 from acceptance.clients import Datastore, tls_context
 from acceptance.onboarding import wizard
 from acceptance.source import steps as source_steps
@@ -134,17 +136,6 @@ def kubectl(kube: list[str], *argv: str, stdin: str = "") -> tuple[int, str, str
     return done.returncode, done.stdout, done.stderr
 
 
-def kubectl_json(kube: list[str], *argv: str) -> tuple[int, dict, str]:
-    """kubectl ... -o json, parsed; (exit code, document or {}, first stderr line)."""
-    rc, out, err = kubectl(kube, *argv, "-o", "json")
-    if rc != 0:
-        return rc, {}, _first_line(err)
-    try:
-        return 0, json.loads(out), ""
-    except json.JSONDecodeError as exc:
-        return 1, {}, f"unparseable kubectl output: {exc}"
-
-
 # --- the public endpoint ----------------------------------------------------------
 
 
@@ -246,7 +237,7 @@ def wait_endpoint(
         )
         endpoint = public_endpoint(doc) if rc == 0 else None
         if rc != 0:
-            last = f"could not list the receiver's Services: {err}"
+            last = f"could not list the receiver's Services: {_first_line(err)}"
         elif endpoint is None:
             last = f"no LoadBalancer Service labelled {EXPOSURE_SELECTOR} has an address and an http port"
         else:
@@ -503,12 +494,8 @@ def copy_secret(kube: list[str], source_ns: str, target_ns: str, name: str) -> b
     `create`, not `apply`: apply keeps the whole object, data included, in an
     annotation that `kubectl describe` prints.
     """
-    rc, out, _ = kubectl(kube, "-n", source_ns, "get", "secret", name, "-o", "json")
+    rc, original, _ = kubectl_json(kube, "-n", source_ns, "get", "secret", name)
     if rc != 0:
-        return False
-    try:
-        original = json.loads(out)
-    except json.JSONDecodeError:
         return False
     copy = {
         "apiVersion": "v1",
@@ -588,7 +575,7 @@ def _probe(
             "failed",
             f"the probe pod in {probe_ns} ended {phase}{waiting}, so nothing was measured",
         )
-    rc, logs, err = kubectl(kube, "-n", probe_ns, "logs", f"pod/{PROBE_POD}")
+    rc, logs, err = kubectl_text(kube, "-n", probe_ns, "logs", f"pod/{PROBE_POD}")
     if rc != 0:
         return "failed", f"could not read the probe pod's log: {_first_line(err)}"
     return refused_outcome(probe_readings(logs), endpoint, gateway, egress, allow)
@@ -664,7 +651,7 @@ def record_refused(
             results,
             "refused",
             "failed",
-            f"could not read deployment/{receiver_deployment} for the probe's image: {err}",
+            f"could not read deployment/{receiver_deployment} for the probe's image: {_first_line(err)}",
         )
         return
     probe_ns = f"{run_id}-probe"
@@ -917,7 +904,7 @@ def record_hyperdx(
 
 def cluster_facts(kube: list[str]) -> tuple[dict[str, str] | None, str]:
     """The cluster secret's annotations, read without its data; None and why when unreadable."""
-    rc, out, err = kubectl(
+    rc, out, err = kubectl_text(
         kube,
         "-n",
         CLUSTER_SECRET_NAMESPACE,

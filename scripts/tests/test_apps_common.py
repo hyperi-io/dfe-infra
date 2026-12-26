@@ -92,11 +92,11 @@ OTLP_HTTP: dict[str, list[str]] = {
 
 
 def _for(service: str, mode: str, tls: bool) -> str:
-    """The endpoint an app exports to: the collector's HTTP port for an OTLP/HTTP app, plain without otel.tls."""
+    """The endpoint an app exports to: for an OTLP/HTTP app the HTTP port, which DFE's own collector serves in plaintext whatever otel.tls says."""
     endpoint = KNOWN[(mode, tls)]
     if service not in OTLP_HTTP:
         return endpoint
-    if mode == "hyperdx" and not tls:
+    if mode == "hyperdx":
         endpoint = endpoint.replace("https://", "http://")
     return re.sub(r":4317$", ":4318", endpoint)
 
@@ -267,7 +267,11 @@ def _render(
 ) -> list[dict]:
     target = w.Target(service, "slim", cloud, namespace=namespace, env=env)
     inputs = w.Inputs(
-        appset=appset(), chart=chart, deploy_repo=deploy, extras=False, helm=helm()
+        appset=appset(w.appset_for(service)),
+        chart=chart,
+        deploy_repo=deploy,
+        extras=False,
+        helm=helm(),
     )
     return w.render_app(target, inputs).docs
 
@@ -403,16 +407,19 @@ def test_the_thin_chart_exports_each_modes_known_endpoint(
 
 
 @MODE
+@SERVICE
 def test_an_otel_endpoint_override_wins_over_every_mode(
+    service: str,
     mode: str,
     thin_charts: dict[str, Path],
     deploy_for: Callable[[dict], Path],
 ) -> None:
-    override = "https://collector.example.net:4317"
+    http = service in OTLP_HTTP
+    override = f"https://collector.example.net:{4318 if http else 4317}"
     overlay = _overlay(mode, False, endpoint=override)
-    docs = _render(thin_charts["dfe-receiver"], deploy_for(overlay), "dfe-receiver")
+    docs = _render(thin_charts[service], deploy_for(overlay), service)
     assert _env_values(docs, ENDPOINT) == [override]
-    assert _env_values(docs, PROTOCOL) == ["grpc"]
+    assert _env_values(docs, PROTOCOL) == ["http/protobuf" if http else "grpc"]
 
 
 @TLS

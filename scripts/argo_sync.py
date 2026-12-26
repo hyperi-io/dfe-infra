@@ -20,10 +20,11 @@ finished any sync operation, and reports Synced and Healthy.
     ok, detail = argo_sync.settle(["kubectl"], "argocd", timeout=600)
 """
 
-import json
 import subprocess
 import sys
 import time
+
+from kubectl_cli import READ_TIMEOUT, kubectl_json
 
 # Set to "hard", Argo CD compares the Application against its repo now, and the controller removes it afterwards.
 REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
@@ -39,38 +40,30 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr)
 
 
-def _last_line(text: str) -> str:
-    lines = [line for line in text.splitlines() if line.strip()]
+def last_line(text: str) -> str:
+    """Return the last line of *text* that says anything."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
 
 
 def _kubectl(
     kube: list[str], argv: list[str], env: dict[str, str] | None
 ) -> tuple[int, str, str]:
-    """Run ``kube argv`` and return (exit code, stdout, stderr)."""
-    done = subprocess.run(
-        [*kube, *argv],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        check=False,
-    )
-    return done.returncode, done.stdout, done.stderr
-
-
-def _kubectl_json(
-    kube: list[str], argv: list[str], env: dict[str, str] | None
-) -> tuple[int, dict, str]:
-    """Run ``kube argv -o json`` and return (exit code, parsed output or {}, error)."""
-    rc, out, err = _kubectl(kube, [*argv, "-o", "json"], env)
-    if rc != 0:
-        return rc, {}, err.strip()
+    """Run ``kube argv`` and return (exit code, stdout, stderr), a hang reading as exit 1."""
     try:
-        return 0, json.loads(out), ""
-    except json.JSONDecodeError as exc:
-        return 1, {}, f"unparseable kubectl output: {exc}"
+        done = subprocess.run(
+            [*kube, *argv],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=READ_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "", f"kubectl gave no answer in {READ_TIMEOUT}s"
+    return done.returncode, done.stdout, done.stderr
 
 
 def normalise_repo(url: str) -> str:
@@ -97,11 +90,11 @@ def tracked_repos(
     Returns:
         The normalised repo URLs and an empty error, or no repos and why the secret was not read.
     """
-    rc, doc, err = _kubectl_json(
-        kube, ["-n", namespace, "get", "secret", CLUSTER_SECRET], env
+    rc, doc, err = kubectl_json(
+        kube, "-n", namespace, "get", "secret", CLUSTER_SECRET, env=env
     )
     if rc != 0:
-        return [], _last_line(err) or f"kubectl exited {rc}"
+        return [], last_line(err) or f"kubectl exited {rc}"
     annotations = (doc.get("metadata") or {}).get("annotations") or {}
     return [
         normalise_repo(annotations[key])
@@ -181,7 +174,7 @@ def hard_refresh(
         env,
     )
     if rc != 0:
-        return rc, 0, _last_line(err) or _last_line(out)
+        return rc, 0, last_line(err) or last_line(out)
     return 0, len([line for line in out.splitlines() if line.strip()]), ""
 
 
@@ -201,7 +194,8 @@ def wait_until_settled(
         kube: kubectl and the flags that aim it at the cluster.
         namespace: The Argo CD namespace holding the Applications.
         repos: The repos to wait on, from `tracked_repos`.
-        timeout: Seconds to wait. One reading is always taken.
+        timeout: Seconds to wait. One reading is always taken, and one under way at
+            the end gets up to READ_TIMEOUT.
         env: The environment kubectl runs in, or None to inherit.
 
     Returns:
@@ -209,7 +203,7 @@ def wait_until_settled(
     """
     deadline = time.monotonic() + timeout
     while True:
-        rc, doc, err = _kubectl_json(kube, ["-n", namespace, "get", APPLICATIONS], env)
+        rc, doc, err = kubectl_json(kube, "-n", namespace, "get", APPLICATIONS, env=env)
         if rc == 0:
             apps = doc.get("items") or []
             pending = converging(apps, repos)

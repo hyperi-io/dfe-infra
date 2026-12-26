@@ -8,9 +8,9 @@ locals {
 
   // Deletion protection follows tags.lifecycle (docs/deployment/aws-teardown.md).
   // "lifecycle" is a reserved variable name, so this reads it off var.tags.
-  ephemeral                         = var.tags.lifecycle == "ephemeral"
-  secret_recovery_window_days       = local.ephemeral ? 0 : 30
-  kafka_secret_recovery_window_days = local.ephemeral ? 0 : 30
+  ephemeral = var.tags.lifecycle == "ephemeral"
+  // 30 days is the longest Secrets Manager keeps a deleted secret.
+  secret_recovery_window_days = local.ephemeral ? 0 : 30
 
   // The tags the controllers need explicitly, beyond default_tags.
   run_tags = merge(
@@ -265,7 +265,7 @@ module "kafka" {
   log_retention_ms  = var.kafka.msk.log_retention_ms
   message_max_bytes = var.kafka.msk.message_max_bytes
 
-  secret_recovery_window_days = local.kafka_secret_recovery_window_days
+  secret_recovery_window_days = local.secret_recovery_window_days
 
   scram_username = var.kafka.msk.scram_username
   scram_password = random_password.kafka_scram.result
@@ -286,6 +286,7 @@ module "kafka" {
   permissions_boundary = var.permissions_boundary
   iam_path             = var.iam_path
   s3_bucket_prefix     = var.s3_bucket_prefix
+  account              = var.provision.account
 
   // No module-wide depends_on: it would hold the broker behind the control plane, node groups and add-ons
   // (docs/deployment/aws-configuration.md, "What the apply builds").
@@ -361,11 +362,6 @@ locals {
       module.kafka[*].credential_ref,
       module.confluent[*].credential_ref,
       module.redpanda[*].credential_ref,
-    ))
-    bootstrap_role_arn = join("", concat(
-      module.kafka[*].bootstrap_role_arn,
-      module.confluent[*].bootstrap_role_arn,
-      module.redpanda[*].bootstrap_role_arn,
     ))
   }
 }
@@ -482,7 +478,7 @@ locals {
 module "toolbox_session_logs" {
   source = "../../modules/s3-bucket"
 
-  name        = "${var.s3_bucket_prefix}${var.name}-toolbox-session-logs"
+  name        = "${var.s3_bucket_prefix}${var.name}-toolbox-session-logs-${var.provision.account}"
   retain      = !local.ephemeral
   kms_key_arn = module.cluster.kms_key_arn
   versioning  = true
