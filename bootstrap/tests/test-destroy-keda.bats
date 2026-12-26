@@ -14,9 +14,9 @@
 #   namespaces         the namespaces a listing prints, whose dfe-* never go
 #   tunnel             the culvert namespace exists, holding what this file lists
 #   tunnel-unreadable  listing what the culvert namespace holds fails
-#   claimed-volumes    "<volume>|<namespace>|<claim>|<disk>" lines the claimed-volume
-#                      listing prints
-#   claimed-polls      how many of those listings show them; every one without it
+#   claimed-volumes    "<volume>|<namespace>|<claim>|<disk>|<reclaim policy>|<size>|<driver>|<store>"
+#                      lines the claimed-volume listing prints
+#   claimed-polls      how many of those listings show them, or every one when absent
 #   call-seconds       how long every kubectl call takes, in seconds of the clock
 #   applications       "<name> <charts>" lines the Application listing prints
 #   lb-services        "<namespace>|<name>|<finalizers>" LoadBalancer Services
@@ -408,7 +408,7 @@ log() {
 # The culvert namespace once its Application has gone, holding the PKI claim Argo keeps.
 a_kept_tunnel() {
     echo persistentvolumeclaim/dfe-culvert-pki > "${STUB_DIR}/tunnel"
-    echo 'pvc-4e5f|culvert|dfe-culvert-pki|vol-0tunnel' > "${STUB_DIR}/claimed-volumes"
+    echo 'pvc-4e5f|culvert|dfe-culvert-pki|vol-0tunnel|Delete|1Gi|ebs.csi.aws.com|' > "${STUB_DIR}/claimed-volumes"
 }
 
 @test "the fleet tunnel stays on a cluster that stays, without its pull secret, and the teardown says so" {
@@ -464,28 +464,43 @@ a_kept_tunnel() {
     [[ "$(log)" != *"delete ns culvert"* ]]
 }
 
-@test "the volumes the deleted namespaces claimed are waited for, and another tenant's is not" {
-    echo 'pvc-0a1b|clickhouse|data-0|vol-0a1b' > "${STUB_DIR}/claimed-volumes"
-    echo 3 > "${STUB_DIR}/claimed-polls"
-    run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
-    [ "$(grep -c '^get persistentvolumes -o jsonpath=' "${STUB_DIR}/kubectl.log")" -eq 4 ]
-    rm "${STUB_DIR}/claimed-polls"
-    echo 'pvc-9z|tenant|data-0|vol-9z' > "${STUB_DIR}/claimed-volumes"
-    run bash "${DESTROY}" --force
-    [ "$status" -eq 0 ]
-    [[ "${output}" != *"pvc-9z"* ]]
+# One teardown a row: the volumes claimed, how many listings show them, whether the cluster goes
+# next, then the exit code, how many times they are listed and a line the report ends with.
+@test "a volume that should go is waited for and exits 4, and one its class retains does neither" {
+    local delete='kubectl patch persistentvolume/pvc-0a1b --type merge -p '"'"'{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'"'"
+    local ebs='100Gi|ebs.csi.aws.com|' failed="" what volumes polls destroyed status_want listed_want line
+    while IFS='~' read -r what volumes polls destroyed status_want listed_want line; do
+        : > "${STUB_DIR}/kubectl.log"
+        echo 1000000 > "${STUB_DIR}/clock"
+        printf '%b\n' "${volumes}" > "${STUB_DIR}/claimed-volumes"
+        rm -f "${STUB_DIR}/claimed-polls"
+        [[ "${polls}" == "always" ]] || echo "${polls}" > "${STUB_DIR}/claimed-polls"
+        run env DFE_CLUSTER_DESTROYED="${destroyed}" DFE_CLOUD=aws DFE_REGION=us-west-2 bash "${DESTROY}" --force
+        if [[ "${status}" -ne "${status_want}" || "${output}" != *"${line}"* ]] \
+            || [[ "$(grep -c '^get persistentvolumes -o jsonpath=' "${STUB_DIR}/kubectl.log")" -ne "${listed_want}" ]]; then
+            failed="${failed}${what}: exit ${status}"$'\n'"${output}"$'\n'
+        fi
+    done <<ROWS
+goes while waited for~pvc-0a1b|clickhouse|data-0|vol-0a1b|Delete|${ebs}~3~false~0~4~=== Teardown complete ===
+another tenant's~pvc-9z|tenant|data-0|vol-9z|Delete|${ebs}~always~false~0~1~=== Teardown complete ===
+never goes~pvc-0a1b|clickhouse|data-0|vol-0a1b|Delete|${ebs}~always~false~4~37~  - volume pvc-0a1b and its disk vol-0a1b, claimed by clickhouse/data-0
+never goes, no disk named~pvc-2c3d|keda|spool-0||Delete|1Gi||~always~false~4~37~  - volume pvc-2c3d, claimed by keda/spool-0
+retained by its class~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}~always~false~0~1~  - volume pvc-0a1b and its disk vol-0a1b, 100Gi, claimed by clickhouse/data-0: ${delete}
+retained, on an EBS disk whose cluster goes next~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}~always~true~0~2~  - volume pvc-0a1b and its disk vol-0a1b, 100Gi, claimed by clickhouse/data-0: aws ec2 delete-volume --region us-west-2 --volume-id vol-0a1b
+one retained beside one that never goes~pvc-0a1b|clickhouse|data-0|vol-0a1b|Retain|${ebs}\\npvc-2c3d|otel|spool-0|vol-2c3d|Delete|${ebs}~always~false~4~37~  - volume pvc-2c3d and its disk vol-2c3d, claimed by otel/spool-0
+HyperDX's store still on Retain~pvc-0a1b|cnpg|dfe-documentdb-1|vol-0a1b|Retain|${ebs}dfe-documentdb~always~false~4~37~  - volume pvc-0a1b and its disk vol-0a1b, claimed by cnpg/dfe-documentdb-1
+a retained tunnel whose cluster goes next~pvc-4e5f|culvert|dfe-culvert-pki|vol-0tunnel|Retain|${ebs}~always~true~0~2~  - volume pvc-4e5f and its disk vol-0tunnel, 100Gi, claimed by culvert/dfe-culvert-pki: aws ec2 delete-volume
+ROWS
+    [[ -z "${failed}" ]] || { echo "${failed}"; false; }
 }
 
-@test "volumes that never go exit 4 after 180s, each with its disk, their namespace stuck or not" {
+@test "a volume left behind and its stuck namespace are both named" {
     echo namespace/dfe-test > "${STUB_DIR}/namespaces"
-    printf '%s\n' 'pvc-0a1b|clickhouse|data-0|vol-0a1b' 'pvc-2c3d|dfe-test|spool-0|' > "${STUB_DIR}/claimed-volumes"
+    echo 'pvc-2c3d|dfe-test|spool-0||Delete|1Gi||' > "${STUB_DIR}/claimed-volumes"
     run bash "${DESTROY}" --force
     [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: volumes the deleted namespaces claimed are still there after 180s"* ]]
-    [[ "${output}" == *"=== Teardown incomplete ==="*"  - volume pvc-0a1b and its disk vol-0a1b, claimed by clickhouse/data-0"* ]]
-    [[ "${output}" == *"  - volume pvc-2c3d, claimed by dfe-test/spool-0"* ]]
-    [[ "${output}" == *"  - namespace dfe-test"* ]]
+    [[ "${output}" == *"=== Teardown incomplete ==="*"  - volume pvc-2c3d, claimed by dfe-test/spool-0"*"  - namespace dfe-test"* ]]
 }
 
 @test "DFE_DELETE_TUNNEL=true deletes the fleet tunnel's namespace, its load balancer and its PodDisruptionBudget" {
@@ -660,7 +675,7 @@ applications_wait_seconds() {
     [[ "${output}" == *"left security group sg-elsewhere: it is outside the run VPC"* ]]
     [[ "${output}" == *"deleted security group sg-run"* ]]
     [[ "${output}" == *"=== Teardown incomplete ==="*"  - security group sg-untagged: it does not carry dfe-e2e,expires-at"* ]]
-    # Outside the VPC, so tofu destroy never meets it.
+    # Outside the VPC so tofu destroy never meets it.
     [[ "${output}" != *"  - security group sg-elsewhere"* ]]
     # Last, once every namespace and its load balancers are gone.
     [ "$(line_of '==> [8/9]' "${output}")" -lt "$(line_of 'deleted security group sg-run' "${output}")" ]
@@ -1237,7 +1252,7 @@ TO_DELETE='--type merge -p {"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 @test "a volume that refuses Delete is named, and the store's other volumes still go" {
     documentdb_store
     echo persistentvolume/pvc-0a1b > "${STUB_DIR}/volume-patch-refused"
-    echo 'pvc-0a1b|cnpg|dfe-documentdb-1|vol-0a1b' > "${STUB_DIR}/claimed-volumes"
+    echo 'pvc-0a1b|cnpg|dfe-documentdb-1|vol-0a1b|Retain|100Gi|ebs.csi.aws.com|dfe-documentdb' > "${STUB_DIR}/claimed-volumes"
     run bash "${DESTROY}" --force
     [ "$status" -eq 4 ]
     [[ "${output}" == *"WARN: could not set persistentvolume/pvc-0a1b of HyperDX's store to Delete, so it and its disk stay"* ]]

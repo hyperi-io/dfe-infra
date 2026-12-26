@@ -23,7 +23,7 @@ VOLUMES_WAIT=180
 # are every namespace this teardown removes, and the only ones step 1 touches.
 DATA_NAMESPACES=(strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links)
 PLATFORM_NAMESPACES=(argocd envoy-gateway-system cert-manager external-secrets)
-# The fleet tunnel's namespace holds its CA and client allocations, so it goes only when asked for.
+# The fleet tunnel's namespace holds its CA and client allocations so it goes only when asked for.
 TUNNEL_NAMESPACE=culvert
 if [[ "${DFE_DELETE_TUNNEL:-false}" == "true" ]]; then
     DATA_NAMESPACES+=("${TUNNEL_NAMESPACE}")
@@ -53,6 +53,8 @@ DELETED_NAMESPACES=""
 # with the cluster and its network, 4 when any of it outlives them.
 LEFT=""
 LEFT_EXIT=0
+# The volumes kept because their storage class retains them, one line each.
+KEPT=""
 
 left_behind() {
     LEFT="${LEFT}  - ${2}"$'\n'
@@ -97,8 +99,8 @@ clear_stranded_keda_finalizers() {
 }
 
 # Bounded by the clock, kubectl calls included, and blind to the names in ${1},
-# which are held back, and to any an earlier wait gave up on. The poll under way
-# at the deadline finishes, so the wait ends within one poll of APPLICATIONS_WAIT.
+# which are held back and to any an earlier wait gave up on. The poll under way
+# at the deadline finishes so the wait ends within one poll of APPLICATIONS_WAIT.
 await_applications_gone() {
     local held="${1:-} ${OVERDUE_APPLICATIONS}" started now deadline nap app remaining
     started="$(date +%s)"
@@ -166,25 +168,54 @@ name_namespaces_left() {
     done <<<"${OVERDUE_NAMESPACES}"
 }
 
-# One line per volume claimed from a namespace in ${1}, with its disk. Fails when they cannot be listed.
+# The one command that deletes the disk of volume ${1}. Once tofu destroy has taken the
+# cluster no provisioner is left to do it so an EBS disk is then deleted by its id.
+delete_volume_command() {
+    local pv="${1}" disk="${2}" driver="${3}"
+    if [[ "${DFE_CLUSTER_DESTROYED:-false}" == "true" && "${driver}" == ebs.csi.aws.com ]]; then
+        echo "aws ec2 delete-volume --region ${CLUSTER_REGION:-<region>} --volume-id ${disk}"
+    else
+        echo "kubectl patch persistentvolume/${pv} --type merge -p '{\"spec\":{\"persistentVolumeReclaimPolicy\":\"Delete\"}}'"
+    fi
+}
+
+# "gone|<text>" per volume claimed from a namespace in ${1} that should go with its claim, and
+# "kept|<text>" per one whose class retains it. HyperDX's store is the former: our chart sets its
+# Retain and step 3 takes it off. Fails when they cannot be listed.
 volumes_claimed_from() {
-    local listing pv ns claim disk
-    listing="$(kubectl get persistentvolumes -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.spec.claimRef.namespace}{"|"}{.spec.claimRef.name}{"|"}{.spec.csi.volumeHandle}{"\n"}{end}' 2>/dev/null)" || return 1
-    while IFS='|' read -r pv ns claim disk; do
+    local listing pv ns claim disk policy size driver store
+    listing="$(kubectl get persistentvolumes -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.spec.claimRef.namespace}{"|"}{.spec.claimRef.name}{"|"}{.spec.csi.volumeHandle}{"|"}{.spec.persistentVolumeReclaimPolicy}{"|"}{.spec.capacity.storage}{"|"}{.spec.csi.driver}{"|"}{.metadata.labels.documentdb\.io/cluster}{"\n"}{end}' 2>/dev/null)" || return 1
+    while IFS='|' read -r pv ns claim disk policy size driver store; do
         [[ -n "${ns}" && " ${1} " == *" ${ns} "* ]] || continue
-        echo "volume ${pv}${disk:+ and its disk ${disk}}, claimed by ${ns}/${claim}"
+        if [[ "${policy}" == "Retain" && -z "${store}" ]]; then
+            echo "kept|volume ${pv}${disk:+ and its disk ${disk}}, ${size}, claimed by ${ns}/${claim}: $(delete_volume_command "${pv}" "${disk}" "${driver}")"
+        else
+            echo "gone|volume ${pv}${disk:+ and its disk ${disk}}, claimed by ${ns}/${claim}"
+        fi
     done <<<"${listing}"
 }
 
-# A disk its provisioner has not deleted outlives the cluster, and an unreadable list never reads as gone.
+# Sorts the lines of ${1} into KEPT and, each after the text in ${2}, what is left behind.
+record_volumes() {
+    local fate volume
+    while IFS='|' read -r fate volume; do
+        case "${fate}" in
+            kept) KEPT="${KEPT}  - ${volume}"$'\n' ;;
+            gone) left_behind 4 "${2:-}${volume}" ;;
+        esac
+    done <<<"${1}"
+}
+
+# A disk its provisioner has not deleted outlives the cluster and an unreadable list never reads as gone.
 await_volumes_gone() {
-    local started now deadline nap left volume
+    local started now deadline nap left
     started="$(date +%s)"
     deadline=$((started + VOLUMES_WAIT))
     while :; do
         if ! left="$(volumes_claimed_from "${DELETED_NAMESPACES}")"; then
-            left="the volumes the deleted namespaces claimed, which could not be listed"
-        elif [[ -z "${left}" ]]; then
+            left="gone|the volumes the deleted namespaces claimed, which could not be listed"
+        elif [[ $'\n'"${left}" != *$'\n'"gone|"* ]]; then
+            record_volumes "${left}"
             return 0
         fi
         now="$(date +%s)"
@@ -194,21 +225,17 @@ await_volumes_gone() {
         sleep "${nap}"
     done
     echo "  WARN: volumes the deleted namespaces claimed are still there after $((now - started))s"
-    while read -r volume; do
-        left_behind 4 "${volume}"
-    done <<<"${left}"
+    record_volumes "${left}"
 }
 
 # The kept tunnel's disk, when the caller destroys the cluster next and nothing would delete it.
 name_tunnel_disk() {
-    local left volume
-    if ! left="$(volumes_claimed_from "${TUNNEL_NAMESPACE}")"; then
+    local left
+    if left="$(volumes_claimed_from "${TUNNEL_NAMESPACE}")"; then
+        record_volumes "${left}" "the fleet tunnel's "
+    else
         left_behind 4 "the fleet tunnel's volumes, which could not be listed"
-        return 0
     fi
-    while read -r volume; do
-        [[ -z "${volume}" ]] || left_behind 4 "the fleet tunnel's ${volume}"
-    done <<<"${left}"
 }
 
 # Without DFE_DELETE_TUNNEL the namespace goes only when nothing in it could be the tunnel's: its
@@ -434,7 +461,7 @@ delete_applications_in_role() {
 }
 
 # Bounded, and an unreadable answer never reads as gone: a node still running when Karpenter goes holds the subnets tofu destroy deletes.
-# ${1} names the pools' Applications. Karpenter clears an EC2NodeClass's finalizer only after its last NodeClaim, so they outlive the nodes.
+# ${1} names the pools' Applications. Karpenter clears an EC2NodeClass's finalizer only after its last NodeClaim so they outlive the nodes.
 await_pools_gone() {
     local pools started now deadline nap held left
     read -ra pools <<<"${1}"
@@ -458,7 +485,7 @@ await_pools_gone() {
     OVERDUE_APPLICATIONS="${OVERDUE_APPLICATIONS} ${1}"
     OVERDUE_POOLS="${held//$'\n'/ }"
     echo "  WARN: Karpenter still holds ${held//$'\n'/ } after $((now - started))s, continuing; step 9 terminates a test run's nodes"
-    # Read while Karpenter still runs: its log goes with it, and it alone clears an EC2NodeClass's finalizer.
+    # Read while Karpenter still runs: its log goes with it and it alone clears an EC2NodeClass's finalizer.
     python3 "$(dirname "$0")/../scripts/dfe-ops" readiness-report --karpenter-only || true
 }
 
@@ -522,12 +549,9 @@ aws_error_code() {
     fi
 }
 
-# "delete <id>" or "keep <id> <why>" for each security group, network interface or
-# instance in the aws JSON on stdin. Only one in the VPC named by ${2}, detached,
-# not already terminating, and carrying every run tag in the JSON object ${1},
-# every key=value after ${2} and every bare key after ${2} with any value, is ever
-# marked delete, so a filter the API did not apply widens nothing. One lacking only
-# run tags is "stray <id> <why>": this cluster made it, and nothing here may delete it.
+# "delete <id>", "keep <id> <why>" or "stray <id> <why>" for each item in the aws JSON on stdin.
+# Only a detached one in the VPC named by ${2}, with every tag in ${1} and after ${2}, is marked
+# delete. A stray lacks only this run's tags, so this cluster made it and nothing here may delete it.
 select_run_owned() {
     python3 -c '
 import json, sys
@@ -887,7 +911,7 @@ if [[ "${DRY_RUN}" != "true" ]]; then
 else
     echo "[DRY-RUN] terminate each instance in the run's VPC that a Karpenter pool launched for its cluster and that carries every run tag"
     echo "[DRY-RUN] delete each security group in the run's VPC carrying the load balancer controller's cluster tag and every run tag, with its detached network interfaces"
-    echo "[DRY-RUN] wait up to ${VOLUMES_WAIT}s for the volumes the deleted namespaces claimed to go, and name any left with its disk"
+    echo "[DRY-RUN] wait up to ${VOLUMES_WAIT}s for the volumes the deleted namespaces claimed to go, and name any left with its disk, and any its storage class retains"
 fi
 
 echo ""
@@ -897,6 +921,10 @@ if [[ -n "${LEFT}" ]]; then
     printf '%s' "${LEFT}"
 else
     echo "=== Teardown complete ==="
+fi
+if [[ -n "${KEPT}" ]]; then
+    echo "Kept by a storage class that retains its volumes, each with the command that deletes it:"
+    printf '%s' "${KEPT}"
 fi
 echo ""
 echo "To also destroy OpenTofu state:"

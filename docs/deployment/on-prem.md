@@ -18,7 +18,7 @@ Pick the tier first, because it decides whether you need a secrets store. In the
 
 On a shared cluster, read the node-labelling and storage items first: bootstrap labels every node for DFE by default, and the storage choice is locked after the first deploy.
 
-- A kubeconfig for the cluster, so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3.14 or later with PyYAML and ruamel.yaml on the machine you deploy from. Where its own `python3` is older, use a virtual environment ([uv](https://docs.astral.sh/uv/) downloads the Python):
+- A kubeconfig for the cluster so `kubectl get nodes` works. Then `helm`, `openssl` and Python 3.14 or later with PyYAML and ruamel.yaml on the machine you deploy from. Where its own `python3` is older, use a virtual environment ([uv](https://docs.astral.sh/uv/) downloads the Python):
 
   ```bash
   uv venv --python 3.14 ~/.venvs/dfe && source ~/.venvs/dfe/bin/activate
@@ -26,7 +26,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
   ```
 
 - Kubernetes 1.35 or later, or 1.34 with the `ImageVolume` feature gate on in the API server and every kubelet. The DocumentDB operator mounts its extension into the dfe-hyperdx store as an image volume, and its admission webhook rejects the store without one. On 1.34, `bootstrap/check_platform.py` reads the gate from the API server's `/metrics` (it needs `get` on that URL). It rejects a cluster where the gate is off or unreadable, unless `DFE_IMAGE_VOLUME_ENABLED=true` says it's on in the API server and every kubelet.
-- On x86_64 nodes, a CPU with AVX2 and PCLMULQDQ (`x86-64-v3`): Intel Haswell (2013) or later, or AMD EPYC. The Rust apps and the ClickHouse server won't start on an older one. A VM whose CPU type hides AVX2 fails the same way, so set the type to `host`, `x86-64-v3` or a Haswell EVC baseline. `grep -c avx2 /proc/cpuinfo` prints 0 on a node that lacks it.
+- On x86_64 nodes, a CPU with AVX2 and PCLMULQDQ (`x86-64-v3`): Intel Haswell (2013) or later, or AMD EPYC. The Rust apps and the ClickHouse server won't start on an older one. A VM whose CPU type hides AVX2 fails the same way so set the type to `host`, `x86-64-v3` or a Haswell EVC baseline. `grep -c avx2 /proc/cpuinfo` prints 0 on a node that lacks it.
 - Nodes for DFE to run on, labelled `dfe.hyperi.io/workload=dfe`. The `local` overlay (`argocd/values/local.yaml`) pins DFE to them with a hard nodeSelector and tolerates a matching `NoSchedule` taint, so a pool tainted at provisioning keeps other workloads off it. Bootstrap labels every node on this target (`DFE_LABEL_WORKLOAD_NODES`, default `true` for `local`). On a shared cluster, label the DFE nodes yourself and set it to `false`.
 - You decide where data is stored at the first deploy, and it's locked after that. Read [storage.md](storage.md) first.
 - For `scale`, an OpenBao: its address, plus an AppRole for External Secrets or a token OpenTofu can create one with ([README.md](README.md#secrets-store)).
@@ -45,7 +45,7 @@ On a shared cluster, read the node-labelling and storage items first: bootstrap 
 
 2. Fill in `bootstrap/local.env`. `DFE_DOMAIN` is the domain every hostname sits under. `DFE_REPO_URL` is the git repository Argo CD reads the charts from, `https://github.com/hyperi-io/dfe-infra` or your copy of it. Every other key is documented in the file. For `scale`, set `DFE_SECRETS_BACKEND=openbao` and `DFE_VAULT_ADDR`, with the External Secrets AppRole in `DFE_VAULT_ROLE_ID` and `DFE_VAULT_SECRET_ID`.
 
-   If a private CA signs OpenBao's certificate, set `DFE_VAULT_CA_FINGERPRINT` before the first run. Take the CA certificate from OpenBao's own host or whoever issued it, not from the address, and print its fingerprint:
+   If a private CA signs OpenBao's certificate, set `DFE_VAULT_CA_FINGERPRINT` before the first run. Take the CA certificate from OpenBao's own host or whoever issued it (not from the address) and print its fingerprint:
 
    ```bash
    openssl x509 -in ca.pem -noout -fingerprint -sha384
@@ -250,7 +250,11 @@ sequenceDiagram
 
 Every UI and the engine API answer through the Envoy Gateway (`helm/edge/gateway/`) on the wildcard `*.<DFE_DOMAIN>`. The console is `dfe.<DFE_DOMAIN>`. cert-manager issues the TLS, and [deploy-tls-trust.md](../deploy-tls-trust.md) covers trusting it.
 
-Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending. `DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. `DFE_TUNNEL_ADDRESS` adds the [edge-fleet VPN's](edge-vpn.md) to the pool, and the tunnel asks for it. A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
+Point a wildcard record at the Gateway's address. Where nothing on the cluster programs a LoadBalancer Service, bootstrap installs MetalLB and creates its address pool only when both `DFE_GATEWAY_IP` and `DFE_RECEIVER_IP` are set. With either blank the Gateway stays Pending.
+
+`DFE_GATEWAY_IP` fixes the Gateway's address. `DFE_RECEIVER_IP` fixes the receiver's ingest LoadBalancer address, which exists once an overlay moves `exposure.groups.ingest.door` from `gateway`, the `local` default, to `loadbalancer`. `DFE_TUNNEL_ADDRESS` adds the [edge-fleet VPN's](edge-vpn.md) to the pool and the tunnel asks for it.
+
+A rebuild keeps the addresses your DNS names. A name outside the wildcard needs a record of its own.
 
 ## Tear down
 
@@ -258,11 +262,17 @@ Point a wildcard record at the Gateway's address. Where nothing on the cluster p
 python3 scripts/dfe-ops teardown
 ```
 
-It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets, and MetalLB, stay in place. So does the fleet tunnel's `culvert` namespace, which holds the CA and client allocations every issued client config depends on. `--with-tunnel` deletes it. A `culvert` namespace that holds no claim, Secret or workload once its registry pull secret is deleted goes without the flag.
+It runs `bootstrap/destroy.sh` and asks you to type `yes` (`--force` skips that, `--dry-run` lists what goes). It deletes the Argo CD Applications and ApplicationSets, the data custom resources, the Strimzi CRDs once none holds a resource, the DFE namespaces and the platform Helm releases it installed. An adopted cert-manager or External Secrets stays in place and so does MetalLB.
 
-A teardown that leaves something behind ends with `Teardown incomplete` and a list. It exits 3 when what is left goes with the cluster and its network, and 4 when any of it outlives them, such as a disk. It waits up to 180 seconds for the volumes the deleted namespaces claimed, then names each one left with its disk. When the cluster is destroyed next, a kept tunnel's disk is on that list too. `--with-terraform` runs `tofu destroy` after either, and fails on 4 alone.
+The fleet tunnel's `culvert` namespace stays too, because every issued client config depends on the CA and client allocations in it. `--with-tunnel` deletes it. The teardown deletes the namespace's registry pull secret either way. With no claim, Secret or workload left in it, the namespace goes too.
 
-After `deploy.sh`, add `--with-terraform --cloud local`. After the cluster it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount and the External Secrets login carry `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`), so on an OpenBao deployment that destroy stops until you take both out of the state with `tofu state rm`. Skip the flag and the mount and AppRoles stay in OpenBao.
+A teardown that leaves something behind ends with `Teardown incomplete` and a list. It exits 3 when what is left goes with the cluster and its network and 4 when any of it outlives them, such as a disk. `--with-terraform` runs `tofu destroy` after either and fails on 4 alone.
+
+The volumes the deleted namespaces claimed get up to 180 seconds to go. Each one still there is on the list with its disk. A kept tunnel's disk is on it too when the cluster is destroyed next.
+
+A volume whose storage class has `reclaimPolicy: Retain` is yours to delete. The teardown doesn't wait for it and the exit code doesn't change. It prints the volume's size and the command that deletes it.
+
+After `deploy.sh`, add `--with-terraform --cloud local`. After the cluster it runs `tofu destroy` in `terraform/environments/local`. The OpenBao KV mount and the External Secrets login carry `prevent_destroy` (`terraform/modules/tf-secrets/main.tf`) so on an OpenBao deployment that destroy stops until you take both out of the state with `tofu state rm`. Skip the flag and the mount and AppRoles stay in OpenBao.
 
 Then check by hand:
 
