@@ -996,6 +996,32 @@ def test_copying_skips_links_working_dirs_and_dotfiles(tmp_path: Path) -> None:
     assert findings == []
 
 
+@pytest.mark.parametrize(
+    ("link", "expected"),
+    [
+        ("layers.md#record-layers", "layers.md"),
+        ("<layers.md#record-layers>", "<layers.md>"),
+        ("/docs/layers.md?plain=1#record-layers", "layers.md?plain=1"),
+        ("layers.md#reading-one", "layers.md#reading-one"),
+    ],
+)
+def test_a_link_to_a_pages_title_goes_to_the_page(
+    tmp_path: Path, link: str, expected: str
+) -> None:
+    docs = tmp_path / "docs"
+    write_tree(
+        docs,
+        {
+            "README.md": f"# M\n\n[layers]({link})\n",
+            "layers.md": "# Record `layers`\n\n## Reading one\n",
+        },
+    )
+    dest = tmp_path / "out"
+    member = Member("m", "o/m", "consumers", 10)
+    assert aggregate.copy_docs(docs, dest, member=member, ref="v2") == []
+    assert f"[layers]({expected})" in (dest / "README.md").read_text()
+
+
 def test_copying_leaves_internal_pages_and_directories_out(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     write_tree(

@@ -953,6 +953,18 @@ run "rejects_an_extra_self_range_with_no_prefix" {
   ]
 }
 
+// EC2 answers an apostrophe in a security group description with a 400 at apply.
+run "rejects_a_name_and_env_ec2_would_refuse" {
+  command = plan
+
+  variables {
+    name = "customer's"
+    env  = "customer's"
+  }
+
+  expect_failures = [var.name, var.env]
+}
+
 // Every web exposure group admits self_ranges, so a /0 would open all of them.
 run "rejects_an_extra_self_range_of_every_address" {
   command = plan

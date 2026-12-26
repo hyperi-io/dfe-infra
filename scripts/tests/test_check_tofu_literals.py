@@ -70,8 +70,8 @@ def _nested(block: check.Block) -> Iterator[check.Block]:
         yield from _nested(inner)
 
 
-def refused_descriptions(text: str) -> list[str]:
-    """The security group descriptions in one .tf file that EC2 would refuse."""
+def _descriptions(text: str) -> list[str]:
+    """Every string a security group description in one .tf file is made of."""
     return [
         token.text
         for resource in check.parse(text)
@@ -82,8 +82,63 @@ def refused_descriptions(text: str) -> list[str]:
         if attribute.name == "description"
         for token in attribute.tokens
         if token.kind == "string"
-        and not EC2_DESCRIPTION.fullmatch(re.sub(r"\$\{[^}]*\}", "x", token.text))
     ]
+
+
+def refused_descriptions(text: str) -> list[str]:
+    """The security group descriptions in one .tf file that EC2 would refuse."""
+    return [
+        description
+        for description in _descriptions(text)
+        if not EC2_DESCRIPTION.fullmatch(re.sub(r"\$\{[^}]*\}", "x", description))
+    ]
+
+
+def unchecked_inputs(text: str, variables: str) -> list[str]:
+    """The variables a security group description takes that their module doesn't validate."""
+    validated = {
+        block.labels[0]
+        for block in check.parse(variables)
+        if block.kind == "variable"
+        and any(inner.kind == "validation" for inner in block.blocks)
+    }
+    return sorted(
+        {
+            name
+            for description in _descriptions(text)
+            for name in re.findall(r"\$\{var\.(\w+)\}", description)
+        }
+        - validated
+    )
+
+
+def test_every_input_to_a_security_group_description_is_validated() -> None:
+    found = {
+        str(path.relative_to(REPO_ROOT)): unchecked
+        for path in sorted((REPO_ROOT / "terraform").rglob("*.tf"))
+        if ".terraform" not in path.parts
+        and (variables := path.with_name("variables.tf")).is_file()
+        and (
+            unchecked := unchecked_inputs(
+                path.read_text(encoding="utf-8"), variables.read_text(encoding="utf-8")
+            )
+        )
+    }
+    assert found == {}
+
+
+@pytest.mark.parametrize(
+    ("variable", "unchecked"),
+    [
+        ('variable "env" {\n  type = string\n}', ["env"]),
+        ('variable "env" {\n  validation {\n    condition = true\n  }\n}', []),
+    ],
+)
+def test_an_input_no_validation_checks_is_found(
+    variable: str, unchecked: list[str]
+) -> None:
+    group = 'resource "aws_security_group" "g" {\n  description = "for ${var.env}"\n}'
+    assert unchecked_inputs(group, variable) == unchecked
 
 
 def test_ec2_takes_every_security_group_description() -> None:

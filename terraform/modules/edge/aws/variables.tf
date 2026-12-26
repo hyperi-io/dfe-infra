@@ -9,11 +9,23 @@
 variable "name" {
   description = "Name prefix for every resource this module creates -- the same deployment name the cluster module is given, so a role reads as this deployment's."
   type        = string
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.name))
+    error_message = "name must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "env" {
   description = "Deployment environment, echoed into tags and descriptions."
   type        = string
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.env))
+    error_message = "env must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "cluster_name" {

@@ -24,7 +24,7 @@ esac
 block() { ip route replace blackhole "${DESTINATION}" table "${TABLE}"; }
 
 up() {
-  ip rule show | grep -q "lookup ${TABLE}" || ip rule add to "${DESTINATION}" table "${TABLE}"
+  [[ "$(ip rule show)" == *"lookup ${TABLE}"* ]] || ip rule add to "${DESTINATION}" table "${TABLE}"
   block
   if [[ "${PROTOCOL}" == "wireguard" ]]; then
     wg-quick up hub
@@ -34,7 +34,7 @@ up() {
       --dev "${IFACE}" --dev-type tun --daemon --log /var/log/openvpn.log --writepid /run/openvpn.pid
   fi
   for _ in $(seq 1 60); do
-    if ip -4 addr show dev "${IFACE}" 2>/dev/null | grep -q inet; then
+    if [[ "$(ip -4 addr show dev "${IFACE}" 2>/dev/null)" == *inet* ]]; then
       ip route replace "${DESTINATION}" dev "${IFACE}" table "${TABLE}"
       return 0
     fi

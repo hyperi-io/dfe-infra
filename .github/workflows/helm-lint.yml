@@ -328,14 +328,26 @@ jobs:
           path: .bats-core
           persist-credentials: false
 
+      # A venv outside the checkout, so no walk of the tree reaches its site-packages. The install is its own step because `uv run --with-requirements` does not check hashes.
+      - name: Set up uv and the repo's Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/venv
+          enable-cache: false
+
+      # A python3 that is not the venv's would run every step below on the runner's own Python and still pass, so the version is checked first.
+      - name: Install the pinned test dependencies, hashes required
+        run: |
+          uv pip install --require-hashes -r scripts/tests/requirements-ci.txt
+          python3 -c 'import pathlib, sys; want = pathlib.Path(".python-version").read_text().strip(); have = "%d.%d" % sys.version_info[:2]; sys.exit(None if have == want else f"python3 is {have}, .python-version says {want}")'
+
       - name: Install the toolbox Helm
         uses: ./.github/actions/helm
 
-      # The bootstrap templates render through bootstrap/render_env.py, so a missing python3 fails here by name.
+      # The scripts under test import PyYAML and ruamel.yaml, as they do on an operator's machine.
       - name: Run bootstrap/tests
-        run: |
-          command -v python3
-          .bats-core/bin/bats --formatter tap bootstrap/tests/
+        run: .bats-core/bin/bats --formatter tap bootstrap/tests/
 
       - name: Shellcheck bootstrap/tests
         run: shellcheck -S warning -s bash bootstrap/tests/*.bats

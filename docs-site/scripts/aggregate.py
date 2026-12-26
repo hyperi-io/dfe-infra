@@ -1040,6 +1040,7 @@ def relink(
     ref: str,
     internal: frozenset[str] = frozenset(),
     unlanded: frozenset[str] = frozenset(),
+    titles: Mapping[str, str] | None = None,
     mount: str = "",
 ) -> tuple[str, bool]:
     """Point one link target that leaves the published docs at the file on GitHub, at `ref`.
@@ -1053,6 +1054,8 @@ def relink(
             file outside docs/.
         unlanded: The member's directories with no landing page, which GitHub lists and
             the site can't open.
+        titles: Page -> the anchor GitHub gives its title. Docusaurus gives a title none
+            so a link to one goes to the page.
         mount: Where the member's docs/ lands in the build, set for STACK_REPO_MEMBER
             only. A link into the site's own pages then stays on the site.
 
@@ -1090,8 +1093,13 @@ def relink(
         and resolved not in unlanded
     )
     if published:
+        titled = bool(fragment) and (titles or {}).get(resolved) == fragment
+        if titled:
+            suffix = f"{query_mark}{query}"
         if not absolute:
-            return target, False
+            if not titled:
+                return target, False
+            return (f"<{path}{suffix}>" if bracketed else path + suffix), False
         local = posixpath.relpath(resolved, doc_dir) + (
             "/" if path.endswith("/") else ""
         )
@@ -1115,6 +1123,7 @@ def rewrite_links(
     ref: str,
     internal: frozenset[str] = frozenset(),
     unlanded: frozenset[str] = frozenset(),
+    titles: Mapping[str, str] | None = None,
     mount: str = "",
 ) -> tuple[str, list[str]]:
     """Rewrite every link in a markdown file that leaves the published docs, outside code.
@@ -1129,6 +1138,7 @@ def rewrite_links(
         ref: The tag or commit the file was fetched at.
         internal: The member's internal paths.
         unlanded: The member's directories with no landing page.
+        titles: Page -> its title's anchor, as `relink` takes it.
         mount: Where the member's docs/ lands in the build, as `relink` takes it.
 
     Returns:
@@ -1145,6 +1155,7 @@ def rewrite_links(
             ref=ref,
             internal=internal,
             unlanded=unlanded,
+            titles=titles,
             mount=mount,
         )
         if escapes:
@@ -1333,6 +1344,11 @@ def copy_docs(
         for path in docs.rglob("*/")
         if not any(child.name.lower() in _LANDINGS for child in path.iterdir())
     )
+    titles = {
+        f"docs/{path.relative_to(docs).as_posix()}": title_anchor(path)
+        for path in docs.rglob("*.md")
+        if not path.is_symlink()
+    }
     # rglob does not descend into a linked directory, so the entry itself is the only check.
     for path in sorted(docs.rglob("*")):
         relative = path.relative_to(docs)
@@ -1362,6 +1378,7 @@ def copy_docs(
             ref=ref,
             internal=internal,
             unlanded=unlanded,
+            titles=titles,
             mount=mount,
         )
         target.write_text(rewritten, encoding="utf-8", newline="\n")
@@ -1599,6 +1616,12 @@ def page_title(text: str, fallback: str) -> str:
         elif not fence and (heading := _H1.match(line)):
             return heading.group(1)
     return fallback
+
+
+def title_anchor(page: Path) -> str:
+    """The anchor GitHub gives a page's title, empty for a page with none."""
+    title = page_title(page.read_text(encoding="utf-8", errors="replace"), "")
+    return re.sub(r"[^\w\- ]", "", title.lower()).strip().replace(" ", "-")
 
 
 def write_section_index(dest: Path, name: str) -> None:

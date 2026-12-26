@@ -13,11 +13,23 @@ variable "name" {
     condition     = !var.enabled || !can(regex("^(?i)(aws|amazon|amzn)", var.name))
     error_message = "name must not start with aws, amazon or amzn while the toolbox is enabled, because Systems Manager reserves those for its own documents."
   }
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.name))
+    error_message = "name must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "env" {
   description = "Deployment environment, echoed into tags and document/bucket descriptions."
   type        = string
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.env))
+    error_message = "env must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "enabled" {

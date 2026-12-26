@@ -13,5 +13,6 @@ RUN apt-get update \
 COPY --from=vector /usr/bin/vector /usr/local/bin/vector
 COPY appliance.sh /usr/local/bin/appliance
 COPY vector.yaml /etc/vector/hub.yaml
-RUN chmod 0755 /usr/local/bin/appliance
+# `vector validate` wants the data_dir its own image ships.
+RUN chmod 0755 /usr/local/bin/appliance && mkdir -p /var/lib/vector
 ENTRYPOINT ["/usr/local/bin/appliance", "run"]

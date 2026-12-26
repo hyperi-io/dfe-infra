@@ -6317,7 +6317,7 @@ def test_the_wait_takes_an_accepted_app_and_its_rollout_as_they_are(
     rollouts = json.dumps({"items": [broken, _deployment("dfe-engine")]})
 
     def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess:
-        if "applications.argoproj.io" in cmd:
+        if any(arg == "applications.argoproj.io" for arg in cmd):
             return _apps(app, _reconciled_app("engine", None))
         return _proc(0, stdout=rollouts)
 

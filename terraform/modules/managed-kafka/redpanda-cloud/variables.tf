@@ -63,6 +63,12 @@ variable "name" {
 variable "env" {
   description = "Deployment environment, for the names and descriptions that have to distinguish two deployments in one organisation."
   type        = string
+
+  // It goes into a security group description, which takes 255 characters and few symbols.
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9_-]{1,64}$", var.env))
+    error_message = "env must be 1 to 64 letters, digits, hyphens and underscores."
+  }
 }
 
 variable "resource_group_id" {
