@@ -21,7 +21,7 @@ The steps here copy ClickHouse. DFE keeps state outside it as well:
 
 - A bucket the ClickHouse pods can reach and a key that can read, write, list and delete in it.
 - About as much space as the tables use on disk. The data is already compressed so the copy is about the same size.
-- Port 443 to the bucket. The shipped network policy lets ClickHouse out on 443 alone and a backup to any other port hangs with no error.
+- Port 443 to the bucket. Of the ports an object store uses, the shipped network policy opens 443 alone. A backup to another port hangs.
 
 For an on-prem object store on another port, add a policy beside the shipped one. This one opens port 9000 to one address:
 
@@ -45,7 +45,7 @@ spec:
 
 ## Take a backup
 
-Open a client on any ClickHouse pod. It asks for the `default` user's password, which [`dfe-ops creds`](day-to-day.md#find-a-login) tells you how to fetch. Paste the statements there rather than passing them as arguments so the key stays out of your shell history:
+Open a client on any ClickHouse pod. It asks for the `default` user's password, which [`dfe-ops creds`](day-to-day.md#find-a-login) tells you how to fetch. Paste the statements there so the key stays out of your shell history:
 
 ```bash
 kubectl -n clickhouse get pods
@@ -59,7 +59,7 @@ SETTINGS id = '<name>'
 ASYNC;
 ```
 
-One pod is enough on `single` and on `scale` with one shard, because each replica holds all the data. Use a new `<name>` every time, since ClickHouse won't write over an existing backup. The server masks the secret key in its query log.
+One pod is enough with one shard, because each replica holds all the data. With more, back up a pod of every shard under its own name. Use a new `<name>` every time, since ClickHouse won't write over an existing backup. The server masks the secret key in its query log.
 
 Watch it finish. Run this on the same pod, because each server lists only its own:
 
@@ -70,19 +70,19 @@ FROM system.backups;
 
 `BACKUP_CREATED` is success. Ingest carries on while a backup runs.
 
-To copy only what changed since a full backup, name that backup as the base. Keep the full one as long as any increment needs it:
+To copy only what changed since a full backup, name that backup as the base. Keep the full one while any increment needs it:
 
 ```sql
-BACKUP DATABASE dfe
+BACKUP DATABASE dfe, DATABASE dfe_meta
 TO S3('https://<bucket-host>/<bucket>/<increment>', '<key id>', '<secret key>')
 SETTINGS base_backup = S3('https://<bucket-host>/<bucket>/<full>', '<key id>', '<secret key>');
 ```
 
 ## Check that it restores
 
-Restore into a second database and compare the counts. The live data isn't touched. You need free disk for a second copy.
+Restore into a second database and compare the counts. You need free disk for a second copy.
 
-The database is replicated on every tier so create the target first with a path of its own. On `single` leave out `ON CLUSTER 'default'`:
+The database is replicated on every tier so create the target first with a path of its own. On `slim` and `single` leave out `ON CLUSTER 'default'`:
 
 ```sql
 CREATE DATABASE dfe_check ON CLUSTER 'default'
@@ -98,7 +98,7 @@ Then compare and remove the copy:
 ```sql
 SELECT count() FROM dfe_check.main;
 SELECT count() FROM dfe.main;
-DROP DATABASE dfe_check ON CLUSTER 'default' SYNC;   -- leave out ON CLUSTER on single
+DROP DATABASE dfe_check ON CLUSTER 'default' SYNC;   -- leave out ON CLUSTER on slim and single
 ```
 
 The live count is higher by whatever arrived since the backup.

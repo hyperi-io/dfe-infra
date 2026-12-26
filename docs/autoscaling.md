@@ -103,10 +103,10 @@ Two triggers render and the HPA takes the higher. The app charts ship `keda.cpu`
 `bootstrap/keda-scale-test.sh` tests the path on each deploy:
 
 - It injects pressure for a throwaway Deployment, then for every app whose ScaledObject has the shim trigger at once. Each goes from its floor to one above and back.
-- Its scale-out bound is the HPA sync period twice over plus a pod-start allowance, because above a floor of zero the HPA reads the metric itself and KEDA's pollingInterval plays no part.
+- Its scale-out bound is two HPA sync periods plus a pod-start allowance. Above a floor of zero KEDA's pollingInterval plays no part.
 - At scale-out it logs each HPA reading and fails when the pressure reading is under target, so a cpu-driven scale can't pass for a pressure one.
 - It fails an app that wrote no `scaling_pressure` rows, because the shim reads no rows as 0 and that app scales on cpu alone.
-- UNPROVEN (exit 3: the HPA read the pressure over target and left the replicas alone, an app was off its floor before the run, or cpu alone held an app above its floor through scale-in) fails the smoke run like a FAIL does.
+- UNPROVEN (exit 3: the HPA read the pressure over target and left the replicas alone, an app was off its floor before the run, cpu alone held one above it through scale-in, or a ScaledObject names a service that isn't a plain name) fails the smoke run like a FAIL does.
 
 ## Which trigger each tier gets
 

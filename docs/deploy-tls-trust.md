@@ -34,7 +34,7 @@ Four settings control it:
 
 The root is one entry, `<project>/<env>/pki/internal-ca-tls`, holding the whole cert-manager Secret (`tls.crt`, `tls.key`, `ca.crt`). ESO checks `IfNotExists` once per entry and writes an entry in one call, so the cert and key land together or not at all. The restore reads that entry alone and writes nothing unless it holds both the cert and the key.
 
-On AWS Secrets Manager the external-secrets role can create, write, tag and describe secrets under `<project>/<env>/pki/` and nowhere else (`terraform/modules/secrets/aws-sm`). ESO creates the root under the account's `aws/secretsmanager` key, not the deployment key so it outlives the key a teardown schedules for deletion. The CA secrets have the cloud root's governance tag set, run tags included (`DFE_RESOURCE_TAGS`).
+On AWS Secrets Manager the external-secrets role can create, write, tag and describe secrets under `<project>/<env>/pki/` and nowhere else (`terraform/modules/secrets/aws-sm`). ESO creates the root under the account's `aws/secretsmanager` key, not the deployment key, so it outlives the key a teardown schedules for deletion. The CA secrets have the cloud root's governance tag set, run tags included (`DFE_RESOURCE_TAGS`).
 
 Surviving a teardown holds for a persistent deployment. On an ephemeral AWS deployment `dfe-ops teardown --with-terraform` force-deletes the root once `tofu destroy` succeeds (the `pushed_secrets_prefix` output names it) so the next run mints a fresh one.
 

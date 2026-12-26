@@ -5,12 +5,12 @@ sidebar_label: Configuration
 
 # Configuration
 
-DFE's data services (the receiver, the loader, the fetcher, the archiver and the transforms) all take their settings in one order. A built-in default comes first, then a config file, then environment variables and the last one to name a key wins. The engine takes the same idea with one layer fewer.
+DFE's data services (the receiver, the loader, the fetcher, the archiver and the transforms) all take their settings in one order. A built-in default comes first, then a config file, then environment variables. The last one to name a key wins. The engine takes the same idea with one layer fewer.
 
-It's built that way so both ends stay simple:
+Both ends stay simple:
 
-- A scaled-out deploy needs nothing extra. Every replica reads the same file and the same variables so scaling is a replica count. There's no config server to run and no settings database.
-- A small local one isn't a nuisance. You write only the keys you change, in one short file or a couple of variables and no cluster is involved.
+- A scaled-out deploy needs nothing extra. Every replica reads the same file and the same variables so scaling is a replica count.
+- On a small local one you write the keys you change, in one short file or a couple of variables.
 
 ## The order
 
@@ -19,7 +19,7 @@ Later beats earlier:
 1. **Built-in default.** A key you never mention keeps it.
 2. **Config file**, named with `--config`. DFE starts each data service's container this way and the named file is the only config file read.
 3. **Long variable**, `DFE_<SERVICE>_<SECTION>__<KEY>`, with two underscores between the levels. A list goes in brackets: `[a:9092,b:9092]`.
-4. **Short variable**, `DFE_<SERVICE>_<NAME>`, for a fixed list of common keys that each service documents. A list is comma-separated.
+4. **Short variable**, `DFE_<SERVICE>_<NAME>`, for a fixed list of common keys that each service documents. A list is comma-separated. dfe-transform-elastic reads its Kafka connection from bare `KAFKA_*` names.
 
 Leave `--config` off and a service goes looking for files in its working directory, plus `.env`. Which file names it looks for differs by service so name the file.
 
@@ -46,9 +46,9 @@ dfe-engine is built on scalo-py and its own settings skip the config file. Its c
 | Variable names | long form and a short list | each one named individually |
 | `.env` | only without `--config` | fills variables not already set |
 
-So an engine setting is a `DFE_ENGINE_` variable over a built-in default, such as `DFE_ENGINE_CLICKHOUSE_HOST`. Its logging, metrics and tracing settings do go through scalo-py's cascade, under `DFE_ENGINE_API_`.
+So an engine setting is a `DFE_ENGINE_` variable, such as `DFE_ENGINE_CLICKHOUSE_HOST`. Its logging, metrics, tracing, Kafka TLS and release-check settings go through scalo-py's cascade, under `DFE_ENGINE_API_`.
 
-The two libraries differ in smaller ways too. scalo-py reads a `<name>.local.yaml` beside each file and treats a variable starting `@` as a type token and scalo-rs does neither. The detail is in [scalo-py configuration](../scalo-py/core-pillars/config.md).
+scalo-py reads a `<name>.local.yaml` beside each file and treats a variable starting `@` as a type token and scalo-rs does neither. The detail is in [scalo-py configuration](../scalo-py/core-pillars/config.md).
 
 The console, ClickHouse and Kafka are not on either cascade. They are configured their own way.
 
@@ -136,13 +136,13 @@ flowchart LR
 
 *Figure 1. L2 Services -- Settings on Kubernetes.* Up: [Operate](README.md).
 
-Change the deploy repo, never the live object. Argo CD puts a hand edit back.
+Change the deploy repo. Argo CD puts a hand edit back, except a replica count.
 
 - An app's own setting goes under `config:` in its values file, such as `values/dfe-loader-default-values.yaml`. That file is the last one read and becomes the app's config file.
-- `configOverrides:` beats `config:` key by key, whichever file each is in. The platform's own files use it for the keys that go with a tier, such as the receiver's `loader.transport` so put your value for one of those under `configOverrides:` too.
+- `configOverrides:` beats `config:` key by key, whichever file each is in. The platform's own files use it for the keys that go with a tier, such as the receiver's `loader.transport`. Put your value for one of those there too.
 - The few values Argo CD takes from the cluster secret beat every file, an external ClickHouse's `host` and `port` among them. Change those in the dial or the bootstrap settings.
-- Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file so a `config:` entry for one does nothing. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
-- An engine setting goes under `extraEnv:` in the engine's values file.
+- Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file so a `config:` entry for one does nothing, except the fetcher's `kafka.brokers`. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
+- An engine setting with a values key of its own, such as `api.docsEnabled`, goes there, because other pods read it too. Any other goes under `extraEnv:` in the engine's values file.
 
 The full order of the values files is in [deployment](../dfe-infra/deployment/README.md).
 
@@ -331,9 +331,9 @@ Four kinds of edit don't last:
 
 | You edit | What happens |
 |---|---|
-| A live Kubernetes object | Argo CD restores it from the deploy repo |
+| A live Kubernetes object | Argo CD restores it, except a replica count and the Secrets the engine writes |
 | Compiled routing in a values file | Rewritten at the next source change |
 | The engine's rendered file on Compose | Rewritten by the engine |
 | `env/*.custom.env` on Compose | Rewritten by the engine |
 
-Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.
+Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source. The deploy repo keeps the rest of your edits and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.

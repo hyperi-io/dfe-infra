@@ -21,8 +21,8 @@ The cost is small. scalo-rs's `benches/tls_profiles.rs` ([what it costs](https:/
 
 ## Inside the cluster
 
-A hop with a scalo app at one end uses `cnsa2`, unless it's one of [the plain ones](threat-model.md#in-cluster-transport) and `cnsa2-strict` fails the render because cert-manager issues no ML-DSA-87 certificates. ClickHouse offers `cnsa2`'s key-exchange groups and dfe-hyperdx's own ports serve the profile. dfe-hyperdx's connections out, Kafbat, KEDA, Keeper and the DocumentDB store run what their TLS libraries agree.
+A hop with a scalo app at one end uses `cnsa2`, unless it's one of [the plain ones](threat-model.md#in-cluster-transport). `cnsa2-strict` fails the render because cert-manager issues no ML-DSA-87 certificates. ClickHouse offers `cnsa2`'s key-exchange groups and dfe-hyperdx's 8080 and 8000 serve the profile. dfe-hyperdx's connections out, Kafbat, KEDA, Keeper and the DocumentDB store run what their TLS libraries agree.
 
-The `inClusterTls` hops take a certificate from `inClusterTls.issuerRef` or the internal CA. All four (`engine`, `grpc`, `hyperdx`, `otlp`) are on. The gateway's dfe-ui, Argo CD and receiver backends, dfe-hyperdx's OpAMP 4320, the OTel export over HTTP and Keeper's raft 9234 are plain.
+The `inClusterTls` hops take a certificate from `inClusterTls.issuerRef` or the internal CA. All four (`engine`, `grpc`, `hyperdx`, `otlp`) are on by default. The gateway's other backends, dfe-hyperdx's OpAMP 4320, the OTel export over HTTP and Keeper's raft 9234 are plain.
 
 Strimzi, Redpanda and the collector's key exchange are [recorded exceptions](cnsa-standard.md#recorded-exceptions). Every hop is listed in the [threat model reference](threat-model-reference.md#in-cluster-transport).

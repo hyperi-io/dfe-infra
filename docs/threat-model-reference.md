@@ -14,7 +14,7 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA and each is on by default.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use `inClusterTls.issuerRef`, else the internal CA, and each is on by default.
 
 The plain hops below have no TLS and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
@@ -64,7 +64,7 @@ On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (964
 
 A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
 
-`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator reaches 9644 too and the brokers reach each other on 33145, 9093 and 9644. No other pod reaches 8081 or 8082.
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator reaches 9644 too and the brokers reach each other on 33145, 9093 and 9644. No pod reaches 8081 or 8082.
 
 A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
 
@@ -88,9 +88,9 @@ SASL_SSL on 9093, the headless Service's Kafka listener, verified against the in
 
 ### Kafka 9092
 
-Closed. The single and scale tiers serve clients on 9093 alone and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both.
+Closed. The single and scale tiers serve clients on 9093 alone and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT: the single broker on 9092 alone, Strimzi on 9092 beside 9093.
 
-The Redpanda cluster stays on 9093 and drops TLS there. The kafka chart's install notes warn of it but Argo CD never shows them so check the listener after clearing the key.
+The Redpanda cluster stays on 9093 and drops TLS there. Check the listener after clearing the key.
 
 ### Sender to Push listener, direct transport
 
@@ -266,7 +266,7 @@ The HTTP port is plaintext. The risk is very low to none on a cluster that enfor
 
 Package: TLS key exchange, certificates and engine tokens. Component: each row below. Decision: accepted.
 
-Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid so nothing recorded today is at risk from it. The cause of each gap is in the [recorded exceptions](cnsa-standard.md#recorded-exceptions).
+Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid so nothing recorded today is at risk from it. The cause of each gap is in the [cryptographic standard](cnsa-standard.md#recorded-exceptions).
 
 | Gap | What it exposes | Rating | Review by |
 |---|---|---|---|

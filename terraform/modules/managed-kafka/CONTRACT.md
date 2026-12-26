@@ -138,7 +138,7 @@ live in the data plane, so tofu cannot write them, and once the cluster stops
 granting by default nothing can create the FIRST ACL unless it is already
 permitted. Under SASL/IAM the IAM policy is the authorisation and no ACL has to
 exist, which is the way in. The Job writes ACLs, not topics, and is chart
-work. This module outputs the role it runs as.
+work. This module binds its role by Pod Identity.
 
 Three MSK-specific traps the body honours, and one that does not apply:
 

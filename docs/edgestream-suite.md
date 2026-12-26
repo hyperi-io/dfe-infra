@@ -1,6 +1,6 @@
 # EdgeStream Hub acceptance
 
-`dfe-ops acceptance --suite edgestream` tests an EdgeStream Hub's way into DFE from outside the cluster. A container stands in for the appliance: the Hub's distro, its two VPN clients, its policy routing and its Vector. The suite is opt-in so `--suite all` never runs it.
+`dfe-ops acceptance --suite edgestream` tests an EdgeStream Hub's way into DFE from outside the cluster. A container stands in for the appliance: the Hub's distro, its two VPN clients, its policy routing and its Vector. `--suite all` never runs it.
 
 ```mermaid
 ---
@@ -62,14 +62,17 @@ flowchart LR
   culvert("<b>culvert</b><br/><span>VPN door</span>")
   lb("<b>Load balancer</b><br/><span>internet door</span>")
   receiver("<b>dfe-receiver</b><br/><span>HTTP and gRPC</span>")
+  loader("<b>dfe-loader</b>")
   store[("<b>ClickHouse</b>")]
   operator -.->|admin| culvert
-  hub -->|records| culvert
-  hub -->|records| lb
+  hub -->|events| culvert
+  hub -->|events| lb
   culvert --> receiver
   lb --> receiver
-  receiver --> store
+  receiver --> loader
+  loader --> store
   class receiver ingest
+  class loader load
   class store store
   class operator,hub ext
   class culvert control
@@ -97,8 +100,8 @@ The appliance loads the client file culvert issues, unedited. Each protocol, Wir
 |---|---|
 | `dial` | Both appliances have a tunnel address of their own and the route to the receiver uses it |
 | `http`, `vector` | The Hub's two destinations send, gzip JSON to `/ingest` and Vector's gRPC on 6000 |
-| `landed` | Every event of both sends is in ClickHouse. Vector exits 0 whether or not its send arrived so this row is the proof |
-| `fenced` | The receiver answers down the tunnel and dfe-engine and the deploy repo don't |
+| `landed` | ClickHouse holds as many rows of each send as events sent. Vector exits 0 whether or not its send arrived |
+| `fenced` | The receiver answers down the tunnel and dfe-engine and the bundled deploy repo don't. The row names each |
 | `isolated` | One appliance can't open the other's web console, which answers its own appliance |
 | `admin` | `dfe-ops bastion hub` reaches the appliance's ssh and web console and each shows that appliance's own key |
 | `killswitch` | With the tunnel down there is no route to the receiver and a send fails |
@@ -106,7 +109,7 @@ The appliance loads the client file culvert issues, unedited. Each protocol, Wir
 | `revoked` | A revoked appliance stops sending and the other carries on |
 | `admin-revoked` | `dfe-ops bastion hub` can't reach the revoked appliance and still reaches the other |
 
-Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's port 6000 has to refuse it there: that listener is plaintext gRPC and the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet and either one over the VPN. Last, the run closes the internet door: a send to it has to fail and one down the VPN has to work.
+Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's plaintext port 6000 has to reject it there, because the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet and either one over the VPN. Last, the run closes the internet door: a send to it has to fail and one down the VPN has to work.
 
 ### Several pods
 
@@ -124,11 +127,11 @@ One pod issues three clients a protocol. The run then copies that pod's identity
 | `admin-revoked` | `dfe-ops bastion hub` can't reach either and still reaches the third |
 | `pods-stayed` | The same pods serve after the revokes, with no container restarted |
 
-It needs a deployment with no tunnel of its own, because it replaces the tunnel's identity. A cloud cycle takes `--acceptance-tunnel-pods 2`.
+It needs a deployment with no tunnel, because it replaces the tunnel's identity. A cloud cycle takes `--acceptance-tunnel-pods 2`.
 
 ## Running it
 
-It needs docker and `/dev/net/tun` where it runs, the edge module on and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle sets with the `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.
+It needs docker, `/dev/net/tun` and `ssh-keyscan` where it runs, the edge module on, the bundled deploy repo and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle's `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run) sets. `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, this machine's among them.
 
 ```bash
 env DFE_RUN_INGEST_ALLOW_CIDRS=203.0.113.7/32 \
@@ -144,7 +147,7 @@ The step table prints at the end and is saved in `--shots-dir`.
 It writes three files in the deploy repo and puts each back as it was, last one first:
 
 - `infra/common.yaml` opens the `tunnel` and `loadbalancer` doors and admits the networks named.
-- `values/culvert-default-values.yaml` lets VPN clients reach the receiver's Vector listener on 6000. With no such file the run adds a VPN on a CA culvert makes itself, then removes it and its namespace.
+- `values/culvert-default-values.yaml` lets VPN clients reach the receiver's Vector listener on 6000. With no such file the run adds a VPN on culvert's own CA, then removes it.
 - `values/dfe-receiver-default-values.yaml` opens the Vector listener.
 
-The clients it issues are revoked, those of a run over several pods too, whether or not its rows passed. `--keep` leaves the doors open and those clients valid, for a look.
+The run revokes every client it issued, whether or not its rows passed. A `clients` row fails for one that may still be valid. `--keep` leaves the doors open and those clients valid, for a look.

@@ -4,7 +4,7 @@
 
 ## Workloads
 
-- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC over TLS) and 4318 (HTTP, plaintext), runs the cluster, ClickHouse, Kafka and Prometheus scrapes and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
+- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC, over TLS by default) and 4318 (HTTP, plaintext), runs the cluster, ClickHouse, Kafka and Prometheus scrapes and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
 - `<project>-otel-collector-daemonset` DaemonSet, one pod per node. It reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway.
 - `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service under its own ServiceAccount, and a failed receiver restarts only this pod.
 - `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).
@@ -23,13 +23,13 @@ With `gateway.replicas` of 2 or more the chart adds a PodDisruptionBudget (`gate
 
 - `memory_limiter` `limit_mib` is 80% of it, and `spike_limit_mib` is 20%.
 - `GOMEMLIMIT` is the same 80%. The Go runtime otherwise sizes its heap against the node, not the container.
-- The DaemonSet's and provider-logs' export queue holds a quarter of the limit, counted as 1024 records a MiB. The gateway's holds half, shared between its exporters.
+- The DaemonSet's and provider-logs' export queue holds 1024 records for each MiB in a quarter of the limit. The gateway's holds twice that, shared between its exporters.
 
 Resizing a container resizes what it may buffer. The chart fails to render if the limit is missing.
 
-Each exporter batches in its own queue. ClickHouse takes an insert of 8,192 records or more. An OTLP hop sends 1 MiB or more and splits anything over 3 MiB, because a gRPC message is capped at 4 MiB.
+The ClickHouse and OTLP exporters batch in their own queues, ClickHouse by record count and OTLP by bytes. An OTLP hop splits a large batch, because a gRPC message is capped at 4 MiB.
 
-A smaller batch goes 5 seconds after its first record. `batching` in the chart's values sets all four.
+A smaller batch goes after a flush timeout. `batching` in the chart's values sets the sizes and the timeout.
 
 Every exporter has a retry ceiling, and data queued past it is dropped. The alternative is a collector that retries behind a full queue until it is OOMKilled. The ceilings:
 

@@ -70,7 +70,7 @@ A fresh deploy exposes one listener, `http` 8080, the documented core data path 
 | `gelf` | 12201 |
 | `flow` | 2055, 4739 and 6343, all UDP |
 
-The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml` and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy, `dfe-receiver-ingest-tunnel`, is dfe-extras', on the `exposed` listeners. With both doors open both render.
+The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml`. `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy, `dfe-receiver-ingest-tunnel`, is dfe-extras', on the `exposed` listeners. With both doors open both render.
 
 ## The deny list
 
@@ -83,8 +83,8 @@ The load balancer door's NetworkPolicy admits each port the load balancers serve
 
 ## The gateway door routes HTTP only
 
-`door: gateway` routes the `http` listener alone, because an HTTPRoute carries HTTP. A gRPC, lumberjack, netflow or syslog listener marked `exposed: true` on this door has no path at all. So the chart **fails the render** and names the listener, rather than deploying something that silently receives nothing. The two ways out are to add `loadbalancer` or `tunnel` to the list, or a dedicated Gateway listener with a TCPRoute/UDPRoute of its own.
+`door: gateway` routes the `http` listener alone, because an HTTPRoute carries HTTP. A gRPC, lumberjack, netflow or syslog listener marked `exposed: true` on this door has no path at all. So the chart **fails the render** and names the listener. Add `loadbalancer` to the list, or `tunnel` for gRPC on 6000, which no public door takes. Or give it a Gateway listener with a TCPRoute/UDPRoute. A list of doors isn't checked so test the listener.
 
 The gateway renders the receiver route from the same `door`, so there's no second switch to pair with it. On an internet-facing gateway the route refuses to render unless `routes.receiver.authMode` restates a receiver `server.auth.mode` that checks every caller.
 
-`door: tunnel` isn't caught by that guard, deliberately. A tunnel delivers a client onto the pod network and it dials the ClusterIP directly, so every exposed listener is reachable there without a Gateway route at all. See [deployment/edge-vpn.md](deployment/edge-vpn.md).
+`door: tunnel` isn't caught by that guard, deliberately. A tunnel client dials the ClusterIP directly, so every exposed listener is reachable there without a Gateway route. See [deployment/edge-vpn.md](deployment/edge-vpn.md).

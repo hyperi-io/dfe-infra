@@ -11,7 +11,7 @@ Copyright: HyperI / DFE contributors
 
 # Kafka providers
 
-DFE talks to Kafka through one provider abstraction (scalo `transport/kafka/providers.rs`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 and serve clients on one listener: `SASL_SSL` on 9093, signed by the internal CA and dialled through `kafka.tls`. Where a deployment clears `kafka.tls`, the single broker serves `SASL_PLAINTEXT` on 9092 in its place, a Strimzi cluster adds 9092 beside 9093 and a Redpanda cluster stays on 9093. Every managed broker is SASL over TLS: SCRAM-SHA-512 on MSK Provisioned and Redpanda Cloud and PLAIN on Confluent Cloud, which offers no SCRAM.
+DFE talks to Kafka through one provider abstraction (scalo `transport/kafka/providers.rs`). The brokers DFE deploys in the cluster authenticate with SCRAM-SHA-512 and serve clients on one listener: `SASL_SSL` on 9093, signed by the internal CA and dialled through `kafka.tls`. Where a deployment clears `kafka.tls`, the single broker serves `SASL_PLAINTEXT` on 9092 in its place, a Strimzi cluster adds it on 9092 beside 9093 and a Redpanda cluster serves it on 9093. Every managed broker is SASL over TLS: SCRAM-SHA-512 on MSK Provisioned and Redpanda Cloud and PLAIN on Confluent Cloud, which offers no SCRAM.
 
 The charts take `security.protocol` and `sasl.mechanism` from one table, `helm/library/dfe-common/templates/_kafka.tpl`. Nobody sets a mechanism by hand. Every key matches scalo's canonical table, including `strimzi-no-tls` and `redpanda-no-tls` for a DFE-owned broker on the TLS-off listener.
 
@@ -92,9 +92,9 @@ Changing the model on a live cluster strands the segments written. So the engine
 
 ## Sizing dials
 
-The chart derives partitions and retention from a few dials, so no figure sits as a literal in two places.
+The chart derives partitions and retention from a few dials.
 
-- Partitions are one number for `num.partitions` and every landing topic, which the engine takes as `kafka.topicPartitions`: `roundUpToMultiple(max(consumerCeiling, ceil(peakMbS / perPartitionCapMbS), brokers x minPartitionsPerBroker), brokers)`. The defaults give 12 on 3 brokers, which 3, 6 and 12 brokers divide evenly. `consumerCeiling` is the consumer parallelism limit, because a classic group has one consumer per partition at most.
+- The chart derives `num.partitions`, and `resolve_sizing.py` gives the engine the same number for every landing topic (`kafka.topicPartitions`): `roundUpToMultiple(max(consumerCeiling, ceil(peakMbS / perPartitionCapMbS), brokers x minPartitionsPerBroker), brokers)`. The defaults give 12 on 3 brokers, which 3, 6 and 12 brokers divide evenly. `consumerCeiling` is the consumer parallelism limit, because a classic group has one consumer per partition at most.
 - Retention is `log.retention.ms = (assumedConsumerDowntimeH + archiverLagH) x 3600000`. The default is 24 hours, and 72 covers a weekend outage. Raise `archiverLagH` rather than the downtime figure, so the report shows which half the retention was bought for. `log.retention.bytes = floor(pvcBytes x usableFraction / partitionsPerBroker)`, with `usableFraction` 0.85 leaving the rest for index, snapshot and in-flight segment space. Time retention alone can't stop a 20Gi PVC filling at 116 MB/s.
 - `kafka.broker.networkMbS` is the NIC figure Cruise Control's network goals use (default 1250, 10 GbE). Left unset, Strimzi drops those goals and reports a network-blind rebalance as a success. A figure above the real NIC makes them non-binding again. `kafka.rebalancing.replicationThrottleBytesS` caps replica movement at 300 MiB/s, about a quarter of that NIC, so move the two together.
 - Kafka's request-handler and network-thread defaults are fixed, not core-scaled, so the thread dials in `kafka.profile.scale` render only at a broker CPU limit of `threadDialVcpuFloor` vCPU (default 4), below which they add context switching alone. Raise io before network. Under 30% idle on `RequestHandlerAvgIdlePercent` or `NetworkProcessorAvgIdlePercent` is too low.

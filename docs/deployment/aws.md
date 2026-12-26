@@ -24,7 +24,7 @@ You need:
 
 - OpenTofu at or above the `required_version` in `terraform/environments/aws/versions.tf`, the `aws` CLI, `kubectl`, `helm`, `openssl` and Python 3.14 or later with PyYAML and ruamel.yaml ([a virtual environment](on-prem.md#before-you-start) does).
 - A shell signed in to the target account. The plan stops unless `aws sts get-caller-identity` prints the account the dial names.
-- The state bucket, once per account. In `terraform/environments/aws-state`, copy `example.tfvars.json` to `state.auto.tfvars.json` and set the account, region, name, env, `bucket_prefix`, tags, `noncurrent_version_days` and `incomplete_upload_days`. Then run `tofu init && tofu apply`. Its `state_bucket` and `state_region` outputs go in the dial's `state.bucket` and `state.region`, beside a `state.key` no other deployment shares.
+- The state bucket, once per account. In `terraform/environments/aws-state`, copy `example.tfvars.json` to `state.auto.tfvars.json`. Set the account, region, name, env, `bucket_prefix`, tags, `noncurrent_version_days` and `incomplete_upload_days`. Then run `tofu init && tofu apply`. Its `state_bucket` and `state_region` outputs go in the dial's `state.bucket` and `state.region`, beside a `state.key` no other deployment shares.
 - A public DNS zone, for public hostnames. The apply creates it in Route 53. When `dns.parent_zone_id` names a same-account Route 53 parent, it writes the delegation too.
 
 ## Deploy
@@ -89,7 +89,7 @@ python3 scripts/dfe-ops teardown --with-terraform --cloud aws
 
 Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state.
 
-The state bucket is `prevent_destroy` so removing it is a separate step. The [tunnel's namespace and the exit codes](on-prem.md#tear-down) work as they do on-prem so a teardown that keeps the tunnel exits 4 and names its EBS volume. Pass `--with-tunnel` when no client config needs the CA again. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
+The state bucket is `prevent_destroy` so removing it is a separate step. The [tunnel's namespace and the exit codes](on-prem.md#tear-down) work as they do on-prem. A kept one-pod tunnel leaves an EBS volume with its revocations and WireGuard addresses. The CA's Secret goes with the cluster. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
 
 ## Troubleshooting
 

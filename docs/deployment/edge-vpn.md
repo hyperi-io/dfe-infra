@@ -33,7 +33,7 @@ The instance sits in one availability zone (`edge.ingest.tunnel.address.zone`, d
 
 ## The receiver and nothing else, in two layers
 
-Two independent layers limit tunnel clients to the receiver: the NetworkPolicy and culvert's routing each deny every other destination. The one difference is DNS: the policy lets the pod itself reach port 53 on any address, because a node-local DNS cache answers on an address no selector matches. They fail differently so both are there.
+Two independent layers limit tunnel clients to the receiver. The NetworkPolicy admits the receiver's pods alone. culvert's routing is coarser: it admits the service range on the receiver's ports and DNS. The policy also lets the pod reach port 53 on any address, because a node-local DNS cache answers on an address no selector matches.
 
 ```mermaid
 ---
@@ -153,14 +153,14 @@ Past that, culvert authenticates each client:
 An appliance holds its tunnel open so you reach it down that tunnel and open nothing on its network. `dfe-ops bastion hub` puts one of its ports on your own machine:
 
 ```bash
-dfe-ops bastion peers                   # the clients, when each was last seen and its pod
+dfe-ops bastion peers                   # the clients, their last handshake or connect time and pod
 dfe-ops bastion hub <peer>              # its ssh, on a free local port
 dfe-ops bastion hub <peer> --port 443   # its web console
 ```
 
 Each connection is one `kubectl exec` into the culvert pod that holds the appliance's tunnel, where a small relay connects to that one appliance. The local port binds 127.0.0.1. It works for WireGuard and OpenVPN, with one culvert pod or several, on any cluster.
 
-The appliance has to accept the port on its tunnel interface and it still asks for its own login. With no live tunnel `hub` fails and says when the appliance was last seen.
+The appliance has to accept the port on its tunnel interface and it still asks for its own login. With no live tunnel `hub` fails, and gives a WireGuard appliance's last handshake.
 
 Anyone Kubernetes lets exec into the culvert pod can use it so `pods/exec` in the `culvert` namespace is the grant to guard. The toolbox operator's own grant is view-only and can't. Where the API server is private, hold `dfe-ops bastion forward eks-api <port>` open and give `hub` a kubeconfig for an identity that can.
 
@@ -170,7 +170,7 @@ The Kubernetes audit log records each connection, where the cluster keeps one: w
 
 ## One pod or several
 
-A tunnel runs one pod unless you ask for more and an upgrade then drops every client until the new pod is up. On external PKI it can run several. An upgrade or a lost node then costs an OpenVPN client a few seconds and a WireGuard client about 16 seconds, which is WireGuard's own handshake timer. Give the tunnel's values file:
+A tunnel runs one pod unless you ask for more and an upgrade then drops every client until the new pod is up. On external PKI it can run several. On an upgrade its clients then reconnect to another pod. After a lost node they wait until Kubernetes marks it NotReady. Give the tunnel's values file:
 
 ```yaml
 keda:
@@ -190,7 +190,7 @@ The last setting is for a load balancer that sends an address to one node, such 
 
 With `Cluster`, culvert sees a node's address in place of the client's:
 
-- Its logs and OpenVPN's client list name the node so they no longer say where a client dialled from.
+- Its logs and OpenVPN's client list name the node, not the address a client dialled from.
 - WireGuard limits handshakes to 20 a second from one address while the server is under load. Clients that come in through one node share that limit.
 - culvert has no other limit or ban by address.
 
