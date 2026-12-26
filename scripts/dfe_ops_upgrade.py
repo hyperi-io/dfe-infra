@@ -2133,19 +2133,9 @@ def read_self_ranges(kubeconfig: str | None, namespace: str) -> str:
 
 
 def _lists_an_entry(text: str, path: tuple[str, ...]) -> bool:
-    """Whether the list a values file sets at `path` holds an entry.
-
-    A spelling this cannot read counts as holding one, so the refusal still names its overlay.
-    """
-    dotted = ".".join(path)
-    inline = values_migration.value_of(text, dotted)
-    if inline is not None:
-        # A flow list opened here and closed on a later line reads back as a bare "[".
-        if inline.strip().startswith("[") and not inline.strip().endswith("]"):
-            return True
-        return inline.strip("[] \t") not in ("", "~", "null", "Null", "NULL")
-    items = values_migration.list_items(text, dotted)
-    return items is None or bool(items)
+    """Whether the list a values file sets at `path` holds an entry."""
+    listed = yaml_subset.at(yaml_subset.load_values(text), path)
+    return bool(listed) and listed not in ("~", "null", "Null", "NULL")
 
 
 def _self_range_reach(

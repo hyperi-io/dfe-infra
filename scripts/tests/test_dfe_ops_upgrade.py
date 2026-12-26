@@ -7174,6 +7174,10 @@ INGEST_BLOCKS = (
         ["door", "allow"],
     ),
     ("exposure: {groups: {ingest: {allow: [10.0.0.0/8]}}}\n", ["allow"]),
+    (
+        "x: &door {allow: [10.0.0.0/8]}\nexposure:\n  groups:\n    ingest:\n      <<: *door\n",
+        ["allow"],
+    ),
     ('"exposure":\n  groups: {\n    ingest: {allow: [\n    10.0.0.0/8]}}\n', ["allow"]),
     ("exposure:\n  groups:\n    ingest:\n      enabled: false\n", ["enabled"]),
 )
@@ -7695,6 +7699,7 @@ def test_expected_fail_a_deploy_repo_self_range_counts_while_the_cluster_secret_
         {"common.yaml": "exposure:\n  selfRanges: []  # none yet\n"},
         {"common.yaml": "exposure:\n  selfRanges:\n"},
         {"common.yaml": "exposure:\n  selfRanges: ~\n"},
+        {"common.yaml": "exposure: {selfRanges: []}\n"},
         {"common.yaml": "exposure:\n  selfRanges:\n    # - 192.0.2.9/32\n"},
         {
             "common.yaml": "exposure:\n  selfRanges:\n    - 192.0.2.9/32\n",
@@ -7722,6 +7727,12 @@ def test_expected_fail_an_empty_deploy_repo_self_range_list_admits_nobody(
         ),
         (
             {"common.yaml": "exposure:\n  selfRanges: [\n    192.0.2.9/32\n  ]\n"},
+            "infra/common.yaml",
+        ),
+        (
+            {
+                "common.yaml": "x: &own {selfRanges: [192.0.2.9/32]}\nexposure:\n  <<: *own\n"
+            },
             "infra/common.yaml",
         ),
         (

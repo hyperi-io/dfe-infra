@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Sequence
+from typing import ClassVar
 
 REPEATED = "duplicate key"
 
@@ -187,8 +188,15 @@ def load_values(text: str) -> object:
     # Here because the CI gates that read only the SSoT files run without PyYAML.
     import yaml
 
+    class Text(yaml.SafeLoader):
+        """Every scalar a string, as BaseLoader has it, with `<<` merged, as Helm does."""
+
+        yaml_implicit_resolvers: ClassVar = {
+            "<": [("tag:yaml.org,2002:merge", re.compile(r"^<<$"))]
+        }
+
     try:
-        return yaml.load(text, Loader=yaml.BaseLoader) or ""  # noqa: S506
+        return yaml.load(text, Loader=Text) or ""  # noqa: S506
     except yaml.YAMLError as exc:
         why = " ".join(str(exc).split())
         raise YamlSubsetError(f"not YAML: {why}") from exc
