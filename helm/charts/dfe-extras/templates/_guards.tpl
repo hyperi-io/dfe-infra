@@ -230,7 +230,8 @@ the old. A rule with a `guard` fails the render while its old key holds a value
 and its new key holds none (guard empty), or a different one (guard equal, for a
 new key an integration layer always sets). Rendered on, such an overlay renames
 each per-config workload, prunes the fetcher's cursor claim and empties the
-transforms' file sets. A failed render leaves the Application's live objects as they are.
+transforms' file sets. A `copy` rule's old key is still read, so its message asks
+for both. A failed render leaves the Application's live objects as they are.
 */}}
 {{- define "dfe-extras.valuesMigrationGuard" -}}
 {{- $map := .Files.Get "files/values-migrations.yaml" | fromYaml -}}
@@ -246,7 +247,9 @@ transforms' file sets. A failed render leaves the Application's live objects as 
 {{- if eq $guard "equal" -}}
 {{- $stale = and (not (empty $old)) (ne (toJson $old) (toJson $new)) -}}
 {{- end -}}
-{{- if $stale -}}
+{{- if and $stale (eq (toString $rule.kind) "copy") -}}
+{{- fail (printf "%s: %s is set and %s is not -- the app charts read %s and every other chart reads %s, so set both to the same value" $service $rule.from $rule.to $rule.to $rule.from) -}}
+{{- else if $stale -}}
 {{- fail (printf "%s: %s is set and %s is not -- the overlay was written for the charts before %s, and the charts from %s read %s in its place. Run dfe-ops upgrade migrate-values --deploy <deploy repo checkout>, then commit and push (docs/deployment/upgrades.md#migrate-values)" $service $rule.from $rule.to (toString $map.since) (toString $map.since) $rule.to) -}}
 {{- end -}}
 {{- end -}}
