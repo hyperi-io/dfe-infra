@@ -154,8 +154,8 @@ run "redpanda_cloud_contract_outputs" {
   // Redpanda Cloud has neither an IAM endpoint nor an in-cluster bootstrap Job,
   // and the contract says a body with no such mechanism returns empty.
   assert {
-    condition     = output.bootstrap_iam == "" && output.bootstrap_role_arn == ""
-    error_message = "a body with no IAM mechanism must return empty for bootstrap_iam and bootstrap_role_arn"
+    condition     = output.bootstrap_iam == ""
+    error_message = "a body with no IAM mechanism must return empty for bootstrap_iam"
   }
 }
 

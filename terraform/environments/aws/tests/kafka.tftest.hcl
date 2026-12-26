@@ -571,7 +571,6 @@ run "msk_keeps_one_copy_of_the_credential" {
       credential_ref          = "arn:aws:secretsmanager:us-west-2:000000000000:secret:AmazonMSK_dfe-example-AbCdEf"
       network_attachment      = { security_group_id = "sg-00000000000000001", subnet_ids = [] }
       cluster_arn             = "arn:aws:kafka:us-west-2:000000000000:cluster/dfe-example/00000000-0000-0000-0000-000000000000-1"
-      bootstrap_role_arn      = "arn:aws:iam::000000000000:role/dfe-example-kafka-bootstrap"
       autoscaler_schedule_arn = ""
       autoscaler_function_arn = ""
       broker_log_bucket       = ""

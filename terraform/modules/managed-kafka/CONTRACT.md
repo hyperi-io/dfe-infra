@@ -85,7 +85,6 @@ using the second.
 | `credential_ref` | `string` | A REFERENCE into the secrets store, never a value. |
 | `network_attachment` | `object({ security_group_id, subnet_ids })` | The cloud-side half of the private handshake, so the caller can route to it and a later module can reach it. |
 | `cluster_arn` | `string` | The vendor's handle on the cluster, for the IAM policies and CloudWatch alarms a caller adds outside this module. |
-| `bootstrap_role_arn` | `string` | The identity the in-cluster bootstrap Job assumes. The chart renders the Job; the module mints what it runs as. |
 | `broker_log_bucket` | `string` | `msk`-only. The S3 bucket broker logs land in under `telemetry.sink = otel`. Empty under `cloudwatch`, and empty on both SaaS bodies. |
 | `dfe_api_key`, `dfe_api_secret` | `string` | `confluent-cloud`-only. The DFE principal's API key id and secret, which SASL PLAIN takes as username and password. The secret is `sensitive`; the root hands both to the secrets module and re-exports neither. |
 
@@ -199,7 +198,7 @@ body writes, and applies the message size per topic.
 Both add a `cluster_id` output, the vendor's own handle. `msk/` needs none: its
 handle IS an ARN and `cluster_arn` carries it.
 
-Both return empty for `bootstrap_iam` and `bootstrap_role_arn`. There is no
+Both return empty for `bootstrap_iam`. There is no
 in-cluster bootstrap Job on either path -- the vendor's provider writes the
 ACLs itself. That is also why the data-plane resources reach the
 vendor's own API, and on private connectivity that API is private: **tofu itself

@@ -198,11 +198,6 @@ run "msk_contract_outputs" {
     condition     = startswith(output.cluster_arn, "arn:")
     error_message = "cluster_arn must be the MSK cluster ARN"
   }
-
-  assert {
-    condition     = startswith(output.bootstrap_role_arn, "arn:")
-    error_message = "bootstrap_role_arn must be the role the in-cluster Job assumes"
-  }
 }
 
 run "msk_express_shape_and_storage" {
