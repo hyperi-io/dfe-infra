@@ -44,8 +44,9 @@ HEADERS = "".join(
     for path in ("/quickstart.json", "/v/*/quickstart.json")
 )
 DOCUSAURUS = SITE_ROOT / "node_modules" / ".bin" / "docusaurus"
-# Workers static assets on the Free plan: files per deployed version, and bytes per file.
-FILE_LIMIT = 20_000
+# Workers static assets on the Paid plan: files per deployed version, and bytes per file.
+# The Free plan takes 20,000 files.
+FILE_LIMIT = 100_000
 FILE_SIZE_LIMIT = 25 * 1024 * 1024
 # Build output directories that hold assets, not pages, so they get no unversioned alias.
 STATIC_DIRS = frozenset({"assets", "img"})
