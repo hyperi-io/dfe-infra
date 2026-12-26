@@ -2335,6 +2335,8 @@ def test_sigterm_during_the_cycle_removes_workloads_then_destroys(
     # The cluster secret may not exist yet, so destroy.sh gets the root's facts to sweep a test run by.
     teardown = runner.commands[runner.words().index("teardown")]
     assert teardown[teardown.index("--from-terraform") + 1] == str(root.resolve())
+    # tofu destroy takes the cluster next, so a kept tunnel would orphan its disk.
+    assert "--with-tunnel" in teardown
 
 
 # --- the run length is a deadline, and the teardown keeps its margin -------------------------------

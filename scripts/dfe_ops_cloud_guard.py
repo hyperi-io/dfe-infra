@@ -1743,6 +1743,7 @@ class Teardown:
                         "--force",
                         "--from-terraform",
                         str(self.config.tf_dir),
+                        "--with-tunnel",
                     ],
                     env=env,
                     new_session=True,

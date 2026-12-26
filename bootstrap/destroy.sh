@@ -17,6 +17,8 @@ APPLICATIONS_WAIT=300
 LOAD_BALANCERS_WAIT=300
 # Seconds step 1 gives Karpenter to terminate the nodes its pools launched and release the pools.
 NODECLAIMS_WAIT=600
+# Seconds step 9 gives the volumes the deleted namespaces claimed to go with their disks.
+VOLUMES_WAIT=180
 # The namespaces step 4 deletes, then steps 7 and 8. With dfe-* and keda they
 # are every namespace this teardown removes, and the only ones step 1 touches.
 DATA_NAMESPACES=(strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links)
@@ -26,6 +28,8 @@ TUNNEL_NAMESPACE=culvert
 if [[ "${DFE_DELETE_TUNNEL:-false}" == "true" ]]; then
     DATA_NAMESPACES+=("${TUNNEL_NAMESPACE}")
 fi
+# What bootstrap.sh names the registry pull secret it writes for a private mirror.
+PULL_SECRET=ghcr-pull-secret
 # The labels the DocumentDB operator puts on each volume of HyperDX's store, which
 # helm/charts/documentdb names dfe-documentdb in the cnpg namespace.
 DOCUMENTDB_VOLUMES="documentdb.io/cluster=dfe-documentdb,documentdb.io/namespace=cnpg"
@@ -43,6 +47,8 @@ OVERDUE_APPLICATIONS=""
 OVERDUE_POOLS=""
 # The namespaces that outlived their delete, looked at again at the end.
 OVERDUE_NAMESPACES=""
+# Every namespace this teardown deleted, whose volumes step 9 looks for.
+DELETED_NAMESPACES=""
 # What is left at the end, one line each, and the exit code that says so: 3 when it goes
 # with the cluster and its network, 4 when any of it outlives them.
 LEFT=""
@@ -130,6 +136,7 @@ release_stranded_applications() {
         else
             echo "  WARN: could not clear the finalizers on ${app}"
         fi
+        left_behind 3 "what ${app} deployed, which Argo never finished deleting"
     done < <(kubectl -n argocd get applications.argoproj.io -o name 2>/dev/null || true)
 }
 
@@ -141,6 +148,7 @@ delete_namespace() {
         echo "[DRY-RUN] kubectl delete ns ${ns} --ignore-not-found --timeout=${DELETE_TIMEOUT}"
         return 0
     fi
+    DELETED_NAMESPACES="${DELETED_NAMESPACES} ${ns}"
     kubectl delete ns "${ns}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" 2>/dev/null && return 0
     held="$(kubectl get ns "${ns}" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.message}{" "}{end}' 2>/dev/null || true)"
     echo "  WARN: namespace ${ns} still terminating after ${DELETE_TIMEOUT}, continuing: ${held:-nothing on it says why}"
@@ -156,6 +164,74 @@ name_namespaces_left() {
             left_behind 3 "namespace ${ns}"
         fi
     done <<<"${OVERDUE_NAMESPACES}"
+}
+
+# One line per volume claimed from a namespace in ${1}, with its disk. Fails when they cannot be listed.
+volumes_claimed_from() {
+    local listing pv ns claim disk
+    listing="$(kubectl get persistentvolumes -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.spec.claimRef.namespace}{"|"}{.spec.claimRef.name}{"|"}{.spec.csi.volumeHandle}{"\n"}{end}' 2>/dev/null)" || return 1
+    while IFS='|' read -r pv ns claim disk; do
+        [[ -n "${ns}" && " ${1} " == *" ${ns} "* ]] || continue
+        echo "volume ${pv}${disk:+ and its disk ${disk}}, claimed by ${ns}/${claim}"
+    done <<<"${listing}"
+}
+
+# A disk its provisioner has not deleted outlives the cluster, and an unreadable list never reads as gone.
+await_volumes_gone() {
+    local started now deadline nap left volume
+    started="$(date +%s)"
+    deadline=$((started + VOLUMES_WAIT))
+    while :; do
+        if ! left="$(volumes_claimed_from "${DELETED_NAMESPACES}")"; then
+            left="the volumes the deleted namespaces claimed, which could not be listed"
+        elif [[ -z "${left}" ]]; then
+            return 0
+        fi
+        now="$(date +%s)"
+        (( now < deadline )) || break
+        nap=$((deadline - now))
+        (( nap <= 5 )) || nap=5
+        sleep "${nap}"
+    done
+    echo "  WARN: volumes the deleted namespaces claimed are still there after $((now - started))s"
+    while read -r volume; do
+        left_behind 4 "${volume}"
+    done <<<"${left}"
+}
+
+# The kept tunnel's disk, when the caller destroys the cluster next and nothing would delete it.
+name_tunnel_disk() {
+    local left volume
+    if ! left="$(volumes_claimed_from "${TUNNEL_NAMESPACE}")"; then
+        left_behind 4 "the fleet tunnel's volumes, which could not be listed"
+        return 0
+    fi
+    while read -r volume; do
+        [[ -z "${volume}" ]] || left_behind 4 "the fleet tunnel's ${volume}"
+    done <<<"${left}"
+}
+
+# Without DFE_DELETE_TUNNEL the namespace goes only when nothing in it could be the tunnel's: its
+# PKI is a claim or, on external PKI, a Secret. The registry credential goes either way.
+settle_tunnel_namespace() {
+    local held
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        echo "[DRY-RUN] kubectl -n ${TUNNEL_NAMESPACE} delete secret ${PULL_SECRET}, and the namespace once it holds no claim, Secret or workload"
+        return 0
+    fi
+    [[ -n "$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null || true)" ]] || return 0
+    if ! kubectl -n "${TUNNEL_NAMESPACE}" delete secret "${PULL_SECRET}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" >/dev/null 2>&1; then
+        echo "  WARN: could not delete the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
+        left_behind 3 "the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
+    fi
+    if ! held="$(kubectl -n "${TUNNEL_NAMESPACE}" get persistentvolumeclaims,secrets,deployments,statefulsets,daemonsets -o name 2>/dev/null)"; then
+        held="contents that could not be listed"
+    elif [[ -z "${held}" ]]; then
+        echo "  ${TUNNEL_NAMESPACE} holds nothing of a tunnel's, so it goes too"
+        delete_namespace "${TUNNEL_NAMESPACE}"
+        return 0
+    fi
+    echo "  ${TUNNEL_NAMESPACE} left in place with ${held//$'\n'/, } -- DFE_DELETE_TUNNEL=true (dfe-ops teardown --with-tunnel) deletes it, with any CA and client allocations the fleet tunnel keeps there, and its disk outlives a destroyed cluster otherwise"
 }
 
 # The annotation bootstrap.sh puts on the namespace of an operator it installed
@@ -308,7 +384,6 @@ release_documentdb_volumes() {
     local volumes pv
     if ! volumes="$(kubectl get persistentvolumes -l "${DOCUMENTDB_VOLUMES}" -o name 2>/dev/null)"; then
         echo "  WARN: could not list the volumes labelled ${DOCUMENTDB_VOLUMES}, so any the store kept stay"
-        left_behind 4 "the volumes labelled ${DOCUMENTDB_VOLUMES}, which could not be listed"
         return 0
     fi
     if [[ -z "${volumes}" ]]; then
@@ -321,7 +396,6 @@ release_documentdb_volumes() {
             echo "  ${pv} of HyperDX's store set to Delete, so it goes with its disk"
         else
             echo "  WARN: could not set ${pv} of HyperDX's store to Delete, so it and its disk stay"
-            left_behind 4 "${pv} and its disk"
         fi
     done <<<"${volumes}"
 }
@@ -452,7 +526,8 @@ aws_error_code() {
 # instance in the aws JSON on stdin. Only one in the VPC named by ${2}, detached,
 # not already terminating, and carrying every run tag in the JSON object ${1},
 # every key=value after ${2} and every bare key after ${2} with any value, is ever
-# marked delete, so a filter the API did not apply widens nothing.
+# marked delete, so a filter the API did not apply widens nothing. One lacking only
+# run tags is "stray <id> <why>": this cluster made it, and nothing here may delete it.
 select_run_owned() {
     python3 -c '
 import json, sys
@@ -464,14 +539,15 @@ except ValueError:
     sys.exit(2)
 if not isinstance(need, dict) or not need or not all(isinstance(v, str) and v for v in need.values()):
     sys.exit(2)
-need.update(arg.split("=", 1) for arg in sys.argv[3:] if "=" in arg)
+owner = dict(arg.split("=", 1) for arg in sys.argv[3:] if "=" in arg)
 present = [arg for arg in sys.argv[3:] if "=" not in arg]
 items = data.get("SecurityGroups", []) + data.get("NetworkInterfaces", [])
 items += [i for r in data.get("Reservations", []) for i in r.get("Instances", [])]
 for item in items:
     ident = item.get("GroupId") or item.get("NetworkInterfaceId") or item.get("InstanceId")
     tags = {t.get("Key"): t.get("Value") for t in item.get("Tags") or item.get("TagSet") or []}
-    missing = sorted([k for k, v in need.items() if tags.get(k) != v] + [k for k in present if not tags.get(k)])
+    unowned = [k for k, v in owner.items() if tags.get(k) != v] + [k for k in present if not tags.get(k)]
+    missing = sorted(unowned + [k for k, v in need.items() if tags.get(k) != v])
     if item.get("VpcId") != sys.argv[2]:
         print("keep", ident, "it is outside the run VPC")
     elif item.get("Status", "available") != "available":
@@ -479,7 +555,7 @@ for item in items:
     elif (item.get("State") or {}).get("Name") in ("shutting-down", "terminated"):
         print("keep", ident, "it is already terminating")
     elif missing:
-        print("keep", ident, "it does not carry", ",".join(missing))
+        print("keep" if unowned else "stray", ident, "it does not carry", ",".join(missing))
     else:
         print("delete", ident)
 ' "$@"
@@ -551,6 +627,7 @@ terminate_karpenter_nodes() {
             continue
         elif [[ "${verdict}" != "delete" ]]; then
             echo "  left instance ${id}: ${why}"
+            [[ "${verdict}" != "stray" ]] || left_behind 3 "node ${id}: ${why}"
         else
             nodes+=("${id}")
         fi
@@ -595,6 +672,7 @@ sweep_load_balancer_security_groups() {
             continue
         elif [[ "${verdict}" != "delete" ]]; then
             echo "  left security group ${id}: ${why}"
+            [[ "${verdict}" != "stray" ]] || left_behind 3 "security group ${id}: ${why}"
             continue
         fi
         swept=$((swept + 1))
@@ -716,6 +794,9 @@ else
 fi
 # Last, once no ScaledObject can still need its operator.
 delete_namespace keda
+if [[ "${DFE_DELETE_TUNNEL:-false}" != "true" ]]; then
+    settle_tunnel_namespace
+fi
 
 echo "==> [5/9] Deleting the Strimzi CRDs"
 # A leftover Strimzi CRD keeps every version it stored, and the next operator
@@ -789,12 +870,8 @@ fi
 # already carried, and removing an adopted LoadBalancer provider would strand
 # every other tenant's Service on the cluster.
 echo "  metallb-system and its address pool left in place -- an adopted LoadBalancer provider is never removed"
-if [[ "${DRY_RUN}" != "true" && "${DFE_DELETE_TUNNEL:-false}" != "true" ]] \
-    && [[ -n "$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null || true)" ]]; then
-    echo "  ${TUNNEL_NAMESPACE} left in place with the fleet tunnel's CA and client allocations -- DFE_DELETE_TUNNEL=true (dfe-ops teardown --with-tunnel) deletes it, and its disk outlives a destroyed cluster otherwise"
-fi
 
-echo "==> [9/9] Removing the nodes and load balancer security groups left in a test run's VPC"
+echo "==> [9/9] Removing what is left in a test run's VPC, and looking for what outlived this teardown"
 if [[ "${DRY_RUN}" != "true" ]]; then
     if test_run_sweepable; then
         terminate_karpenter_nodes
@@ -802,10 +879,15 @@ if [[ "${DRY_RUN}" != "true" ]]; then
     elif [[ -n "${OVERDUE_POOLS}" ]]; then
         left_behind 3 "what Karpenter held: ${OVERDUE_POOLS}"
     fi
+    await_volumes_gone
+    if [[ "${DFE_CLUSTER_DESTROYED:-false}" == "true" && "${DFE_DELETE_TUNNEL:-false}" != "true" ]]; then
+        name_tunnel_disk
+    fi
     name_namespaces_left
 else
     echo "[DRY-RUN] terminate each instance in the run's VPC that a Karpenter pool launched for its cluster and that carries every run tag"
     echo "[DRY-RUN] delete each security group in the run's VPC carrying the load balancer controller's cluster tag and every run tag, with its detached network interfaces"
+    echo "[DRY-RUN] wait up to ${VOLUMES_WAIT}s for the volumes the deleted namespaces claimed to go, and name any left with its disk"
 fi
 
 echo ""

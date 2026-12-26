@@ -112,6 +112,31 @@ def test_the_tunnel_goes_only_when_asked_for(
     assert env.get("DFE_DELETE_TUNNEL") == want
 
 
+@pytest.mark.parametrize(
+    ("flags", "want"),
+    [
+        ((), "false"),
+        (("--cloud", "aws"), "false"),
+        (("--with-terraform", "--cloud", "aws"), "true"),
+        (("--with-terraform", "--tf-dir", "terraform/environments/aws"), "true"),
+        # The local root holds the secrets backend, and its cluster stays up.
+        (("--with-terraform",), "false"),
+        (("--with-terraform", "--tf-dir", "terraform/environments/local/"), "false"),
+    ],
+)
+def test_destroy_sh_is_told_when_the_cluster_goes_next(
+    monkeypatch: pytest.MonkeyPatch,
+    ran: list[tuple[list[str], dict]],
+    flags: tuple[str, ...],
+    want: str,
+) -> None:
+    monkeypatch.setenv("DFE_CLUSTER_DESTROYED", "stale")
+    monkeypatch.setattr(dfeops, "_destroy_inputs", lambda _tf_dir: None)
+    monkeypatch.setattr(dfeops, "_empty_buckets", lambda *_a: None)
+    _teardown(*flags)
+    assert ran[0][1]["DFE_CLUSTER_DESTROYED"] == want
+
+
 def test_only_the_cluster_facts_are_passed(
     monkeypatch: pytest.MonkeyPatch, ran: list[tuple[list[str], dict]]
 ) -> None:
@@ -182,9 +207,8 @@ def test_an_error_that_is_not_an_unreadable_root_is_not_swallowed(
     assert ran == []
 
 
-def test_the_cycle_hands_its_root_to_the_teardown(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _cycle_teardown(monkeypatch: pytest.MonkeyPatch, *argv: str) -> list[str]:
+    """The teardown command `dfe-ops cycle` runs."""
     ran: list[list[str]] = []
 
     def run(cmd: list[str], env: dict | None = None) -> int:
@@ -200,14 +224,28 @@ def test_the_cycle_hands_its_root_to_the_teardown(
             "--skip-preflight",
             "--stack",
             "2.2.0-rc.99",
-            "--from-terraform",
-            "terraform/environments/aws",
+            *argv,
         ]
     )
     dfeops.cmd_cycle(args)
-    teardown = next(cmd for cmd in ran if cmd[2] == "teardown")
+    return next(cmd for cmd in ran if cmd[2] == "teardown")
+
+
+def test_a_cycle_on_a_standing_cluster_keeps_its_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert "--with-tunnel" not in _cycle_teardown(monkeypatch)
+
+
+def test_the_cycle_hands_its_root_to_the_teardown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    teardown = _cycle_teardown(
+        monkeypatch, "--from-terraform", "terraform/environments/aws"
+    )
     assert (
         teardown[teardown.index("--from-terraform") + 1] == "terraform/environments/aws"
     )
     assert teardown[teardown.index("--tf-dir") + 1] == "terraform/environments/aws"
     assert "--with-terraform" in teardown
+    assert "--with-tunnel" in teardown

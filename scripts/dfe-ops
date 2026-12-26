@@ -1034,12 +1034,15 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         cmd.append("--force")
     if args.with_tunnel:
         env["DFE_DELETE_TUNNEL"] = "true"
+    tf_dir = args.tf_dir or str(REPO_ROOT / "terraform" / "environments" / args.cloud)
+    # The local root holds the secrets backend alone, so only another one takes the cluster.
+    destroys_cluster = args.with_terraform and Path(tf_dir).resolve().name != "local"
+    env["DFE_CLUSTER_DESTROYED"] = str(destroys_cluster).lower()
     rc = _run_streaming(cmd, env=env)
     # Leftovers never hold up the destroy: a cluster left running over them costs more.
     if rc not in (0, LEFT_IN_CLUSTER, LEFT_IN_CLOUD) or not args.with_terraform:
         return rc
     # Optionally also destroy terraform state (OpenBao KV mounts + AppRoles).
-    tf_dir = args.tf_dir or str(REPO_ROOT / "terraform" / "environments" / args.cloud)
     tf_cmd = [args.tf_bin, f"-chdir={tf_dir}", "destroy"]
     inputs = _destroy_inputs(tf_dir)
     prefix, region, retained, pushed = inputs or ("", "", {}, "")
@@ -6355,6 +6358,8 @@ def cmd_cycle(args: argparse.Namespace) -> int:
                     "--with-terraform",
                     "--tf-dir",
                     args.from_terraform,
+                    # The cluster goes, and no client config outlives a test run.
+                    "--with-tunnel",
                 ]
             started = time.monotonic()
             rc = _run_streaming(teardown_cmd, env=stage_env)
@@ -6839,7 +6844,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-tunnel",
         action="store_true",
         help="also delete the fleet tunnel's culvert namespace, with the CA and client "
-        "allocations every issued client config depends on",
+        "allocations every issued client config depends on; without it a teardown that also "
+        "destroys the cluster exits 4 and names the tunnel's disk",
     )
     td.add_argument(
         "--with-terraform",
