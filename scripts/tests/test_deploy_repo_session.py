@@ -118,7 +118,7 @@ def test_the_admin_secret_is_read_in_process(
     [
         ({"SECRET_FAILS": "1"}, "cannot read secret"),
         ({"SECRET_JSON": secret_json(username=USER)}, "lacks a username and password"),
-        ({"SECRET_JSON": "not json"}, "lacks a username and password"),
+        ({"SECRET_JSON": "not json"}, "unparseable"),
     ],
 )
 def test_an_unreadable_or_incomplete_secret_is_refused(

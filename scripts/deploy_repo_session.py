@@ -25,7 +25,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import http.client
-import json
 import os
 import socket
 import subprocess
@@ -33,6 +32,8 @@ import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from kubectl_cli import kubectl_json
 
 FORGEJO_REMOTE_PORT = 3000
 
@@ -47,20 +48,15 @@ def _kubectl(kubeconfig: str | None, *args: str) -> list[str]:
 
 def read_admin(kubeconfig: str | None, namespace: str, secret: str) -> tuple[str, str]:
     """The (username, password) of the Forgejo admin Secret, read in this process."""
-    out = subprocess.run(
-        _kubectl(kubeconfig, "-n", namespace, "get", "secret", secret, "-o", "json"),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+    rc, found, err = kubectl_json(
+        _kubectl(kubeconfig), "-n", namespace, "get", "secret", secret
     )
-    if out.returncode != 0:
+    if rc != 0:
         raise SessionError(
-            f"cannot read secret {namespace}/{secret}: {out.stderr.strip().splitlines()[-1:] or ['no detail']}"
+            f"cannot read secret {namespace}/{secret}: {(err.splitlines() or ['no detail'])[-1]}"
         )
     try:
-        data = json.loads(out.stdout)["data"]
+        data = found["data"]
         return base64.b64decode(data["username"]).decode(), base64.b64decode(
             data["password"]
         ).decode()

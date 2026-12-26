@@ -45,7 +45,7 @@ import re
 import sys
 from pathlib import Path
 
-import kubectl_cli
+from kubectl_cli import kubectl_json
 
 # A Kubernetes resource quantity: a decimal, then an optional suffix. cpu
 # carries `m` (millicores) or nothing (whole cores); memory carries the binary
@@ -114,18 +114,15 @@ def parse_quantity(raw: str) -> float:
 
 def kubectl_get_nodes(kubeconfig: str | None) -> object:
     """`kubectl get nodes -o json`, from PATH."""
-    cmd = []
-    if kubeconfig:
-        cmd += ["--kubeconfig", kubeconfig]
-    cmd += ["get", "nodes", "-o", "json"]
+    kube = ["kubectl", *(["--kubeconfig", kubeconfig] if kubeconfig else [])]
     try:
-        done = kubectl_cli.run_kubectl(cmd, timeout=60)
+        rc, nodes, why = kubectl_json(kube, "get", "nodes")
     except FileNotFoundError as err:
         raise CapacityError("kubectl is not on PATH") from err
-    if done.returncode != 0:
-        tail = done.stderr.strip().splitlines()[-1:] or ["no stderr"]
+    if rc != 0:
+        tail = why.splitlines()[-1:] or ["no stderr"]
         raise CapacityError(f"kubectl get nodes failed: {tail[0]}")
-    return json.loads(done.stdout or "{}")
+    return nodes
 
 
 def cluster_allocatable(nodes_doc: object) -> tuple[float, float]:

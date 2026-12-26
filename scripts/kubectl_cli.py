@@ -14,8 +14,7 @@ json``), choosing `check` and the timeout, and turning a non-zero exit or a
 missing binary into the caller's own error type all stay with the caller --
 they differ deliberately (check_platform.py's `cluster_version` wants
 `check=True` and no timeout, letting `CalledProcessError` propagate raw;
-check_node_capacity.py's `kubectl_get_nodes` wants `check=False`, a 60s
-timeout, and its own `CapacityError` naming the last stderr line) -- `run_kubectl`
+dfe_ops_readiness_report.py wants `check=False` and a timeout of its own) -- `run_kubectl`
 is only the part that never varied between them: run `kubectl <args>`, capture
 both streams as text.
 

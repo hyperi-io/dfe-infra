@@ -648,16 +648,12 @@ def _deploy_repo_cred(args: argparse.Namespace) -> tuple[str, str]:
         cmd += ["--context", args.context]
     if args.server:
         cmd += ["--server", args.server]
-    cmd += ["-n", args.secret_namespace, "get", "secret", args.secret, "-o", "json"]
-    out = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=True,
-        encoding="utf-8",
-        errors="replace",
-    ).stdout
-    data = json.loads(out)["data"]
+    rc, secret, err = _kubectl_json(
+        cmd, "-n", args.secret_namespace, "get", "secret", args.secret
+    )
+    if rc != 0:
+        raise ValueError(err or f"kubectl exited {rc}")
+    data = secret["data"]
     return (
         base64.b64decode(data["username"]).decode(),
         base64.b64decode(data["password"]).decode(),
@@ -670,7 +666,7 @@ def cmd_deploy_values(args: argparse.Namespace) -> int:
         return 2
     try:
         user, password = _deploy_repo_cred(args)
-    except (subprocess.CalledProcessError, KeyError, json.JSONDecodeError) as exc:
+    except (KeyError, ValueError) as exc:
         print(f"cannot read deploy-repo credential: {exc}", file=sys.stderr)
         return 1
     owner = args.owner or user
@@ -1492,13 +1488,8 @@ def _refuse_taken_ports(ports: Iterable[int]) -> bool:
 
 def _secret_value(kube: list[str], namespace: str, name: str, key: str) -> str:
     """One key out of a cluster secret, or empty when it cannot be read."""
-    done = subprocess.run(
-        [*kube, "-n", namespace, "get", "secret", name, "-o", "json"],
-        capture_output=True,
-    )
-    if done.returncode != 0:
-        return ""
-    raw = json.loads(done.stdout).get("data", {}).get(key)
+    _, secret, _ = _kubectl_json(kube, "-n", namespace, "get", "secret", name)
+    raw = (secret.get("data") or {}).get(key)
     return base64.b64decode(raw).decode("utf-8") if raw else ""
 
 

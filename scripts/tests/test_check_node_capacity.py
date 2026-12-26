@@ -20,6 +20,7 @@ shelling out.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 import check_node_capacity as cnc  # noqa: E402
+import kubectl_cli  # noqa: E402
 
 # A demand every node in ENOUGH_NODES can carry: 6 vCPU and 24 GiB total.
 DEMAND = {
@@ -219,6 +221,18 @@ def test_kubeconfig_is_passed_through_to_kubectl(
     kubeconfig = str(tmp_path / "kube.conf")
     cnc.main(["--nodes-file", str(nodes_file), "--kubeconfig", kubeconfig])
     assert seen["kubeconfig"] == kubeconfig
+
+
+def test_a_cluster_that_never_answers_is_a_refusal_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8", newline="\n")
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(kubectl_cli, "READ_TIMEOUT", 0.2)
+    assert cnc.main(["--nodes-file", str(_nodes_file(tmp_path))]) == 1
+    assert "kubectl gave no answer in 0.2s" in capsys.readouterr().err
 
 
 def test_kubectl_not_on_path_is_a_refusal_not_a_traceback(
