@@ -62,7 +62,7 @@ On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (964
 
 A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
 
-`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator alone reaches 9644 and the other brokers alone reach 33145. No pod outside the brokers reaches 8081 or 8082.
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator reaches 9644 too, and the brokers reach each other on 33145, 9093 and 9644. No other pod reaches 8081 or 8082.
 
 A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
 
