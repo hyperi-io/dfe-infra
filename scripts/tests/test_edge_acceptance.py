@@ -1720,6 +1720,7 @@ def test_expected_fail_a_rejected_send_fails_the_landing_without_waiting(
     ]
 
 
+@pytest.mark.usefixtures("no_cluster")
 def test_the_runner_reads_the_datastore_acceptance_names_and_fails_every_row_behind_a_dead_door(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

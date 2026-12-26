@@ -82,6 +82,7 @@ def test_each_redpanda_broker_needs_a_node_it_can_take() -> None:
         expect(f"{name}: {level} on {count} node(s)", held, f"got {said}: {msg}")
 
 
+@pytest.mark.usefixtures("no_cluster")
 def test_preflight_counts_the_nodes_when_redpanda_is_chosen(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
