@@ -173,7 +173,7 @@ On-prem alone:
 - Edge OIDC login and group check work (`dfe-ops idp` and the onboarding suite).
 - A client reaches the receiver only through the tunnel: dial in, post, then post direct and fail.
 - One appliance peer can't reach another (the isolation regression).
-- `dfe-ops bastion hub` reaches an appliance's ssh and web console, and fails once its client is revoked ([edgestream-suite.md](../edgestream-suite.md)).
+- `dfe-ops bastion hub` reaches an appliance's ssh and web console and fails once its client is revoked ([edgestream-suite.md](../edgestream-suite.md)).
 
 On AWS alone:
 
@@ -187,4 +187,4 @@ Related:
 - [aws.md](aws.md) - the AWS deployment, and the cost vocabulary
 - [edge-vpn.md](edge-vpn.md) - the tunnel itself
 - [gateway-oidc.md](gateway-oidc.md) - edge OIDC, and its limits
-- [toolbox.md](toolbox.md) - the bastion, and `dfe-ops bastion`
+- [toolbox.md](toolbox.md) - the bastion and `dfe-ops bastion`

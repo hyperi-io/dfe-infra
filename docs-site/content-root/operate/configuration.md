@@ -5,23 +5,23 @@ sidebar_label: Configuration
 
 # Configuration
 
-DFE's data services (the receiver, the loader, the fetcher, the archiver and the transforms) all take their settings in one order. A built-in default comes first, then a config file, then environment variables, and the last one to name a key wins. The engine takes the same idea with one layer fewer.
+DFE's data services (the receiver, the loader, the fetcher, the archiver and the transforms) all take their settings in one order. A built-in default comes first, then a config file, then environment variables and the last one to name a key wins. The engine takes the same idea with one layer fewer.
 
 It's built that way so both ends stay simple:
 
-- A scaled-out deploy needs nothing extra. Every replica reads the same file and the same variables, so scaling is a replica count. There's no config server to run and no settings database.
-- A small local one isn't a nuisance. You write only the keys you change, in one short file or a couple of variables, and no cluster is involved.
+- A scaled-out deploy needs nothing extra. Every replica reads the same file and the same variables so scaling is a replica count. There's no config server to run and no settings database.
+- A small local one isn't a nuisance. You write only the keys you change, in one short file or a couple of variables and no cluster is involved.
 
 ## The order
 
 Later beats earlier:
 
 1. **Built-in default.** A key you never mention keeps it.
-2. **Config file**, named with `--config`. DFE starts each data service's container this way, and the named file is the only config file read.
+2. **Config file**, named with `--config`. DFE starts each data service's container this way and the named file is the only config file read.
 3. **Long variable**, `DFE_<SERVICE>_<SECTION>__<KEY>`, with two underscores between the levels. A list goes in brackets: `[a:9092,b:9092]`.
 4. **Short variable**, `DFE_<SERVICE>_<NAME>`, for a fixed list of common keys that each service documents. A list is comma-separated.
 
-Leave `--config` off and a service goes looking for files in its working directory, plus `.env`. Which file names it looks for differs by service, so name the file.
+Leave `--config` off and a service goes looking for files in its working directory, plus `.env`. Which file names it looks for differs by service so name the file.
 
 ### One setting, four layers
 
@@ -38,7 +38,7 @@ Each service's repository has a `docs/config-schema.yaml` listing its keys and t
 
 ## The engine is different
 
-dfe-engine is built on scalo-py, and its own settings skip the config file. Its cascade differs from the data services' like this:
+dfe-engine is built on scalo-py and its own settings skip the config file. Its cascade differs from the data services' like this:
 
 | | Data services | dfe-engine |
 |---|---|---|
@@ -48,7 +48,7 @@ dfe-engine is built on scalo-py, and its own settings skip the config file. Its 
 
 So an engine setting is a `DFE_ENGINE_` variable over a built-in default, such as `DFE_ENGINE_CLICKHOUSE_HOST`. Its logging, metrics and tracing settings do go through scalo-py's cascade, under `DFE_ENGINE_API_`.
 
-The two libraries differ in smaller ways too. scalo-py reads a `<name>.local.yaml` beside each file and treats a variable starting `@` as a type token, and scalo-rs does neither. The detail is in [scalo-py configuration](../scalo-py/core-pillars/config.md).
+The two libraries differ in smaller ways too. scalo-py reads a `<name>.local.yaml` beside each file and treats a variable starting `@` as a type token and scalo-rs does neither. The detail is in [scalo-py configuration](../scalo-py/core-pillars/config.md).
 
 The console, ClickHouse and Kafka are not on either cascade. They are configured their own way.
 
@@ -139,9 +139,9 @@ flowchart LR
 Change the deploy repo, never the live object. Argo CD puts a hand edit back.
 
 - An app's own setting goes under `config:` in its values file, such as `values/dfe-loader-default-values.yaml`. That file is the last one read and becomes the app's config file.
-- `configOverrides:` beats `config:` key by key, whichever file each is in. The platform's own files use it for the keys that go with a tier, such as the receiver's `loader.transport`, so put your value for one of those under `configOverrides:` too.
+- `configOverrides:` beats `config:` key by key, whichever file each is in. The platform's own files use it for the keys that go with a tier, such as the receiver's `loader.transport` so put your value for one of those under `configOverrides:` too.
 - The few values Argo CD takes from the cluster secret beat every file, an external ClickHouse's `host` and `port` among them. Change those in the dial or the bootstrap settings.
-- Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file, so a `config:` entry for one does nothing. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
+- Some keys arrive as environment variables set by the platform, the broker address and the warehouse login among them. A variable beats the file so a `config:` entry for one does nothing. Change it where the platform sets it, usually `infra/common.yaml`. The console and the API reject a change to one and name what sets it.
 - An engine setting goes under `extraEnv:` in the engine's values file.
 
 The full order of the values files is in [deployment](../dfe-infra/deployment/README.md).
@@ -230,14 +230,14 @@ flowchart LR
 
 *Figure 2. L2 Services -- Settings on Docker Compose.* Up: [Operate](README.md).
 
-Compose runs no Helm chart, so the engine does that step: it merges the deploy repo over your `config/<app>/<transport>.yaml` and writes the file the app reads.
+Compose runs no Helm chart so the engine does that step: it merges the deploy repo over your `config/<app>/<transport>.yaml` and writes the file the app reads.
 
 - For the receiver, loader and archiver, edit `config/`. The change reaches the app when the engine next writes the file, at its start or on a change made in the console. Some keys also need `make apply`.
 - For one key, a variable in `env/<app>.env`, such as `env/loader.env`, is quicker and beats the file. Apply it with `make apply SERVICES=dfe-loader`, because a restart keeps the old environment.
 - A variable in the `environment:` block of `docker-compose.yml` beats both env files.
 - Engine settings go in `env/engine.env`.
 
-The `.env` file at the top of the checkout feeds Compose itself, so a variable there reaches a service only where `docker-compose.yml` passes it on. Every variable is listed in [dfe-docker configuration](../dfe-docker/configuration.md).
+The `.env` file at the top of the checkout feeds Compose itself so a variable there reaches a service only where `docker-compose.yml` passes it on. Every variable is listed in [dfe-docker configuration](../dfe-docker/configuration.md).
 
 ### On your own machine
 
@@ -336,4 +336,4 @@ Four kinds of edit don't last:
 | The engine's rendered file on Compose | Rewritten by the engine |
 | `env/*.custom.env` on Compose | Rewritten by the engine |
 
-Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits, and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.
+Compiled routing is what the engine works out from your sources: the receiver's rules, the loader's table map and the archiver's topic list. Change the source, not the result. The deploy repo itself keeps the rest of your edits and [state and repositories](../dfe-infra/deployment/state-and-repos.md) says who writes what.

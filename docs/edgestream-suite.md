@@ -1,6 +1,6 @@
 # EdgeStream Hub acceptance
 
-`dfe-ops acceptance --suite edgestream` tests an EdgeStream Hub's way into DFE from outside the cluster. A container stands in for the appliance: the Hub's distro, its two VPN clients, its policy routing and its Vector. The suite is opt-in, so `--suite all` never runs it.
+`dfe-ops acceptance --suite edgestream` tests an EdgeStream Hub's way into DFE from outside the cluster. A container stands in for the appliance: the Hub's distro, its two VPN clients, its policy routing and its Vector. The suite is opt-in so `--suite all` never runs it.
 
 ```mermaid
 ---
@@ -91,22 +91,22 @@ flowchart LR
 
 ## What it proves
 
-The appliance loads the client file culvert issues, unedited. Each protocol, WireGuard then OpenVPN, gets two appliances, so a row about one has the other as its control.
+The appliance loads the client file culvert issues, unedited. Each protocol, WireGuard then OpenVPN, gets two appliances so a row about one has the other as its control.
 
 | Row | Passes when |
 |---|---|
-| `dial` | Both appliances have a tunnel address of their own, and the route to the receiver uses it |
+| `dial` | Both appliances have a tunnel address of their own and the route to the receiver uses it |
 | `http`, `vector` | The Hub's two destinations send, gzip JSON to `/ingest` and Vector's gRPC on 6000 |
-| `landed` | Every event of both sends is in ClickHouse. Vector exits 0 whether or not its send arrived, so this row is the proof |
-| `fenced` | The receiver answers down the tunnel, and dfe-engine and the deploy repo don't |
+| `landed` | Every event of both sends is in ClickHouse. Vector exits 0 whether or not its send arrived so this row is the proof |
+| `fenced` | The receiver answers down the tunnel and dfe-engine and the deploy repo don't |
 | `isolated` | One appliance can't open the other's web console, which answers its own appliance |
-| `admin` | `dfe-ops bastion hub` reaches the appliance's ssh and web console, and each shows that appliance's own key |
-| `killswitch` | With the tunnel down there is no route to the receiver, and a send fails |
+| `admin` | `dfe-ops bastion hub` reaches the appliance's ssh and web console and each shows that appliance's own key |
+| `killswitch` | With the tunnel down there is no route to the receiver and a send fails |
 | `restart` | A rebooted appliance dials back and sends |
-| `revoked` | A revoked appliance stops sending, and the other carries on |
-| `admin-revoked` | `dfe-ops bastion hub` can't reach the revoked appliance, and still reaches the other |
+| `revoked` | A revoked appliance stops sending and the other carries on |
+| `admin-revoked` | `dfe-ops bastion hub` can't reach the revoked appliance and still reaches the other |
 
-Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's port 6000 has to refuse it there: that listener is plaintext gRPC, and the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet, and either one over the VPN. Last, the run closes the internet door: a send to it has to fail, and one down the VPN has to work.
+Then an appliance with no tunnel sends to the internet door over HTTP, while the VPN door is open too. Vector's port 6000 has to refuse it there: that listener is plaintext gRPC and the receiver's contract keeps it off every public door. So a Hub uses its `http` destination over the internet and either one over the VPN. Last, the run closes the internet door: a send to it has to fail and one down the VPN has to work.
 
 ### Several pods
 
@@ -120,22 +120,22 @@ One pod issues three clients a protocol. The run then copies that pod's identity
 | `apart` | Two clients are on different pods, within 10 dials. The row names the pod of each |
 | `http` | Both send |
 | `admin` | `dfe-ops bastion hub` reaches both, each on its own pod |
-| `revoked` | Both stop sending once the Secret drops them, and the third carries on |
-| `admin-revoked` | `dfe-ops bastion hub` can't reach either, and still reaches the third |
+| `revoked` | Both stop sending once the Secret drops them and the third carries on |
+| `admin-revoked` | `dfe-ops bastion hub` can't reach either and still reaches the third |
 | `pods-stayed` | The same pods serve after the revokes, with no container restarted |
 
 It needs a deployment with no tunnel of its own, because it replaces the tunnel's identity. A cloud cycle takes `--acceptance-tunnel-pods 2`.
 
 ## Running it
 
-It needs docker and `/dev/net/tun` where it runs, the edge module on, and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle sets with the `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.
+It needs docker and `/dev/net/tun` where it runs, the edge module on and an address for the tunnel: `DFE_TUNNEL_ADDRESS` on-prem, or `edge.ingest.tunnel.address.mode: forwarder` on AWS, which a cloud cycle sets with the `edgestream` [backend](cloud-cycle.md#choosing-the-backend-for-one-run). `DFE_RUN_INGEST_ALLOW_CIDRS` names the networks the internet door admits, with the machine running the suite in one of them.
 
 ```bash
 env DFE_RUN_INGEST_ALLOW_CIDRS=203.0.113.7/32 \
   python3 scripts/dfe-ops acceptance --suite edgestream --env-file run.env
 ```
 
-On a kind cluster pass `--appliance-network` with the cluster's docker network, and allow that network's range.
+On a kind cluster pass `--appliance-network` with the cluster's docker network and allow that network's range.
 
 The step table prints at the end and is saved in `--shots-dir`.
 

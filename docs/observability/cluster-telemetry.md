@@ -30,7 +30,7 @@ Each block is a key under `clusterTelemetry` in the chart's values. Where each r
 
 Kafka's SASL user is `dfe-kafka-user`, and the kafka chart has to project its Secret into the collector's namespace through `user.password.extraAppNamespaces`. The mechanism derives from the managed provider's table, else SCRAM-SHA-512. A managed provider always dials TLS. `kafka.tls.bootstrapServers` dials an in-cluster broker's TLS listener with its own CA, and `clusterTelemetry.kafka.tls.enabled` dials a self-run broker's TLS listener with the system trust store.
 
-`platformComponents` finds the operators by Service endpoint and not by pod annotation. controller-runtime serves HTTPS on a port named `https` and the port number carries no scheme, so the port name picks between two jobs. The HTTPS job sends the collector's ServiceAccount token, and skips verifying the serving certificate because the operator's own cert-manager Issuer signs it. The HTTP job sends no token. Both stay inside `operatorNamespaces`.
+`platformComponents` finds the operators by Service endpoint and not by pod annotation. controller-runtime serves HTTPS on a port named `https` and the port number carries no scheme so the port name picks between two jobs. The HTTPS job sends the collector's ServiceAccount token and skips verifying the serving certificate because the operator's own cert-manager Issuer signs it. The HTTP job sends no token. Both stay inside `operatorNamespaces`.
 
 KEDA needs no receiver. The operator pushes its own metrics over OTLP to the gateway, enabled in `argocd/appsets/layer1-addons.yaml`.
 

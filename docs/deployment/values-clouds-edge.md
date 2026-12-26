@@ -28,7 +28,7 @@ The cloud files are one deploy's sample values, and the charts and appsets hardc
 ## Edge on-prem, GCP and Azure
 
 - On-prem, the tunnel takes a real LoadBalancer addressed by MetalLB. There is no per-byte charge to dodge and the node's NIC is the limit. `loadBalancerSourceRanges` empty is `0.0.0.0/0` by design, because a fleet dialling from anywhere is the normal case.
-- On GCP and Azure the tunnel keeps culvert's LoadBalancer, so it bills the cloud's per-GB rate on the tunnel's bytes until the AWS NodePort override is built.
+- On GCP and Azure the tunnel keeps culvert's LoadBalancer so it bills the cloud's per-GB rate on the tunnel's bytes until the AWS NodePort override is built.
 
 ## AWS edge
 

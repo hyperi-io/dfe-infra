@@ -5,7 +5,7 @@ sidebar_label: Metrics
 
 # Metrics
 
-Each data plane app prints its own metric list, so the list always matches the version you run. This page says how to get it and which series to watch first.
+Each data plane app prints its own metric list so the list always matches the version you run. This page says how to get it and which series to watch first.
 
 ## List every metric an app has
 
@@ -53,7 +53,7 @@ These say whether events are getting through:
 | Metric | App | A rise means |
 |---|---|---|
 | `consumer_lag` | loader, archiver | Kafka is filling faster than the app reads it |
-| `scaling_pressure` | receiver, loader, archiver | the app is near its limit, 0 to 100, and KEDA scales on it |
+| `scaling_pressure` | receiver, loader, archiver | the app is near its limit, 0 to 100 and KEDA scales on it |
 | `records_dlq_total` | receiver, loader, archiver | records are going to the dead letter queue |
 | `clickhouse_insert_errors_total` | loader | an insert into ClickHouse failed after every retry |
 | `dfe_loader_rows_lost_total` | loader | rows that neither ClickHouse nor the dead letter queue took |
@@ -61,4 +61,4 @@ These say whether events are getting through:
 | `archive_errors_total` | archiver | writes to the archive failed |
 | `spool_oldest_age_seconds` | receiver, archiver | the spool isn't draining |
 
-`dfe_loader_rows_lost_total` should stay at 0, so alert as soon as it's above that.
+`dfe_loader_rows_lost_total` should stay at 0 so alert as soon as it's above that.

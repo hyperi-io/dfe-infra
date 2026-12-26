@@ -20,7 +20,7 @@ It creates nothing unless `dfe-ops cloud-preflight` passes:
 
 - The account's guardrails are readable.
 - The credential outlives the run plus its teardown.
-- No earlier run is left that shares a name with this one: no run record, and no run-tagged resource. An expired resource stops it whatever its names. A NAT gateway, VPC endpoint, instance, network interface, volume, subnet, security group, security group rule, route table, internet gateway, VPC, launch template or Elastic IP that EC2 reports deleted, terminated or not found doesn't count. Nor does a KMS key scheduled for deletion or an EKS pod identity association whose cluster is gone, and the check says how many such hits it dropped.
+- No earlier run is left that shares a name with this one: no run record and no run-tagged resource. An expired resource stops it whatever its names. A NAT gateway, VPC endpoint, instance, network interface, volume, subnet, security group, security group rule, route table, internet gateway, VPC, launch template or Elastic IP that EC2 reports deleted, terminated or not found doesn't count. Nor does a KMS key scheduled for deletion or an EKS pod identity association whose cluster is gone and the check says how many such hits it dropped.
 - The runner has every command bootstrap.sh and destroy.sh run, on the PATH the run's children get. `bootstrap/check_tools.py` is the one list of them, and bootstrap.sh runs it again before its first cluster call.
 
 The run gets a state key of its own and `dfe-e2e`/`expires-at` tags (`scripts/cloud_run.py`), and every exit short of SIGKILL tears it down. `scripts/cloud_reaper.py reap` removes what an expired run left, skips the same already-deleted resources the tagging API goes on listing, and does nothing while `DFE_REAPER_AWS_ROLE` is unset. `scripts/cloud_reaper.py reap --run <run id>` reaps that one run now, whatever its expiry, for a run cancelled before its teardown finished. It refuses a run whose record hasn't expired unless `--force` is given, and exits 3 when the id has no run record. Read `scripts/dfe_ops_cloud_guard.py` and `scripts/cloud_reaper.py` for the flags, variables and refusals.
@@ -56,13 +56,13 @@ A missing or `/0` allow address is rejected before it costs a cluster: `dfe-ops 
 
 ## Two runs at once
 
-A second run needs names of its own, and a checkout of its own because each writes its tfvars into the root. A run stops before it creates anything where the root holds another run's `zz-dfe-run.auto.tfvars.json`, which a failed teardown leaves behind too. Name it on its copy of the dial, before the tofu render and the sizing read it:
+A second run needs names of its own and a checkout of its own because each writes its tfvars into the root. A run stops before it creates anything where the root holds another run's `zz-dfe-run.auto.tfvars.json`, which a failed teardown leaves behind too. Name it on its copy of the dial, before the tofu render and the sizing read it:
 
 ```bash
 python3 scripts/cycle_backend.py --dial "$RUNNER_TEMP/deployment.yaml" --run-name r2
 ```
 
-That moves the deployment's name, its state key, its secrets path, the zones it publishes in and a named registry cache. The preflight compares the name, the secrets path, the registry cache and `dns.public_zone` with every live run's record and rejects a run that shares one. `dfe.example.com` becomes `r2-dfe.example.com`, so with no `dns.parent_zone_id` you delegate it yourself. `engine`, `pki` and a name that makes the registry cache's longer than ECR takes are rejected.
+That moves the deployment's name, its state key, its secrets path, the zones it publishes in and a named registry cache. The preflight compares the name, the secrets path, the registry cache and `dns.public_zone` with every live run's record and rejects a run that shares one. `dfe.example.com` becomes `r2-dfe.example.com` so with no `dns.parent_zone_id` you delegate it yourself. `engine`, `pki` and a name that makes the registry cache's longer than ECR takes are rejected.
 
 ## Choosing the backend for one run
 

@@ -23,9 +23,9 @@ Then ask why anything isn't Ready. This reads the cluster once and changes nothi
 python3 scripts/dfe-ops readiness-report
 ```
 
-It prints each pod that isn't Ready with the reason, then recent warning events, the nodes, unbound volume claims and any Application out of sync. Old warnings from a rollout stay in the list for an hour or so, so the pod section is the one that counts.
+It prints each pod that isn't Ready with the reason, then recent warning events, the nodes, unbound volume claims and any Application out of sync. Old warnings from a rollout stay in the list for an hour or so so the pod section is the one that counts.
 
-Pods that are Ready still might not move data. `dfe-ops verify` sends events through the stack and checks the rows in ClickHouse. It writes test rows, so run it when that's acceptable. [testing-cycle.md](../testing-cycle.md) covers its options.
+Pods that are Ready still might not move data. `dfe-ops verify` sends events through the stack and checks the rows in ClickHouse. It writes test rows so run it when that's acceptable. [testing-cycle.md](../testing-cycle.md) covers its options.
 
 ## Change a setting
 
@@ -45,7 +45,7 @@ python3 scripts/dfe-ops deploy-values get values/dfe-loader-default-values.yaml 
 python3 scripts/dfe-ops deploy-values put values/dfe-loader-default-values.yaml --file loader.yaml
 ```
 
-The bundled Forgejo tells Argo CD about each push, so the change lands in under a minute. Argo CD polls any other git host, so allow a few minutes there. `python3 scripts/dfe-ops refresh --namespace dfe --skip-verify` applies it at once and waits until everything is Synced, Healthy and Ready.
+The bundled Forgejo tells Argo CD about each push so the change lands in under a minute. Argo CD polls any other git host so allow a few minutes there. `python3 scripts/dfe-ops refresh --namespace dfe --skip-verify` applies it at once and waits until everything is Synced, Healthy and Ready.
 
 Sources, rules and hunts live under `config/` in the same repo. Change those in the console, which commits them for you. [state-and-repos.md](state-and-repos.md) says which file holds what.
 
@@ -59,7 +59,7 @@ keda:
   maxReplicaCount: 12
 ```
 
-See the current count and what drives it with `kubectl -n dfe get scaledobject,hpa`. A Kafka consumer past the topic's partition count sits idle, so raise the ceiling and the partitions together. [autoscaling.md](../autoscaling.md) explains the triggers.
+See the current count and what drives it with `kubectl -n dfe get scaledobject,hpa`. A Kafka consumer past the topic's partition count sits idle so raise the ceiling and the partitions together. [autoscaling.md](../autoscaling.md) explains the triggers.
 
 ## Restart an app
 
@@ -68,13 +68,13 @@ kubectl -n dfe rollout restart deploy/dfe-loader
 kubectl -n dfe rollout status deploy/dfe-loader
 ```
 
-Restart dfe-engine once and wait for it. At startup it takes a lock while it applies the ClickHouse schema. A pod killed partway through leaves that lock behind, and the next pod isn't Ready until it expires, up to 6 minutes later.
+Restart dfe-engine once and wait for it. At startup it takes a lock while it applies the ClickHouse schema. A pod killed partway through leaves that lock behind and the next pod isn't Ready until it expires, up to 6 minutes later.
 
-A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it. A renewed certificate restarts dfe-engine this way, so the console and API are away until the new pod is Ready, and the data path keeps running. dfe-fetcher is the exception: a restart can lose its place in a source, so Reloader leaves it alone when its certificate changes. If you replace the internal CA's root, restart dfe-fetcher by hand, or its telemetry stops arriving.
+A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it. A renewed certificate restarts dfe-engine this way so the console and API are away until the new pod is Ready and the data path keeps running. dfe-fetcher is the exception: a restart can lose its place in a source so Reloader leaves it alone when its certificate changes. If you replace the internal CA's root, restart dfe-fetcher by hand, or its telemetry stops arriving.
 
 ## Read the logs
 
-App logs go to ClickHouse as well as the pod, so search them in the console under the logs source, filtered by service name. That covers pods that have since gone. When the console is what's broken, read the pod:
+App logs go to ClickHouse as well as the pod so search them in the console under the logs source, filtered by service name. That covers pods that have since gone. When the console is what's broken, read the pod:
 
 ```bash
 kubectl -n dfe logs deploy/dfe-loader --since=15m
@@ -87,11 +87,11 @@ To send someone the whole picture, write a bundle:
 python3 scripts/dfe-ops diagnostics --dir ./dfe-diagnostics
 ```
 
-It holds recent logs of every DFE app, events, Argo CD status and Kafka consumer offsets. Known credential patterns are masked, but read it before it leaves your organisation because log lines can quote your data.
+It holds recent logs of every DFE app, events, Argo CD status and Kafka consumer offsets. Known credential patterns are masked but read it before it leaves your organisation because log lines can quote your data.
 
 ## Watch the ClickHouse disk
 
-A full disk stops inserts. On `single` and `scale` events then wait in Kafka until its retention drops them. `slim` has no broker, so each sender has to hold and resend. Check free space and the largest tables:
+A full disk stops inserts. On `single` and `scale` events then wait in Kafka until its retention drops them. `slim` has no broker so each sender has to hold and resend. Check free space and the largest tables:
 
 ```bash
 kubectl -n clickhouse exec -it <clickhouse-pod> -- clickhouse-client --user default --password
@@ -106,7 +106,7 @@ FROM system.parts WHERE active
 GROUP BY database, table ORDER BY sum(bytes_on_disk) DESC LIMIT 10;
 ```
 
-Each server reports its own disk, so on `scale` run the first query on every ClickHouse pod. Keep 15% free for merges. To make room, lower the retention or grow the volume: [clickhouse-retention.md](clickhouse-retention.md).
+Each server reports its own disk so on `scale` run the first query on every ClickHouse pod. Keep 15% free for merges. To make room, lower the retention or grow the volume: [clickhouse-retention.md](clickhouse-retention.md).
 
 ## Find a login
 

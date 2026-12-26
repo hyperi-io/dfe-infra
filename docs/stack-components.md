@@ -79,7 +79,7 @@ The operator chart's appVersion isn't ours to move. We own the SERVICE version, 
 **Redpanda (opt-in, BSL)**
 
 - SSoT logical version: `services.redpanda-version`.
-- k8s: `helm/charts/kafka` values `kafka.redpanda.image.tag` -> Redpanda CR `spec.clusterSpec.image.tag`, with the digest on each broker container under `statefulset.podTemplate`. Operator: `operators.redpanda-operator` (k8s-only, opt-in). The broker tag is PAIRED with the operator chart, so move them together (bounded in the org preset as well, for the same reason as kafka).
+- k8s: `helm/charts/kafka` values `kafka.redpanda.image.tag` -> Redpanda CR `spec.clusterSpec.image.tag`, with the digest on each broker container under `statefulset.podTemplate`. Operator: `operators.redpanda-operator` (k8s-only, opt-in). The broker tag is PAIRED with the operator chart so move them together (bounded in the org preset as well, for the same reason as kafka).
 - docker: `REDPANDA_VERSION` -> `docker.redpanda.com/redpandadata/redpanda:<ver>@digest`.
 - Cascade: SAME image both sides. One number, both refs.
 

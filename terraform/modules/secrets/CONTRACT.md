@@ -79,7 +79,7 @@ MSK takes no kafka seed at all. MSK requires its SCRAM secret to be named `Amazo
 | `receiver_role_arn` | `string` | AWS-only (`aws-sm/`). The identity dfe-receiver assumes: read the ingest bearer-token secrets under `engine_name_prefix`, and decrypt them through Secrets Manager alone. |
 | `hunt_runner_role_arn` | `string` | AWS-only (`aws-sm/`). The identity dfe-hunt-runner assumes: read the hunt alert-destination secrets under `engine_name_prefix`, and decrypt them through Secrets Manager alone. |
 | `engine_name_prefix` | `string` | AWS-only (`aws-sm/`). `<path>/engine`, which the root hands bootstrap as `DFE_ENGINE_SECRETS_PREFIX`. |
-| `pushed_name_prefix` | `string` | AWS-only (`aws-sm/`). `<path>/pki`, where external-secrets pushes the internal CA root. The root hands it to `dfe-ops teardown` as `pushed_secrets_prefix` on an ephemeral deployment. |
+| `pushed_name_prefix` | `string` | AWS-only (`aws-sm/`). `<path>/pki`, where external-secrets pushes the internal CA root. The root hands it to `dfe-ops teardown` as `pushed_secrets_prefix` on an ephemeral deployment |
 
 ## Rules every body follows
 

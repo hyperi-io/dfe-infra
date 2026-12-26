@@ -18,7 +18,7 @@ Kafka is Amazon MSK, Confluent Cloud or Redpanda Cloud, or it runs in the cluste
 
 Every dial field, sizing lock and backend detail is in [aws-configuration.md](aws-configuration.md). Running it day to day is [aws-operations.md](aws-operations.md). Taking it down is [aws-teardown.md](aws-teardown.md).
 
-## Deploy
+## Before you start
 
 You need:
 
@@ -26,6 +26,8 @@ You need:
 - A shell signed in to the target account. The plan stops unless `aws sts get-caller-identity` prints the account the dial names.
 - The state bucket, once per account. In `terraform/environments/aws-state`, copy `example.tfvars.json` to `state.auto.tfvars.json` and set the account, region, name, env, `bucket_prefix`, tags, `noncurrent_version_days` and `incomplete_upload_days`. Then run `tofu init && tofu apply`. Its `state_bucket` and `state_region` outputs go in the dial's `state.bucket` and `state.region`, beside a `state.key` no other deployment shares.
 - A public DNS zone, for public hostnames. The apply creates it in Route 53. When `dns.parent_zone_id` names a same-account Route 53 parent, it writes the delegation too.
+
+## Deploy
 
 `<version>` is the DFE release you are installing.
 
@@ -85,7 +87,9 @@ Workloads come down first, then the OpenTofu state. Controllers made the load ba
 python3 scripts/dfe-ops teardown --with-terraform --cloud aws
 ```
 
-Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state. The state bucket is `prevent_destroy`, so removing it is a separate step. The [tunnel's namespace and the exit codes](on-prem.md#tear-down) work as they do on-prem, so a teardown that keeps the tunnel exits 4 and names its EBS volume. Pass `--with-tunnel` when no client config needs the CA again. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
+Run it where the `aws` CLI is installed, because `tofu destroy` calls it. It runs `bootstrap/destroy.sh`, which asks you to type `yes`. Then it runs `tofu destroy` in `terraform/environments/aws`, then deletes the secrets dfe-engine wrote to Secrets Manager outside the state.
+
+The state bucket is `prevent_destroy` so removing it is a separate step. The [tunnel's namespace and the exit codes](on-prem.md#tear-down) work as they do on-prem so a teardown that keeps the tunnel exits 4 and names its EBS volume. Pass `--with-tunnel` when no client config needs the CA again. The order, the lifecycle tags and the sweep for anything left behind are in [aws-teardown.md](aws-teardown.md).
 
 ## Troubleshooting
 

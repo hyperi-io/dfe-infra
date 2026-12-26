@@ -14,6 +14,10 @@
   - The receiver stays on ClusterIP, the door is the edge-fleet tunnel, and the ingest NetworkPolicy admits the tunnel pods, not the world, to the `listeners` marked `exposed`.
   - Client CIDR control is the tunnel's load balancer, plus per-client PKI or OIDC.
 
+`enabled: false` renders no public door on any `door` and takes the gateway's ingest routes (the receiver's and otel's) off as well.
+
+## More than one door
+
 A list opens each door it names. `[tunnel, loadbalancer]` takes senders over the VPN and over the internet:
 
 ```yaml
@@ -26,9 +30,9 @@ exposure:
 
 An EdgeStream Hub sends to the internet door with its `http` destination. Its `vector` destination needs the tunnel, because the receiver's contract keeps plaintext gRPC on 6000 off every public door. To take it there, set `exposed: true` on the receiver's `pushgrpc` listener and add port 6000 to culvert's `ingest.ports`.
 
-`door: tunnel` on its own refuses every send from the internet: no load balancer renders and the NetworkPolicy admits the tunnel pods alone. `allow` is for the load balancer and the gateway, and the tunnel doesn't read it.
+`door: tunnel` on its own refuses every send from the internet: no load balancer renders and the NetworkPolicy admits the tunnel pods alone. `allow` is for the load balancer and the gateway and the tunnel doesn't read it.
 
-`enabled: false` renders no public door on any `door`, and takes the gateway's ingest routes (the receiver's and otel's) off as well.
+## Load balancer settings
 
 `exposure.public` carries the load balancer's settings: `annotations` and `loadBalancerClass` for the load balancer controller, `externalTrafficPolicy`, `serviceType`, and `loadBalancerIP`, which the cluster secret's `dfe.hyperi.io/receiver_address` overrides when set. Each cloud's file under `argocd/values/apps/dfe-receiver/` sets it: AWS Load Balancer Controller annotations (`external`, IP targets, internet-facing, client address preserved, backend security group rules managed) on AWS, and `externalTrafficPolicy: Local` on GCP and Azure, whose load balancers target nodes.
 
@@ -66,7 +70,7 @@ A fresh deploy exposes one listener, `http` 8080, the documented core data path 
 | `gelf` | 12201 |
 | `flow` | 2055, 4739 and 6343, all UDP |
 
-The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml`, and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy, `dfe-receiver-ingest-tunnel`, is dfe-extras', on the `exposed` listeners. With both doors open both render.
+The load balancer door's NetworkPolicy admits each port the load balancers serve from any source and leaves the allow list to the load balancer, which sees the sender's address: IP targets with the client address preserved on AWS, `externalTrafficPolicy: Local` on GCP and Azure. It renders from the same port list as the load balancers, in `extraObjects` of `argocd/values/apps/dfe-receiver/values.yaml` and `exposure.networkPolicy.enabled: false` drops it. The tunnel door's policy, `dfe-receiver-ingest-tunnel`, is dfe-extras', on the `exposed` listeners. With both doors open both render.
 
 ## The deny list
 

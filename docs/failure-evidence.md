@@ -16,7 +16,9 @@ Last, after the credential check and the [APP_ENV check](#the-readiness-gates-ap
 
 A failing UI is re-probed for `READINESS_ADMIN_UI_WAIT` seconds (default 120) before it fails the gate.
 
-When the gate times out it runs `dfe-ops readiness-report` once, because a ready count can't tell a pod with nowhere to schedule from one that can't pull its image. For every pod not Ready in a judged namespace or kube-system, the report prints the scheduler's verdict and each container's wait. Then it prints the newest Warning events, every node's placement labels, taints and requested-against-allocatable CPU and memory, Karpenter's NodePools, NodeClaims, EC2NodeClasses and controller errors, unbound volume claims, and Argo Applications not Synced and Healthy. It reads and never writes, and it never changes the gate's exit code. `bootstrap/destroy.sh` prints the Karpenter sections alone (`--karpenter-only`) when Karpenter won't release its pools, with the finalizers that hold each object.
+When the gate times out it runs `dfe-ops readiness-report` once, because a ready count can't tell a pod with nowhere to schedule from one that can't pull its image. For every pod not Ready in a judged namespace or kube-system, the report prints the scheduler's verdict and each container's wait. Then it prints the newest Warning events, every node's placement labels, taints and requested-against-allocatable CPU and memory, Karpenter's NodePools, NodeClaims, EC2NodeClasses and controller errors, unbound volume claims and Argo Applications not Synced and Healthy.
+
+It reads and never writes and it never changes the gate's exit code. `bootstrap/destroy.sh` prints the Karpenter sections alone (`--karpenter-only`) when Karpenter won't release its pools, with the finalizers that hold each object.
 
 `dfe-ops creds` prints where each minted credential is fetched from, reading both Secret names off the live engine Deployment.
 
@@ -26,11 +28,15 @@ After the credential check, `dfe-ops app-env` holds every app pod to the APP_ENV
 
 ## The readiness gate's engine Kubernetes API check
 
-`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing, and a revoked ingest token then keeps working. An engine with `DFE_ENGINE_INGEST_BEARER_SECRET` set writes that Secret at startup, so no `bearer_token_mirror` series FAILS too. On a Secrets Manager store it is unset. The engine then makes no call until someone reads an app's status or changes a config, and that passes. The onboarding suite reads dfe-receiver's status and FAILS when the engine can't say what Argo CD reports for it. `dfe-ops acceptance` then runs the check again.
+`dfe-ops engine-kube-api` reads `kubernetes_api_up` from each running dfe-engine pod and FAILS when a use reads 0. The engine stays Ready with those calls failing and a revoked ingest token then keeps working. An engine with `DFE_ENGINE_INGEST_BEARER_SECRET` set writes that Secret at startup so no `bearer_token_mirror` series FAILS too.
+
+On a Secrets Manager store it is unset. The engine then makes no call until someone reads an app's status or changes a config and that passes.
+
+The onboarding suite reads dfe-receiver's status and FAILS when the engine can't say what Argo CD reports for it. `dfe-ops acceptance` then runs the check again.
 
 ## The readiness gate's ConfigMap size check
 
-`dfe-ops config-size` FAILS when a ConfigMap in the app namespace holds more than 512 KiB. Kubernetes refuses one past 1 MiB, and an app's sources and routes all sit in one. `dfe-ops acceptance` samples the sizes every 15 seconds and judges the largest it saw, because a suite deletes the sources it deploys.
+`dfe-ops config-size` FAILS when a ConfigMap in the app namespace holds more than 512 KiB. Kubernetes refuses one past 1 MiB and an app's sources and routes all sit in one. `dfe-ops acceptance` samples the sizes every 15 seconds and judges the largest it saw, because a suite deletes the sources it deploys.
 
 ## When a stage fails
 
@@ -57,12 +63,12 @@ Each of those pod reports has the containers' logs as well: the previous run of 
 
 With `--diagnostics-dir DIR`, the cycle runs `dfe-ops diagnostics` before the destroy on a failed stage from `deploy+e2e` on, and on a passing cycle under the label `passed`. The source suite runs it too, before it removes its source and that source's transform pods. Each run writes `DIR/<UTC time>-<label>/`:
 
-- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, argocd-server and the bundled Forgejo (the push webhook's two ends), Argo CD's application controller (when it compared each Application, and why), every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
+- `logs/` (the receiver, loader, archiver, engine, hunt runner, dfe-hyperdx, the DocumentDB store, argocd-server and the bundled Forgejo (the push webhook's two ends), Argo CD's application controller (when it compared each Application and why), every fetcher and every transform, read back to the failed stage's start or 30 minutes, whichever is longer).
 - `workloads.txt`, `events/` and `argo-applications.txt`.
 - `kafka/` (group and topic offsets, broker API versions, the loader group read step by step).
 
 The Kafka reads come from a short-lived pod that mounts the engine's SASL Secret, so no Secret is read. On `msk` it copies MSK's broker logs from S3 into `kafka/broker-logs/`, and S3's batching can leave out the last few minutes. Every file is redacted, the whole capture stops at 300 seconds, and a capture that fails is recorded in `index.txt` as the rest run on.
 
-That bundle sees the pods still alive and no others. A fetcher or transform the suite removed, or the crashed run of a restarted container, is gone by then. So the acceptance stage runs `dfe-ops pod-logs` on the app namespace for its whole run, and keeps `DIR/<UTC time>-acceptance-pod-logs/`, passed or failed. Each container run gets a file of its own, `<namespace>/<pod>.<container>.<run start>.log`, written as it runs, and `index.txt` says how each stream ended.
+That bundle sees the pods still alive and no others. A fetcher or transform the suite removed, or the crashed run of a restarted container, is gone by then. So the acceptance stage runs `dfe-ops pod-logs` on the app namespace for its whole run and keeps `DIR/<UTC time>-acceptance-pod-logs/`, passed or failed. Each container run gets a file of its own, `<namespace>/<pod>.<container>.<run start>.log`, written as it runs and `index.txt` says how each stream ended.
 
 A run keeps its first and newest MiB, a pod 8 MiB and the stage 128 MiB. It reads through a `kubectl proxy` on a private Unix socket that admits a GET of that namespace's pods and pod logs and nothing else, so no Secret is reachable, and it redacts every line. It stops with the stage however the stage ends, and by itself after six hours.

@@ -64,7 +64,7 @@ The remaining components are outbound only or not exposed:
 
 ## The deploy repo
 
-**Write access to the deploy repo is cluster-admin on that cluster.** Argo CD applies the repo's values to every DFE chart after the chart's own, and DFE's AppProjects (`argocd/bootstrap/appproject-bootstrap.yaml`) allow every kind of cluster-scoped object. The controls are the repo's branch protection and its reviewers. Protect the branch Argo CD reads, and give write access and approval only to people who may administer the cluster.
+**Write access to the deploy repo is cluster-admin on that cluster.** Argo CD applies the repo's values to every DFE chart after the chart's own and DFE's AppProjects (`argocd/bootstrap/appproject-bootstrap.yaml`) allow every kind of cluster-scoped object. The controls are the repo's branch protection and its reviewers. Protect the branch Argo CD reads and give write access and approval only to people who may administer the cluster.
 
 ## The gateway's proxy ranges and OTLP ingress
 
@@ -88,7 +88,9 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager, and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317 as well. The gateway's other backends and the OTel export over HTTP stay plain, and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager and the `dfe-internal-ca` ClusterIssuer signs, edge module or not. It signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's. It signs the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317 as well.
+
+The gateway's other backends and the OTel export over HTTP stay plain and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -111,7 +113,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Strimzi broker -> broker | mTLS 9091, RSA |
 | Kafbat -> in-cluster Kafka | SASL_SSL 9093, verified |
 | Kafka clients -> a Redpanda cluster, scale tier | SASL_SSL 9093, verified |
-| Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset, and no tier leaves it unset |
+| Kafka 9092 | Closed. A broker listens there only where `kafka.tls` is unset and no tier leaves it unset |
 | Sender -> Push listener, direct transport | gRPC over TLS 6000, verified |
 | Rust apps, the collector's agents and gnmic -> OTel collector | OTLP/gRPC over TLS 4317, verified |
 
@@ -139,7 +141,11 @@ The server keypair (`dfe-clickhouse-tls`, with `tls.key`) is readable from the c
 
 ## Secrets dfe-engine mints
 
-The engine alone reaches its ClickHouse service and tenant passwords, and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key, and the engine's Pod Identity role alone can read or write that prefix. external-secrets is denied it. Elsewhere they're files on the engine's volume. On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token, so none of the engine's grants reaches them. Both do hold the engine's JWT signing key, from the `dfe-engine-jwt` Secret, so either one can sign a token the engine accepts. Grade a flaw that exposes any of these secrets, or that takes over the hunt runner or the shim, as an engine compromise.
+The engine alone reaches its ClickHouse service and tenant passwords and the OIDC client secrets an operator enters. On AWS they sit in Secrets Manager under `<path>/engine/`, encrypted with the deployment key and the engine's Pod Identity role alone can read or write that prefix. external-secrets is denied it. Elsewhere they're files on the engine's volume.
+
+On every cloud the hunt runner and keda shim run as service accounts of their own, with no AWS identity and no Kubernetes API token so none of the engine's grants reaches them. Both do hold the engine's JWT signing key, from the `dfe-engine-jwt` Secret so either one can sign a token the engine accepts.
+
+Grade a flaw that exposes any of these secrets, or that takes over the hunt runner or the shim, as an engine compromise.
 
 dfe-receiver's ingest bearer tokens follow the same store. Off AWS the engine writes them into the `dfe-ingest-bearer-tokens` Secret as well, through a Role granting its service account `get` and `update` on that one Secret and nothing else, and the receiver mounts it read-only. A flaw that reads that Secret yields every ingest credential, so grade it as a receiver authentication bypass.
 

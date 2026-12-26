@@ -13,7 +13,7 @@ Start with the target you run.
 
 ## When events are accepted and nothing lands
 
-The ingest edge returns 2xx once it has accepted an event, which says nothing about ClickHouse. [Events are accepted but nothing lands](../dfe-docker/troubleshooting.md#events-are-accepted-but-nothing-lands) walks the order to check on Compose: the loader's readiness, the table, the topic, then the dead letters. The loader's own page covers [its subcommands, metrics and dead-letter queue](../dfe-loader/OPERATIONS.md).
+The ingest edge returns 2xx once it has accepted an event, which says nothing about ClickHouse. [Events are accepted but nothing lands](../dfe-docker/troubleshooting.md#events-are-accepted-but-nothing-lands) walks the order to check on Compose: the loader's readiness, the table, the topic, then the dead letters. The loader's own page covers [its subcommands, metrics and dead-letter queue](../dfe-loader/operations.md).
 
 ## Where the logs are
 

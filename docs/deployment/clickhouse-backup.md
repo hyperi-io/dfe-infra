@@ -1,6 +1,6 @@
 # ClickHouse backup and restore
 
-Replicas cover a lost node. They don't cover a dropped table or a bad `DELETE`, because every replica applies it. For that you need a backup, and DFE doesn't take one for you.
+Replicas cover a lost node. They don't cover a dropped table or a bad `DELETE`, because every replica applies it. For that you need a backup and DFE doesn't take one for you.
 
 This page uses ClickHouse's own `BACKUP` and `RESTORE` against an S3 bucket. It applies where this chart runs the ClickHouse server. On ClickHouse Cloud the provider takes the backups.
 
@@ -19,9 +19,9 @@ The steps here copy ClickHouse. DFE keeps state outside it as well:
 
 ## Before you start
 
-- A bucket the ClickHouse pods can reach, and a key that can read, write, list and delete in it.
-- About as much space as the tables use on disk. The data is already compressed, so the copy is about the same size.
-- Port 443 to the bucket. The shipped network policy lets ClickHouse out on 443 alone, and a backup to any other port hangs with no error.
+- A bucket the ClickHouse pods can reach and a key that can read, write, list and delete in it.
+- About as much space as the tables use on disk. The data is already compressed so the copy is about the same size.
+- Port 443 to the bucket. The shipped network policy lets ClickHouse out on 443 alone and a backup to any other port hangs with no error.
 
 For an on-prem object store on another port, add a policy beside the shipped one. This one opens port 9000 to one address:
 
@@ -45,7 +45,7 @@ spec:
 
 ## Take a backup
 
-Open a client on any ClickHouse pod. It asks for the `default` user's password, which [`dfe-ops creds`](day-to-day.md#find-a-login) tells you how to fetch. Paste the statements there rather than passing them as arguments, so the key stays out of your shell history:
+Open a client on any ClickHouse pod. It asks for the `default` user's password, which [`dfe-ops creds`](day-to-day.md#find-a-login) tells you how to fetch. Paste the statements there rather than passing them as arguments so the key stays out of your shell history:
 
 ```bash
 kubectl -n clickhouse get pods
@@ -82,7 +82,7 @@ SETTINGS base_backup = S3('https://<bucket-host>/<bucket>/<full>', '<key id>', '
 
 Restore into a second database and compare the counts. The live data isn't touched. You need free disk for a second copy.
 
-The database is replicated on every tier, so create the target first with a path of its own. On `single` leave out `ON CLUSTER 'default'`:
+The database is replicated on every tier so create the target first with a path of its own. On `single` leave out `ON CLUSTER 'default'`:
 
 ```sql
 CREATE DATABASE dfe_check ON CLUSTER 'default'
@@ -93,7 +93,7 @@ FROM S3('https://<bucket-host>/<bucket>/<name>', '<key id>', '<secret key>')
 SETTINGS allow_different_database_def = 1;
 ```
 
-Then compare, and remove the copy:
+Then compare and remove the copy:
 
 ```sql
 SELECT count() FROM dfe_check.main;
@@ -126,4 +126,4 @@ The restore fails if the table already holds rows.
 
 ## Before an upgrade
 
-`dfe-ops upgrade rollback` won't move ClickHouse back to an older LTS line, so a backup is the only way back from that move. Take one, check that it restores, then create the marker file that `dfe-ops upgrade` looks for. [upgrade-rollback.md](upgrade-rollback.md#backup-marker-and-restore-points) says where it goes.
+`dfe-ops upgrade rollback` won't move ClickHouse back to an older LTS line so a backup is the only way back from that move. Take one, check that it restores, then create the marker file that `dfe-ops upgrade` looks for. [upgrade-rollback.md](upgrade-rollback.md#backup-marker-and-restore-points) says where it goes.

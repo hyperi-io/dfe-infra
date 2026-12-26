@@ -14,7 +14,9 @@ The detail behind [the exposure model](threat-model.md): what each in-cluster ho
 
 ## In-cluster transport
 
-The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own, and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA, and each is on by default. The plain hops below have no TLS, and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
+The internal CA signs ClickHouse, Keeper's 2281 and the brokers' 9093. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's. The `inClusterTls` hops use the internal CA and each is on by default.
+
+The plain hops below have no TLS and two collector scrapes use TLS without verifying the peer. dfe-docker Compose stays on HTTP, with nothing to verify against. In the Kafka entries, clients are the receiver, loader, fetcher, archiver, the three transforms, dfe-engine and the OTel collector's `kafka_metrics` scrape.
 
 ### dfe-engine, its hunt runner and keda shim to ClickHouse
 
@@ -62,7 +64,7 @@ On the single tier the Schema Registry (8081), HTTP Proxy (8082), admin API (964
 
 A Redpanda cluster's brokers listen for all four on the pod network. The first three take a login, except for the admin API's metrics and readiness paths. RPC takes none.
 
-`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator reaches 9644 too, and the brokers reach each other on 33145, 9093 and 9644. No other pod reaches 8081 or 8082.
+`allow-redpanda-ingress` (`helm/charts/network-policies`) is those brokers' whole ingress. The DFE apps, the collector, Kafbat and the operator reach 9093. The operator reaches 9644 too and the brokers reach each other on 33145, 9093 and 9644. No other pod reaches 8081 or 8082.
 
 A NetworkPolicy only holds where the CNI enforces it. EKS does, through the `vpc-cni` add-on's `enableNetworkPolicy`, which DFE's cluster module sets. RKE2 does with Canal, its default. On any other cluster check yours, because without enforcement every pod in the cluster can reach RPC.
 
@@ -86,13 +88,17 @@ SASL_SSL on 9093, the headless Service's Kafka listener, verified against the in
 
 ### Kafka 9092
 
-Closed. The single and scale tiers serve clients on 9093 alone, and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both. The Redpanda cluster stays on 9093 and drops TLS there. The kafka chart's install notes warn of it, but Argo CD never shows them, so check the listener after clearing the key.
+Closed. The single and scale tiers serve clients on 9093 alone and the single broker dials itself there too. A deployment that clears `kafka.tls.bootstrapServers` gets SCRAM-SHA-512 over SASL_PLAINTEXT on 9092 instead, never both.
+
+The Redpanda cluster stays on 9093 and drops TLS there. The kafka chart's install notes warn of it but Argo CD never shows them so check the listener after clearing the key.
 
 ### Sender to Push listener, direct transport
 
 The listeners are the loader's, the archiver's and the transforms'. The receiver and the transforms dial them.
 
-TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate, and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate, and the proxy verifies each pool's. `inClusterTls.grpc: false` puts the hop back on plaintext. dfe-engine compiles each transform's `sink.endpoint` to match, and the chart turns the profile's default to `http://`. An instance that names a loader of its own sets its own scheme.
+TLS on 6000, verified against the internal CA. Each app serves a P-384 certificate and Reloader rolls the app when it renews. In the mesh profile the mesh listener serves its own certificate and the proxy verifies each pool's.
+
+`inClusterTls.grpc: false` puts the hop back on plaintext. dfe-engine compiles each transform's `sink.endpoint` to match and the chart turns the profile's default to `http://`. An instance that names a loader of its own sets its own scheme.
 
 ### Vector agent or EdgeStream Hub to dfe-receiver
 
@@ -108,13 +114,13 @@ Plain HTTP. `routes.<key>.backendTLS` adds a BackendTLSPolicy verified against `
 
 ### Edge gateway, dfe-engine and the collector to dfe-hyperdx
 
-HTTPS on `cnsa2`, verified against the internal CA: the app on 8080 for the gateway, the API on 8000 for the engine and the collector's metrics scrape. dfe-hyperdx reads its certificate again every 30 seconds. `inClusterTls.hyperdx: false` puts both ports back on HTTP, and its three probes need `httpGet.scheme: HTTP` with it.
+HTTPS on `cnsa2`, verified against the internal CA: the app on 8080 for the gateway, the API on 8000 for the engine and the collector's metrics scrape. dfe-hyperdx reads its certificate again every 30 seconds. `inClusterTls.hyperdx: false` puts both ports back on HTTP and its three probes need `httpGet.scheme: HTTP` with it.
 
 Inside the pod, the app reaches the API over plain HTTP on 127.0.0.1:8001. OpAMP on 4320 is plain HTTP.
 
 ### Apps and DaemonSet to OTel collector
 
-gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts the port back on plaintext, and an endpoint a deployment names itself keeps its own scheme.
+gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts the port back on plaintext and an endpoint a deployment names itself keeps its own scheme.
 
 HTTP on 4318 is plaintext. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA send there.
 
@@ -236,13 +242,13 @@ Revisit when the operator scopes that peer to its own namespace, or if a deploym
 
 Package: the receiver's gRPC listener. Component: dfe-receiver. Decision: accepted.
 
-A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which would need the in-cluster CA before the listener could serve TLS. The tunnel encrypts the leg outside the cluster, and the namespace's NetworkPolicy admits only the gateway, DFE and otel namespaces and the tunnel. Set `grpc.tls` on the receiver where the senders can take the CA.
+A Vector agent and an EdgeStream Hub dial port 6000 with their own config, which would need the in-cluster CA before the listener could serve TLS. The tunnel encrypts the leg outside the cluster and the namespace's NetworkPolicy admits only the gateway, DFE and otel namespaces and the tunnel. Set `grpc.tls` on the receiver where the senders can take the CA.
 
 ### Design: receiver ingest in plaintext on the load balancer door
 
 Package: the receiver's HTTP ingest listener. Component: dfe-receiver. Decision: accepted, narrowed.
 
-On `door: loadbalancer` the receiver takes plain HTTP, and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set.
+On `door: loadbalancer` the receiver takes plain HTTP and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set.
 
 ### Design: unsigned container images
 
@@ -254,23 +260,23 @@ The images carry no signature, the charts deploy by pinned digest so what runs i
 
 Package: the collector's OTLP/HTTP receiver on 4318. Component: dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA and the OTel collector. Decision: accepted.
 
-The HTTP port is plaintext, it's very low to no risk on a cluster that enforces NetworkPolicy, but we will encrypt it just in case in 2.2.7, so every hop is encrypted.
+The HTTP port is plaintext. The risk is very low to none on a cluster that enforces NetworkPolicy. We plan to encrypt it anyway, just in case.
 
 ### Design: connections and signatures below CNSA 2.0
 
 Package: TLS key exchange, certificates and engine tokens. Component: each row below. Decision: accepted.
 
-Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid, so nothing recorded today is at risk from it. [Recorded exceptions](cnsa-standard.md#recorded-exceptions) has the cause of each gap.
+Someone who records a connection made on a classical key exchange can decrypt it later, once a quantum computer can break P-384. ML-KEM closes that. A classical signature is different: forging one takes that quantum computer while the certificate or token is still valid so nothing recorded today is at risk from it. The cause of each gap is in the [recorded exceptions](cnsa-standard.md#recorded-exceptions).
 
 | Gap | What it exposes | Rating | Review by |
 |---|---|---|---|
 | Redpanda picks its own key-exchange groups | Every record on the bus, to someone who can capture traffic inside the cluster, when its build offers no ML-KEM group | Low | 2027-03-31 |
 | Redpanda's RPC (33145) and admin API (9644) are plaintext, scale tier | Every record on the bus and the bootstrap superuser's login, to someone who can capture traffic inside the cluster | Low | 2027-03-31 |
-| Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3, and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
+| Browsers get X25519MLKEM768, not ML-KEM-1024 | Nothing by itself. It's post-quantum at NIST level 3 and CNSA 2.0 asks for level 5 | Low | 2027-06-30 |
 | Syslog senders on GnuTLS are classical P-384 | The logs they send, to anyone on the path between the sender and the receiver | Medium | 2027-06-30 |
 | Senders on a named TLS 1.2 exception | The same. No exception is on by default | Medium | 2027-06-30 |
 | WireGuard clients on the VPN are classical Curve25519, with no pre-shared key | What they send through the tunnel, to anyone on the path | Medium | 2027-06-30 |
 | S3, Azure Blob, managed brokers and identity providers choose their own groups | What DFE sends them, to someone who can capture traffic on the provider's network | Low | 2027-06-30 |
-| Certificates and engine tokens are ECDSA P-384 | Nothing recorded today. Leaf certificates and tokens are short-lived, and the internal CA is the long-lived key | Low | 2027-06-30 |
+| Certificates and engine tokens are ECDSA P-384 | Nothing recorded today. Leaf certificates and tokens are short-lived and the internal CA is the long-lived key | Low | 2027-06-30 |
 
 For a Medium row, use a sender that offers ML-KEM or send through the VPN's OpenVPN listener ([edge-vpn.md](deployment/edge-vpn.md)), which offers ML-KEM hybrids first. Revisit a row before its date when the project behind it ships the missing group or signature.
