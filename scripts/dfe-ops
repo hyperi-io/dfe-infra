@@ -395,9 +395,10 @@ BOOTSTRAP_REQUIRED = (
     "DFE_PROFILE",
     "DFE_REPO_URL",
     "DFE_TARGET_REVISION",
-    "DFE_STORAGE_CLASS",
     "DFE_NAMESPACE",
 )
+# Blank on any other cloud means the cluster's default StorageClass.
+BOOTSTRAP_REQUIRED_AWS = ("DFE_STORAGE_CLASS",)
 # Read only on an external server: an in-cluster ClickHouse is the charts' own service.
 BOOTSTRAP_REQUIRED_EXTERNAL_CLICKHOUSE = ("DFE_CLICKHOUSE_HOST",)
 
@@ -436,6 +437,8 @@ def _bootstrap_required(env: Mapping[str, str]) -> tuple[str, ...]:
     none of the three and drop every store check.
     """
     required = BOOTSTRAP_REQUIRED
+    if env.get("DFE_CLOUD") == "aws":
+        required += BOOTSTRAP_REQUIRED_AWS
     if env.get("DFE_CLICKHOUSE_MODE") == "external":
         required += BOOTSTRAP_REQUIRED_EXTERNAL_CLICKHOUSE
     backend = env.get("DFE_SECRETS_BACKEND") or _default_store_backend(env)

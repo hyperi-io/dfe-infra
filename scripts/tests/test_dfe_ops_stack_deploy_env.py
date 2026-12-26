@@ -241,6 +241,22 @@ def test_the_clickhouse_host_is_required_only_for_an_external_server(
     assert ("DFE_CLICKHOUSE_HOST" in theirs) is needs_host
 
 
+@pytest.mark.parametrize(
+    ("cloud", "needs_class"),
+    [("aws", True), ("local", False), ("rancher", False), ("gcp", False)],
+)
+def test_the_storage_class_is_required_only_on_aws(
+    cloud: str, needs_class: bool
+) -> None:
+    """bootstrap.sh reads a blank one off aws as the cluster's default class."""
+    sys.path.insert(0, str(REPO_ROOT / "bootstrap"))
+    import bridge
+
+    env = {"DFE_CLOUD": cloud, "DFE_STORAGE_CLASS": ""}
+    assert ("DFE_STORAGE_CLASS" in dfeops._bootstrap_required(env)) is needs_class
+    assert ("DFE_STORAGE_CLASS" in bridge._required_vars(env)) is needs_class
+
+
 def test_an_unset_or_empty_backend_reads_as_openbao() -> None:
     """bootstrap.sh's own ${DFE_SECRETS_BACKEND:-openbao} -- a present-but-empty
     value must not be read as aws-sm and drop both checks."""

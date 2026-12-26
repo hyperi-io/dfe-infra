@@ -96,13 +96,15 @@ def _required_vars(env_vars: dict[str, str]) -> set[str]:
         "DFE_PROFILE",
         "DFE_REPO_URL",
         "DFE_TARGET_REVISION",
-        "DFE_STORAGE_CLASS",
         "DFE_NAMESPACE",
         # Every root emits this one, empty on a brokerless (slim/mesh) profile,
         # which is why its PRESENCE is required here where bootstrap.sh leaves
         # its VALUE optional.
         "DFE_KAFKA_BOOTSTRAP",
     }
+    # Blank on any other cloud means the cluster's default StorageClass.
+    if env_vars.get("DFE_CLOUD") == "aws":
+        required.add("DFE_STORAGE_CLASS")
     # Read only on an external server: an in-cluster ClickHouse is the charts' own service.
     if env_vars.get("DFE_CLICKHOUSE_MODE") == "external":
         required.add("DFE_CLICKHOUSE_HOST")
