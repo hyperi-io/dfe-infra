@@ -5,8 +5,8 @@
 #                container runs it reads, the file each lands in, the byte caps, that a
 #                pod deleted or a container restarted mid-stage still leaves its log,
 #                that every way it is stopped leaves no process behind, that no path
-#                but pods and pod logs is asked for, and that a passing stage keeps
-#                nothing.
+#                but pods and pod logs is asked for, and that a stopped one
+#                keeps every file.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -549,7 +549,7 @@ def test_a_deleted_pod_and_a_crashed_run_each_leave_their_log(
     try:
         _until(lambda: _files_present(out, files), "every run's file appears")
     finally:
-        pl.finish(owned, keep=True)
+        pl.finish(owned)
     assert owned.proc.returncode == 0
     logs = out / NAMESPACE
     crashed = (logs / files["crashed"]).read_text(encoding="utf-8")
@@ -582,7 +582,7 @@ def test_it_asks_for_pod_lists_and_pod_logs_alone_and_the_window_only(
     try:
         _until(lambda: _files_present(out, files), "every run's file appears")
     finally:
-        pl.finish(owned, keep=True)
+        pl.finish(owned)
     entries = _requests(log)
     argv = next(entry["argv"] for entry in entries if "argv" in entry)
     assert argv[:3] == ["--kubeconfig", "/k/config", "proxy"]
@@ -606,16 +606,16 @@ def test_it_asks_for_pod_lists_and_pod_logs_alone_and_the_window_only(
     assert len(reads) == 4
 
 
-def test_a_passing_stage_keeps_nothing_and_leaves_no_process(
+def test_a_finished_stage_keeps_every_file_and_leaves_no_process(
     fake_kubectl: tuple[Path, dict[str, str]], tmp_path: Path
 ) -> None:
     log, files = fake_kubectl
     owned, out = _start(tmp_path)
     _until(lambda: _files_present(out, files), "every run's file appears")
     proxy = _proxy_pid(log)
-    pl.finish(owned, keep=False)
+    pl.finish(owned)
     assert owned.proc.returncode == 0
-    assert not out.exists()
+    assert _files_present(out, files)
     _until(lambda: not _alive(proxy), "the proxy is gone")
 
 
@@ -629,7 +629,7 @@ def test_a_sigterm_stops_it_with_every_tail_written(
         owned.proc.send_signal(signal.SIGTERM)
         assert owned.proc.wait(WAIT) == 0
     finally:
-        pl.finish(owned, keep=True)
+        pl.finish(owned)
     assert ": SIGTERM. " in _index(out)
     assert "starting again" in (out / NAMESPACE / files["current"]).read_text(
         encoding="utf-8"

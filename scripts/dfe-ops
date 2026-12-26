@@ -159,7 +159,7 @@ Subcommands:
                filter admits only those namespaces' pods and pod logs, redacts every
                line and caps each run, pod and follower in bytes. With
                --diagnostics-dir the acceptance stage runs one on the app namespace
-               for its whole run and keeps it only when the stage fails.
+               for its whole run and keeps it, passed or failed.
   redact       Reads stdin and writes it to stdout a line at a time with every
                credential masked (the failure-evidence redactor), so a long-running
                command's output can be piped through it. Prints no banner of its
@@ -2419,16 +2419,15 @@ def cmd_acceptance(args: argparse.Namespace) -> int:
     API -- and hands it credentials read from the cluster's own secrets.
 
     With --diagnostics-dir a `dfe-ops pod-logs` follower logs the app namespace
-    for the whole run, and what it wrote is kept only when the run fails.
+    for the whole run, and what it wrote is kept however the run ends.
     """
     followers: list[pod_logs.Owned] = []
     rc = 1
     try:
         rc = _acceptance(args, followers)
     finally:
-        # A passing run keeps its pod logs too, so a green cycle can be audited.
         for owned in followers:
-            pod_logs.finish(owned, keep=True)
+            pod_logs.finish(owned)
     return rc
 
 
@@ -6827,7 +6826,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="given, a stage from deploy+e2e on that fails writes `dfe-ops diagnostics` "
         "bundles here before the destroy -- the apps' logs back to the stage's "
         "start, workloads, events, Argo status and Kafka offsets -- the source "
-        "suite writes one before it removes its source, and a failed acceptance "
+        "suite writes one before it removes its source, and the acceptance "
         "stage keeps the `dfe-ops pod-logs` log of every container run in the app "
         "namespace for the whole stage. Unset, nothing is captured",
     )
@@ -7320,8 +7319,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help="given, `dfe-ops pod-logs` follows every container run in the app namespace "
-        "for the whole run into <UTC time>-acceptance-pod-logs/ here, kept only "
-        "when the run fails, and a source suite run with a failed step writes a "
+        "for the whole run into <UTC time>-acceptance-pod-logs/ here, "
+        "passed or failed, and a source suite run with a failed step writes a "
         "`dfe-ops diagnostics` bundle here before it removes its source and that "
         "source's transform pods",
     )
