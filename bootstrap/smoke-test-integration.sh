@@ -749,7 +749,8 @@ silent_apps() {
   names="$(metric_service_names)" || { printf '%s\n' "$1"; return 0; }
   while IFS= read -r app; do
     [ -z "$app" ] && continue
-    printf '%s\n' "$names" | grep -qE -- "^${app}(-.*)?$" || echo "$app"
+    # A here-string: grep -q closes a pipe on its first match, and pipefail would name a reporting app silent.
+    grep -qE -- "^${app}(-.*)?$" <<<"$names" || echo "$app"
   done <<<"$1"
 }
 
