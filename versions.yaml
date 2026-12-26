@@ -21109,7 +21109,7 @@ stacks:
       # image: timberio/vector
       vector: "0.63.0-alpine"
       # renovate: datasource=github-releases depName=aws/aws-msk-iam-auth
-      aws-msk-iam-auth: "2.4.0"
+      aws-msk-iam-auth: "2.4.1"
       # renovate: datasource=git-tags depName=https://github.com/linkedin/cruise-control-ui
       cruise-control-ui: "0.4.0"
       # renovate: datasource=docker depName=docker.io/library/busybox
@@ -21237,14 +21237,14 @@ stacks:
       # renovate: datasource=docker depName=quay.io/argoproj/argocd
       argocd-cli-image: "v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910"
       # renovate: datasource=github-releases depName=opentofu/opentofu
-      tofu: "1.13.11"
+      tofu: "1.13.12"
       # renovate: datasource=github-releases depName=mikefarah/yq
       yq: "v4.55.1"
       yq-arm64-sha256: "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9"
       # renovate: datasource=docker depName=ghcr.io/mikefarah/yq
       yq-image: "4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b"
       # renovate: datasource=github-tags depName=aws/aws-cli
-      aws-cli: "2.44.2"
+      aws-cli: "2.44.5"
       # renovate: datasource=github-releases depName=aws/session-manager-plugin
       aws-session-manager-plugin: "1.2.936.0"  # Published 2026-12-16, past the 7-day cooldown.
       gcloud: "595.0.0"
