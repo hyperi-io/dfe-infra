@@ -19,6 +19,7 @@ test_cloud_sweep.py mocks); every tofu/render_dial.py call is mocked at this
 module's own `_run` -- no network call and no real account is touched.
 """
 
+import argparse
 import json
 import os
 import socket
@@ -36,6 +37,13 @@ SCRIPTS = REPO_ROOT / "scripts"
 
 sys.path.insert(0, str(SCRIPTS))
 import dfe_ops_bastion as bastion  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _own_scratch_kubeconfig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`down` deletes the file, and the real one may serve a live `forward eks-api`."""
+    monkeypatch.setattr(bastion, "SCRATCH_KUBECONFIG", tmp_path / "eks-api.kubeconfig")
+
 
 # ---------------------------------------------------------------------------
 # _set_toolbox_field -- the dial editor
@@ -1115,3 +1123,44 @@ def test_status_reports_ping_and_active_sessions(
     assert "active sessions: 1" in err
     assert "eks-api" in err
     assert "kafka" in err
+
+
+@pytest.mark.parametrize("code", [126, 127, 137])
+def test_only_exit_code_1_reads_as_an_unset_setting(
+    monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """printenv missing, or killed, is no answer about the setting."""
+    said = f"command terminated with exit code {code}"
+    monkeypatch.setattr(bastion, "_kubectl", lambda _args: _refused(said))
+    with pytest.raises(bastion.BastionError, match=str(code)):
+        bastion._pod_setting([], "dfe-culvert-0", bastion.WG_NETWORK_ENV)
+
+
+def test_a_missing_kubectl_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bastion.shutil, "which", lambda _name: None)
+    with pytest.raises(bastion.BastionError, match="kubectl is not on PATH"):
+        bastion._kubectl(["get", "pods"])
+
+
+@pytest.mark.parametrize(
+    ("flag", "port", "accepted"),
+    [
+        ("--port", "443", True),
+        ("--port", "0", False),
+        ("--port", "70000", False),
+        ("--local-port", "0", True),
+        ("--local-port", "70000", False),
+        ("--local-port", "-1", False),
+    ],
+)
+def test_a_port_out_of_range_is_refused_on_the_command_line(
+    flag: str, port: str, accepted: bool
+) -> None:
+    parser = argparse.ArgumentParser()
+    bastion.add_bastion_subparser(parser.add_subparsers())
+    argv = ["bastion", "hub", "hub-appliance-1", f"{flag}={port}"]
+    if accepted:
+        parser.parse_args(argv)
+        return
+    with pytest.raises(SystemExit):
+        parser.parse_args(argv)

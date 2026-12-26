@@ -25,6 +25,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -574,10 +575,17 @@ def test_a_failed_acceptance_stage_fails_the_cycle(
     assert dfeops.cmd_cycle(args) == 1
 
 
+@pytest.mark.parametrize(
+    ("suite", "why"),
+    [("source", "DFE_ENGINE_REPO"), ("edgestream", "no senders named")],
+)
 def test_expected_fail_no_engine_checkout_refuses_before_anything_deploys(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, suite: str, why: str
 ) -> None:
-    """acceptance cannot start without one, and finding that out after the deploy costs the deploy."""
+    """Every suite but edgestream needs one, and finding that out after the deploy costs the deploy."""
+    monkeypatch.setattr(
+        dfeops, "edge_inputs_problem", lambda *_args: "no senders named"
+    )
     ran: list[list[str]] = []
     monkeypatch.setattr(dfeops, "_resolve_stack", lambda _args: 0)
     monkeypatch.setattr(
@@ -592,12 +600,12 @@ def test_expected_fail_no_engine_checkout_refuses_before_anything_deploys(
             "--stack",
             "2.2.0-rc.99",
             "--acceptance-suite",
-            "source",
+            suite,
         ]
     )
     assert dfeops.cmd_cycle(args) == 2
     assert ran == []
-    assert "DFE_ENGINE_REPO" in capsys.readouterr().err
+    assert why in capsys.readouterr().err
 
 
 def test_expected_fail_an_unknown_suite_is_refused_at_parse_time(
@@ -630,7 +638,7 @@ def _acceptance(
         expect: The exit code the run is meant to give.
         secrets: What the cluster's Secrets hold, by (namespace, name, key).
         down: Forwards whose endpoint never answers.
-        config_maps: The app namespace's ConfigMaps.
+        config_maps: The app namespace's ConfigMaps, which go as the suite ends.
 
     Returns:
         The forwards it started and the env the source runner was handed,
@@ -639,15 +647,18 @@ def _acceptance(
     forwards: list[tuple] = []
     seen: dict[str, dict[str, str]] = {}
 
-    class Done:
-        returncode = 0
-        stdout = json.dumps({"items": list(config_maps)})
-        stderr = ""
+    here = list(config_maps)
+    sampled = threading.Event()
 
     def fake_run(cmd, *, env=None, **_kwargs):
         if "run.py" in str(cmd[1]):
             seen["env"] = dict(env or {})
-        return Done()
+            assert not here or sampled.wait(30), "nothing read the ConfigMaps"
+            here.clear()
+        body = json.dumps({"items": here})
+        if "configmaps" in cmd:
+            sampled.set()
+        return subprocess.CompletedProcess(cmd, 0, body, "")
 
     monkeypatch.setattr(dfeops, "_forward", lambda *args, **_k: forwards.append(args))
     monkeypatch.setattr(
@@ -690,10 +701,15 @@ def _acceptance(
 
 
 def test_a_config_map_over_the_gate_fails_a_run_whose_suites_passed(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """A suite deletes the sources it deploys, so a read after it would miss them."""
     big = {"metadata": {"name": "dfe-loader-config"}, "data": {"k": "x" * 600_000}}
-    _acceptance(monkeypatch, tmp_path, expect=1, config_maps=(big,))
+    _forwards, env = _acceptance(monkeypatch, tmp_path, expect=1, config_maps=(big,))
+    assert env, "the suite never ran"
+    assert "[FAIL] ConfigMap dfe-loader-config holds" in capsys.readouterr().out
 
 
 def test_with_no_password_given_the_suite_moves_the_admin_to_the_one_ui_would(

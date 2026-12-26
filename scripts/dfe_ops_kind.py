@@ -68,6 +68,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import capacity
@@ -697,6 +698,21 @@ def _approve_kubelet_serving(kubeconfig: Path) -> None:
         time.sleep(3)
 
 
+def front_door_plan(named: tuple[str | None, ...], derived: Sequence[str]) -> list[str]:
+    """Each door's address in order: the one named for it, else a derived one no other door has.
+
+    Raises:
+        KindError: Two doors are named the same address.
+    """
+    taken = [address for address in named if address]
+    if len(set(taken)) < len(taken):
+        raise KindError(
+            f"--gateway-ip, --receiver-ip and --tunnel-ip need an address each, got {', '.join(taken)}"
+        )
+    free = iter(address for address in derived if address not in taken)
+    return [address or next(free) for address in named]
+
+
 def _read_state(name: str) -> dict:
     path = state_dir(name) / "state.json"
     try:
@@ -729,7 +745,13 @@ def _docker_daemon() -> dict:
 
 def _require_own_daemon(state: dict) -> None:
     """Raise KindError when *state*'s cluster is on another docker daemon."""
-    if state and (problem := other_daemon(state, _docker_daemon())):
+    if not state:
+        return
+    daemon = _docker_daemon()
+    problem = other_daemon(state, daemon)
+    # A daemon reset since then keeps its name under a new ID and has lost the cluster.
+    reset = problem and state["docker"]["name"] == daemon["name"]
+    if problem and not (reset and state.get("name") not in _clusters()):
         raise KindError(problem)
 
 
@@ -854,9 +876,9 @@ def cmd_kind_up(args: argparse.Namespace) -> int:
             raise KindError(f"docker network {state['network']} is gone")
         subnet = network_subnet(inspect)
         derived = front_door_addresses(subnet, network_addresses(inspect))
-        gateway_ip = args.gateway_ip or derived[0]
-        receiver_ip = args.receiver_ip or derived[1]
-        tunnel_ip = args.tunnel_ip or derived[2]
+        gateway_ip, receiver_ip, tunnel_ip = front_door_plan(
+            (args.gateway_ip, args.receiver_ip, args.tunnel_ip), derived
+        )
         check_in_subnet(gateway_ip, subnet, "--gateway-ip")
         check_in_subnet(receiver_ip, subnet, "--receiver-ip")
         check_in_subnet(tunnel_ip, subnet, "--tunnel-ip")

@@ -878,7 +878,7 @@ def _destroy_inputs(tf_dir: str) -> tuple[str, str, dict[str, object], str] | No
     except _bridge().TerraformOutputError as exc:
         print(
             f"  WARN: could not read the outputs of {tf_dir} ({exc}), so dfe-engine's secrets "
-            "will not be cleared",
+            "will not be cleared, nor the CA key an ephemeral AWS deployment pushed",
             file=sys.stderr,
         )
         return None
@@ -1056,6 +1056,12 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         _report_retained(retained)
         return destroyed
     if inputs is None:
+        print(
+            "  FAILED: the outputs were never read, so clear what the deployment left in its "
+            "secrets store: dfe-engine's secrets under DFE_ENGINE_SECRETS_PREFIX, and on an "
+            "ephemeral AWS deployment the CA certificate and key under <project>/<env>/pki/",
+            file=sys.stderr,
+        )
         return 1
     # A failed purge still lets the other run, and fails the teardown.
     purged = _purge_store(prefix, region, "dfe-engine", "engine") if prefix else 0
@@ -2066,6 +2072,10 @@ BROWSER_SUITES = (ONBOARDING_SUITE, SOURCE_SUITE, EDGE_SUITE)
 # An EdgeStream Hub's records over the VPN, the internet and both. Not part of `all`: it opens the
 # receiver's doors for the run, and needs docker and /dev/net/tun where it runs.
 EDGESTREAM_SUITE = "edgestream"
+NO_ENGINE_CHECKOUT = (
+    f"every acceptance suite but {EDGESTREAM_SUITE} runs from a dfe-engine checkout: "
+    "set DFE_ENGINE_REPO, or check one out beside this repo"
+)
 EDGESTREAM_RUNNER = SCRIPTS / "acceptance" / "edgestream" / "run.py"
 # The suites that write the ingest door to the deploy repo.
 DOOR_SUITES = (EDGE_SUITE, EDGESTREAM_SUITE)
@@ -2456,11 +2466,12 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         print(f"acceptance: --tunnel-pods {problem}", file=sys.stderr)
         return 2
     # The edgestream suite is this repo's own and reads nothing of the engine's.
-    if (
-        args.suite != EDGESTREAM_SUITE
-        and _engine_checkout_gate(str(args.repo), args.stack, args.dev) != 0
-    ):
-        return 2
+    if args.suite != EDGESTREAM_SUITE:
+        if args.repo is None:
+            print(f"acceptance: {NO_ENGINE_CHECKOUT}", file=sys.stderr)
+            return 2
+        if _engine_checkout_gate(str(args.repo), args.stack, args.dev) != 0:
+            return 2
     if (
         _companion_checkouts_gate(args.suite, args.source_case, args.stack, args.dev)
         != 0
@@ -2931,8 +2942,10 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
             # A deployment nobody could onboard is not one to keep testing.
             break
     stop.set()
-    sampler.join(timeout=config_size.SAMPLE_SECONDS)
-    return rc or sizes.report()
+    # Every read it makes has a timeout, so this ends.
+    sampler.join()
+    oversized = sizes.report()
+    return rc or oversized
 
 
 # --- creds subcommand (where every login of this deploy comes from) ----------
@@ -3116,9 +3129,15 @@ def _console_urls(kube: list[str], namespace: str) -> tuple[str, str]:
     """(console, engine API) for this deployment, from its own cluster annotation."""
     domain = _cluster_annotation(kube, "domain")
     if not domain:
+        forward = f"port-forward svc/dfe-engine in {namespace}"
+        try:
+            scheme = _engine_scheme(kube, namespace, "svc/dfe-engine")
+        except EngineConfigError as error:
+            # The summary still has to hand over its logins.
+            scheme, forward = "https", f"{forward}, or http if it refuses: {error}"
         return (
             f"http://localhost:3000 (no domain annotation; port-forward svc/dfe-ui in {namespace})",
-            f"{_engine_scheme(kube, namespace, 'svc/dfe-engine')}://localhost:8000 (port-forward svc/dfe-engine in {namespace})",
+            f"{scheme}://localhost:8000 ({forward})",
         )
     return f"https://dfe.{domain}", f"https://dfe.{domain}/api/v1"
 
@@ -3263,32 +3282,57 @@ def _ca_file(pem: str, label: str) -> str:
     return path
 
 
+class EngineConfigError(RuntimeError):
+    """The engine's own settings can't be read off the cluster."""
+
+
 def _engine_scheme(kube: list[str], namespace: str, target: str) -> str:
-    """https where the engine's API port serves its in-cluster certificate, else http."""
-    name = target.rsplit("/", 1)[-1]
-    done = subprocess.run(
-        [
-            *kube,
-            "-n",
-            namespace,
-            "get",
-            "configmap",
-            f"{name}-env",
-            "-o",
-            "jsonpath={.data.DFE_ENGINE_API_TLS_CERT_FILE}",
-        ],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    """https where the engine's API port serves its in-cluster certificate, else http.
+
+    Raises:
+        EngineConfigError: The engine's env ConfigMap can't be read, so neither is known.
+    """
+    name = f"{target.rsplit('/', 1)[-1]}-env"
+    try:
+        done = subprocess.run(
+            [
+                *kube,
+                "-n",
+                namespace,
+                "get",
+                "configmap",
+                name,
+                "-o",
+                "jsonpath={.data.DFE_ENGINE_API_TLS_CERT_FILE}",
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise EngineConfigError(
+            f"cannot read configmap {namespace}/{name}: no answer in 60s"
+        ) from error
+    if done.returncode != 0:
+        raise EngineConfigError(
+            f"cannot read configmap {namespace}/{name}: {(done.stderr or '').strip()}"
+        )
     return "https" if (done.stdout or "").startswith("/") else "http"
 
 
 def _engine_api(
     kube: list[str], namespace: str, target: str, port: int
 ) -> tuple[str, str]:
-    """The forwarded engine API's base URL, and the file holding its CA or "" over plain HTTP."""
-    scheme = _engine_scheme(kube, namespace, target)
+    """The forwarded engine API's base URL, and the file holding its CA or "" over plain HTTP.
+
+    Raises:
+        SystemExit: Whether the engine serves HTTPS can't be read.
+    """
+    try:
+        scheme = _engine_scheme(kube, namespace, target)
+    except EngineConfigError as error:
+        raise SystemExit(f"ERROR: {error}") from error
     url = f"{scheme}://localhost:{port}"
     if scheme == "http":
         return url, ""
@@ -3303,19 +3347,38 @@ def _engine_api(
     return url, _ca_file(pem, "engine")
 
 
+def _pem_named_by(variable: str, path: str) -> str:
+    """The PEM text of the file an environment variable names.
+
+    Raises:
+        SystemExit: The file can't be read.
+    """
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(
+            f"ERROR: {variable} names {path}, which can't be read: {error.strerror}"
+        ) from error
+
+
 def _public_roots(env: Mapping[str, str]) -> str:
     """The public CA certificates OpenSSL trusts here, as one PEM bundle.
 
     Raises:
-        SystemExit: The host has no public roots where this Python's OpenSSL looks.
+        SystemExit: The host has no public roots where this Python's OpenSSL looks, or
+            SSL_CERT_FILE names a file that can't be read.
     """
     paths = ssl.get_default_verify_paths()
     bundle = env.get("SSL_CERT_FILE") or paths.cafile
     if bundle:
-        return Path(bundle).read_text(encoding="utf-8")
-    # A uv-managed Python finds a directory of hash-named certificates and no bundle file.
-    directory = env.get("SSL_CERT_DIR") or paths.capath
-    hashed = sorted(Path(directory).glob("????????.[0-9]*")) if directory else []
+        return _pem_named_by("SSL_CERT_FILE", bundle)
+    # A uv-managed Python finds directories of hash-named certificates and no bundle file.
+    named = env.get("SSL_CERT_DIR") or paths.capath or ""
+    hashed = [
+        path
+        for directory in filter(None, named.split(os.pathsep))
+        for path in sorted(Path(directory).glob("????????.[0-9]*"))
+    ]
     if not hashed:
         raise SystemExit(
             "ERROR: no public CA certificates found -- set SSL_CERT_FILE to a PEM bundle"
@@ -3330,6 +3393,10 @@ def _trusting(ca_file: str, env: Mapping[str, str]) -> dict[str, str]:
     # SSL_CERT_FILE replaces the public roots where NODE_EXTRA_CA_CERTS adds to them.
     public = _public_roots(env)
     ca = Path(ca_file).read_text(encoding="utf-8")
+    # The caller may already name a CA of its own there, a TLS-inspecting proxy's say.
+    if extra := env.get("NODE_EXTRA_CA_CERTS"):
+        held = _pem_named_by("NODE_EXTRA_CA_CERTS", extra)
+        ca_file = _ca_file(f"{held}\n{ca}", "node-trust")
     return {
         "SSL_CERT_FILE": _ca_file(f"{public}\n{ca}", "trust"),
         "NODE_EXTRA_CA_CERTS": ca_file,
@@ -3535,6 +3602,8 @@ def _store_consumers(mode: str, env: Mapping[str, str]) -> list[str]:
         and (ingress.get("auth") or {}).get("secretStoreName") == STORE_NAME
     ):
         uses.append("the OTLP ingress bearer token (externalsecret-ingress-token.yaml)")
+    if env.get("DFE_NOTIFICATIONS_WEBHOOK_REF"):
+        uses.append("the deploy notifications' webhook URL (notifications.webhook_ref)")
     return uses
 
 
@@ -4691,6 +4760,7 @@ def cmd_ui(args: argparse.Namespace) -> int:
     engine_url, engine_ca = _engine_api(
         kube, namespace, args.engine_target, args.engine_port
     )
+    trusted = _trusting(engine_ca, os.environ)
     trust = ssl.create_default_context(cafile=engine_ca) if engine_ca else None
     opener = functools.partial(urllib.request.urlopen, context=trust)
     if not _forward_ready(f"{engine_url}/livez", "engine", 90.0, trust):
@@ -4775,7 +4845,7 @@ def cmd_ui(args: argparse.Namespace) -> int:
             "E2E_EXPECT_TIMEOUT_MS": str(args.expect_timeout_ms),
             "E2E_NAV_TIMEOUT_MS": str(args.nav_timeout_ms),
             "CI": "1",
-            **_trusting(engine_ca, env),
+            **trusted,
         }
     )
     cmd = playwright_argv(args.grep_invert, args.grep, args.playwright_args)
@@ -5036,18 +5106,25 @@ def _storage_class_verdict(
 def _redpanda_nodes_verdict(brokers: int, nodes: list[dict]) -> tuple[str, str]:
     """Preflight's verdict on a node for each Redpanda broker, as ("ok" | "warn", message).
 
-    The operator's chart keeps two brokers off one node. A warning, because the
+    The operator's chart keeps two brokers off one node, and the brokers run on the
+    kafka-broker pool alone where the cluster has one. A warning, because the
     deploy repo may set fewer brokers and an autoscaler may add nodes.
     """
+
+    def repels(node: dict) -> set[str]:
+        """The values of the taints that keep a pod off the node."""
+        return {
+            taint.get("value") or ""
+            for taint in (node.get("spec") or {}).get("taints") or []
+            if taint.get("effect") in ("NoSchedule", "NoExecute")
+        }
+
+    pool = [node for node in nodes if "kafka-broker" in repels(node)]
     free = [
         node
-        for node in nodes
+        for node in pool or nodes
         if not (node.get("spec") or {}).get("unschedulable")
-        and not any(
-            taint.get("effect") in ("NoSchedule", "NoExecute")
-            and taint.get("value") != "kafka-broker"
-            for taint in (node.get("spec") or {}).get("taints") or []
-        )
+        and repels(node) <= {"kafka-broker"}
     ]
     if len(free) >= brokers:
         return "ok", f"redpanda: {len(free)} node(s) for {brokers} broker(s)"
@@ -5322,7 +5399,8 @@ def cmd_preflight(args: argparse.Namespace) -> int:
                 f"{cap} is under the {args.mode} guidance floor "
                 f"({min_cpu:.0f} CPU / {min_mem / 1024**3:.0f}Gi / {min_nodes} node(s)) -- expect scheduling pressure"
             )
-    if args.mode == "scale" and file_env.get("DFE_KAFKA_PROVIDER") == "redpanda":
+    provider = {**os.environ, **file_env}.get("DFE_KAFKA_PROVIDER")
+    if args.mode == "scale" and provider == "redpanda":
         profile = REPO_ROOT / profiles.PROFILES["scale"].argocd_values
         brokers = yaml_subset.value_at(
             profile.read_text(encoding="utf-8"), ("kafka", "replicas")
@@ -6026,12 +6104,10 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         )
         return 2
     # Refused before anything deploys, since `acceptance` refuses without one at the end.
-    if args.acceptance_suite and _sibling_repo("dfe-engine", "DFE_ENGINE_REPO") is None:
-        print(
-            "ERROR: the acceptance stage runs from a dfe-engine checkout: set DFE_ENGINE_REPO, "
-            "or check one out beside this repo",
-            file=sys.stderr,
-        )
+    engine_repo = _sibling_repo("dfe-engine", "DFE_ENGINE_REPO")
+    needs_engine = args.acceptance_suite not in (None, "", EDGESTREAM_SUITE)
+    if needs_engine and engine_repo is None:
+        print(f"ERROR: {NO_ENGINE_CHECKOUT}", file=sys.stderr)
         return 2
     if problem := tunnel_pods_problem(
         args.acceptance_suite, args.acceptance_tunnel_pods
@@ -6050,10 +6126,12 @@ def cmd_cycle(args: argparse.Namespace) -> int:
     if _resolve_stack(args) != 0:
         return 2
     # Refused before anything deploys: `acceptance` runs the same gate at the end.
+    if (
+        needs_engine
+        and _engine_checkout_gate(str(engine_repo), args.stack, args.dev) != 0
+    ):
+        return 2
     if args.acceptance_suite:
-        engine_repo = _sibling_repo("dfe-engine", "DFE_ENGINE_REPO")
-        if _engine_checkout_gate(str(engine_repo), args.stack, args.dev) != 0:
-            return 2
         for case in args.acceptance_source_case or ["filebeat"]:
             if (
                 _companion_checkouts_gate(
@@ -7112,8 +7190,7 @@ def build_parser() -> argparse.ArgumentParser:
     ac.add_argument(
         "--repo",
         default=engine_repo,
-        required=engine_repo is None,
-        help="engine checkout the suite runs from (default: $DFE_ENGINE_REPO, else the dfe-engine checkout beside this repo; required when there is neither)",
+        help=f"engine checkout the suite runs from, which {EDGESTREAM_SUITE} needs none of (default: $DFE_ENGINE_REPO, else the dfe-engine checkout beside this repo)",
     )
     ac.add_argument(
         "--mode",

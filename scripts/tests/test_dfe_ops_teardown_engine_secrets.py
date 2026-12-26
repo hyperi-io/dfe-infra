@@ -427,7 +427,11 @@ def test_expected_fail_unreadable_outputs_still_destroy_and_fail(
     calls = Calls()
     assert _teardown(monkeypatch, calls, RuntimeError("no state"), "--force") == 1
     assert [kind for kind, _cmd in calls.seen] == ["run", "run"]
-    assert "so dfe-engine's secrets will not be cleared" in capsys.readouterr().err
+    warned, _, ended = capsys.readouterr().err.partition("  FAILED: ")
+    assert "so dfe-engine's secrets will not be cleared, nor the CA key" in warned
+    # Said again once the destroy has taken the outputs that name them.
+    assert "DFE_ENGINE_SECRETS_PREFIX" in ended
+    assert "<project>/<env>/pki/" in ended
 
 
 def test_the_listing_never_reads_a_value(monkeypatch: pytest.MonkeyPatch) -> None:

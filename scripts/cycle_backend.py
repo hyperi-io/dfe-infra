@@ -66,6 +66,8 @@ ZONES = (
     ("edge", "aws", "public_zone"),
 )
 
+PUBLIC_ZONES = (("dns", "public_zone"), ("edge", "aws", "public_zone"))
+
 type Tree = dict[str, object]
 
 
@@ -188,6 +190,14 @@ def name_overlay(dial: Tree, run: str) -> Tree:
             f"ECR takes {REGISTRY_NAMESPACE_MAX} -- choose a shorter run name or a shorter "
             "registry_cache.namespace"
         )
+    for path in PUBLIC_ZONES:
+        zone = text(*path)
+        # The run's zone sits beside this one, so the parent has to be a zone somebody owns.
+        if zone and zone.count(".") < 2:
+            raise BackendError(
+                f"{'.'.join(path)} is {zone}, a registered domain, so run {run!r} would get "
+                f"{run}-{zone}, a domain nobody registered -- give the dial a subdomain"
+            )
     zones = _run_zones({text(*zone) for zone in ZONES if text(*zone)}, run)
     moved = {
         ("metadata", "name"): f"{name}-{run}",

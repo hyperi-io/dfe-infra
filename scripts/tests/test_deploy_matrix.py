@@ -77,3 +77,26 @@ def test_a_finished_job_never_stands_in_for_the_broker(
     )
     monkeypatch.setattr(deploy_matrix.time, "sleep", lambda _s: None)
     assert deploy_matrix.wait_ready(cell)[0] is ready
+
+
+@pytest.mark.parametrize(
+    ("label", "refused"), [("a" * 16, False), ("a" * 30, True)], ids=["fits", "long"]
+)
+def test_an_instance_label_helm_would_refuse_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, label: str, refused: bool
+) -> None:
+    ran: list[deploy_matrix.Cell] = []
+
+    def cell(one: deploy_matrix.Cell, *, do_apply: bool) -> deploy_matrix.CellResult:
+        ran.append(one)
+        return deploy_matrix.CellResult(one.cell_id, rendered=True)
+
+    monkeypatch.setattr(deploy_matrix, "run_cell", cell)
+    monkeypatch.setattr(deploy_matrix, "INSTANCE", "")
+    monkeypatch.setattr(sys, "argv", ["deploy_matrix.py", "--instance", label])
+    if refused:
+        with pytest.raises(SystemExit):
+            deploy_matrix.main()
+    else:
+        assert deploy_matrix.main() == 0
+    assert bool(ran) is not refused

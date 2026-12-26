@@ -133,13 +133,21 @@ def _node(dial: dict[str, object], path: tuple[str, ...]) -> dict[str, object]:
     return node if isinstance(node, dict) else {}
 
 
+WEBHOOK_AT = ("notifications", "webhook_ref")
+
+
 def _env_updates(dial: dict[str, object]) -> dict[str, str]:
-    """Map the dial's k8s fields to the DFE_* keys they set (empty skipped)."""
+    """Map the dial's k8s fields to the DFE_* keys they set (empty skipped).
+
+    Blanking the webhook in the dial blanks its key, because empty is how it is turned off.
+    """
     updates: dict[str, str] = {}
     for path, env_key in _ENV_MAP:
         value = _scalar(dial, path)
         if value is not None:
             updates[env_key] = value
+        elif path == WEBHOOK_AT and at(dial, path) is not None:
+            updates[env_key] = ""
     return updates
 
 
@@ -328,7 +336,8 @@ def _ingest_doors(dial: dict[str, object]) -> tuple[str, ...]:
         or _values_ingest_door(_text(dial, ("k8s", "cloud")))
         or "loadbalancer"
     )
-    named = split_list(value.strip().removeprefix("[").removesuffix("]"))
+    items = split_list(value.strip().removeprefix("[").removesuffix("]"))
+    named = [item.strip("\"'") for item in items]
     unknown = [door for door in named if door not in INGEST_DOORS]
     if unknown or not named:
         raise DialError(
@@ -2026,7 +2035,7 @@ def _tags(dial: dict[str, object], cloud: str) -> dict[str, str]:
 
 def _notification_refusals(dial: dict[str, object]) -> None:
     """Refuse a webhook no store can hold, and a production deployment that names none."""
-    ref = _scalar(dial, ("notifications", "webhook_ref"))
+    ref = _scalar(dial, WEBHOOK_AT)
     stored = _scalar(dial, ("secrets", "backend")) != "none"
     if ref and not stored:
         raise DialError(
@@ -2035,9 +2044,9 @@ def _notification_refusals(dial: dict[str, object]) -> None:
         )
     if stored and not ref and _scalar(dial, ("tags", "environment")) == "prod":
         raise DialError(
-            "tags.environment is prod and notifications.webhook_ref is empty -- name the "
-            "secrets-store path of a webhook URL, or an app that breaks after a deploy "
-            "tells nobody"
+            "tags.environment is prod and notifications.webhook_ref is empty, so an app that "
+            "breaks after a deploy tells nobody -- name the secrets-store path of a webhook "
+            "URL, or set secrets.backend none where the deployment runs no store"
         )
 
 

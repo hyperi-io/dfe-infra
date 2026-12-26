@@ -52,23 +52,31 @@ class Sizes:
         if code:
             self.error = err or f"exit {code}"
             return
+        try:
+            sizes = {
+                item["metadata"]["name"]: data_bytes(item)
+                for item in json.loads(out)["items"]
+            }
+        except (KeyError, TypeError, ValueError) as error:
+            self.error = f"kubectl's answer is no ConfigMap list: {error!r}"
+            return
         self.error = ""
-        for item in json.loads(out)["items"]:
-            name = item["metadata"]["name"]
-            self.peaks[name] = max(self.peaks.get(name, 0), data_bytes(item))
+        for name, size in sizes.items():
+            self.peaks[name] = max(self.peaks.get(name, 0), size)
 
     def watch(self, stop: threading.Event) -> None:
-        """Sample until *stop*, because a suite deletes the sources it deploys."""
+        """Sample until *stop* and once after it, because a suite deletes the sources it deploys."""
         while not stop.is_set():
             self.sample()
             stop.wait(SAMPLE_SECONDS)
+        self.sample()
 
     def report(self) -> int:
-        """Print the verdict, and return 1 for a ConfigMap over the gate or none readable."""
-        if not self.peaks and self.error:
-            print(f"  [FAIL] cannot read {self.namespace}'s ConfigMaps: {self.error}")
-            return 1
-        if not self.peaks:
+        """Print the verdict, and return 1 for a ConfigMap over the gate or a last read that failed.
+
+        Call it once `watch` has returned.
+        """
+        if not self.peaks and not self.error:
             print(f"  [skip] {self.namespace} holds no ConfigMap")
             return 0
         over = {n: b for n, b in self.peaks.items() if b > GATE_KIB * 1024}
@@ -77,13 +85,15 @@ class Sizes:
                 f"  [FAIL] ConfigMap {name} holds {size / 1024:.0f} KiB, over {GATE_KIB}. "
                 f"Kubernetes refuses it past {CAP_KIB}, and the app then keeps its old config"
             )
-        if not over:
+        if self.error:
+            print(f"  [FAIL] cannot read {self.namespace}'s ConfigMaps: {self.error}")
+        elif not over:
             name, size = max(self.peaks.items(), key=lambda peak: peak[1])
             print(
                 f"  [pass] the largest ConfigMap in {self.namespace} is {name}, "
                 f"{size / 1024:.0f} KiB of the {CAP_KIB} Kubernetes takes"
             )
-        return int(bool(over))
+        return int(bool(over or self.error))
 
 
 def cmd_config_size(args: argparse.Namespace) -> int:

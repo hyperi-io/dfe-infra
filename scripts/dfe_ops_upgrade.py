@@ -2384,7 +2384,11 @@ def low_tls_floors(deploy: Path, dial: str | None) -> list[str]:
 def render_tls_floors(deploy: Path, dial: str | None) -> str:
     """The plan's section on edge TLS minimums, with what to do about a low one."""
     heading = "## edge TLS minimum\n\n"
-    unread = "" if dial else "deployment.yaml not read: no --dial given\n"
+    unread = ""
+    if not dial:
+        unread = "deployment.yaml not read: no --dial given\n"
+    elif not Path(dial).is_file():
+        unread = f"[WARN] {dial} not read: there is no such file\n"
     low = low_tls_floors(deploy, dial)
     if not low:
         return f"{heading}nothing sets one below the gateway chart's default\n{unread}"

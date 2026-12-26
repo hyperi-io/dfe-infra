@@ -593,6 +593,46 @@ def test_a_cluster_on_another_docker_daemon_is_out_of_reach(
     assert bool(kind.other_daemon(state, HERE)) is refused
 
 
+@pytest.mark.parametrize(
+    ("clusters", "refused"), [([], False), (["dfe-kind"], True)], ids=["lost", "listed"]
+)
+def test_a_reset_daemon_that_lost_the_cluster_leaves_a_stale_state(
+    monkeypatch: pytest.MonkeyPatch, clusters: list[str], refused: bool
+) -> None:
+    """The ID changes with /var/lib/docker, and no other daemon exists to go back to."""
+    monkeypatch.setattr(kind, "_docker_daemon", lambda: HERE)
+    monkeypatch.setattr(kind, "_clusters", lambda: clusters)
+    state = {"name": "dfe-kind", "docker": {**HERE, "id": "before-the-reset"}}
+    if refused:
+        with pytest.raises(kind.KindError):
+            kind._require_own_daemon(state)
+    else:
+        kind._require_own_daemon(state)
+
+
+DERIVED = ("192.0.2.254", "192.0.2.253", "192.0.2.252")
+
+
+@pytest.mark.parametrize(
+    ("named", "planned"),
+    [
+        ((None, None, None), list(DERIVED)),
+        ((DERIVED[2], None, None), [DERIVED[2], DERIVED[0], DERIVED[1]]),
+        ((None, "192.0.2.10", None), [DERIVED[0], "192.0.2.10", DERIVED[1]]),
+        (("192.0.2.10", None, "192.0.2.10"), None),
+    ],
+    ids=["none named", "names a derived one", "names another", "names one twice"],
+)
+def test_each_front_door_gets_an_address_of_its_own(
+    named: tuple[str | None, ...], planned: list[str] | None
+) -> None:
+    if planned is None:
+        with pytest.raises(kind.KindError, match="an address each"):
+            kind.front_door_plan(named, DERIVED)
+    else:
+        assert kind.front_door_plan(named, DERIVED) == planned
+
+
 @pytest.mark.parametrize("action", ["status", "down"])
 def test_another_daemon_leaves_the_state_in_place(
     action: str,

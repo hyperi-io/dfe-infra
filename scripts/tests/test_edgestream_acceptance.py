@@ -733,8 +733,12 @@ def test_expected_fail_a_run_with_no_senders_named_is_refused(
 ) -> None:
     for name in (dfeops.INGEST_ALLOW_VAR, dfeops.INGEST_ALLOW_ONE_VAR):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(dfeops, "_checkout_gate", lambda *_args: 0)
-    argv = ["acceptance", "--suite", "edgestream", "--repo", str(SCRIPTS)]
-    args = dfeops.build_parser().parse_args(argv)
+    # On a host with no dfe-engine checkout, which every other suite needs.
+    monkeypatch.setattr(dfeops, "_sibling_repo", lambda _name, _variable: None)
+    parser = dfeops.build_parser()
+    args = parser.parse_args(["acceptance", "--suite", "edgestream"])
     assert dfeops.cmd_acceptance(args) == 1
     assert "edgestream suite cannot run" in capsys.readouterr().err
+    args = parser.parse_args(["acceptance", "--suite", "source"])
+    assert dfeops.cmd_acceptance(args) == 2
+    assert "set DFE_ENGINE_REPO" in capsys.readouterr().err

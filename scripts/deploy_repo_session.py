@@ -160,7 +160,12 @@ class BundledRepo:
         reason = "the port never opened"
         while True:
             forward = self._forward(port)
-            reason = self._unanswered(port, forward, deadline, reason)
+            try:
+                reason = self._unanswered(port, forward, deadline, reason)
+            except BaseException:
+                # An interrupt here would leave the forward running with nobody holding it.
+                _stop(forward)
+                raise
             if not reason:
                 return forward
             _stop(forward)

@@ -47,6 +47,7 @@ each local connection is one exec to that appliance's address and port.
 import argparse
 import json
 import re
+import shutil
 import socketserver
 import subprocess
 import sys
@@ -107,6 +108,7 @@ OPENVPN_LISTENERS = {
     "CULVERT_TCP_NETWORK": "/var/log/vpn/status-tcp.log",
 }
 SSH_PORT = 22
+HTTPS_PORT = 443
 LOOPBACK = "127.0.0.1"
 RELAY_CONNECT_SECONDS = 5
 # WireGuard's REJECT_AFTER_TIME: a session is dead this long after its last handshake.
@@ -340,6 +342,8 @@ def _output(outputs: dict[str, object], name: str, default: object = "") -> obje
 
 
 def _kubectl(args: list[str]) -> subprocess.CompletedProcess:
+    if shutil.which("kubectl") is None:
+        raise BastionError("kubectl is not on PATH")
     return subprocess.run(
         ["kubectl", "--request-timeout=20s", *args],
         capture_output=True,
@@ -402,7 +406,7 @@ def _pod_setting(kube: list[str], pod: str, name: str) -> str:
     if result.returncode == 0:
         return result.stdout.strip()
     # printenv exits 1 for an unset name, which kubectl reports on stderr.
-    if "exit code 1" in result.stderr:
+    if re.search(r"exit code 1\b", result.stderr):
         return ""
     raise BastionError(
         f"cannot read {name} from the culvert pod {pod}: {result.stderr.strip()}"
@@ -666,11 +670,10 @@ def cmd_bastion_hub(args: argparse.Namespace) -> int:
         f" {peer['address']}:{args.port} through {peer['pod']}, until you press Ctrl-C",
         file=sys.stderr,
     )
-    reach = (
-        f"ssh -p {local} -o HostKeyAlias={peer['name']} <user>@{LOOPBACK}"
-        if args.port == SSH_PORT
-        else f"https://{LOOPBACK}:{local}/"
-    )
+    reach = {
+        SSH_PORT: f"ssh -p {local} -o HostKeyAlias={peer['name']} <user>@{LOOPBACK}",
+        HTTPS_PORT: f"https://{LOOPBACK}:{local}/",
+    }.get(args.port, f"{LOOPBACK}:{local}")
     print(f"  {reach}", file=sys.stderr)
     with server:
         try:
@@ -1104,6 +1107,19 @@ def cmd_bastion_status(args: argparse.Namespace) -> int:
 # --- parser ------------------------------------------------------------------
 
 
+def _port(text: str) -> int:
+    """A TCP port off the command line."""
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{port} is not between 1 and 65535")
+    return port
+
+
+def _free_or_port(text: str) -> int:
+    """A TCP port off the command line, or 0 for whichever one is free."""
+    return 0 if text == "0" else _port(text)
+
+
 def add_bastion_subparser(sub: argparse._SubParsersAction) -> None:
     """Register `dfe-ops bastion` and its actions."""
     bastion = sub.add_parser(
@@ -1165,11 +1181,11 @@ def add_bastion_subparser(sub: argparse._SubParsersAction) -> None:
     )
     hub.add_argument("peer", help="a name from `dfe-ops bastion peers`")
     hub.add_argument(
-        "--port", type=int, default=SSH_PORT, help="the appliance's TCP port"
+        "--port", type=_port, default=SSH_PORT, help="the appliance's TCP port"
     )
     hub.add_argument(
         "--local-port",
-        type=int,
+        type=_free_or_port,
         default=0,
         help=f"the port to listen on at {LOOPBACK}, 0 for a free one",
     )

@@ -201,6 +201,9 @@ def _dial(environment: str, backend: str, ref: str) -> dict[str, object]:
     [
         ("prod", "aws-sm", "", "tells nobody"),
         ("prod", "openbao", "", "tells nobody"),
+        # Blank lets stack-deploy choose, so the refusal has to offer none.
+        ("prod", "", "", "or set secrets.backend none"),
+        ("prod", "", "notify/deploy", None),
         ("prod", "openbao", "notify/deploy", None),
         ("prod", "none", "", None),
         ("test", "openbao", "", None),
@@ -221,3 +224,6 @@ def test_the_dial_refuses_a_silent_production_and_a_webhook_with_no_store(
 def test_the_dial_names_the_env_key_bootstrap_reads() -> None:
     updates = render_dial._env_updates(_dial("test", "openbao", "notify/deploy"))
     assert updates["DFE_NOTIFICATIONS_WEBHOOK_REF"] == "notify/deploy"
+    # Blanked in the dial, it has to go from an env file an earlier render wrote.
+    updates = render_dial._env_updates(_dial("test", "openbao", ""))
+    assert updates["DFE_NOTIFICATIONS_WEBHOOK_REF"] == ""

@@ -66,14 +66,9 @@ def test_no_env_and_no_sibling_resolves_to_nothing() -> None:
 
 
 def test_parsing_follows_whatever_resolved() -> None:
-    """Nothing resolved -> argparse refuses, naming the flag; otherwise it fills in."""
     parser = dfeops.build_parser()
     expected = dfeops._sibling_repo("dfe-engine", "DFE_ENGINE_REPO")
-    if expected is None:
-        with pytest.raises(SystemExit):
-            parser.parse_args(["acceptance"])
-    else:
-        assert parser.parse_args(["acceptance"]).repo == expected
+    assert parser.parse_args(["acceptance"]).repo == expected
 
 
 def test_no_absolute_developer_path_is_baked_into_a_default() -> None:

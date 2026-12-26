@@ -282,10 +282,11 @@ def _route(restart_timeout: float) -> drs.BundledRepo:
     )
 
 
-@pytest.mark.parametrize("starting", [False, True], ids=["not-running", "starting"])
+@pytest.mark.parametrize("between", ["not-running", "starting", "dying"])
 def test_a_pull_waits_for_the_replaced_forgejo_pod(
-    pods: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+    pods: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, between: str
 ) -> None:
+    """A forward to a pod that goes mid-wait is dropped for one to the next pod."""
     checkout = tmp_path / "checkout"
     with _route(restart_timeout=20).open(checkout) as session:
         monkeypatch.setattr(u, "_session", session)
@@ -293,9 +294,17 @@ def test_a_pull_waits_for_the_replaced_forgejo_pod(
         dead = u._git(checkout, "ls-remote", "origin")
         assert "Empty reply from server" in dead.stderr
         new = pods / "forgejo-new"
-        if starting:
+        if between == "starting":
             new.write_text("starting", encoding="utf-8")
-        up = threading.Timer(1.5, new.write_text, [""])
+        dying = pods / "forgejo-dying"
+        if between == "dying":
+            dying.write_text("starting", encoding="utf-8")
+
+        def replace() -> None:
+            dying.unlink(missing_ok=True)
+            new.write_text("", encoding="utf-8")
+
+        up = threading.Timer(1.5, replace)
         up.start()
         pulled = u._git(checkout, "pull")
         up.join()
@@ -322,6 +331,27 @@ def test_a_forgejo_that_never_answers_fails_the_push_with_the_reason(
         pushed = u._git(checkout, "push")
         assert pushed.returncode == 1
         assert why in u._push_failure(pushed)
+
+
+def test_an_interrupted_wait_stops_its_forward(
+    pods: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[subprocess.Popen] = []
+    forward = drs.BundledRepo._forward
+
+    def recorded(self: drs.BundledRepo, port: int) -> subprocess.Popen:
+        started.append(forward(self, port))
+        return started[-1]
+
+    def interrupted(*_args: object) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(drs.BundledRepo, "_forward", recorded)
+    monkeypatch.setattr(drs.BundledRepo, "_unanswered", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _route(restart_timeout=2)._connect(drs.free_port(), 2)
+    (process,) = started
+    assert process.poll() is not None
 
 
 def _args(**over: object) -> argparse.Namespace:

@@ -4301,13 +4301,11 @@ def run_resolve(args: argparse.Namespace) -> int:
     # The deploy repo's sizing/ copy of this is what layer2-data layers under
     # infra/, and bootstrap.sh seeds it into a bundled deploy repo.
     base_path = out / "sizing" / f"{core.tier}.data-charts.values.yaml"
-    base = data_chart_values(values)
-    # Written even with nothing to size, because a profile can require the file.
     base_lines = [
         "## Written by scripts/resolve_sizing.py -- do not edit by hand.",
         "## layer2-data reads this under the deploy repo's infra/ overlays, which win over it.",
         "",
-        *(_yaml_block(base) if base else ["{}"]),
+        *_yaml_block(data_chart_values(values)),
     ]
     base_path.write_text("\n".join(base_lines) + "\n", encoding="utf-8")
     written.append(base_path)

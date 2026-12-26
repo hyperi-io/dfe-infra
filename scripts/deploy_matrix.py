@@ -87,6 +87,9 @@ POLL_SECONDS = 10
 # "multiple concurrent deploys". Empty = the default single-run prefix (mtx-*).
 INSTANCE = ""
 
+# Helm's own limit on a release name.
+RELEASE_MAX = 53
+
 
 @dataclass(frozen=True, slots=True)
 class Cell:
@@ -113,6 +116,10 @@ class Cell:
     def release(self) -> str:
         pre = f"-{INSTANCE}" if INSTANCE else ""
         return f"mtx{pre}-{self.chart}-{self.mode}{self._suffix}".replace("_", "-")
+
+    @property
+    def policies_release(self) -> str:
+        return f"{self.release}-np"
 
     @property
     def namespace(self) -> str:
@@ -344,7 +351,7 @@ def apply_policies(cell: Cell) -> tuple[bool, str]:
         "helm",
         "upgrade",
         "--install",
-        f"{cell.release}-policies",
+        cell.policies_release,
         str(CHARTS / "network-policies"),
         "--namespace",
         cell.namespace,
@@ -835,6 +842,12 @@ def main() -> int:
     if not cells:
         print("No matrix cells match the filters.", file=sys.stderr)
         return 2
+    longest = max((c.policies_release for c in cells), key=len)
+    if len(longest) > RELEASE_MAX:
+        p.error(
+            f"--instance {INSTANCE} makes the release {longest}, {len(longest)} characters, and "
+            f"helm takes {RELEASE_MAX}"
+        )
 
     mode_label = "APPLY (live)" if args.apply else "dry-run (render only)"
     rounds = max(1, args.repeat)

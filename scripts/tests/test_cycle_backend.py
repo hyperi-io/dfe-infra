@@ -182,6 +182,18 @@ def test_a_runs_zones_sit_beside_the_dials_and_keep_their_nesting() -> None:
     assert at(overlay, ("edge", "product", "domain")) == "r1-logs.example.net"
 
 
+@pytest.mark.parametrize("path", cycle_backend.PUBLIC_ZONES)
+def test_expected_fail_a_registered_domain_gets_no_run_zone(path: tuple) -> None:
+    """The run's zone would sit beside it, under a registry's own suffix."""
+    dial = {"metadata": {"name": "dfe"}}
+    node = dial
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = "example.com"
+    with pytest.raises(cycle_backend.BackendError, match=r"r1-example\.com"):
+        cycle_backend.name_overlay(dial, "r1")
+
+
 def test_the_cache_limit_is_the_one_the_module_checks() -> None:
     module = REPO_ROOT / "terraform/modules/registry-cache/aws/variables.tf"
     assert 'length("${var.namespace}/${prefix}") <= 30' in module.read_text(

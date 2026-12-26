@@ -8124,6 +8124,10 @@ def test_a_225_dial_is_reported_by_each_verb_and_never_blocks_or_changes(
     assert u.cmd_upgrade_preflight(_apply_args(dial=str(dial), **target)) == u.EXIT_OK
     assert f"[WARN] edge TLS minimum: {line}\n" in capsys.readouterr().out
 
+    gone = str(tmp_path / "deploymnet.yaml")
+    assert u.cmd_upgrade_plan(_plan_args(dial=gone, **target)) == u.EXIT_OK
+    assert f"[WARN] {gone} not read: there is no such file" in capsys.readouterr().out
+
     assert u.cmd_upgrade_plan(_plan_args(**target)) == u.EXIT_OK
     out = capsys.readouterr().out
     assert "deployment.yaml not read: no --dial given" in out

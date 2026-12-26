@@ -21,6 +21,7 @@ import json
 import re
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -1357,3 +1358,21 @@ def test_the_command_line_picks_one_action_or_refuses(
         assert (code, called) == (expected, [])
     else:
         assert (code, called) == (0, [expected])
+
+
+@pytest.mark.parametrize("body", [b"[]", b"not json", b"\xff\xfe"])
+def test_a_record_that_is_no_json_object_never_stops_the_reap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body: bytes
+) -> None:
+    """The runs after it still have to be reaped."""
+
+    def get_object(args: list[str], _region: str) -> str:
+        Path(args[-1]).write_bytes(body)
+        return ""
+
+    monkeypatch.setattr(cloud_sweep, "run_aws", get_object)
+    config = types.SimpleNamespace(
+        state_bucket="state", state_region="us-west-2", state_prefix="runs"
+    )
+    with pytest.raises(cloud_reaper.RunRecordError, match="unreadable run record"):
+        cloud_reaper.load_record(config, "runs/r1/run.json")

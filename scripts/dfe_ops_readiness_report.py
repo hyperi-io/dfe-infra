@@ -385,6 +385,9 @@ def nodeclass_lines(classes: list[dict]) -> list[str]:
     lines = []
     for node_class in classes:
         failing = _failing_conditions(node_class)
+        conditions = _status(node_class).get("conditions") or []
+        if not failing and "Ready" not in {c.get("type") for c in conditions}:
+            failing = ["no Ready condition: Karpenter has not reconciled it"]
         lines.append(
             f"ec2nodeclass {_meta(node_class).get('name')} {'not ready' if failing else 'ready'}"
         )

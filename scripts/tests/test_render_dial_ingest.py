@@ -64,6 +64,7 @@ def test_an_absent_block_reports_the_cloud_overlays_door() -> None:
         ("[tunnel, loadbalancer]", ("loadbalancer", "tunnel")),
         ("[loadbalancer,tunnel, loadbalancer]", ("loadbalancer", "tunnel")),
         ("[tunnel, gateway, loadbalancer]", render_dial.INGEST_DOORS),
+        ("[\"tunnel\", 'loadbalancer']", ("loadbalancer", "tunnel")),
     ],
 )
 def test_each_named_door_reads_through(written: str, doors: tuple[str, ...]) -> None:

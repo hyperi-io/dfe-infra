@@ -25,6 +25,8 @@ import os
 import re
 import subprocess
 
+from dfe_ops_readiness_report import kubectl_prefix
+
 METRIC = "kubernetes_api_up"
 ENGINE_SELECTOR = "app.kubernetes.io/name=dfe-engine"
 MIRROR = "bearer_token_mirror"
@@ -163,12 +165,7 @@ def check(kube: list[str], namespace: str) -> int:
 
 def cmd_engine_kube_api(args: argparse.Namespace) -> int:
     """Fail when a running dfe-engine pod reports a failed call, or not the one it must make."""
-    kube = ["kubectl"]
-    if args.kubeconfig:
-        kube += ["--kubeconfig", args.kubeconfig]
-    if args.context:
-        kube += ["--context", args.context]
-    return check(kube, args.namespace)
+    return check(["kubectl", *kubectl_prefix(args)], args.namespace)
 
 
 def add_engine_kube_subparser(sub: argparse._SubParsersAction) -> None:

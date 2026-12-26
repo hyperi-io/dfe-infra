@@ -557,6 +557,11 @@ def test_the_store_consumers_follow_the_charts() -> None:
     # aws.yaml turns the gateway's OIDC on, and its client secret lives in the store.
     aws = dfeops._store_consumers("single", {"DFE_CLOUD": "aws"})
     assert any("OIDC" in use for use in aws), aws
+    # A webhook the dial names lives in the store, so a blank backend picks one.
+    webhook = {**on_prem, "DFE_NOTIFICATIONS_WEBHOOK_REF": "notify/deploy"}
+    backend, uses = dfeops._resolve_store_backend(webhook, "single")
+    assert backend == "openbao"
+    assert any("webhook" in use for use in uses), uses
 
 
 def test_the_on_prem_root_refuses_none_on_exactly_the_tiers_that_read_the_store() -> (
