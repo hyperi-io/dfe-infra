@@ -53,7 +53,13 @@ import json, os, sys
 args = sys.argv[1:]
 if "secret" in args and "dfe-cluster" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
-    print(json.dumps(fixture.get("cluster_meta", {})))
+    meta = fixture.get("cluster_meta", {})
+    if meta is None:
+        sys.exit(1)
+    if args[-1].startswith("jsonpath="):
+        print(meta.get("metadata", {}).get("labels", {}).get("dfe.hyperi.io/edge", ""), end="")
+    else:
+        print(json.dumps(meta))
     sys.exit(0)
 if "httproute" in args:
     fixture = json.load(open(os.environ["FAKE_KUBECTL_FIXTURE"], encoding="utf-8"))
@@ -336,6 +342,35 @@ def test_a_namespace_the_deploy_does_own_is_judged() -> None:
         "a crashlooping pod in an owned namespace fails",
         out.returncode != 0 and "clickhouse/dfe-clickhouse-0" in out.stdout,
         f"rc={out.returncode} {out.stdout}",
+    )
+
+
+def test_the_tunnel_is_judged_with_the_edge_on() -> None:
+    """culvert comes with the edge module alone, and a READINESS_WATCH_NS is taken as written."""
+    crashing = {"pods": ["culvert dfe-culvert-0 0/1 CrashLoopBackOff 9 (30s ago) 5d"]}
+
+    def judged(edge: str | None, **env: str) -> bool:
+        labels = {} if edge is None else {"dfe.hyperi.io/edge": edge}
+        meta = {**_cluster_meta("local")["metadata"], "labels": labels}
+        out = run_gate({**crashing, "cluster_meta": {"metadata": meta}}, **env)
+        return out.returncode != 0 and "culvert/dfe-culvert-0" in out.stdout
+
+    got = [judged("true"), judged("false"), judged(None)]
+    expect(
+        "a crashlooping tunnel fails the gate only where the edge is on",
+        got == [True, False, False],
+        str(got),
+    )
+    expect(
+        "the caller's own list wins",
+        not judged("true", READINESS_WATCH_NS="dfe-*"),
+        "culvert was judged",
+    )
+    out = run_gate({**crashing, "cluster_meta": None})
+    expect(
+        "a cluster secret nothing can read has the tunnel judged",
+        "culvert/dfe-culvert-0" in out.stdout,
+        out.stdout,
     )
 
 

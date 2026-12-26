@@ -31,7 +31,8 @@
 #                                history, not live churn, whatever the count.
 #         READINESS_WATCH_NS  -- space-separated namespace globs the gate judges
 #                                (default: the namespaces destroy.sh removes,
-#                                which is what this deploy creates).
+#                                which is what this deploy creates, and culvert
+#                                when the edge module is on).
 #         READINESS_ADMIN_UI_WAIT (default 120s) -- how long an admin UI that
 #                                loops or 5xxs through the gateway is re-probed.
 #         DFE_PROBE_SOURCE    -- the address the gateway sees this machine as;
@@ -54,6 +55,16 @@ DEV_POSTURES="dev development local test ci"
 # tigera-operator, longhorn-system and metallb-system.
 WATCH_NS="${READINESS_WATCH_NS:-argocd cert-manager external-secrets envoy-gateway-system keda strimzi kafka clickhouse clickhouse-operator-system clickhouse-operator cnpg cnpg-system documentdb-operator otel hyperdx reloader external-dns redpanda-operator forgejo gitea links dfe-*}"
 [ -n "$DFE_NS" ] && WATCH_NS="$WATCH_NS $DFE_NS"
+
+# Beside the default list, because the fleet tunnel comes with the edge module alone and a teardown keeps
+# its namespace. An unreadable label judges it as well: with no tunnel there is nothing in it to judge.
+watch_the_tunnel() {
+  local edge
+  [ -n "${READINESS_WATCH_NS:-}" ] && return 0
+  if ! edge="$(kubectl -n argocd get secret dfe-cluster -o jsonpath='{.metadata.labels.dfe\.hyperi\.io/edge}' 2>/dev/null)" || [ "$edge" = "true" ]; then
+    WATCH_NS="$WATCH_NS culvert"
+  fi
+}
 
 # Every DFE_NS-scoped check below would otherwise drop out of the run in silence.
 announce_narrowing() {
@@ -297,6 +308,7 @@ refresh_comparison_errors() {
 }
 
 echo "=== DFE deploy readiness gate (waiting up to ${TIMEOUT}s for convergence) ==="
+watch_the_tunnel
 announce_narrowing
 SECONDS=0
 while :; do
