@@ -9,7 +9,6 @@ mock_provider "random" {}
 variables {
   domain     = "dfe.example.com"
   profile    = "slim"
-  nfs_server = "storage.example.com"
   repo_url   = "https://git.example.invalid/dfe-infra.git"
   vault_addr = "https://bao.example.com:8200"
 }

@@ -78,7 +78,7 @@ cd -
 bash bootstrap/deploy.sh --cloud local
 ```
 
-- `terraform.tfvars` takes the domain, the tier (`profile`), the NFS server, the repo URL and the git ref. For `scale`, set `vault_addr` as well.
+- `terraform.tfvars` takes the domain, the tier (`profile`), the repo URL and the git ref. For `scale`, set `vault_addr` as well.
 - The OpenBao token goes in `VAULT_TOKEN`, never a file in the repo. With none set, the provider reads `~/.vault-token`.
 - `deploy.sh` reads `terraform/environments/local/.env`, not `bootstrap/local.env`. That file supplies `DFE_REGISTRY`, which bootstrap needs and OpenTofu does not output, and its `DFE_SECRETS_BACKEND` reaches the root as `secrets_backend` (`openbao` or `none`).
 - `--dry-run` runs `tofu plan` in place of the apply. `--skip-terraform` reuses the state you have.

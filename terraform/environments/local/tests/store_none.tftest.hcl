@@ -7,10 +7,9 @@
 // object it creates is tf-naming's local null_resource, which the test destroys.
 
 variables {
-  domain     = "dfe.example.com"
-  profile    = "slim"
-  nfs_server = "storage.example.com"
-  repo_url   = "https://git.example.invalid/dfe-infra.git"
+  domain   = "dfe.example.com"
+  profile  = "slim"
+  repo_url = "https://git.example.invalid/dfe-infra.git"
 }
 
 run "slim_runs_with_no_store" {

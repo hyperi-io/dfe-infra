@@ -10,7 +10,5 @@
 # vault_addr    = "https://bao.example.com:8200"
 domain          = "dfe.example.com"
 profile         = "slim"
-nfs_server      = "storage.example.com"
-minio_endpoint  = "https://minio.example.com"
 repo_url        = "git@github.com:your-org/dfe-infra.git"
 target_revision = "main"

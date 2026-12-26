@@ -46,17 +46,6 @@ variable "profile" {
   }
 }
 
-variable "nfs_server" {
-  description = "NFS server hostname"
-  type        = string
-}
-
-variable "minio_endpoint" {
-  description = "MinIO S3-compatible endpoint"
-  type        = string
-  default     = ""
-}
-
 variable "repo_url" {
   description = "Git repo URL for ArgoCD"
   type        = string
