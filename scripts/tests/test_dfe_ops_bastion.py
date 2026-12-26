@@ -1020,6 +1020,20 @@ def test_down_is_incomplete_when_anything_survives_or_goes_unread(
     assert "INCOMPLETE (1 problem(s))" in err
 
 
+def test_down_is_clean_for_a_toolbox_that_shut_itself_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AWS forgets a terminated instance: a filter then finds nothing, and --instance-ids is an error."""
+    _dial_file(tmp_path, monkeypatch, text=DIAL_WITH_TOOLBOX)
+    monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
+    done = subprocess.CompletedProcess(args=[], returncode=0)
+    _mock_run(monkeypatch, done, done)
+    aws_calls = _mock_aws(monkeypatch, _ok([]), _ok([]), _ok([]))
+
+    assert bastion.cmd_bastion_down(_args()) == 0
+    assert not [call for call in aws_calls if "--instance-ids" in call]
+
+
 def test_down_is_incomplete_when_the_outputs_go_unread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

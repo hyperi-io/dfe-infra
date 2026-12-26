@@ -135,6 +135,7 @@ LOGGED_APPS = (
     "dfe-engine",
     "dfe-hunt-runner",
     "dfe-hyperdx",
+    "dfe-ui",
     "dfe-fetcher",
     "dfe-transform",
     # The ClickHouse servers, whose logs carry a memory-limit or replication fault.

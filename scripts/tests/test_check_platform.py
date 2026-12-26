@@ -785,6 +785,23 @@ def test_preflight_reads_the_leaf_an_api_server_serves() -> None:
     )
 
 
+def test_a_cluster_that_never_answers_is_an_error_not_a_hang() -> None:
+    seen = []
+
+    def stall(_args, *, timeout=None, check=False):
+        seen.append(timeout)
+        raise subprocess.TimeoutExpired("kubectl", timeout)
+
+    with (
+        _fixture() as versions,
+        mock.patch.object(check_platform, "run_kubectl", stall),
+    ):
+        rc, _, err = _run(versions)
+    expect("a stalled read exits 1", rc == 1, f"got {rc}: {err}")
+    expect("and says so", "could not read the cluster version" in err, err)
+    expect("the read had a limit", seen == [check_platform.READ_TIMEOUT], str(seen))
+
+
 def main() -> int:
     with standalone():
         for name, fn in sorted(globals().items()):

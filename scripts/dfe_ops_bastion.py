@@ -936,8 +936,9 @@ def _attached(region: str, instance_id: str) -> tuple[list[str], list[str]]:
     found = _aws_json(
         region,
         [
-            *("ec2", "describe-instances", "--instance-ids", instance_id),
-            *("--query", query),
+            *("ec2", "describe-instances", "--query", query),
+            # --instance-ids is an error for one that shut itself down and AWS has forgotten.
+            *("--filters", f"Name=instance-id,Values={instance_id}"),
         ],
     )
     held = found if isinstance(found, list) else []
