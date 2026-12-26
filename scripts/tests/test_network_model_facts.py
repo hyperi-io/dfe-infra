@@ -296,6 +296,23 @@ def test_a_broker_in_the_vpc_stays_reachable() -> None:
         )
 
 
+def test_redpanda_egress_opens_the_port_the_apps_dial() -> None:
+    """layer2-apps.yaml names Redpanda's TLS listener inline, above a deploy repo that clears kafka.tls."""
+    cleared = ("common.yaml", "kafka: {tls: {bootstrapServers: ''}}")
+    rendered = policies(
+        "rancher", (("dfe.hyperi.io/kafka_provider", "redpanda"),), (cleared,)
+    )
+    (backing,) = [
+        p for p in rendered if p["metadata"]["name"] == "allow-dfe-backing-egress"
+    ]
+    (ports,) = [
+        [port["port"] for port in rule["ports"]]
+        for rule in backing["spec"]["egress"]
+        if "strimzi" in str(rule["to"])
+    ]
+    assert ports == [9093]
+
+
 def test_a_cluster_with_no_facts_keeps_the_common_ranges() -> None:
     m = model()
     expected = {m["podCIDR"], m["serviceCIDR"], m["linkLocalCIDR"]}

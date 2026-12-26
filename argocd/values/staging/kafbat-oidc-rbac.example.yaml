@@ -73,8 +73,8 @@ breakGlass:
 
 # Manage the deployed DFE Kafka on its 9093 TLS listener. The kafka chart copies
 # dfe-kafka-user and dfe-kafka-ca into this namespace once it is listed in
-# user.password.extraAppNamespaces. Redpanda on scale and an edge-off single tier
-# serve 9092 only: there take strimzi-no-tls or redpanda-no-tls and no caSecretName.
+# user.password.extraAppNamespaces. A deployment that clears kafka.tls serves no TLS:
+# there take strimzi-no-tls or redpanda-no-tls and no caSecretName.
 kafka:
   clusters:
     - name: dfe

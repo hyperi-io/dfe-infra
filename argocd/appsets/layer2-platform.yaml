@@ -136,6 +136,11 @@ spec:
                 external:
                   provider: {{ $kafkaProvider | quote }}
                 {{- end }}
+              {{- else if and (eq $kafkaProvider "redpanda") (eq (index .metadata.annotations "dfe.hyperi.io/profile" | default "") "scale") }}
+              # The apps dial this listener whatever the deploy repo says, so the egress opens the same port.
+              kafka:
+                tls:
+                  bootstrapServers: "dfe-kafka.strimzi.svc.cluster.local:9093"
               {{- end }}
               {{- if eq (index .metadata.annotations "dfe.hyperi.io/clickhouse_mode" | default "") "external" }}
               # network-policies opens the ClickHouse clients' egress on the external server's own two ports.

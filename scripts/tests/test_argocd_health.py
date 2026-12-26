@@ -80,6 +80,7 @@ def _health(tmp_path: Path, kind: str, conditions: list[dict] | None) -> str:
         ("Redpanda", [{"type": "Ready", "status": "False"}], "Progressing"),
         ("Redpanda", [{"type": "LicenseValid", "status": "True"}], "Progressing"),
         ("Redpanda", [{"type": "Ready", "status": "True"}], "Progressing"),
+        ("Redpanda", [{"type": "Healthy", "status": "True"}], "Progressing"),
         (
             "Redpanda",
             [
