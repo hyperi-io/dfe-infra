@@ -2,16 +2,16 @@
 #  Project:      dfe-infra
 #  File:         _expect.py
 #  Purpose:      The one check helper every file in scripts/tests shares, so a
-#                failed check RAISES under pytest and COUNTS under the standalone
-#                runner CI invokes. Stdlib only.
+#                failed check RAISES under pytest and COUNTS when the file runs
+#                by hand. Stdlib only.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
 """expect -- one honest check helper for both ways these tests run.
 
-Each file here runs two ways: `python3 -m pytest scripts/tests`, and in CI
-`python3 scripts/tests/<file>.py`. The runner wants every failure in one pass,
+A file here runs two ways: `python3 -m pytest scripts/tests`, as CI does, and by
+hand as `python3 scripts/tests/<file>.py`. By hand wants every failure in one pass,
 which means counting rather than raising -- but a counter nobody reads is a
 green pytest run over a broken assertion. So expect() raises unless the file's
 own main() is driving, and main() gets the count.

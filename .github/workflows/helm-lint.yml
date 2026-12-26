@@ -170,30 +170,6 @@ jobs:
       - name: Ruff format
         run: ruff format --check .
 
-      - name: Drift-check failure paths
-        run: python3 scripts/tests/test_check_versions_drift.py
-
-      - name: SSoT annotation + Renovate manager contract
-        run: python3 scripts/tests/test_dfe_stack.py
-
-      - name: suite.yaml reader and queries
-        run: python3 scripts/tests/test_suite_graph.py
-
-      - name: Suite drift check failure paths
-        run: python3 scripts/tests/test_check_suite_drift.py
-
-      - name: Terraform-output reader
-        run: python3 scripts/tests/test_bridge.py
-
-      - name: Namespace drift failure paths
-        run: python3 scripts/tests/test_check_namespace_drift.py
-
-      - name: Pin evidence failure paths
-        run: python3 scripts/tests/test_pin_evidence.py
-
-      - name: No chart gates a boolean dial on `with`
-        run: python3 scripts/tests/test_with_on_a_boolean.py
-
       - name: Version drift check (versions.yaml is SSoT)
         run: python3 scripts/check_versions_drift.py
 
@@ -240,18 +216,6 @@ jobs:
       - name: dfe-ops compiles
         run: python3 -m py_compile scripts/dfe-ops
 
-      - name: refresh waits for its sync and refuses a namespace-less smoke run
-        run: python3 scripts/tests/test_dfe_ops_refresh.py
-
-      - name: Readiness gate judges the deploy's own namespaces
-        run: python3 scripts/tests/test_readiness_gate.py
-
-      - name: Access summary reads the live routes and this deploy's Gateway
-        run: python3 scripts/tests/test_access_summary.py
-
-      - name: Tester IdP renders a dex that emits groups, with no secret in the values
-        run: python3 scripts/tests/test_tester_idp.py
-
       # Versions are the stack's own pins (versions.yaml). Each download is checked against its release's checksum.
       # gh downloads with the job token: an anonymous release-asset download from a shared runner can get a 403.
       - name: Install the pinned clickhouse and argocd binaries
@@ -278,7 +242,6 @@ jobs:
           "${bin}/clickhouse" local --version
           "${bin}/argocd" version --client --short
 
-      # Every file under scripts/tests, including ones no step above names.
       - name: scripts/tests under pytest
         run: python3 -m pytest scripts/tests -n auto --dist worksteal -q -rs -p no:cacheprovider --durations=25
 
@@ -314,48 +277,9 @@ jobs:
           fi
           exit "$code"
 
-      - name: External-service egress derives per mode
-        run: python3 scripts/tests/test_external_egress.py
-
-      - name: Storage model renders and the cascade holds
-        run: python3 scripts/tests/test_storage_model.py
-
-      - name: Gateway OIDC and gateway egress render the working shape
-        run: python3 scripts/tests/test_gateway_oidc.py
-
       # docs/deployment/edge.md cites this as the proof of the exposure cascade.
       - name: Gateway route exposure cascade and render guards
         run: bash scripts/test-route-exposure.sh
-
-      - name: Rendered images carry the pinned digest
-        run: python3 scripts/tests/test_image_digest_pin.py
-
-      - name: A chart render is reproducible
-        run: python3 scripts/tests/test_render_stable.py
-
-      - name: The private root persists, and dfe-ops ca exports it
-        run: python3 scripts/tests/test_internal_ca.py
-
-      - name: Front-door addresses pin and the domain carries the profile
-        run: python3 scripts/tests/test_pinned_addresses.py
-
-      - name: Hunt runner reads hunts off the synced deploy repo
-        run: python3 scripts/tests/test_hunt_runner_gitsync.py
-
-      - name: Default retention reaches the engine and the schema apply
-        run: python3 scripts/tests/test_default_ttl.py
-
-      - name: App pods replace surge-first and carry a disruption budget
-        run: python3 scripts/tests/test_rollout.py
-
-      - name: Bus or direct is derived once, for every chart
-        run: python3 scripts/tests/test_transport.py
-
-      - name: Every stage pool gets the same listener, on the one profile that asks
-        run: python3 scripts/tests/test_pool_listener.py
-
-      - name: The engine is told its profile and its ui pin
-        run: python3 scripts/tests/test_engine_deployment_facts.py
 
       - name: Lint library charts via test charts
         run: |
