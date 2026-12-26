@@ -63,7 +63,7 @@ The resolver's sizing comes from the deploy repo's `sizing/`, under the `infra/`
 
 `ignoreMissingValueFiles` lets a chart run on its defaults, so a deploy repo file that never arrives looks the same as one nobody wrote. Every Application in `layer2-apps.yaml`, `layer2-data.yaml`, `layer2-edge.yaml` and `layer2-platform.yaml` therefore has one more source, `helm/charts/required-values`, without that setting. It renders no object. When something it needs is missing, Argo CD fails the sync and names it.
 
-- A file: each `argocd/values/profile-<profile>.yaml` lists the deploy repo files it can't run without under `requiredFiles`. Scale needs `sizing/scale.data-charts.values.yaml`, and the others need none. `layer2-data.yaml` repeats the path, because an appset can't read a values file.
+- A file: each `argocd/values/profile-<profile>.yaml` lists the deploy repo files it can't run without under `requiredFiles`. Scale needs `sizing/scale.data-charts.values.yaml`, and the others need none. `layer2-data.yaml` and `layer2-apps.yaml` repeat the path, because an appset can't read a values file.
 - A cluster fact: a blank annotation in the chart's `requiredFacts`, such as `dfe.hyperi.io/domain`, fails the render.
 
 `resolve_sizing.py` writes the sizing file even when Kafka and ClickHouse are both external. Bootstrap seeds a bundled deploy repo with an empty `{}` when nothing was resolved, and says so. The next bootstrap with a resolved file syncs Forgejo again and replaces that `{}`. It replaces one you committed too, and leaves any other content alone. In an external repo, commit the resolver's file, or `{}` to keep the chart defaults.

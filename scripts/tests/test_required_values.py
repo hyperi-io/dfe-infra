@@ -63,14 +63,16 @@ def test_each_appset_carries_the_source_and_hands_it_every_fact(name: str) -> No
         assert handed == {fact: fact for fact in FACTS}
 
 
+# The appsets that read a profile's required files: apps for the engine's topic partitions.
+@pytest.mark.parametrize("name", ["apps", "data"])
 @pytest.mark.parametrize(
     "path", sorted(PROFILES.glob("profile-*.yaml")), ids=lambda p: p.stem
 )
-def test_layer2_data_names_each_file_its_profile_requires(path: Path) -> None:
+def test_an_appset_names_each_file_its_profile_requires(path: Path, name: str) -> None:
     profile = path.stem.removeprefix("profile-")
     required = yaml.safe_load(path.read_text(encoding="utf-8"))["requiredFiles"]
     assert upgrade.required_files(profile) == required
-    (source,) = _required_sources("data")
+    (source,) = _required_sources(name)
     named = [
         file
         for entry in source["helm"]["valueFiles"]
