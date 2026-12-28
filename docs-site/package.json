@@ -22,7 +22,7 @@
     "docusaurus-plugin-openapi-docs": "5.3.0",
     "docusaurus-plugin-sass": "0.2.7",
     "docusaurus-theme-openapi-docs": "5.3.0",
-    "js-yaml": "5.6.0",
+    "js-yaml": "5.6.1",
     "katex": "0.19.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -31,7 +31,7 @@
     "sass": "1.109.0"
   },
   "devDependencies": {
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.0"
   },
   "overrides": {
     "tinypool": "2.2.0",
@@ -51,14 +51,14 @@
     },
     "miniflare": {
       "undici": "7.30.5",
-      "ws": "8.23.2"
+      "ws": "8.23.4"
     },
     "webpack-dev-server": {
-      "ws": "8.23.2"
+      "ws": "8.23.4"
     },
     "cross-spawn": "7.1.2",
     "docusaurus-plugin-llms": {
-      "minimatch": "11.0.13",
+      "minimatch": "11.0.19",
       "yaml": "2.9.1"
     },
     "katex": "0.19.1"
