@@ -31,7 +31,7 @@ Three pin shapes are read, in .rs, .py, .sh, .yml and .yaml files:
 
     an annotated bare tag, and its <STEM>_DIGEST beside it
         // renovate: datasource=docker depName=apache/kafka
-        const KAFKA_TAG: &str = "4.3.1";
+        const KAFKA_TAG: &str = "4.3.2";
         const KAFKA_DIGEST: &str = "sha256:...";
     a compose image, digested or not
         image: clickhouse/clickhouse-server:26.3.32.14@sha256:...
