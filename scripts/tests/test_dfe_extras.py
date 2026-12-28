@@ -80,15 +80,15 @@ FULLNAMES = {"culvert": "dfe-culvert"}
 # the components declare (transforms, enrichment; config, cursor, pki, spool).
 THIN_SUFFIXES: dict[str, tuple[str, ...]] = {
     "Deployment": ("",),
-    "Service": ("", "-public", "-public-udp"),
-    "ConfigMap": ("-config", "-transforms", "-enrichment"),
+    "Service": ("", "-public", "-public-udp", "-wec"),
+    "ConfigMap": ("-config", "-transforms", "-enrichment", "-wec"),
     "ServiceAccount": ("",),
-    "PersistentVolumeClaim": ("-config", "-cursor", "-pki", "-spool"),
+    "PersistentVolumeClaim": ("-config", "-cursor", "-pki", "-spool", "-dlq", "-wec"),
     "PodDisruptionBudget": ("",),
     "ScaledObject": ("-scaler",),
     "TriggerAuthentication": ("-trigger-auth",),
     "HorizontalPodAutoscaler": ("",),
-    "NetworkPolicy": ("",),
+    "NetworkPolicy": ("", "-ingest", "-wec"),
 }
 
 # A thin-chart name dfe-extras renders too, behind dfe-extras.culvertPolicyGuard,

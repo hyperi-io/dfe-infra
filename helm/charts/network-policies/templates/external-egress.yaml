@@ -43,7 +43,7 @@
 {{- with index ($block.providers | default dict) (index $provider $purpose | default "") }}
 {{- $block = merge (deepCopy .) (omit $block "providers" "ports" "appPorts" "extraNamespaceApps") }}
 {{- end }}
-{{- if and (index $declared $purpose) $block.apps $block.ports }}
+{{- if and (index $declared $purpose) $block.apps }}
 {{- /* Kubernetes rejects an `except` entry outside its own `cidr`, so pinning a
        purpose to a known endpoint drops the shared cluster-range carve-out --
        a pinned range does not span pod/service space to begin with. */}}
@@ -93,10 +93,7 @@ spec:
               {{- toYaml . | nindent 14 }}
             {{- end }}
       ports:
-        {{- range $ports }}
-        - port: {{ .port }}
-          protocol: {{ .protocol | default "TCP" }}
-        {{- end }}
+        {{- include "network-policies.ports" (dict "ports" $ports "from" (printf "externalEgress.%s.ports for %s" $purpose $app)) | trim | nindent 8 }}
     {{- end }}
 {{- end }}
 {{- end }}

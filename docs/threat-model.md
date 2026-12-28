@@ -180,6 +180,7 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | Operator Keeper policy trusts a label anywhere | ClickHouse Keeper | Accepted |
 | Plaintext gRPC on the receiver's Vector listener | dfe-receiver | Accepted |
 | Receiver ingest in plaintext on the load balancer door | dfe-receiver | Accepted, narrowed |
+| A used Kerberos token taken once by each other replica | dfe-receiver's Windows event listener | Accepted |
 | Unsigned container images | every DFE image | Mitigated, not fixed |
 | Plaintext OTLP/HTTP to the collector | dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA, OTel collector | Accepted |
 | Connections and signatures below CNSA 2.0 | Kafka, the edge, the receiver, the VPN, cert-manager, dfe-engine | Accepted |

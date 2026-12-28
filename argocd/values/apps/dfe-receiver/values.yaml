@@ -39,7 +39,7 @@ extraObjects:
     {{- $groups := dict "public" list "public-udp" list -}}
     {{- $admitted := list -}}
     {{- range (include "scalo-service.ports" . | fromJson).items -}}
-    {{- if .public -}}
+    {{- if and .public (not (hasPrefix "wec" .name)) -}}
     {{- $suffix := ternary "public-udp" "public" (eq .protocol "UDP") -}}
     {{- $_ := set $groups $suffix (append (get $groups $suffix) .) -}}
     {{- $admitted = append $admitted (dict "protocol" .protocol "port" (int .port)) -}}
@@ -75,6 +75,51 @@ extraObjects:
     {{ dict "apiVersion" "networking.k8s.io/v1" "kind" "NetworkPolicy" "metadata" $meta "spec" $spec | toYaml }}
     {{- end -}}
     {{- end -}}
+  # The Windows event listeners' own load balancer, TCP so TLS reaches the receiver, with the ports config.wec.listeners binds.
+  - |
+    {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) -}}
+    {{- $wec := $config.wec | default dict -}}
+    {{- $allow := ternary .Values.wec.allow list (kindIs "slice" .Values.wec.allow) -}}
+    {{- if and (eq (toString $wec.enabled) "true") (eq (toString (dig "bookmarks" "store" "" $wec)) "file") -}}
+    {{- $claimed := false -}}
+    {{- range (include "scalo-service.writablePaths" . | fromJson).items }}{{ if and (eq .name "wec") .persistent }}{{ $claimed = true }}{{ end }}{{ end -}}
+    {{- if not $claimed }}{{ fail "dfe-receiver: wec.bookmarks.store is file and this chart has no claim for it, so each host's place in its logs would go with the pod" }}{{ end -}}
+    {{- end -}}
+    {{- if and (eq (toString $wec.enabled) "true") $allow -}}
+    {{- $fence := "listed" -}}
+    {{- $from := list -}}
+    {{- range $allow -}}
+    {{- if hasSuffix "/0" (toString .) }}{{ $fence = "allow-all" }}{{ end -}}
+    {{- $from = append $from (dict "ipBlock" (dict "cidr" .)) -}}
+    {{- end -}}
+    {{- $service := list -}}
+    {{- $admitted := list -}}
+    {{- range $wec.listeners | default list -}}
+    {{- $port := .bind_address | splitList ":" | last | int -}}
+    {{- $service = append $service (dict "name" (printf "wec-%d" $port) "port" $port "targetPort" $port "protocol" "TCP") -}}
+    {{- $admitted = append $admitted (dict "protocol" "TCP" "port" $port) -}}
+    {{- end -}}
+    {{- $pub := (.Values.exposure | default dict).public | default dict -}}
+    {{- $selector := include "scalo-service.selectorLabelSet" . | fromJson -}}
+    {{- $spec := dict "type" "LoadBalancer" "selector" $selector "ports" $service "loadBalancerSourceRanges" $allow "externalTrafficPolicy" ($pub.externalTrafficPolicy | default "Local") -}}
+    {{- with $pub.loadBalancerClass }}{{ $_ := set $spec "loadBalancerClass" . }}{{ end -}}
+    {{- $meta := include "scalo-service.metadata" (dict "ctx" . "name" (printf "%s-wec" (include "scalo-service.fullname" .)) "annotations" (merge (dict "dfe.hyperi.io/ingest-fence" $fence) (deepCopy (.Values.wec.annotations | default dict)))) | fromYaml -}}
+    {{- $_ := set $meta "labels" (merge (dict "dfe.hyperi.io/exposure" "public") $meta.labels) }}
+    ---
+    {{ dict "apiVersion" "v1" "kind" "Service" "metadata" $meta "spec" $spec | toYaml }}
+    {{- if dig "networkPolicy" "enabled" true (.Values.exposure | default dict) -}}
+    {{- $meta := include "scalo-service.metadata" (dict "ctx" . "name" (printf "%s-wec" (include "scalo-service.fullname" .))) | fromYaml -}}
+    {{- $_ := set $meta "labels" (merge (dict "dfe.hyperi.io/exposure" "public") $meta.labels) }}
+    ---
+    {{ dict "apiVersion" "networking.k8s.io/v1" "kind" "NetworkPolicy" "metadata" $meta "spec" (dict "podSelector" (dict "matchLabels" $selector) "policyTypes" (list "Ingress") "ingress" (list (ternary (dict "ports" $admitted) (dict "from" $from "ports" $admitted) (eq (toString .Values.wec.policyAnySource) "true")))) | toYaml }}
+    {{- end -}}
+    {{- end -}}
+
+# What a Windows host's row names by path: the CAs its certificate may come from, and a query list of the site's own.
+fileSets:
+  wec:
+    mountPath: /etc/dfe-receiver-wec
+    files: []
 
 # Ingest bearer tokens dfe-engine writes. A directory mount, never subPath, so a rewritten key reaches the file. Optional: a Secrets Manager store renders no Secret.
 extraVolumes:
@@ -82,6 +127,12 @@ extraVolumes:
     secret:
       secretName: '{{ .Values.ingestBearer.secretName }}'
       optional: true
+  # Optional: the operator makes it, and the pod has to start without it while no Windows host may sign in.
+  - name: wec-tls
+    secret:
+      secretName: '{{ .Values.wec.tlsSecretName | default "dfe-receiver-wec-tls" }}'
+      optional: true
+      defaultMode: 288  # 0440
   # Optional: dfe-extras issues it only where the Push or OTLP hop runs TLS.
   - name: dfe-tls
     secret:
@@ -111,6 +162,9 @@ extraVolumeMounts:
     readOnly: true
   - name: ingest-bearer-tokens
     mountPath: /var/run/secrets/dfe/ingest-bearer-tokens
+    readOnly: true
+  - name: wec-tls
+    mountPath: /etc/dfe-receiver-wec-tls
     readOnly: true
   - name: dfe-tls
     mountPath: /etc/dfe-tls

@@ -39,9 +39,18 @@ while its condition holds.
             {{- end }}
 {{- end }}
 {{- if eq (include "dfe-common.transport" .) "direct" }}
+            {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) }}
+            {{- if eq (toString (dig "wec" "enabled" false $config)) "true" }}
+            # The receiver loads no Windows event listener with the DLQ off, so here it goes to files.
+            - name: DFE_RECEIVER_DLQ_ENABLED
+              value: "true"
+            - name: DFE_RECEIVER_DLQ_MODE
+              value: "file_only"
+            {{- else }}
             # The DLQ's kafka backend goes with the broker; the receiver's DLQ modes have no "disabled".
             - name: DFE_RECEIVER_DLQ_ENABLED
               value: "false"
+            {{- end }}
 {{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc") }}
             # The in-cluster CA, trusted alone. Set, loader.address is dialled over https.
             - name: DFE_RECEIVER_LOADER__GRPC_TLS__TRUST

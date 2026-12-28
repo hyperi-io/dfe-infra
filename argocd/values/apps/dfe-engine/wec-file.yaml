@@ -1,0 +1,3 @@
+# The engine writes this store into dfe-receiver's config and creates no topic for it. See docs/ingest-edge.md#windows-hosts.
+wec:
+  store: file

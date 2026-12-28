@@ -132,6 +132,30 @@ A deployment that wants the native scaler sets `keda.triggers`, a verbatim scale
 
 The thresholds are inherited. 70 on both the CPU trigger and the 0-100 composite came across from the fleet default with no load run behind it. Sizing them needs a run with more source topics or more partitions on `main_land` than a single-source rig has, because replicas 4-12 would otherwise idle.
 
+## A rush at a known hour
+
+Where hosts all start at once, such as Windows hosts at 8 on a weekday, pods follow the load by a few minutes. The pressure trigger reads the last 120 s, KEDA and the HPA act on their own periods, and a new pod has to start. Windows keeps what the receiver couldn't take in its own log and sends it again.
+
+To have the pods up before the rush, add a cron trigger to the receiver's values. No tier ships one, because only the site knows its hours:
+
+```yaml
+keda:
+  extraTriggers:
+    # Copy the tier's own metrics-api entry in here as well.
+    - type: cron
+      metadata:
+        timezone: Australia/Sydney
+        start: "30 7 * * 1-5"
+        end: "30 10 * * 1-5"
+        desiredReplicas: "6"
+```
+
+- Helm replaces the whole `extraTriggers` list. Without the tier's `metrics-api` entry in it the receiver scales on CPU alone.
+- The cron trigger is a floor for those hours. The HPA takes the highest trigger, so it never holds pods down.
+- `desiredReplicas` can't pass `keda.maxReplicaCount`.
+- Outside those hours the tier's `minReplicaCount` is the floor. After 5 quiet minutes at most a quarter of the pods go each minute.
+- Windows event listeners on the file store run one replica and can do none of this.
+
 ## The fork decision for DFE deployments
 
 > **Coming from Splunk or Elastic?** Node scaling isn't one mechanism here. KEDA scales the pods on every target, and the node autoscaler is chosen per target, with a static node pool on-prem because Karpenter needs a cloud provisioning API.

@@ -250,6 +250,16 @@ Package: the receiver's HTTP ingest listener. Component: dfe-receiver. Decision:
 
 On `door: loadbalancer` the receiver takes plain HTTP and that door is the internet edge, not an internal hop. Use `door: gateway`, or set `server.tls`, when senders cross a network you don't control. The chart's NOTES warn when neither is set.
 
+### Design: a used Kerberos token on another receiver replica
+
+Package: the receiver's Windows event listener, off by default. Component: dfe-receiver. Decision: accepted.
+
+Each replica remembers the Kerberos tokens it has taken, and no replica sees another's memory. So a captured token works once at each other replica, a restarted one included, inside the allowed clock skew, 5 minutes by default.
+
+Every token travels inside TLS, and Windows 11 takes post-quantum key exchange there by policy. Getting a token takes a TLS key log or a memory dump of the receiver. The holder can then send events as that one host.
+
+Revisit when the replicas share that memory.
+
 ### Design: unsigned container images
 
 Package: the DFE container images. Component: every DFE image. Decision: mitigated, not fixed.

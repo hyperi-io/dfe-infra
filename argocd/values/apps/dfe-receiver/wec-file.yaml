@@ -1,0 +1,15 @@
+# Windows hosts' positions in files, for a deployment with no Kafka. One replica of the whole receiver. See docs/ingest-edge.md#windows-hosts.
+wec:
+  store: file
+# A second pod on another node would wait for the claim for ever.
+strategy:
+  type: Recreate
+writablePaths:
+  wec:
+    persistence:
+      enabled: true
+      annotations: {argocd.argoproj.io/sync-options: Prune=false}
+  dlq:
+    persistence:
+      enabled: true
+      annotations: {argocd.argoproj.io/sync-options: Prune=false}

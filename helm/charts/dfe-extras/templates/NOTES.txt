@@ -23,5 +23,11 @@ is not enabled, so the load balancer passes senders' TCP straight through to a r
 that takes plain HTTP. Use exposure.groups.ingest.door: gateway, or enable config.server.tls.
 {{- end }}
 {{- end }}
+{{- range (.Values.wec | default dict).allow }}
+{{- if hasSuffix "/0" (toString .) }}
+WARNING: wec.allow carries {{ . }}, which admits every address to the Windows event
+listeners. Name the hosts' ranges instead.
+{{- end }}
+{{- end }}
 {{- end -}}
 {{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-receiver") "body" "dfe-extras.receiver.notes") }}

@@ -45,7 +45,19 @@ import json, os, sys
 spec = json.load(open(os.environ["FAKE_KUBECTL_SPEC"], encoding="utf-8"))
 args = sys.argv[1:]
 if "get" in args and "deployments" in args and "deployments" in spec:
-    print(json.dumps({"items": [{"metadata": {"name": n}} for n in spec["deployments"]]}))
+    print(json.dumps({"items": [
+        {"metadata": {"name": n}, "spec": {"selector": {"matchLabels": {"app": n}}}}
+        for n in spec["deployments"]
+    ]}))
+    sys.exit(0)
+if "get" in args and "pods" in args:
+    name = args[args.index("-l") + 1].removeprefix("app=")
+    print(json.dumps({"items": [
+        {"metadata": {"name": name + "-old", "deletionTimestamp": "now"}, "status": {"phase": "Running"}},
+        {"metadata": {"name": name + "-new"}, "status": {"phase": "Pending"}},
+        *([] if name in spec.get("down", []) else
+          [{"metadata": {"name": name + "-pod"}, "status": {"phase": "Running"}}]),
+    ]}))
     sys.exit(0)
 if "exec" in args:
     target = args[args.index("exec") + 1]
@@ -63,7 +75,7 @@ if "exec" in args:
         print(value if isinstance(value, str) else "\\n".join(value))
         sys.exit(0)
     print("no such file: " + key, file=sys.stderr)
-    sys.exit(1)
+    sys.exit(44 if command[0] == "sh" and "exit 44" in command[2] else 1)
 sys.exit(2)
 """
 
@@ -117,12 +129,12 @@ def _spec(
     spec = {
         "deployments": ["dfe-engine", VRL],
         f"engine:{OVERLAY}": overlay,
-        f"ls:deploy/{VRL}:{MOUNTS['transforms']}": transforms,
-        f"ls:deploy/{VRL}:{MOUNTS['enrichment']}": enrichment,
+        f"ls:{VRL}-pod:{MOUNTS['transforms']}": transforms,
+        f"ls:{VRL}-pod:{MOUNTS['enrichment']}": enrichment,
     }
     held = _held(overlay) if digests is None else digests
     spec.update(
-        {f"sha:deploy/{VRL}:{mounted}": digest for mounted, digest in held.items()}
+        {f"sha:{VRL}-pod:{mounted}": digest for mounted, digest in held.items()}
     )
     path.write_text(json.dumps(spec), encoding="utf-8")
 
@@ -241,10 +253,54 @@ def test_a_stack_with_no_transform_passes_saying_so(
         json.dumps({"deployments": ["dfe-engine", "dfe-receiver"]}), encoding="utf-8"
     )
     assert ctf.main(["--namespace", "dfe"]) == ctf.EXIT_OK
-    assert (
-        "no instance of an app consuming a file set runs here"
-        in capsys.readouterr().out
-    )
+    out = capsys.readouterr().out
+    assert "[SKIP] dfe-receiver: the engine holds no values file for it" in out
+    assert "[PASS]" not in out
+
+
+RECEIVER_FILES = "dfe-receiver-default-values.yaml"
+CA = "-----BEGIN CERTIFICATE-----\n"
+
+
+@pytest.mark.parametrize(
+    ("held", "mounted", "down", "said"),
+    [
+        (CA, CA, False, "[PASS] dfe-receiver/default wec: 1 file(s)"),
+        ("other\n", CA, False, "[FAIL] dfe-receiver/default wec: the pod mounts other"),
+        (None, CA, False, "[FAIL] dfe-receiver/default wec: the engine lists []"),
+        (CA, CA, True, "[FAIL] dfe-receiver/default wec: the pod's mount could not"),
+    ],
+)
+def test_a_single_app_s_set_is_compared_as_an_instance_s_is(
+    cluster: Path, capsys: pytest.CaptureFixture, held, mounted, down, said
+) -> None:
+    item = f"\n      - name: ca.pem\n        content: |\n          {held}"
+    files = " []\n" if held is None else item
+    mount = "/etc/dfe-receiver-wec"
+    spec = {
+        "deployments": ["dfe-engine", "dfe-receiver"],
+        "down": ["dfe-receiver"] if down else [],
+        f"engine:{RECEIVER_FILES}": f"fileSets:\n  wec:\n    files:{files}",
+        f"ls:dfe-receiver-pod:{mount}": ["ca.pem"],
+        f"sha:dfe-receiver-pod:{mount}/ca.pem": hashlib.sha256(
+            mounted.encode("utf-8")
+        ).hexdigest(),
+    }
+    cluster.write_text(json.dumps(spec), encoding="utf-8")
+
+    code = ctf.main(["--namespace", "dfe"])
+
+    out = capsys.readouterr().out
+    assert said in out
+    assert code == (ctf.EXIT_DIFFERS if "[FAIL]" in said else ctf.EXIT_OK)
+
+
+def test_a_single_app_that_is_not_deployed_is_named_as_skipped(
+    cluster: Path, capsys: pytest.CaptureFixture
+) -> None:
+    cluster.write_text(json.dumps({"deployments": ["dfe-engine"]}), encoding="utf-8")
+    assert ctf.main(["--namespace", "dfe"]) == ctf.EXIT_OK
+    assert "[SKIP] dfe-receiver: not deployed here" in capsys.readouterr().out
 
 
 def test_a_cluster_that_cannot_be_read_is_not_a_pass(
