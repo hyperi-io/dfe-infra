@@ -8,3 +8,13 @@ exposure:
       service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: "preserve_client_ip.enabled=true"
       service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "true"
       # No aws-load-balancer-security-groups: a named group replaces the frontend group the allow list fills.
+# The Windows event listeners' own NLB. No ssl-cert annotation: TLS has to reach the receiver.
+wec:
+  # As dfe-receiver-ingest: an NLB with IP targets checks their health from its own addresses. Its security group holds wec.allow.
+  policyAnySource: true
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "external"
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
+    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: "preserve_client_ip.enabled=true"
+    service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "true"

@@ -52,6 +52,6 @@ spec:
             matchLabels:
               {{- toYaml $gw.podLabels | nindent 14 }}
       ports:
-        {{- toYaml $ports | nindent 8 }}
+        {{- include "network-policies.ports" (dict "ports" $ports "from" "gatewayEgress.ports") | trim | nindent 8 }}
 {{- end }}
 {{- end }}

@@ -109,6 +109,19 @@ api:
 ingestBearer:
   secretName: dfe-ingest-bearer-tokens
 
+# Windows event listeners in dfe-receiver, on only while dfe-engine holds a credential that signs Windows hosts in. See docs/ingest-edge.md#windows-hosts.
+wec:
+  tlsSecretName: ""  # kubernetes.io/tls Secret with the certificate hosts are given
+  allow: []          # source ranges of their own load balancer, and empty renders none
+  # That load balancer's alone, never exposure.public's: one that ends TLS in front breaks both sign-ins.
+  annotations: {}
+  # true where the load balancer's health checks reach the pod from its own addresses, so its rules alone hold `allow`.
+  policyAnySource: false
+  ports:
+    kerberos: 5986
+    certificate: 5987
+  store: ""          # set by the cluster secret's dfe.hyperi.io/wec_store annotation, never here
+
 # Secret dfe-engine writes hunt alert destinations into. See docs/deployment/values-shared.md#shared-facts.
 alertDestinations:
   secretName: dfe-alert-destinations

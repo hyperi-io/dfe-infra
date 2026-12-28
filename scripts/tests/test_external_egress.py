@@ -492,6 +492,24 @@ def test_the_engine_has_https_egress_and_nothing_else_has_less() -> None:
     )
 
 
+def test_a_list_that_would_open_every_port_fails_the_render() -> None:
+    """Kubernetes reads a rule with no port as every port."""
+    declared = "kafka.mode=external"
+    for sets, named in (
+        (["internetEgress.ports=null"], "internetEgress.ports for"),
+        (["internetEgress.ports[0].port=null"], "internetEgress.ports for"),
+        (["gatewayEgress.ports=null"], "gatewayEgress.ports is empty"),
+        ([declared, "externalEgress.kafka.ports=null"], "externalEgress.kafka.ports"),
+    ):
+        try:
+            render(*sets)
+        except SystemExit as refused:
+            message = str(refused)
+        else:
+            message = ""
+        expect(f"{sets} fails naming the list", named in message)
+
+
 def test_every_app_policy_has_a_twin_selecting_its_instances() -> None:
     """A per-config instance's app.kubernetes.io/name is <app>-<source>, so the app label selects it."""
     docs = render(
@@ -581,6 +599,7 @@ def main() -> int:
         test_a_deployment_can_move_the_ranges()
         test_internet_egress_is_unchanged()
         test_the_engine_has_https_egress_and_nothing_else_has_less()
+        test_a_list_that_would_open_every_port_fails_the_render()
         test_every_app_policy_has_a_twin_selecting_its_instances()
         test_an_empty_app_label_renders_the_name_policies_alone()
         return summary()

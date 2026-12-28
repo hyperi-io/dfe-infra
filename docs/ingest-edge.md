@@ -14,7 +14,7 @@
   - The receiver stays on ClusterIP, the door is the edge-fleet tunnel, and the ingest NetworkPolicy admits the tunnel pods, not the world, to the `listeners` marked `exposed`.
   - Client CIDR control is the tunnel's load balancer, plus per-client PKI or OIDC.
 
-`enabled: false` renders no public door on any `door` and takes the gateway's ingest routes (the receiver's and otel's) off as well.
+`enabled: false` renders no public door on any `door` and takes the gateway's ingest routes (the receiver's and otel's) off as well. [Windows hosts](#windows-hosts) have a load balancer of their own, which it doesn't touch.
 
 ## More than one door
 
@@ -37,6 +37,33 @@ An EdgeStream Hub sends to the internet door with its `http` destination. Its `v
 `exposure.public` carries the load balancer's settings: `annotations` and `loadBalancerClass` for the load balancer controller, `externalTrafficPolicy`, `serviceType`, and `loadBalancerIP`, which the cluster secret's `dfe.hyperi.io/receiver_address` overrides when set. Each cloud's file under `argocd/values/apps/dfe-receiver/` sets it: AWS Load Balancer Controller annotations (`external`, IP targets, internet-facing, client address preserved, backend security group rules managed) on AWS, and `externalTrafficPolicy: Local` on GCP and Azure, whose load balancers target nodes.
 
 On AWS the TCP load balancer takes the Elastic IPs the cloud root allocates, one per public subnet (`terraform/modules/edge/aws/receiver.tf`, the dial's `edge.aws.receiver_eips`), which reach the chart as `exposure.public.eipAllocations` and `exposure.public.subnets` through the cluster secret. The UDP load balancer, which renders when a UDP listener is on and not otherwise, takes AWS-assigned addresses.
+
+### Windows hosts
+
+dfe-receiver can take Windows Event Forwarding. It is off until dfe-engine holds an ingest credential that signs Windows hosts in, and the engine writes `config.wec` from those credentials.
+
+Hosts reach it through a load balancer of their own, `dfe-receiver-wec`, which passes TLS through. It opens the ports in use alone: 5986 for Kerberos, 5987 for certificates (`wec.ports`). The deploy repo's `infra/common.yaml` sets it:
+
+```yaml
+wec:
+  tlsSecretName: acme-wec-tls   # kubernetes.io/tls, in the receiver's namespace
+  allow: [203.0.113.0/24]       # the hosts' source ranges
+```
+
+- An empty `allow`, the default, renders no load balancer. `door` and `exposure.groups.ingest.enabled` don't apply to this one.
+- On AWS `dfe-receiver-wec`'s NetworkPolicy admits any source, as `dfe-receiver-ingest`'s does, because the NLB checks its targets' health from its own addresses. The NLB's security group holds `allow` and every host still has to sign in.
+- Elsewhere the policy admits `allow` alone, so the receiver has to see the sender's address, which `externalTrafficPolicy: Local` keeps. Behind a load balancer that replaces it the policy drops every host. Set `wec.policyAnySource: true` there and filter the senders on the load balancer.
+- It takes none of `exposure.public.annotations`. Its own go in `wec.annotations`, and none may end TLS in front of the receiver, which breaks both sign-ins.
+- The receiver mounts the Secret at `/etc/dfe-receiver-wec-tls` and starts without it. Until `tlsSecretName` is set the engine rejects a credential for Windows hosts.
+- A credential added, changed or deleted rolls the receiver's pods, because the listeners read their rows once.
+- CA files and a query list of your own go in the receiver's `wec` file set, at `/etc/dfe-receiver-wec`.
+
+With a Kafka each host's place in its logs is kept in the topic `dfe_receiver_wec_bookmarks`. With none (slim and mesh) it goes in files that one replica owns:
+
+1. Set `replicaCount`, `keda.minReplicaCount` and `keda.maxReplicaCount` to 1 in the receiver's own values. Every protocol then runs on that one pod.
+2. Annotate the cluster secret `dfe.hyperi.io/wec_store: file`, which adds the `wec-file.yaml` overlays. They tell the engine the store, and put it and the dead-letter files on claims Argo CD never prunes.
+
+That annotation is the one place to name the store. The engine writes it into the receiver's config, so the render fails while the two differ. It also fails when the file store has more than one possible replica or no claim, when a Kafka store has no Kafka, and when the listeners are on with no port or with the dead-letter queue off.
 
 ## Refused rather than ignored
 

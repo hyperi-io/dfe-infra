@@ -102,12 +102,24 @@ def application(
     return w.application(REPO_ROOT, path or appset(appset_name), target, None, helm())
 
 
+@pytest.mark.parametrize("service", ["dfe-receiver", "dfe-engine"])
+def test_the_store_annotation_adds_that_store_s_layer(service: str) -> None:
+    facts = {"dfe.hyperi.io/wec_store": "file"}
+    app = application(service, APPS, facts=facts)
+    want = layers(service, APPS, "scale", "aws", "file")
+    for source in helm_sources(app):
+        assert source["helm"]["valueFiles"] == want
+    assert (REPO_ROOT / f"argocd/values/apps/{service}/wec-file.yaml").is_file()
+
+
 def flavour(cloud: str) -> str:
     """The edge flavour file a cloud reads, as layer2-edge.yaml maps it."""
     return "onprem" if cloud in ("local", "local-dfe", "rancher") else cloud
 
 
-def layers(service: str, appset_name: str, profile: str, cloud: str) -> list[str]:
+def layers(
+    service: str, appset_name: str, profile: str, cloud: str, store: str = ""
+) -> list[str]:
     """The value files both helm sources read, in order, once rendered."""
     stack = ["$infra/argocd/values/common.yaml", f"$infra/argocd/values/{cloud}.yaml"]
     if appset_name == EDGE:
@@ -123,7 +135,11 @@ def layers(service: str, appset_name: str, profile: str, cloud: str) -> list[str
         *(
             []
             if appset_name == EDGE
-            else [f"$values/sizing/{profile}.data-charts.values.yaml"]
+            else [
+                # wec-file.yaml where the cluster secret names that store, and no file otherwise.
+                f"{apps}/{service}/wec-{store}.yaml",
+                f"$values/sizing/{profile}.data-charts.values.yaml",
+            ]
         ),
         "$values/infra/common.yaml",
         f"$values/values/{service}-default-values.yaml",
@@ -222,7 +238,7 @@ def test_both_helm_sources_read_the_value_layers_in_order(
 ) -> None:
     app = application(service, appset_name, profile=profile, cloud=cloud)
     want = layers(service, appset_name, profile, cloud)
-    assert len(want) == 10
+    assert len(want) == (10 if appset_name == EDGE else 11)
     for source in helm_sources(app):
         assert source["helm"]["valueFiles"] == want
         assert source["helm"]["ignoreMissingValueFiles"] is True

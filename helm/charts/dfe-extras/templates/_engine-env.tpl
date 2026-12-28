@@ -309,6 +309,22 @@ thin chart's env.
             - name: DFE_ENGINE_AUTH_LOCAL_ADMIN_SECRET_KEY
               value: {{ .Values.auth.adminSecretKey | quote }}
             {{- end }}
+            {{- $wec := .Values.wec | default dict }}
+            {{- if $wec.tlsSecretName }}
+            # Where dfe-receiver mounts that Secret. Unset, the engine refuses a credential for Windows hosts.
+            - name: DFE_ENGINE_INGEST_WEC_CERT_FILE
+              value: "/etc/dfe-receiver-wec-tls/tls.crt"
+            - name: DFE_ENGINE_INGEST_WEC_KEY_FILE
+              value: "/etc/dfe-receiver-wec-tls/tls.key"
+            - name: DFE_ENGINE_INGEST_WEC_KERBEROS_PORT
+              value: {{ $wec.ports.kerberos | quote }}
+            - name: DFE_ENGINE_INGEST_WEC_CERTIFICATE_PORT
+              value: {{ $wec.ports.certificate | quote }}
+            {{- with $wec.store }}
+            - name: DFE_ENGINE_INGEST_WEC_STORE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             - name: DFE_ENGINE_DEPLOYMENT_NAMESPACE
               valueFrom:
                 fieldRef:

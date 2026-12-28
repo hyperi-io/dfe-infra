@@ -28,9 +28,13 @@ passes records through untransformed.
 
 An instance Deployment is named <service>-<instance>. One named the bare
 service fails too: the per-config identity was lost and the instance renders
-under the chart's name.
+under the chart's name. A single app such as dfe-receiver has one Deployment under
+the bare name, compared as its `default` instance.
 
-Exit 0 every set matches (or no instance consumes one), 1 a set differs, 2 the
+[SKIP] names what was not compared: a single app not deployed here, or one the
+engine holds no values file for.
+
+Exit 0 no set differs, 1 a set differs, 2 the
 cluster or the engine could not be read.
 """
 
@@ -39,6 +43,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 import values_migration
@@ -47,6 +52,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "apps.yaml"
 ENGINE_TARGET = "deploy/dfe-engine"
 EXIT_OK, EXIT_DIFFERS, EXIT_UNREAD = 0, 1, 2
+NO_VALUES_FILE = (
+    44  # the engine pod's shell exits with this, which kubectl exec passes on
+)
 
 
 def _kubectl(kubeconfig: str | None, *args: str) -> subprocess.CompletedProcess:
@@ -81,20 +89,33 @@ def file_sets(manifest: str) -> dict[str, list[dict[str, str]]]:
     return found
 
 
+def single_apps(manifest: str, apps: Iterable[str]) -> set[str]:
+    """The *apps* that have one Deployment, under the bare chart name."""
+    return {
+        app
+        for app in apps
+        if values_migration.value_of(manifest, f"apps.{app}.multiplicity")
+        != "per_config"
+    }
+
+
 def instances(
-    deployments: list[str], apps: list[str]
+    deployments: Iterable[str], apps: list[str], singles: Collection[str] = ()
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """((app, instance, Deployment) for each instance, each Deployment named the bare app)."""
+    """((app, instance, Deployment) for each instance, each Deployment named a bare app that has instances)."""
     found: list[tuple[str, str, str]] = []
     bare: list[str] = []
     for name in deployments:
+        if name in singles:
+            found.append((name, "default", name))
+            continue
         if name in apps:
             bare.append(name)
             continue
         app = next(
             (
                 a
-                for a in sorted(apps, key=len, reverse=True)
+                for a in sorted(set(apps) - set(singles), key=len, reverse=True)
                 if name.startswith(f"{a}-")
             ),
             None,
@@ -182,10 +203,34 @@ def compare(
     return lines
 
 
+def running_pod(
+    kubeconfig: str | None, namespace: str, labels: dict[str, str]
+) -> str | None:
+    """One running pod with *labels*, so every read of an instance is of the same pod."""
+    run = _kubectl(
+        kubeconfig,
+        "-n",
+        namespace,
+        "get",
+        "pods",
+        "-l",
+        ",".join(f"{key}={value}" for key, value in sorted(labels.items())),
+        "-o",
+        "json",
+    )
+    if run.returncode != 0:
+        return None
+    for pod in json.loads(run.stdout or "{}").get("items") or []:
+        gone = pod["metadata"].get("deletionTimestamp")
+        if not gone and (pod.get("status") or {}).get("phase") == "Running":
+            return pod["metadata"]["name"]
+    return None
+
+
 def pod_digests(
     kubeconfig: str | None,
     namespace: str,
-    deployment: str,
+    pod: str,
     mount: str,
     names: list[str],
 ) -> dict[str, str] | None:
@@ -198,7 +243,7 @@ def pod_digests(
         "-n",
         namespace,
         "exec",
-        f"deploy/{deployment}",
+        pod,
         "--",
         "sha256sum",
         *paths,
@@ -233,21 +278,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    sets_by_app = file_sets(MANIFEST.read_text(encoding="utf-8"))
+    manifest = MANIFEST.read_text(encoding="utf-8")
+    sets_by_app = file_sets(manifest)
+    singles = single_apps(manifest, sets_by_app)
     listed = _kubectl(
         args.kubeconfig, "-n", args.namespace, "get", "deployments", "-o", "json"
     )
     if listed.returncode != 0:
         print(f"[UNREAD] cannot list Deployments: {listed.stderr.strip()}")
         return EXIT_UNREAD
-    names = [
-        item["metadata"]["name"]
+    labels = {
+        item["metadata"]["name"]: item["spec"]["selector"].get("matchLabels") or {}
         for item in json.loads(listed.stdout or "{}").get("items") or []
-    ]
-    found, bare = instances(names, sorted(sets_by_app))
+    }
+    found, bare = instances(labels, sorted(sets_by_app), singles)
     lines = [
         f"[FAIL] {name}: an instance renders under the bare chart name, so its identity was lost"
         for name in bare
+    ]
+    lines += [
+        f"[SKIP] {name}: not deployed here, so its file sets were not compared"
+        for name in sorted(singles - set(labels))
     ]
     for app, instance, deployment in found:
         read = _kubectl(
@@ -259,10 +310,15 @@ def main(argv: list[str] | None = None) -> int:
             "--",
             "sh",
             "-c",
-            'cat "$DFE_ENGINE_GITOPS_LOCAL_PATH/values/$1"',
+            f'f="$DFE_ENGINE_GITOPS_LOCAL_PATH/values/$1"; [ -e "$f" ] || exit {NO_VALUES_FILE}; cat "$f"',
             "sh",
             f"{app}-{instance}-values.yaml",
         )
+        if read.returncode == NO_VALUES_FILE and app in singles:
+            lines.append(
+                f"[SKIP] {app}: the engine holds no values file for it, so its file sets were not compared"
+            )
+            continue
         if read.returncode != 0:
             print(
                 f"[UNREAD] the engine's values file for {app}/{instance}: {read.stderr.strip()}"
@@ -270,14 +326,17 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_UNREAD
         mounted: dict[str, list[str] | None] = {}
         digests: dict[str, dict[str, str] | None] = {}
+        pod = running_pod(args.kubeconfig, args.namespace, labels[deployment])
         for file_set in sets_by_app[app]:
+            if pod is None:
+                continue
             mount = mount_path(read.stdout, file_set)
             ls = _kubectl(
                 args.kubeconfig,
                 "-n",
                 args.namespace,
                 "exec",
-                f"deploy/{deployment}",
+                pod,
                 "--",
                 "ls",
                 "-1",
@@ -286,11 +345,11 @@ def main(argv: list[str] | None = None) -> int:
             seen = ls.stdout.split() if ls.returncode == 0 else None
             mounted[file_set["name"]] = seen
             digests[file_set["name"]] = pod_digests(
-                args.kubeconfig, args.namespace, deployment, mount, seen or []
+                args.kubeconfig, args.namespace, pod, mount, seen or []
             )
         lines += compare(app, instance, read.stdout, mounted, sets_by_app[app], digests)
     for line in lines or [
-        "[PASS] no instance of an app consuming a file set runs here"
+        "[SKIP] no instance of an app consuming a file set runs here"
     ]:
         print(line)
     return EXIT_DIFFERS if any(line.startswith("[FAIL]") for line in lines) else EXIT_OK

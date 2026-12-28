@@ -108,7 +108,7 @@ onto the pod network and it dials the ClusterIP, and the load balancer carries e
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.%s is %v (a %s) -- it is a YAML list of CIDR ranges, such as [203.0.113.0/24], never a comma-separated string" $list $value (kindOf $value)) }}
 {{- end }}
 {{- range $entry := $value | default list }}
-{{- if not (regexMatch "^[0-9A-Fa-f.:]+/(0|[1-9][0-9]{0,2})$" (toString $entry)) }}
+{{- if not (include "dfe-extras.isCidr" $entry) }}
 {{- fail (printf "dfe-receiver: exposure.groups.ingest.%s carries %q, which is not a CIDR range -- every entry needs an address and a prefix length, such as 203.0.113.7/32" $list (toString $entry)) }}
 {{- end }}
 {{- end }}
@@ -158,6 +158,110 @@ onto the pod network and it dials the ClusterIP, and the load balancer carries e
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{/*
+dfe-extras.isCidr -- "true" for an IPv4 or IPv6 address with a prefix length its family has.
+*/}}
+{{- define "dfe-extras.isCidr" -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- $four := printf "^(%s\\.){3}%s/([0-9]|[12][0-9]|3[0-2])$" $octet $octet -}}
+{{- $six := "^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$" -}}
+{{- if or (regexMatch $four (toString .)) (regexMatch $six (toString .)) }}true{{ end -}}
+{{- end -}}
+
+{{/*
+dfe-extras.receiverWecGuard -- refuse Windows event listeners that would lose a
+host's place in its logs, or that the receiver would not load.
+
+The cluster secret's dfe.hyperi.io/wec_store annotation is the one source of the store.
+It adds the wec-file overlays: wec.store for the engine, which writes it into the
+receiver's config, and here the claims. So wec.store, the claims and
+config.wec.bookmarks.store have to agree.
+
+One replica owns the files. The overlay's checks run with the listeners off too, so the
+first credential finds a receiver that can take it. KEDA is on unless keda.enabled is
+false, because the receiver's contract turns it on, and its ceiling is the library's 10
+where nothing names one.
+*/}}
+{{- define "dfe-extras.receiverWecGuard" -}}
+{{- $wec := .Values.wec | default dict -}}
+{{- $allow := $wec.allow -}}
+{{- if not (or (kindIs "slice" $allow) (kindIs "invalid" $allow)) -}}
+{{- fail (printf "dfe-receiver: wec.allow is %v (a %s) -- it is a YAML list of CIDR ranges, such as [203.0.113.0/24]" $allow (kindOf $allow)) -}}
+{{- end -}}
+{{- range $entry := $allow | default list -}}
+{{- if not (include "dfe-extras.isCidr" $entry) -}}
+{{- fail (printf "dfe-receiver: wec.allow carries %q, which is not a CIDR range -- every entry needs an address and a prefix length, such as 203.0.113.7/32" (toString $entry)) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey ($wec.annotations | default dict) "service.beta.kubernetes.io/aws-load-balancer-security-groups" -}}
+{{- fail "dfe-receiver: wec.annotations names service.beta.kubernetes.io/aws-load-balancer-security-groups -- a named group replaces the one the AWS Load Balancer Controller fills from wec.allow, so the allow list would stop filtering. Remove it" -}}
+{{- end -}}
+{{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) -}}
+{{- $bus := include "dfe-common.transportIsBus" . -}}
+{{- $fix := "Annotate the cluster secret dfe.hyperi.io/wec_store=file, which applies the wec-file overlays (docs/ingest-edge.md), or run a profile with a Kafka" -}}
+{{- $named := toString ($wec.store | default "") -}}
+{{- if not (has $named (list "" "kafka" "file")) -}}
+{{- fail (printf "dfe-receiver: wec.store is %q -- it takes file, kafka or nothing. %s" $named $fix) -}}
+{{- end -}}
+{{- $paths := .Values.writablePaths | default dict -}}
+{{- $claimed := dict -}}
+{{- range $name := list "wec" "dlq" -}}
+{{- $path := get $paths $name | default dict -}}
+{{- if and (ne (toString $path.enabled) "false") (eq (toString (dig "persistence" "enabled" false $path)) "true") -}}
+{{- $_ := set $claimed $name true -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $named "file" -}}
+{{- if not $claimed.wec -}}
+{{- fail (printf "dfe-receiver: wec.store is file and writablePaths.wec is not on a claim, so each host's place in its logs would go with the pod. %s" $fix) -}}
+{{- end -}}
+{{- $replicas := int (.Values.replicaCount | default 1) -}}
+{{- $keda := .Values.keda | default dict -}}
+{{- if ne (toString $keda.enabled) "false" -}}
+{{- $replicas = max $replicas (int ($keda.minReplicaCount | default 1)) (int ($keda.maxReplicaCount | default 10)) -}}
+{{- end -}}
+{{- $hpa := .Values.autoscaling | default dict -}}
+{{- if $hpa.enabled -}}
+{{- $replicas = max $replicas (int ($hpa.minReplicas | default 1)) (int ($hpa.maxReplicas | default 10)) -}}
+{{- end -}}
+{{- if gt (int $replicas) 1 -}}
+{{- fail (printf "dfe-receiver: wec.store is file and the receiver may run %d replicas, and one replica owns the files. Set replicaCount, keda.minReplicaCount and keda.maxReplicaCount to 1 in the receiver's own values, which leaves every protocol on one pod, or run a profile with a Kafka" (int $replicas)) -}}
+{{- end -}}
+{{- if ne (toString ((.Values.strategy | default dict).type | default "Recreate")) "Recreate" -}}
+{{- fail "dfe-receiver: wec.store is file and strategy.type is not Recreate, so a rollout's second pod would wait for the claim for ever. Leave strategy to the wec-file overlay" -}}
+{{- end -}}
+{{- else if $claimed.wec -}}
+{{- fail (printf "dfe-receiver: writablePaths.wec is on a claim and wec.store is %q, so the engine would name another store. The cluster secret's dfe.hyperi.io/wec_store annotation sets both. Set wec.store nowhere else" $named) -}}
+{{- end -}}
+{{- if eq (toString (dig "wec" "enabled" false $config)) "true" -}}
+{{- $store := toString (dig "wec" "bookmarks" "store" "" $config | default "") -}}
+{{- if not (has $store (list "" "kafka" "file")) -}}
+{{- fail (printf "dfe-receiver: wec.bookmarks.store is %q -- it takes kafka or file. %s" $store $fix) -}}
+{{- end -}}
+{{- if and (not $bus) (ne $store "file") -}}
+{{- fail (printf "dfe-receiver: Windows event listeners are on with no Kafka and wec.bookmarks.store %s, so each host's place in its logs would go with the pod. %s" ($store | default "unset") $fix) -}}
+{{- end -}}
+{{- if ne (eq $store "file") (eq $named "file") -}}
+{{- fail (printf "dfe-receiver: wec.bookmarks.store is %q and wec.store is %q. The engine writes the first from the second, which only the cluster secret's dfe.hyperi.io/wec_store annotation sets" $store $named) -}}
+{{- end -}}
+{{- $listeners := dig "wec" "listeners" list $config | default list -}}
+{{- if not $listeners -}}
+{{- fail "dfe-receiver: Windows event listeners are on with none in config.wec.listeners, and a policy with no port admits every port" -}}
+{{- end -}}
+{{- range $listeners -}}
+{{- if not (regexMatch ":[1-9][0-9]{0,4}$" (toString .bind_address)) -}}
+{{- fail (printf "dfe-receiver: config.wec.listeners has the bind_address %q, which names no port" (toString .bind_address)) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq (toString (dig "routing" "dlq" "enabled" true $config)) "false" -}}
+{{- fail "dfe-receiver: Windows event listeners are on with routing.dlq.enabled false, which the receiver does not load. Turn the dead-letter queue on" -}}
+{{- end -}}
+{{- if and (or (not $bus) (eq (toString (.Values.dlq | default dict).mode) "file_only")) (not $claimed.dlq) -}}
+{{- fail (printf "dfe-receiver: Windows event listeners are on with dead letters in files and writablePaths.dlq not on a claim, so they would go with the pod. %s" $fix) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
