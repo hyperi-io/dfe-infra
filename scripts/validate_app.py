@@ -46,6 +46,8 @@ POLL_SECONDS = 3
 def tls_context(ca_file: str, insecure: bool) -> ssl.SSLContext:
     """A client context that trusts the public roots and *ca_file*, or anything when *insecure*."""
     context = ssl.create_default_context()
+    # An operator's own ingress may stop at 1.2.
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     if ca_file:
         context.load_verify_locations(ca_file)
     if insecure:
