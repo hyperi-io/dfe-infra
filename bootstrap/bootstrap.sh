@@ -1298,7 +1298,7 @@ else
     --namespace cert-manager \
     --show-only templates/internal-ca-persist.yaml \
     "${ca_value_files[@]}" \
-    "${ca_tag_args[@]}" \
+    ${ca_tag_args[@]+"${ca_tag_args[@]}"} \
     --set "env=${DFE_ENV}" \
     --set "cloud=${DFE_CLOUD}" \
     --set "tls.internalCA.persist.secretStoreName=${DFE_CA_SECRET_STORE:-dfe-secret-store}" \

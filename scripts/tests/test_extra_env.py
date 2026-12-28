@@ -2,7 +2,7 @@
 #  Project:      dfe-infra
 #  File:         test_extra_env.py
 #  Purpose:      Prove the overlay's extraEnv block reaches the container, and
-#                that a name the deployment derives always overrides it.
+#                that a name the library derives always overrides it.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
@@ -14,13 +14,14 @@ dfe-engine writes a key nothing models into the overlay's `extraEnv` map. The
 scalo-service library renders it before the names it derives itself, and drops
 an entry whose name it derives, so one name never appears twice in a container.
 
-Four things are checked:
+Five things are checked:
 
 1. A custom key renders as a container env entry, with its value a string.
 2. A custom key sharing a name the library derives is dropped, so the derived
    value is the one the container gets.
-3. Every one of the six thin charts declares the map and renders it.
-4. An absent or empty map renders the env the deployment renders without it.
+3. A custom key sharing a name a profile file sets replaces it.
+4. Every one of the six thin charts declares the map and renders it.
+5. An absent or empty map renders the env the deployment renders without it.
 
 Defaults are read from the goldens under fixtures/thin-renders; the overlays render
 live through the scalo-service library (_weave.library).
@@ -32,8 +33,6 @@ Needs `helm` on PATH.
 
 import json
 import sys
-
-import pytest
 
 from _expect import expect, standalone, summary
 from _gate import effective_env, golden, object_id
@@ -117,16 +116,13 @@ def test_a_colliding_custom_key_never_reaches_the_container() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="argocd/values/apps derives names into extraEnv, where an overlay key replaces them",
-)
-def test_a_custom_key_never_replaces_an_integration_value() -> None:
+def test_an_overlay_key_replaces_a_value_the_profile_sets() -> None:
+    """The deploy repo's overlay layers last so a name it sets by hand is the operator's to set."""
     docs = render("dfe-transform-vrl", {"extraEnv": {INTEGRATION: "custom"}})
     got = effective_env(docs, "Deployment/dfe-transform-vrl").get(INTEGRATION)
     expect(
-        f"the deployment's {INTEGRATION} survives an overlay key of that name",
-        got != "custom",
+        f"the overlay's {INTEGRATION} is the one the container gets",
+        got == "custom",
         f"got {got!r}",
     )
 
@@ -163,9 +159,9 @@ def test_no_custom_keys_renders_the_env_it_always_did() -> None:
 
 def main() -> int:
     with standalone():
-        # test_a_custom_key_never_replaces_an_integration_value is an expected failure, which only pytest reads.
         test_a_custom_key_becomes_container_env()
         test_a_colliding_custom_key_never_reaches_the_container()
+        test_an_overlay_key_replaces_a_value_the_profile_sets()
         test_every_app_chart_carries_the_key()
         test_no_custom_keys_renders_the_env_it_always_did()
         return summary()

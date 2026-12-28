@@ -333,13 +333,19 @@ if [ "${DFE_EMBED_BROWSER_TEST:-0}" = "1" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   echo ""
   echo "--- browser embed proof (DFE_EMBED_BROWSER_TEST=1) ---"
-  if python3 "${SCRIPT_DIR}/../scripts/verify_embed.py" \
+  # The cluster's own CA signs what HyperDX serves.
+  EMBED_CA="$(mktemp)"
+  kubectl -n "$NS_HYPERDX" get secret "${HYPERDX_DEPLOY}-tls" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 --decode > "$EMBED_CA" 2>/dev/null
+  EMBED_CA_FILE=""
+  [ -s "$EMBED_CA" ] && EMBED_CA_FILE="$EMBED_CA"
+  if python3 "${SCRIPT_DIR}/../scripts/verify_embed.py" ${EMBED_CA_FILE:+--ca-file "$EMBED_CA_FILE"} \
        --dfeui "${DFE_UI_URL:-http://localhost:3000}" \
        --hyperdx "${DFE_HYPERDX_URL:-https://localhost:8080}"; then
     echo "  [PASS] browser embed proof"; PASS=$((PASS+1))
   else
     echo "  [FAIL] browser embed proof"; FAIL=$((FAIL+1))
   fi
+  rm -f "$EMBED_CA"
 else
   skip "browser embed proof -- set DFE_EMBED_BROWSER_TEST=1 (needs Playwright + a"
   note "reachable dfe-ui). Header checks above do NOT prove the iframe renders."

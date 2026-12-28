@@ -8,7 +8,9 @@
 
 """The rules the AWS tunnel forwarder loads, for the node lists EC2 can answer with."""
 
+import os
 import re
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -187,3 +189,55 @@ def test_clients_of_a_node_that_has_gone_are_let_go(tmp_path: Path) -> None:
     assert [line for line in lines if line.startswith("conntrack")] == [
         "conntrack -D -p udp --reply-src 192.0.2.11"
     ]
+
+
+def test_real_iptables_takes_the_rules_twice(tmp_path: Path) -> None:
+    """Each run is in a network namespace of its own so this host's rules are never touched."""
+    # GitHub's runner refuses an unprivileged namespace and gives its user sudo.
+    apart = (
+        ["sudo", "-n", "unshare", "-n"] if "CI" in os.environ else ["unshare", "-rn"]
+    )
+    usable = (
+        shutil.which(apart[0]) is not None
+        and subprocess.run(
+            [*apart, "iptables", "-S"], capture_output=True, check=False, timeout=60
+        ).returncode
+        == 0
+    )
+    if not usable and "CI" not in os.environ:
+        pytest.skip("no unprivileged network namespace with iptables on this host")
+    for name, body in {
+        "aws": "echo 192.0.2.11 192.0.2.12",
+        "conntrack": ":",
+        "logger": ":",
+    }.items():
+        tool = tmp_path / name
+        tool.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+        tool.chmod(0o755)
+    ports = " ".join(f"{listen}:{node}" for listen, node in LISTENERS.items())
+    done = subprocess.run(
+        [
+            *apart,
+            "env",
+            f"PATH={tmp_path}:/usr/sbin:/usr/bin:/sbin:/bin",
+            *("REGION=ap-southeast-2", "CLUSTER_NAME=dfe", "VPC_ID=vpc-1"),
+            *(f"VPC_CIDR={VPC}", f"PORT_MAP={ports}"),
+            *("bash", "-ec", 'bash "$1" && bash "$1" && iptables-save', "-", RULES),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    loaded = done.stdout.splitlines()
+    assert sum("--to-destination" in rule for rule in loaded) == 2 * len(LISTENERS)
+    for jump in (
+        "-A INPUT -j DFE_TUNNEL_IN",
+        "-A FORWARD -j DFE_TUNNEL_FWD",
+        "-A PREROUTING -j DFE_TUNNEL",
+        "-A POSTROUTING -j DFE_TUNNEL_POST",
+    ):
+        assert loaded.count(jump) == 1, done.stdout

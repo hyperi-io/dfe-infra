@@ -976,6 +976,7 @@ def test_down_fails_when_the_targeted_destroy_fails(
         text=DIAL_WITH_TOOLBOX.replace('enabled: "false"', 'enabled: "true"'),
     )
     monkeypatch.setattr(bastion, "_read_outputs", lambda: TOOLBOX_OUTPUTS)
+    monkeypatch.setattr(bastion, "_attached", lambda *_: ([], []))
     _mock_run(
         monkeypatch,
         subprocess.CompletedProcess(args=[], returncode=0),

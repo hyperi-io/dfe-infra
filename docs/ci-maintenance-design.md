@@ -13,7 +13,7 @@ Every shared fact gets two mechanisms, never one: a bot to move it, and a gate t
 
 A bot alone raises a pull request and has no opinion about whether anyone merges it. A gate alone says something is stale and leaves a human to work out the value.
 
-dfe-schemas was once consumed as a git submodule by dfe-engine, dfe-loader and dfe-fetcher. Renovate ships its `git-submodules` manager DISABLED (it's opt-in beta), so no bot watched those pins and nothing reported the silence. The three consumers drifted to three different commits, engine current, loader 26 behind and fetcher 27, and two apps built against a schema definition the third had corrected, with nothing failing or warning. dfe-schemas ships as a pinned wheel and no suite repo has a submodule, so `check_submodule_drift.py` keeps an empty table for the next one.
+dfe-schemas was once consumed as a git submodule by dfe-engine, dfe-loader and dfe-fetcher. Renovate ships its `git-submodules` manager DISABLED (it's opt-in beta), so no bot watched those pins and nothing reported the silence. The three consumers drifted to three different commits, engine current, loader 26 behind and fetcher 27, and two apps built against a schema definition the third had corrected, with nothing failing or warning. dfe-schemas ships as a pinned wheel now and no suite repo has a submodule.
 
 The bot is Renovate. It's configured once in the org preset (`github>hyperi-io/renovate-config`), so a repo joins as soon as it declares a dependency and has nothing to opt in to. It raises a PR under the standing policy: `fix(deps):` so merging ships, a 7-day cooldown for external dependencies, PR-only with no automerge.
 
@@ -23,7 +23,6 @@ The gate is a `check_*` script in `scripts/`. Each one asserts that a fact resol
 |---|---|
 | `check_versions_drift.py` | every pin mirror matches `versions.yaml` |
 | `check_namespace_drift.py` | operator namespaces match where the appsets install |
-| `check_submodule_drift.py` | consumers of a shared submodule pin one commit |
 | `check_governance_drift.py` | governance actions resolve to chart values that exist |
 | `test_governance_actions.py` | no pod reads a Secret nothing mints, per governance action |
 | `check_image_pins.py` | each app pin's tag exists and its digest matches |
@@ -33,7 +32,7 @@ All but `check_image_pins.py` run in `helm-lint.yml` on every PR, and the deploy
 ## Rules a guard follows
 
 - Name what disagreed, not that something did. `dfe-loader: pins dfe-schemas at b7e58c6, 26 commits behind 6586f54` is actionable. "drift detected" isn't.
-- Say how to close it. The submodule guard ends with "Renovate raises the bump PR; merging it is what closes this." <!-- docs-gate: allow semicolon -- quotes the guard's own output -->
+- Say how to close it: the file, the key and the value it should hold.
 - A skip isn't a pass. When a guard can't verify (no `gh`, no token, a private repo it can't read) it says so loudly and never reports a pass. `check_governance_drift.py` takes `--require` to turn absence into failure on the CI legs expected to have the checkout.
 - Test the failure path. A guard nobody has seen fail isn't a guard, so each has a failure-path test that reproduces the defect it exists for. `test_check_namespace_drift.py` feeds it the exact case of dfe-infra#136.
 - Fail on an unverifiable entry. A consumer listed with nothing to compare it against fails instead of passing silently.
