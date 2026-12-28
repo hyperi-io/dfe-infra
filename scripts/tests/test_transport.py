@@ -29,6 +29,7 @@ through scripts/dfe-weave and the scalo-service library (_weave.library).
 Needs `helm` on PATH. No test runner, matching the other checks here.
 """
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +44,7 @@ from _weave import render_app, render_extras, weave
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 LIBRARY_HARNESS = REPO_ROOT / "helm" / "library" / "dfe-common" / "tests" / "lint-test"
 VALUES = REPO_ROOT / "argocd" / "values"
+CONTRACTS = REPO_ROOT / "scripts" / "tests" / "fixtures" / "contracts"
 
 # The brokerless profiles run direct; the rest run the bus. This is the whole
 # mapping, and it lives in the profile files rather than in any chart.
@@ -254,31 +256,37 @@ def test_the_transform_config_names_the_transport() -> None:
         "mesh": f"https://dfe-loader-mesh.{gateway}.svc.cluster.local:6000",
     }
     for stage in ("dfe-transform-elastic", "dfe-transform-vector", "dfe-transform-vrl"):
+        # A key the render leaves out runs on the app's own default.
+        app = json.loads((CONTRACTS / f"{stage}.json").read_text(encoding="utf-8"))
+        default = app["default_config"]
         for profile, transport in sorted(PROFILE_TRANSPORT.items()):
             for cloud in CLOUDS:
                 config = transform_config(golden(stage, profile, cloud), stage)
                 at = f"{stage} on {profile}/{cloud}"
-                source, sink = config.get("source") or {}, config.get("sink") or {}
+                source, sink = (
+                    default[side] | (config.get(side) or {})
+                    for side in ("source", "sink")
+                )
                 expect(
                     f"{at} says {transport}",
-                    source.get("transport", "bus") == transport,
+                    source["transport"] == transport,
                     f"got {source!r}",
                 )
                 expect(
                     f"{at}: the sink says {transport}",
-                    sink.get("transport", "bus") == transport,
+                    sink["transport"] == transport,
                     f"got {sink!r}",
                 )
                 if transport == "bus":
                     continue
                 expect(
                     f"{at} binds the push port",
-                    source.get("listen", "0.0.0.0:6000") == "0.0.0.0:6000",
+                    source["listen"] == "0.0.0.0:6000",
                     f"got {source!r}",
                 )
                 expect(
                     f"{at} dials the loader",
-                    sink.get("endpoint") == loader[profile],
+                    sink["endpoint"] == loader[profile],
                     f"got {sink!r}",
                 )
 

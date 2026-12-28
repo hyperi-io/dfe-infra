@@ -296,6 +296,7 @@ settle_tunnel_namespace() {
     fi
     if ! held="$(kubectl -n "${TUNNEL_NAMESPACE}" get persistentvolumeclaims,secrets,deployments,statefulsets,daemonsets -o name 2>/dev/null)"; then
         held="contents that could not be listed"
+        left_behind 3 "namespace ${TUNNEL_NAMESPACE}, whose contents could not be listed"
     elif [[ -z "${held}" ]]; then
         echo "  ${TUNNEL_NAMESPACE} holds nothing of a tunnel's, so it goes too"
         delete_namespace "${TUNNEL_NAMESPACE}"
@@ -873,6 +874,7 @@ echo "==> [5/9] Deleting the Strimzi CRDs"
 if [[ "${DRY_RUN}" != "true" ]]; then
     strimzi_crds=""
     strimzi_held=""
+    strimzi_unread=""
     if ! crds="$(kubectl get crd -o name 2>/dev/null)"; then
         left_behind 3 "the Strimzi CRDs, which could not be listed"
         crds=""
@@ -880,14 +882,19 @@ if [[ "${DRY_RUN}" != "true" ]]; then
     while read -r crd; do
         crd="${crd#*/}"
         strimzi_crds="${strimzi_crds} ${crd}"
-        if ! held="$(kubectl get "${crd}" -A -o name 2>/dev/null </dev/null)" || [[ -n "${held}" ]]; then
+        if ! held="$(kubectl get "${crd}" -A -o name 2>/dev/null </dev/null)"; then
+            strimzi_unread="${strimzi_unread} ${crd}"
+        elif [[ -n "${held}" ]]; then
             strimzi_held="${strimzi_held} ${crd}"
         fi
     done < <(grep '\.strimzi\.io$' <<<"${crds}" || true)
     if [[ -z "${strimzi_crds}" ]]; then
         echo "  no Strimzi CRD to delete"
+    elif [[ -n "${strimzi_unread}" ]]; then
+        left_behind 3 "the Strimzi CRDs, because what these hold could not be listed:${strimzi_unread}"
     elif [[ -n "${strimzi_held}" ]]; then
-        echo "  Strimzi CRDs left in place -- still holding a resource, or unreadable:${strimzi_held}"
+        # A namespace of ours that never went is reported on its own, so this is another tenant's.
+        echo "  Strimzi CRDs left in place -- still holding a resource:${strimzi_held}"
     else
         # shellcheck disable=SC2086 # one word per CRD name
         if ! kubectl delete crd ${strimzi_crds} --ignore-not-found --timeout=120s 2>/dev/null; then

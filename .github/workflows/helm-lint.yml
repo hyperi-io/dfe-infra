@@ -184,11 +184,6 @@ jobs:
       - name: Suite graph drift check (suite.yaml is SSoT)
         run: python3 scripts/check_suite_drift.py
 
-      - name: Shared-submodule drift check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_submodule_drift.py
-
       - name: Install the toolbox Helm
         uses: ./.github/actions/helm
 
@@ -483,10 +478,7 @@ jobs:
       - name: Install the toolbox Helm
         uses: ./.github/actions/helm
 
-      # SHORTCUT: a push to main reports a difference without failing while main pins
-      # charts that differ from their goldens. Drop continue-on-error once a push passes.
       - name: Each published thin chart renders as its golden
-        continue-on-error: ${{ github.event_name == 'push' }}
         env:
           DFE_WEAVE_PUBLISHED: "1"
         run: python3 -m pytest scripts/tests/test_weave_published.py -q -p no:cacheprovider

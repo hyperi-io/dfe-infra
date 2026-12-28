@@ -190,6 +190,10 @@ try:
     protocol = env("DFE_ENGINE_KAFKA_SECURITY_PROTOCOL", "")
     if protocol and protocol.upper() != "PLAINTEXT":
         conf["security.protocol"] = protocol
+    # Set for a broker whose certificate the cluster signed. Unset, librdkafka trusts the public roots.
+    ca = env("DFE_ENGINE_API_KAFKA__TLS__CA_PATHS", "")
+    if ca:
+        conf["ssl.ca.location"] = ca
     mechanism = env("DFE_ENGINE_KAFKA_SASL_MECHANISM", "")
     if mechanism:
         conf["sasl.mechanisms"] = mechanism
