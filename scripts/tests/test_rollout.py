@@ -102,10 +102,11 @@ def app_cells(app: str) -> list[tuple[str, str, str, str]]:
 
 
 def test_every_app_deployment_replaces_surge_first() -> None:
-    """All but the fetcher, where two pods would read one source twice."""
+    """All but the fetcher, and a pod holding its dead-letter claim for a relay."""
     for app in sorted(APPS):
         for where, docs in goldens(app):
-            wanted = RECREATE if app == FETCHER else EXPECTED
+            claimed = where[3] == "relay"
+            wanted = RECREATE if app == FETCHER or claimed else EXPECTED
             for name, dep in sorted(deployments(docs).items()):
                 expect(
                     f"{name} on {label(where)} rolls {wanted['type']}",

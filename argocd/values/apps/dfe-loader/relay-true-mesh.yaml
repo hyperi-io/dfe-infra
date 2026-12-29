@@ -10,4 +10,5 @@ writablePaths:
   dlq:
     persistence:
       enabled: true
+      size: 2Gi
       annotations: {argocd.argoproj.io/sync-options: Prune=false}

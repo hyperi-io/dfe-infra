@@ -110,7 +110,7 @@ def test_with_no_kafka_dead_letters_go_to_a_claim_one_replica_owns(
     assert queue.get("ENABLED", "true") == "true"
     claim = _dead_letter_claim(docs, app)
     assert claim is not None
-    assert claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
+    assert claim["spec"]["resources"]["requests"]["storage"] == "2Gi"
     kept = claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
     assert kept == "Prune=false"
     assert _found(docs, "Deployment", app)["spec"]["strategy"] == {"type": "Recreate"}

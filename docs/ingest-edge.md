@@ -65,6 +65,34 @@ With a Kafka each host's place in its logs is kept in the topic `dfe_receiver_we
 
 That annotation is the one place to name the store. The engine writes it into the receiver's config, so the render fails while the two differ. It also fails when the file store has more than one possible replica or no claim, when a Kafka store has no Kafka, and when the listeners are on with no port or with the dead-letter queue off.
 
+### Remote sites
+
+Annotate the cluster secret `dfe.hyperi.io/relay: "true"` before a remote site relays its records to this receiver. A render whose receiver config binds a relay fails without it.
+
+The annotation adds the `relay-true` overlays. They tell the engine, and set where dfe-receiver and dfe-loader keep a dead letter: a record they accepted and could not deliver.
+
+| Profile | Dead letters | Replicas |
+|---|---|---|
+| With a Kafka (`single`, `scale`) | Kafka first, then a file on the pod's own disk for what Kafka turns away | As before |
+| With no Kafka (`slim`, `mesh`) | A file on a 2 GiB claim for each app | One of each |
+
+**With no Kafka the annotation takes the receiver and the loader to one replica each, on `mesh` too.** Each rollout stops the old pod before it starts the new one. A deployment that has to stay highly available needs a profile with a Kafka.
+
+Argo CD never prunes the claims, so they stay after the annotation is removed. Delete them yourself once you have what you need.
+
+#### Reading a dead letter
+
+With a Kafka, look in the `dfe_receiver_dlq` and `dfe_loader_dlq` topics, which the loader also loads into the `dlq` table. A file holds what Kafka turned away:
+
+```bash
+kubectl exec deploy/dfe-receiver -- ls /var/spool/dfe/dlq/receiver
+kubectl exec deploy/dfe-receiver -- cat /var/spool/dfe/dlq/receiver/dlq.ndjson
+```
+
+For the loader, replace `receiver` with `loader`. Rotated files sit beside `dlq.ndjson` and are deleted in time, so copy out what you need. A file on the pod's own disk also goes with the pod.
+
+Each line is one JSON object. `reason` says why, `destination`, where set, says where the record was going, and the record is under `_json` or `_raw`. `_raw` is base64 where `_raw_encoding` says so.
+
 ## Refused rather than ignored
 
 - `exposure.mode` is retired: `public` is `door: loadbalancer`, `internal` is `door: gateway`, `vpn` is `door: tunnel`. A render that still sets it fails and names the replacement.
