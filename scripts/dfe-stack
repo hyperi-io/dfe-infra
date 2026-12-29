@@ -222,14 +222,36 @@ def stack_previous(v: dict) -> list[str]:
     ]
 
 
+def _past_withdrawn(root: dict, declared: list[str]) -> list[str]:
+    """The stacks that upgraded to a withdrawn one of `declared`, and so skip it."""
+    stacks = root.get("stacks", {})
+    by_norm = {_norm_version(n): n for n in stack_names(root)}
+    known = {_norm_version(p) for p in declared}
+    past: list[str] = []
+    walk = list(declared)
+    while walk:
+        node = by_norm.get(_norm_version(walk.pop()))
+        if node is None or not is_withdrawn(stacks[node]):
+            continue
+        for p in stack_previous(stacks[node]):
+            if _norm_version(p) not in known:
+                known.add(_norm_version(p))
+                past.append(p)
+                walk.append(p)
+    return past
+
+
 def stack_predecessors(root: dict, name: str) -> list[str]:
     """Every stack `name` upgrades from: its declared stack.previous, then the derived ones.
 
-    A release cut through its own candidates gets a derived edge from each release
-    those candidates start at, so a box that takes releases only still has a route.
+    A stack cut from a withdrawn one gets a derived edge from each stack that
+    upgraded to it, so a box that never finished the withdrawn one has a route. A
+    release cut through its own candidates gets one from each release those
+    candidates start at, so a box that takes releases only has a route.
     """
     stacks = root.get("stacks", {})
     declared = stack_previous(stacks[name])
+    declared = [*declared, *_past_withdrawn(root, declared)]
     own = semver_key(name)
     if own is None or stacks[name].get("maturity") != "release":
         return declared
@@ -1104,9 +1126,7 @@ def cmd_check_upgrade(args: argparse.Namespace) -> int:
         )
         if not ok and any(_norm_version(p) == _norm_version(args.frm) for p in derived):
             ok = True
-            reason = (
-                f"derived: {args.to} was cut through its own candidates from {args.frm}"
-            )
+            reason = f"derived: every stack between {args.frm} and {args.to} is a candidate or withdrawn"
     else:
         ok, reason = _sequential_ok(kf, kt)
     if not ok:
