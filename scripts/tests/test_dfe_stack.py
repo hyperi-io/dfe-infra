@@ -2759,6 +2759,44 @@ def test_every_consecutive_stack_pair_is_a_verified_upgrade_path() -> None:
     )
 
 
+def test_a_stack_cut_from_a_withdrawn_one_is_reached_from_before_it() -> None:
+    """A box whose update to a withdrawn stack failed still runs the one before it."""
+    import argparse
+    import json
+
+    def withdrawn(name: str, previous: str) -> str:
+        block = _stack_block(name, "release", previous)
+        return block.replace(
+            "    maturity:", "    support: withdrawn\n    maturity:", 1
+        )
+
+    root = stack.yaml_subset.parse(
+        'current: "9.9.3"\nstacks:\n'
+        + _stack_block("9.9.0", "release", "")
+        + withdrawn("9.9.1", "9.9.0")
+        + withdrawn("9.9.2", "9.9.1")
+        + _stack_block("9.9.3-rc.1", "rc", "9.9.2")
+        + _stack_block("9.9.3", "release", "9.9.2")
+    )
+    for name in ("9.9.3-rc.1", "9.9.3"):
+        got = stack.stack_predecessors(root, name)
+        expect(
+            f"{name} is reached from before both withdrawn stacks",
+            got == ["9.9.2", "9.9.1", "9.9.0"],
+            f"{got}",
+        )
+    rc, out = _with_root(root, lambda: stack.cmd_graph(argparse.Namespace()))
+    edges = {
+        (e["from"], e["to"], e.get("derived", False)) for e in json.loads(out)["edges"]
+    }
+    expect("the graph has the derived edge", ("9.9.0", "9.9.3", True) in edges, out)
+    rc, out = _with_root(
+        root,
+        lambda: stack.cmd_check_upgrade(argparse.Namespace(frm="9.9.0", to="9.9.3")),
+    )
+    expect("check-upgrade takes it", rc == 0 and "derived" in out, out)
+
+
 _WITHDRAWN_FIXTURE = """\
 current: "9.9.1-rc.2"
 stacks:

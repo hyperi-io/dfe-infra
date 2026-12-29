@@ -54,7 +54,7 @@ A released stack is frozen. Once a stack's git tag exists, its block in `version
 
 ## Withdrawn stacks
 
-A `support: withdrawn` stack was pulled after its tag was cut. Environments may still run it, so it stays an upgrade source, but nothing upgrades onto it.
+A `support: withdrawn` stack was pulled after its tag was cut. Environments may still run it, so it stays an upgrade source, but nothing upgrades onto it. A stack cut from it also takes an upgrade from each stack that led to it, so a box that never finished the withdrawn one can still move.
 
 A cut FROM a withdrawn stack is `support: standard`. The comments on its `maturity:` and `support:` lines are dropped, because they explain the withdrawal, not the new candidate. The cut prints `support withdrawn -> standard` when it does this.
 

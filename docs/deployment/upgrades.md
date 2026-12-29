@@ -12,7 +12,7 @@ A move is `SUPPORTED` when the target's `stack.previous` ([stack versioning](sta
 $ dfe-stack check-upgrade --from 2.2.0 --to 2.2.2
 2.2.0 -> 2.2.2: NOT A VERIFIED PATH (2.2.0 is not in 2.2.2's declared stack.previous (2.2.2-rc.4); route 2.2.0 -> 2.2.1 -> 2.2.2, upgrade to 2.2.1 first)
 $ dfe-stack check-upgrade --from 2.2.1 --to 2.2.2
-2.2.1 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (derived: 2.2.2 was cut through its own candidates from 2.2.1)
+2.2.1 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (derived: every stack between 2.2.1 and 2.2.2 is a candidate or withdrawn)
 $ dfe-stack check-upgrade --from 2.2.2-rc.4 --to 2.2.2
 2.2.2-rc.4 -> 2.2.2: SUPPORTED, DECLARED, no upgrade gate has run this edge (declared stack.previous of 2.2.2: 2.2.2-rc.4)
 ```
