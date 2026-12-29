@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "relayAlerts": {
+      "type": "object",
+      "description": "Alerts on remote sites, a PrometheusRule rendered where the cluster takes a relay.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "false renders no rule."
+        },
+        "silent": {
+          "type": "object",
+          "description": "DfeRelaySiteSilent: no contact from a site, one never heard from included.",
+          "additionalProperties": false,
+          "properties": {
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds without contact."
+            },
+            "for": {
+              "type": "string",
+              "pattern": "^[0-9]+[smhd]$",
+              "description": "How long that holds before it fires. Longer than a live site takes to report after the receiver restarts."
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The alert's severity label."
+            }
+          }
+        },
+        "notStoring": {
+          "type": "object",
+          "description": "DfeRelaySiteNotStoring: a site in contact, with a record waiting and nothing stored.",
+          "additionalProperties": false,
+          "properties": {
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a record has waited, and seconds with nothing stored."
+            },
+            "for": {
+              "type": "string",
+              "pattern": "^[0-9]+[smhd]$",
+              "description": "How long that holds before it fires."
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The alert's severity label."
+            }
+          }
+        }
+      }
+    }
+  }
+}

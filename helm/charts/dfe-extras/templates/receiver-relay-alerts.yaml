@@ -1,0 +1,51 @@
+{{- define "dfe-extras.receiver.relayAlerts" -}}
+{{- $a := .Values.relayAlerts }}
+{{- if and $a.enabled (include "dfe-extras.relayReady" .) (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+{{- $contact := "max by (namespace, site) (receiver_relay_last_contact_timestamp_seconds)" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "dfe-common.fullname" . }}-relay-sites
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: {{ include "dfe-common.fullname" . }}-relay-sites
+      rules:
+        - alert: DfeRelaySiteSilent
+          expr: |
+            time() - {{ $contact }} > {{ int64 $a.silent.afterSeconds }}
+          for: {{ $a.silent.for }}
+          labels:
+            severity: {{ $a.silent.severity }}
+          annotations:
+            summary: No contact from remote site {{ "{{" }} $labels.site {{ "}}" }}.
+            description: >-
+              Check that the site's receiver is running and can reach this receiver with the site's credential.
+        {{- /* The oldest record comes from the replica with the newest contact among those holding one, as another replica may hold an old report. */}}
+        - alert: DfeRelaySiteNotStoring
+          expr: |
+            max by (namespace, site) (
+              receiver_relay_site_oldest_record_seconds
+                and (
+                  receiver_relay_last_contact_timestamp_seconds
+                    == on (namespace, site) group_left ()
+                  max by (namespace, site) (
+                    receiver_relay_last_contact_timestamp_seconds and receiver_relay_site_oldest_record_seconds
+                  )
+                )
+            ) > {{ int64 $a.notStoring.afterSeconds }}
+            and on (namespace, site) (time() - {{ $contact }} <= {{ int64 $a.silent.afterSeconds }})
+            unless on (namespace, site) (
+              time() - max by (namespace, site) (receiver_relay_last_stored_timestamp_seconds) <= {{ int64 $a.notStoring.afterSeconds }}
+            )
+          for: {{ $a.notStoring.for }}
+          labels:
+            severity: {{ $a.notStoring.severity }}
+          annotations:
+            summary: Remote site {{ "{{" }} $labels.site {{ "}}" }} is in contact and nothing from it is being stored.
+            description: >-
+              Check receiver_relay_blocks_refused_total for the site, which gives the reason its blocks are refused.
+{{- end }}
+{{- end -}}
+{{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-receiver") "body" "dfe-extras.receiver.relayAlerts") }}
