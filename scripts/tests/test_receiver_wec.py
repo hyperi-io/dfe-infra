@@ -319,8 +319,12 @@ def test_the_wec_file_overlay_keeps_positions_and_dead_letters_on_claims(
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
     claims = _claims_by_path(docs)
     assert set(claims) == {WEC_PATH, DLQ_PATH}
+    sizes = {
+        where: claim["spec"]["resources"]["requests"]["storage"]
+        for where, claim in claims.items()
+    }
+    assert sizes == {WEC_PATH: "1Gi", DLQ_PATH: "2Gi"}
     for claim in claims.values():
-        assert claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
         assert (
             claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
             == "Prune=false"

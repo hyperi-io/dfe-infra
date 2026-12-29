@@ -3,3 +3,7 @@ relay:
   ready: true
 dlq:
   mode: cascade
+# The file queue stops at 1 GiB, and a full one must not get the pod evicted.
+writablePaths:
+  dlq:
+    sizeLimit: 1536Mi

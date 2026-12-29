@@ -281,23 +281,70 @@ dfe-extras.relayReady -- "true" where the cluster secret's dfe.hyperi.io/relay a
 {{- end -}}
 
 {{/*
+dfe-extras.otherValue -- one setting as the container reads it, quoted where it does
+not match, else empty.
+
+Every env form that is set counts, flat (DLQ_MODE) or nested (ROUTING__DLQ__MODE),
+and the config's value only where none is, so no spelling passes unread.
+*/}}
+{{- define "dfe-extras.otherValue" -}}
+{{- $full := join "_" .path | upper -}}
+{{- $names := list (printf "%s_%s" .prefix $full) (printf "%s_%s" .prefix (trimPrefix "ROUTING_" $full)) -}}
+{{- $seen := list -}}
+{{- range $name, $value := .env -}}
+{{- if has (upper $name | replace "__" "_") $names }}{{ $seen = append $seen (toString $value) }}{{ end -}}
+{{- end -}}
+{{- if not $seen -}}
+{{- $node := .config -}}
+{{- $found := true -}}
+{{- range $key := .path -}}
+{{- if and $found (kindIs "map" $node) -}}
+{{- $found = hasKey $node $key -}}
+{{- $node = index $node $key -}}
+{{- else -}}
+{{- $found = false -}}
+{{- end -}}
+{{- end -}}
+{{- $value := .default -}}
+{{- if and $found (not (kindIs "invalid" $node)) }}{{ $value = $node }}{{ end -}}
+{{- $seen = list (toString $value) -}}
+{{- end -}}
+{{- $other := "" -}}
+{{- range $value := $seen -}}
+{{- $read := ternary (clean $value) $value (hasPrefix "^/" $.match) -}}
+{{- if not (regexMatch $.match $read) }}{{ $other = printf "%q" $value }}{{ end -}}
+{{- end -}}
+{{- $other -}}
+{{- end -}}
+
+{{/*
+dfe-extras.bytes -- a Kubernetes quantity in bytes, 0 where it cannot be read.
+*/}}
+{{- define "dfe-extras.bytes" -}}
+{{- $scale := dict "" 1 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "P" 1000000000000000 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 "Pi" 1125899906842624 -}}
+{{- if kindIs "string" . -}}
+{{- $number := regexFind "^[0-9]+([.][0-9]+)?" . -}}
+{{- $unit := trimPrefix $number . -}}
+{{- if and $number (hasKey $scale $unit) }}{{ mulf $number (get $scale $unit) | int64 }}{{ else }}0{{ end -}}
+{{- else -}}
+{{- int64 . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 dfe-extras.relayGuard -- refuse a receiver or loader that could lose a dead letter from
 a remote site, which deletes a record once it is answered.
 
 It runs wherever the annotation is set, so the first relay credential finds both apps
-ready. The loader's config shows no binding and keeps no dead letters without the
-annotation, so a bound relay needs it whatever the receiver's own queue is.
+ready, and a bound relay needs the annotation. It can't read what extraEnvFrom sets or
+how big an existingClaim is.
 */}}
 {{- define "dfe-extras.relayGuard" -}}
 {{- $app := toString .Values.chartName -}}
 {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) -}}
 {{- $ready := include "dfe-extras.relayReady" . -}}
-{{- $fix := "Annotate the cluster secret dfe.hyperi.io/relay=true, which applies the relay overlays to dfe-receiver and dfe-loader (docs/ingest-edge.md)" -}}
-{{- $dlq := dig "routing" "dlq" dict $config | default dict -}}
-{{- $durable := false -}}
 {{- $bound := false -}}
 {{- if eq $app "dfe-receiver" -}}
-{{- $durable = eq (toString $dlq.file_durable) "true" -}}
 {{- range $binding := dig "ingest_bindings" "credentials" dict $config | default dict -}}
 {{- if kindIs "map" $binding -}}
 {{- if not (kindIs "invalid" $binding.relay) }}{{ $bound = true }}{{ end -}}
@@ -305,39 +352,58 @@ annotation, so a bound relay needs it whatever the receiver's own queue is.
 {{- end -}}
 {{- end -}}
 {{- if and $bound (not $ready) -}}
-{{- fail (printf "%s: config.ingest_bindings binds a relay, and this deployment is not set to keep a remote site's dead letters. %s" $app $fix) -}}
+{{- fail (printf "%s: config.ingest_bindings binds a relay, and this deployment is not set to keep a remote site's dead letters. Annotate the cluster secret dfe.hyperi.io/relay=true, which applies the relay overlays to dfe-receiver and dfe-loader (docs/ingest-edge.md)" $app) -}}
 {{- end -}}
-{{- if and $bound (not $durable) -}}
-{{- fail (printf "%s: config.ingest_bindings binds a relay and routing.dlq.file_durable is not true, which the receiver does not start on. Set config.routing.dlq.file_durable: true beside dfe.hyperi.io/relay" $app) -}}
-{{- end -}}
-{{- if or $ready $durable -}}
 {{- if $ready -}}
-{{- $fix = "The cluster secret's dfe.hyperi.io/relay annotation sets this through the relay overlays, so remove it from the deploy repo's values (docs/ingest-edge.md)" -}}
-{{- end -}}
-{{- $prefix := printf "%s_DLQ_" ($app | upper | replace "-" "_") -}}
-{{- $enabled := toString (dig "enabled" true $dlq) -}}
-{{- $mode := toString ($dlq.mode | default "cascade") -}}
+{{- $fix := "The cluster secret's dfe.hyperi.io/relay annotation sets this through the relay overlays, so remove it from the deploy repo's values (docs/ingest-edge.md)" -}}
 {{- $env := dict -}}
 {{- range include (printf "%s.env" $app) . | fromYamlArray }}{{ $_ := set $env .name .value }}{{ end -}}
-{{- $env = mergeOverwrite $env (deepCopy (.Values.extraEnv | default dict)) -}}
-{{- with get $env (printf "%sENABLED" $prefix) }}{{ $enabled = toString . }}{{ end -}}
-{{- with get $env (printf "%sMODE" $prefix) }}{{ $mode = toString . }}{{ end -}}
-{{- if ne $enabled "true" -}}
+{{- /* extraEnv last: scalo-service gives it the name both maps carry. */ -}}
+{{- range $map := list .Values.integrationEnv .Values.extraEnv -}}
+{{- range $name, $value := $map | default dict -}}
+{{- $_ := set $env $name (tpl (toString $value) $) -}}
+{{- end -}}
+{{- end -}}
+{{- $in := dict "env" $env "config" $config "prefix" ($app | upper | replace "-" "_") -}}
+{{- if $bound -}}
+{{- if include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "file_durable") "default" false "match" "^true$") $in) -}}
+{{- fail (printf "%s: config.ingest_bindings binds a relay and routing.dlq.file_durable is not true, which the receiver does not start on. Set config.routing.dlq.file_durable: true beside dfe.hyperi.io/relay" $app) -}}
+{{- end -}}
+{{- end -}}
+{{- /* Off, a transport answers or commits before the record is safe. */ -}}
+{{- $inputs := list "server" "grpc" "otlp" "lumberjack" "splunk_hec" "prometheus_rw" "fluent" "webhook" -}}
+{{- if eq $app "dfe-loader" }}{{ $inputs = list (ternary "kafka" "grpc" (not (empty (include "dfe-common.transportIsBus" .)))) }}{{ end -}}
+{{- range $input := $inputs -}}
+{{- with include "dfe-extras.otherValue" (merge (dict "path" (list $input "acknowledgements" "enabled") "default" true "match" "^true$") $in) -}}
+{{- fail (printf "%s: %s.acknowledgements.enabled is %s, so a record is answered before it is safe and a crash loses it. Leave it on beside dfe.hyperi.io/relay" $app $input .) -}}
+{{- end -}}
+{{- end -}}
+{{- if include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "enabled") "default" true "match" "^true$") $in) -}}
 {{- fail (printf "%s: the dead-letter queue is off, so a record it cannot deliver would be lost. %s" $app $fix) -}}
 {{- end -}}
-{{- if not (has $mode (list "cascade" "fan_out" "file_only")) -}}
-{{- fail (printf "%s: the dead-letter queue's mode is %q, which keeps no file of what Kafka turns away. %s" $app $mode $fix) -}}
+{{- with include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "mode") "default" "cascade" "match" "^(cascade|fan_out|file_only)$") $in) -}}
+{{- fail (printf "%s: the dead-letter queue's mode is %s, which keeps no file of what Kafka turns away. %s" $app . $fix) -}}
 {{- end -}}
 {{- $path := (.Values.writablePaths | default dict).dlq | default dict -}}
-{{- if or (eq (toString $path.enabled) "false") (eq (toString $dlq.file_enabled) "false") -}}
+{{- $fileOff := include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "file_enabled") "default" true "match" "^true$") $in) -}}
+{{- if or (eq (toString $path.enabled) "false") $fileOff -}}
 {{- fail (printf "%s: writablePaths.dlq.enabled or routing.dlq.file_enabled is false, so the dead-letter queue has no file. %s" $app $fix) -}}
 {{- end -}}
+{{- with include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "file_path") "default" "/var/spool/dfe/dlq" "match" "^/var/spool/dfe/dlq(/|$)") $in) -}}
+{{- fail (printf "%s: routing.dlq.file_path is %s, which is not under /var/spool/dfe/dlq, where the dead-letter volume mounts, so the files would go with the pod. Leave it unset beside dfe.hyperi.io/relay" $app .) -}}
+{{- end -}}
 {{- $claimed := eq (toString (dig "persistence" "enabled" false $path)) "true" -}}
-{{- $kafka := and (include "dfe-common.transportIsBus" .) (ne $mode "file_only") (ne (toString $dlq.kafka_enabled) "false") -}}
+{{- $toKafka := include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "mode") "default" "cascade" "match" "^(cascade|fan_out)$") $in) | empty -}}
+{{- $kafkaOn := include "dfe-extras.otherValue" (merge (dict "path" (list "routing" "dlq" "kafka_enabled") "default" true "match" "^true$") $in) | empty -}}
+{{- $kafka := and (not (empty (include "dfe-common.transportIsBus" .))) $toKafka $kafkaOn -}}
 {{- if not (or $kafka $claimed) -}}
 {{- fail (printf "%s: dead letters go to files alone and writablePaths.dlq is not on a claim, so they would go with the pod. %s" $app $fix) -}}
 {{- end -}}
 {{- if $claimed -}}
+{{- $size := dig "persistence" "size" "" $path | default "1Gi" -}}
+{{- if and (not $kafka) (not (dig "persistence" "existingClaim" "" $path)) (lt (include "dfe-extras.bytes" $size | int64) 2147483648) -}}
+{{- fail (printf "%s: writablePaths.dlq.persistence.size is %v, and files are the only dead-letter backend, so the claim must be 2Gi or more. %s" $app $size $fix) -}}
+{{- end -}}
 {{- $replicas := int (include "dfe-extras.mostReplicas" .) -}}
 {{- if gt $replicas 1 -}}
 {{- fail (printf "%s: dead letters are on a claim, which one replica owns, and it may run %d replicas. Leave replicaCount, keda.minReplicaCount and keda.maxReplicaCount at the 1 dfe.hyperi.io/relay sets with no Kafka, or run a profile with a Kafka" $app $replicas) -}}

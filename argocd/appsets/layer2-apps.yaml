@@ -114,6 +114,9 @@ spec:
               # The stack this revision certifies, reported by the engine when the deploy repo's pins name no base.
               - name: stackVersion
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
+              # A parameter beats every values file, so the annotation alone says so.
+              - name: relay.ready
+                value: '{{ index .metadata.annotations "dfe.hyperi.io/relay" | default "false" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
             # A string: the template is parsed as YAML before Go templating, so a conditional cannot be structured.
@@ -349,6 +352,8 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/clickhouse_default_ttl_days" | default "90" }}'
               - name: stackVersion
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
+              - name: relay.ready
+                value: '{{ index .metadata.annotations "dfe.hyperi.io/relay" | default "false" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
             values: |
@@ -547,7 +552,8 @@ spec:
         - group: apps
           kind: Deployment
           jsonPointers:
-            - /spec/replicas
+            # A relay's claim on slim or mesh takes one pod with KEDA off too, so Argo sets that count.
+            - '{{ if and (eq (index .metadata.annotations "dfe.hyperi.io/relay" | default "") "true") (has (index .metadata.annotations "dfe.hyperi.io/profile") (list "slim" "mesh")) (has .deploy.service (list "dfe-receiver" "dfe-loader")) }}/spec/relayClaimReplicas{{ else }}/spec/replicas{{ end }}'
         # dfe-engine writes bearer tokens and alert destinations into these Secrets, so a sync must not take them back.
         # The names are common.yaml's ingestBearer.secretName and alertDestinations.secretName, held equal by test_ingest_bearer_secret.py.
         - kind: Secret

@@ -1,6 +1,8 @@
 # Dead-letter topics
 
-On the `single` and `scale` tiers the apps in this table dead-letter to a Kafka topic dfe-engine creates. `slim` and `mesh` have no broker so the transforms write files there and the other four have no dead letters. The exception is a deployment [annotated for a relay](../../ingest-edge.md#remote-sites), where the receiver and loader write files on a claim.
+On the `single` and `scale` tiers the apps in this table dead-letter to a Kafka topic dfe-engine creates. `slim` and `mesh` have no broker. On those tiers the transforms write files and the other four have no dead letters.
+
+Two cases write files on a claim: the receiver and loader of a deployment [annotated for a relay](../../ingest-edge.md#remote-sites), and a receiver taking [Windows events](../../ingest-edge.md#windows-hosts).
 
 | App | Topic |
 |---|---|
@@ -22,6 +24,8 @@ dfe-transform-elastic writes its dead letters only to files, in `/var/spool/scal
 
 For the receiver, loader, archiver and fetcher Kafka is the one backend, because a file on a pod's own volume goes when the pod does. `cascade` would fall through to files, so only the relay annotation turns it on.
 
-An entry over the producer's `message.max.bytes`, counting its base64 payload a third larger than the record, fits no backend. It is dropped and counted on `messages_dropped_total`, reason `dlq_too_large` on the archiver.
+The receiver, loader and fetcher cut a long payload and mark the entry `truncated`. Kafka refuses an entry over the producer's `message.max.bytes`. It counts the entry's base64 payload a third larger than the record.
+
+Under a relay's `cascade` that entry goes to a file. Where Kafka is the one backend the entry is dropped and counted on `messages_dropped_total`, with reason `dlq_too_large` on the archiver.
 
 On Docker, dead-letter topics are opt-in per component, except on the single-node full deploy, which has the same topics as Kubernetes.
