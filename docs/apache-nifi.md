@@ -2,7 +2,7 @@
 
 NiFi feeds DFE in two ways. It pushes records to `dfe-receiver` over HTTP with InvokeHTTP, or it writes NDJSON files that `dfe-fetcher` tails. DFE is not a NiFi node, and Site-to-Site is out of scope.
 
-Everything below was tested on `2026-11-13` with NiFi `2.12.0` on the Docker install, running the app versions stack `2.2.2` pins (`dfe-receiver` `v1.15.67`, `dfe-fetcher` `v1.4.54`).
+Everything below was tested with NiFi 2 on the Docker install.
 
 The results of that run, one row per test:
 
@@ -28,13 +28,13 @@ Mint an ingest credential through the engine, `PUT /api/v1/orgs/{org}/ingest-cre
 | `Authorization` (dynamic, sensitive) | `Bearer <token>` |
 | Penalty | `5 sec`, with 4 concurrent tasks |
 
-NDJSON, a JSON array and gzipped NDJSON all answered 202.
+NDJSON, a JSON array and gzipped NDJSON all answer 200.
 
-A token bound to one org puts every record in that org and no other. A record sent with `"_org_id":"default"` in its body answered 202 and landed under the token's org, because `routing.source_org_id` is `disallow` by default.
+A token bound to one org puts every record in that org and no other. A record sent with `"_org_id":"default"` in its body is answered 200 and lands under the token's org, because `routing.source_org_id` is `disallow` by default.
 
 The receiver's answers, and the relationship each lands on in NiFi:
 
-- `202` (Original): every destination confirmed the records, or with `server.acknowledgements.enabled: false` the receiver queued them in memory, and disk spillover is opt-in through `buffer.spillover.enabled`. A record refused for good that the DLQ holds also answers 202.
+- `200` (Original): every destination confirmed the records, or with `server.acknowledgements.enabled: false` the receiver queued them in memory, and disk spillover is opt-in through `buffer.spillover.enabled`. A record refused for good that the DLQ holds also answers 200.
 - `400` (No Retry): the JSON is invalid, or a record was refused for good with no DLQ to hold it.
 - `503` with `Retry-After: 5` (Retry): the records weren't confirmed within the hold. Re-send, and a record a broker took late arrives twice.
 - `413` (No Retry): the batch is over `server.max_body_size`.

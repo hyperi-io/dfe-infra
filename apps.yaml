@@ -90,6 +90,10 @@
 #   the rest, so one app can declare both halves. Only on a hot_reload app: on
 #   any other every change is a restart already.
 #
+# reload_paths
+#   The parts of `restart_paths` the app takes from a reload all the same, each
+#   below one of its entries.
+#
 # shared_instance
 #   How a target that runs a fixed container set (docker) hosts a per_config app:
 #   ONE container serves every instance from one config file at the app's own
@@ -290,9 +294,7 @@ apps:
       - config.routing.dlq
       - config.file_sink
       - config.raw_capture
-      # Whole: the HTTP listener reads its IP filter, rate limit, auth mode, TLS
-      # and body limits once (src/server/http/mod.rs serve), and only the bearer
-      # tokens reload, so a token edit reports a restart it does not need.
+      # A listener reads its IP filter, rate limit, TLS and body limits once.
       - config.server
       - config.grpc
       - config.otlp
@@ -308,6 +310,15 @@ apps:
       - config.wec
       - config.scaling
       - config.config_reload_secs
+      - config.health
+    # Turning auth on or off on the grpc or otlp listener still takes a restart,
+    # which the engine works out from the two modes.
+    reload_paths:
+      - config.server.auth
+      - config.grpc.auth
+      - config.otlp.auth
+      - config.splunk_hec.auth
+      - config.prometheus_rw.auth
     consumes:
       config: config.yaml
     routing:
@@ -387,6 +398,24 @@ apps:
     hot_reload: true
     # HotReloadConfig::enabled defaults false (dfe-loader src/config/pipeline.rs).
     reload_setting: config.hot_reload.enabled
+    restart_paths:
+      - config.transport
+      - config.kafka
+      - config.grpc
+      - config.clickhouse
+      - config.payload.pipeline_mode
+      - config.metrics
+      - config.logging
+      - config.scaling
+      - config.hot_reload
+      - config.schema
+      - config.geoip
+      - config.computed_columns
+      - config.column_directives
+      - config.routing.dlq
+      - config.dlq_load
+      - config.field_mapping
+      - config.enrichment
     endpoints:
       push: {port: 6000}
     consumes:
@@ -529,16 +558,24 @@ apps:
       - config.sources
       - config.extractors.containers
       - config.ingest.enabled
-    # A per-source filter and the scheduler intervals are re-read in place. The
-    # rest of the stanza binds a connection, a topic or the concurrency
-    # semaphore, all established once at startup (its config.example.yaml).
     hot_reload: true
-    # A reload starts, stops and rebuilds sources (dfe-fetcher#286). The output,
-    # the container extractors and the ingest listener are built once at startup.
+    # A reload starts, stops and rebuilds sources, container extractors and the
+    # ingest listener, while everything listed here is built once at startup.
     restart_paths:
       - config.output
-      - config.extractors
-      - config.ingest
+      - config.kafka
+      - config.metrics
+      - config.instance_id
+      - config.cursor.directory
+      - config.scheduler.max_concurrent_fetches
+      - config.dlq
+      - config.memory
+      - config.config_reload_secs
+      - config.rest_client
+    reload_paths:
+      - config.output.routes
+      - config.output.topic_suffix
+      - config.kafka.topic_suffix
     consumes:
       config: fetcher.yaml
     # instance_id keys the cursor store, so it has to be stable per source: a
@@ -710,6 +747,16 @@ apps:
     endpoints:
       push: {port: 6000}
     hot_reload: true
+    restart_paths:
+      - config.source
+      - config.sink
+      - config.bridge
+      - config.pipeline.name
+      - config.vector
+      - config.metrics.address
+      - config.logging
+      - config.reload.poll_interval_secs
+      - config.dlq
     default_in: [docker-single]
     # Idle on the bus until it has topics, set directly or derived from dfe_source.
     idle_when:
