@@ -96,6 +96,8 @@ On a cluster with the PrometheusRule API the annotation adds two alerts. The `re
 
 `DfeRelaySiteNotStoring` fires when a site is still in contact but a record there has waited longer than `notStoring.afterSeconds`. The alert also needs nothing from the site to have been stored for that long.
 
+A site that sends by signed files has two alerts of its own on dfe-fetcher, set by its `signedFilesAlerts` values. `DfeSignedFilesSiteSilent` fires when no new list has come from the site, and `DfeSignedFilesMissing` when a file hasn't arrived whole.
+
 #### Reading a dead letter
 
 With a Kafka, look in the `dfe_receiver_dlq` and `dfe_loader_dlq` topics or the `dlq` table. While Kafka is down the receiver refuses a site's block, so the site keeps it. Files hold only what Kafka turns away. Read every pod's files (`dfe` is the default namespace):

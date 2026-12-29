@@ -123,6 +123,15 @@ extras:
       tlsCertificate:
         # The fetcher reads only ca.crt from its certificate's Secret so a renewed leaf never needs a restart.
         restartOnRenewal: false
+      # Alerts on sites whose records arrive as signed files. Neither fires where dfe-fetcher reads none.
+      signedFilesAlerts:
+        enabled: true               # false renders no rule
+        silent:
+          for: 5m                   # how long a site has had no new list, past dfe-fetcher's own limit for one
+          severity: warning
+        missing:
+          for: 5m                   # how long a file has been missing, past dfe-fetcher's own wait for one
+          severity: warning
     dfe-transform-vrl:
       project: dfe
       component: transform-vrl

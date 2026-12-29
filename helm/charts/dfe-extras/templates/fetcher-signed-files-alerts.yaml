@@ -1,0 +1,34 @@
+{{- define "dfe-extras.fetcher.signedFilesAlerts" -}}
+{{- $a := .Values.signedFilesAlerts }}
+{{- if and $a.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "dfe-common.fullname" . }}-signed-files
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: {{ include "dfe-common.fullname" . }}-signed-files
+      rules:
+        - alert: DfeSignedFilesSiteSilent
+          expr: max by (namespace, site) (signed_files_site_quiet) > 0
+          for: {{ $a.silent.for }}
+          labels:
+            severity: {{ $a.silent.severity }}
+          annotations:
+            summary: No new signed file list from remote site {{ "{{" }} $labels.site {{ "}}" }}.
+            description: >-
+              Check that the site's receiver is running and that its files still reach the folder dfe-fetcher reads.
+        - alert: DfeSignedFilesMissing
+          expr: max by (namespace, site) (signed_files_missing) > 0
+          for: {{ $a.missing.for }}
+          labels:
+            severity: {{ $a.missing.severity }}
+          annotations:
+            summary: Signed files from remote site {{ "{{" }} $labels.site {{ "}}" }} are missing.
+            description: >-
+              dfe-fetcher logs the missing numbers. Copy those files from the site again while it still keeps them.
+{{- end }}
+{{- end -}}
+{{- include "dfe-extras.render" (dict "root" . "charts" (list "dfe-fetcher") "body" "dfe-extras.fetcher.signedFilesAlerts") }}

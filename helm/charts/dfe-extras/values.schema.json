@@ -56,6 +56,51 @@
           }
         }
       }
+    },
+    "signedFilesAlerts": {
+      "type": "object",
+      "description": "Alerts on sites whose records arrive as signed files, a PrometheusRule for dfe-fetcher.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "false renders no rule."
+        },
+        "silent": {
+          "type": "object",
+          "description": "DfeSignedFilesSiteSilent: a site with no new list.",
+          "additionalProperties": false,
+          "properties": {
+            "for": {
+              "type": "string",
+              "pattern": "^[0-9]+[smhd]$",
+              "description": "How long that holds before it fires."
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The alert's severity label."
+            }
+          }
+        },
+        "missing": {
+          "type": "object",
+          "description": "DfeSignedFilesMissing: a file that hasn't arrived whole.",
+          "additionalProperties": false,
+          "properties": {
+            "for": {
+              "type": "string",
+              "pattern": "^[0-9]+[smhd]$",
+              "description": "How long that holds before it fires."
+            },
+            "severity": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The alert's severity label."
+            }
+          }
+        }
+      }
     }
   }
 }
