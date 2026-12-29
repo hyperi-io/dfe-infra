@@ -21070,7 +21070,7 @@ stacks:
       # renovate: datasource=github-releases depName=aws/karpenter-provider-aws
       karpenter: "1.14.5"
       # renovate: datasource=github-releases depName=awslabs/amazon-eks-ami
-      karpenter-al2023-ami: "v20261210"
+      karpenter-al2023-ami: "v20261216"
       # image: ghcr.io/documentdb/documentdb-operator
       documentdb-operator: "1.2.2"
 
