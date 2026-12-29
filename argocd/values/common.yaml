@@ -122,6 +122,10 @@ wec:
     certificate: 5987
   store: ""          # set by the cluster secret's dfe.hyperi.io/wec_store annotation, never here
 
+# Whether dfe-receiver and dfe-loader keep a remote site's dead letters. See docs/ingest-edge.md#remote-sites.
+relay:
+  ready: false  # set by the cluster secret's dfe.hyperi.io/relay annotation, never here
+
 # Secret dfe-engine writes hunt alert destinations into. See docs/deployment/values-shared.md#shared-facts.
 alertDestinations:
   secretName: dfe-alert-destinations

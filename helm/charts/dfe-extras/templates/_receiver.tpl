@@ -40,8 +40,8 @@ while its condition holds.
 {{- end }}
 {{- if eq (include "dfe-common.transport" .) "direct" }}
             {{- $config := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.configOverrides | default dict)) }}
-            {{- if eq (toString (dig "wec" "enabled" false $config)) "true" }}
-            # The receiver loads no Windows event listener with the DLQ off, so here it goes to files.
+            {{- if or (include "dfe-extras.relayReady" .) (eq (toString (dig "wec" "enabled" false $config)) "true") }}
+            # The receiver loads no Windows event listener and no relay with the DLQ off, so here it goes to files.
             - name: DFE_RECEIVER_DLQ_ENABLED
               value: "true"
             - name: DFE_RECEIVER_DLQ_MODE

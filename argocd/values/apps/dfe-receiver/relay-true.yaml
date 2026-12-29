@@ -1,0 +1,5 @@
+# Takes a relay. Kafka holds the dead letters, and a file the ones it turns away. See docs/ingest-edge.md#remote-sites.
+relay:
+  ready: true
+dlq:
+  mode: cascade

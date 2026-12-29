@@ -76,6 +76,9 @@ spec:
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               # wec-file.yaml, where the cluster secret's wec_store annotation is file.
               - '$infra/argocd/values/apps/{{ .deploy.service }}/wec-{{ index .metadata.annotations "dfe.hyperi.io/wec_store" }}.yaml'
+              # relay-true.yaml and relay-true-<profile>.yaml, where its relay annotation is true.
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               # The resolver's kafka.topicPartitions, below the deployer's files.
               - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               # The deployer's common.yaml, below the instance file, which has the last word.
@@ -318,6 +321,8 @@ spec:
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/wec-{{ index .metadata.annotations "dfe.hyperi.io/wec_store" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
