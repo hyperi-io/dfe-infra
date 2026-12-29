@@ -76,6 +76,9 @@ spec:
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               # wec-file.yaml, where the cluster secret's wec_store annotation is file.
               - '$infra/argocd/values/apps/{{ .deploy.service }}/wec-{{ index .metadata.annotations "dfe.hyperi.io/wec_store" }}.yaml'
+              # relay-true.yaml and relay-true-<profile>.yaml, where its relay annotation is true.
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               # The resolver's kafka.topicPartitions, below the deployer's files.
               - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               # The deployer's common.yaml, below the instance file, which has the last word.
@@ -111,6 +114,9 @@ spec:
               # The stack this revision certifies, reported by the engine when the deploy repo's pins name no base.
               - name: stackVersion
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
+              # A parameter beats every values file, so the annotation alone says so.
+              - name: relay.ready
+                value: '{{ index .metadata.annotations "dfe.hyperi.io/relay" | default "false" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
             # A string: the template is parsed as YAML before Go templating, so a conditional cannot be structured.
@@ -318,6 +324,8 @@ spec:
               - '$infra/argocd/values/apps/{{ .deploy.service }}/{{ index .metadata.annotations "dfe.hyperi.io/cloud" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/profile-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               - '$infra/argocd/values/apps/{{ .deploy.service }}/wec-{{ index .metadata.annotations "dfe.hyperi.io/wec_store" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}.yaml'
+              - '$infra/argocd/values/apps/{{ .deploy.service }}/relay-{{ index .metadata.annotations "dfe.hyperi.io/relay" }}-{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.yaml'
               - '$values/sizing/{{ index .metadata.annotations "dfe.hyperi.io/profile" }}.data-charts.values.yaml'
               - '$values/infra/common.yaml'
               - '$values/{{ .path.path }}/{{ .path.filename }}'
@@ -344,6 +352,8 @@ spec:
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/clickhouse_default_ttl_days" | default "90" }}'
               - name: stackVersion
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/stack_version" | default "" }}'
+              - name: relay.ready
+                value: '{{ index .metadata.annotations "dfe.hyperi.io/relay" | default "false" }}'
               - name: profile
                 value: '{{ index .metadata.annotations "dfe.hyperi.io/profile" }}'
             values: |
@@ -542,7 +552,8 @@ spec:
         - group: apps
           kind: Deployment
           jsonPointers:
-            - /spec/replicas
+            # A relay's claim on slim or mesh takes one pod with KEDA off too, so Argo sets that count.
+            - '{{ if and (eq (index .metadata.annotations "dfe.hyperi.io/relay" | default "") "true") (has (index .metadata.annotations "dfe.hyperi.io/profile") (list "slim" "mesh")) (has .deploy.service (list "dfe-receiver" "dfe-loader")) }}/spec/relayClaimReplicas{{ else }}/spec/replicas{{ end }}'
         # dfe-engine writes bearer tokens and alert destinations into these Secrets, so a sync must not take them back.
         # The names are common.yaml's ingestBearer.secretName and alertDestinations.secretName, held equal by test_ingest_bearer_secret.py.
         - kind: Secret

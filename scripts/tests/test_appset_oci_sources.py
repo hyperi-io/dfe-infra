@@ -102,14 +102,43 @@ def application(
     return w.application(REPO_ROOT, path or appset(appset_name), target, None, helm())
 
 
-@pytest.mark.parametrize("service", ["dfe-receiver", "dfe-engine"])
-def test_the_store_annotation_adds_that_store_s_layer(service: str) -> None:
-    facts = {"dfe.hyperi.io/wec_store": "file"}
-    app = application(service, APPS, facts=facts)
-    want = layers(service, APPS, "scale", "aws", "file")
+@pytest.mark.parametrize(
+    ("service", "profile", "facts", "added"),
+    [
+        ("dfe-receiver", "scale", {"store": "file"}, ["wec-file"]),
+        ("dfe-engine", "scale", {"store": "file"}, ["wec-file"]),
+        ("dfe-receiver", "scale", {"relay": "true"}, ["relay-true"]),
+        ("dfe-loader", "scale", {"relay": "true"}, ["relay-true"]),
+        ("dfe-engine", "scale", {"relay": "true"}, ["relay-true"]),
+        *(
+            (
+                service,
+                profile,
+                {"relay": "true"},
+                ["relay-true", f"relay-true-{profile}"],
+            )
+            for service in ("dfe-receiver", "dfe-loader")
+            for profile in ("slim", "mesh")
+        ),
+    ],
+)
+def test_an_annotation_adds_its_own_layers(
+    service: str, profile: str, facts: dict[str, str], added: list[str]
+) -> None:
+    keys = {"store": "dfe.hyperi.io/wec_store", "relay": "dfe.hyperi.io/relay"}
+    annotations = {keys[name]: value for name, value in facts.items()}
+    app = application(service, APPS, profile=profile, facts=annotations)
+    want = layers(service, APPS, profile, "aws", **facts)
     for source in helm_sources(app):
         assert source["helm"]["valueFiles"] == want
-    assert (REPO_ROOT / f"argocd/values/apps/{service}/wec-file.yaml").is_file()
+    found = [
+        Path(layer).stem
+        for layer in want
+        if f"/{service}/" in layer
+        and Path(layer).name.startswith(("wec-", "relay-"))
+        and (REPO_ROOT / layer.removeprefix("$infra/")).is_file()
+    ]
+    assert found == added
 
 
 def flavour(cloud: str) -> str:
@@ -118,7 +147,12 @@ def flavour(cloud: str) -> str:
 
 
 def layers(
-    service: str, appset_name: str, profile: str, cloud: str, store: str = ""
+    service: str,
+    appset_name: str,
+    profile: str,
+    cloud: str,
+    store: str = "",
+    relay: str = "",
 ) -> list[str]:
     """The value files both helm sources read, in order, once rendered."""
     stack = ["$infra/argocd/values/common.yaml", f"$infra/argocd/values/{cloud}.yaml"]
@@ -138,6 +172,9 @@ def layers(
             else [
                 # wec-file.yaml where the cluster secret names that store, and no file otherwise.
                 f"{apps}/{service}/wec-{store}.yaml",
+                # The relay overlays where the cluster secret's annotation is true.
+                f"{apps}/{service}/relay-{relay}.yaml",
+                f"{apps}/{service}/relay-{relay}-{profile}.yaml",
                 f"$values/sizing/{profile}.data-charts.values.yaml",
             ]
         ),
@@ -238,7 +275,7 @@ def test_both_helm_sources_read_the_value_layers_in_order(
 ) -> None:
     app = application(service, appset_name, profile=profile, cloud=cloud)
     want = layers(service, appset_name, profile, cloud)
-    assert len(want) == (10 if appset_name == EDGE else 11)
+    assert len(want) == (10 if appset_name == EDGE else 13)
     for source in helm_sources(app):
         assert source["helm"]["valueFiles"] == want
         assert source["helm"]["ignoreMissingValueFiles"] is True

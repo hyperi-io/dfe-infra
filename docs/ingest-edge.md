@@ -65,6 +65,47 @@ With a Kafka each host's place in its logs is kept in the topic `dfe_receiver_we
 
 That annotation is the one place to name the store. The engine writes it into the receiver's config, so the render fails while the two differ. It also fails when the file store has more than one possible replica or no claim, when a Kafka store has no Kafka, and when the listeners are on with no port or with the dead-letter queue off.
 
+### Remote sites
+
+Annotate the cluster secret `dfe.hyperi.io/relay: "true"` before a remote site relays its records to this receiver. A render whose receiver config binds a relay fails without it.
+
+Before you create a site's credential, check that the `dfe-engine`, `dfe-receiver` and `dfe-loader` Applications are all Synced and Healthy. Delete every site's credential before you remove the annotation.
+
+The annotation adds the `relay-true` overlays. These set where dfe-receiver and dfe-loader keep a dead letter (a record accepted but not delivered).
+
+| Profile | Dead letters | Replicas |
+|---|---|---|
+| With a Kafka (`single`, `scale`) | Kafka first, then a file on the pod's own disk for what Kafka turns away | As before |
+| With no Kafka (`slim`, `mesh`) | A file on a 2 GiB claim for each app | One of each |
+
+With no Kafka the annotation takes the receiver and the loader to one replica each, on `mesh` too. Each rollout stops the old pod first. For high availability, use a profile with a Kafka.
+
+Argo CD never prunes the claims. Delete them once you have what you need.
+
+With the annotation, the render also fails where:
+
+- a receiver listener, or the loader's input, has `acknowledgements.enabled` off
+- `routing.dlq.file_path` is outside `/var/spool/dfe/dlq`
+- files are the only dead-letter backend and the claim is under 2 GiB
+
+The render can't see what an `extraEnvFrom` source sets or how big an `existingClaim` is, so check both. The render allows `batch_processing.parse_error_action: skip` on the loader, which drops an unparsable record with no dead letter.
+
+#### Reading a dead letter
+
+With a Kafka, look in the `dfe_receiver_dlq` and `dfe_loader_dlq` topics or the `dlq` table. While Kafka is down the receiver refuses a site's block, so the site keeps it. Files hold only what Kafka turns away. Read every pod's files (`dfe` is the default namespace):
+
+```bash
+for pod in $(kubectl -n dfe get pods -l app.kubernetes.io/name=dfe-receiver -o name); do
+  echo "$pod"
+  kubectl -n dfe exec "$pod" -- ls /var/spool/dfe/dlq/receiver
+  kubectl -n dfe exec "$pod" -- cat /var/spool/dfe/dlq/receiver/dlq.ndjson
+done
+```
+
+For the loader, replace `receiver` with `loader`. Copy out what you need. Rotated files beside `dlq.ndjson` are deleted in time, and a pod's own disk goes when the pod is replaced.
+
+Each line is a JSON object: `reason`, `destination` where set, and the record under `_json` or `_raw` (base64 where `_raw_encoding` says so).
+
 ## Refused rather than ignored
 
 - `exposure.mode` is retired: `public` is `door: loadbalancer`, `internal` is `door: gateway`, `vpn` is `door: tunnel`. A render that still sets it fails and names the replacement.

@@ -12,4 +12,6 @@ writablePaths:
   dlq:
     persistence:
       enabled: true
+      # One size with the relay overlays, so neither annotation resizes the claim.
+      size: 2Gi
       annotations: {argocd.argoproj.io/sync-options: Prune=false}

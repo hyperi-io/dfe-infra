@@ -1,0 +1,14 @@
+# With no Kafka the dead letters are files on a claim, which one replica owns. See docs/ingest-edge.md#remote-sites.
+replicaCount: 1
+keda:
+  minReplicaCount: 1
+  maxReplicaCount: 1
+# A second pod on another node would wait for the claim for ever.
+strategy:
+  type: Recreate
+writablePaths:
+  dlq:
+    persistence:
+      enabled: true
+      size: 2Gi
+      annotations: {argocd.argoproj.io/sync-options: Prune=false}

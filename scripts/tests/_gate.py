@@ -113,6 +113,14 @@ SCENARIOS: dict[str, dict] = {
         "cloud": "aws",
     },
     "no-domain": {"facts": {"domain": ""}, "infra": None},
+    # A deployment taking a relay with no Kafka, so the dead letters go on claims.
+    "relay": {
+        "facts": {"annotations": {"dfe.hyperi.io/relay": "true"}},
+        "infra": None,
+        "components": ("dfe-receiver", "dfe-loader"),
+        "profile": "slim",
+        "cloud": "local",
+    },
     "prometheus": {"facts": {}, "infra": {"telemetry": {"mode": "prometheus"}}},
     # A ClickHouse CA the deployment supplies as a ConfigMap rather than a Secret.
     "clickhouse-ca-configmap": {

@@ -1,0 +1,3 @@
+# Tells the engine the receiver and the loader can take a relay's records. See docs/ingest-edge.md#remote-sites.
+relay:
+  ready: true

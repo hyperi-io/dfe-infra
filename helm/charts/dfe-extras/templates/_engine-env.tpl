@@ -325,6 +325,11 @@ thin chart's env.
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- if include "dfe-extras.relayReady" . }}
+            # Unset, the receiver or the loader could lose a remote site's record.
+            - name: DFE_ENGINE_INGEST_RELAY_READY
+              value: "true"
+            {{- end }}
             - name: DFE_ENGINE_DEPLOYMENT_NAMESPACE
               valueFrom:
                 fieldRef:

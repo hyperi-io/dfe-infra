@@ -61,7 +61,7 @@ ClickHouse TLS setup the loader cannot dial.
             - name: DFE_LOADER_GRPC__LISTEN
               value: {{ printf "0.0.0.0:%v" .Values.service.grpcPort | quote }}
             - name: DFE_LOADER_DLQ_MODE
-              value: "disabled"
+              value: {{ ternary "file_only" "disabled" (eq (include "dfe-extras.relayReady" .) "true") | quote }}
 {{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "grpc") }}
 {{- $mount := include "dfe-extras.tlsMountPath" . }}
             # scalo's server tls section for the Push listener, on the <fullname>-tls cert.
