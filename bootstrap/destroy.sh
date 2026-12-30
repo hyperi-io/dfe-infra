@@ -33,6 +33,8 @@ if [[ "${DFE_DELETE_TUNNEL:-false}" == "true" ]]; then
 fi
 # What bootstrap.sh names the registry pull secret it writes for a private mirror.
 PULL_SECRET=ghcr-pull-secret
+# The tunnel's copy of the in-cluster CA, which the next install would trust in place of its own new root.
+TUNNEL_CERTIFICATE=dfe-culvert-tls
 # The labels the DocumentDB operator puts on each volume of HyperDX's store, which
 # helm/charts/documentdb names dfe-documentdb in the cnpg namespace.
 DOCUMENTDB_VOLUMES="documentdb.io/cluster=dfe-documentdb,documentdb.io/namespace=cnpg"
@@ -278,11 +280,11 @@ name_tunnel_disk() {
 }
 
 # Without DFE_DELETE_TUNNEL the namespace goes only when nothing in it could be the tunnel's: its
-# PKI is a claim or, on external PKI, a Secret. The registry credential goes either way.
+# PKI is a claim or, on external PKI, a Secret. The registry credential and the in-cluster certificate go either way.
 settle_tunnel_namespace() {
-    local held found
+    local held found secret
     if [[ "${DRY_RUN}" == "true" ]]; then
-        echo "[DRY-RUN] kubectl -n ${TUNNEL_NAMESPACE} delete secret ${PULL_SECRET}, and the namespace once it holds no claim, Secret or workload"
+        echo "[DRY-RUN] kubectl -n ${TUNNEL_NAMESPACE} delete secret ${PULL_SECRET} ${TUNNEL_CERTIFICATE}, and the namespace once it holds no claim, Secret or workload"
         return 0
     fi
     if ! found="$(kubectl get ns "${TUNNEL_NAMESPACE}" --ignore-not-found -o name 2>/dev/null)"; then
@@ -290,10 +292,14 @@ settle_tunnel_namespace() {
         return 0
     fi
     [[ -n "${found}" ]] || return 0
-    if ! kubectl -n "${TUNNEL_NAMESPACE}" delete secret "${PULL_SECRET}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" >/dev/null 2>&1; then
-        echo "  WARN: could not delete the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
-        left_behind 3 "the registry pull secret ${TUNNEL_NAMESPACE}/${PULL_SECRET}"
-    fi
+    # First, or a running cert-manager writes the Secret again. It fails where the CRD is absent, and nothing would write it then.
+    kubectl -n "${TUNNEL_NAMESPACE}" delete certificates.cert-manager.io "${TUNNEL_CERTIFICATE}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" >/dev/null 2>&1 || true
+    for secret in "${PULL_SECRET}" "${TUNNEL_CERTIFICATE}"; do
+        if ! kubectl -n "${TUNNEL_NAMESPACE}" delete secret "${secret}" --ignore-not-found --timeout="${DELETE_TIMEOUT}" >/dev/null 2>&1; then
+            echo "  WARN: could not delete the secret ${TUNNEL_NAMESPACE}/${secret}"
+            left_behind 3 "the secret ${TUNNEL_NAMESPACE}/${secret}"
+        fi
+    done
     if ! held="$(kubectl -n "${TUNNEL_NAMESPACE}" get persistentvolumeclaims,secrets,deployments,statefulsets,daemonsets -o name 2>/dev/null)"; then
         held="contents that could not be listed"
         left_behind 3 "namespace ${TUNNEL_NAMESPACE}, whose contents could not be listed"

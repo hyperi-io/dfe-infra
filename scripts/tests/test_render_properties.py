@@ -247,6 +247,15 @@ def test_a_reference_nothing_provides_fails() -> None:
     ]
 
 
+def test_a_certificate_provides_the_secret_it_writes() -> None:
+    docs = golden(ENGINE, "slim", "local")
+    unissued = [d for d in docs if d["kind"] != "Certificate"]
+    assert unresolved_refs(unissued, _elsewhere("default")) == [
+        "Deployment/dfe-hunt-runner volume otlp-ca -> Secret dfe-engine-tls",
+        "Deployment/dfe-keda-shim volume otlp-ca -> Secret dfe-engine-tls",
+    ]
+
+
 def test_an_optional_reference_resolves() -> None:
     docs = golden("dfe-hyperdx", "scale", "local")
     _main(docs)["env"].append(

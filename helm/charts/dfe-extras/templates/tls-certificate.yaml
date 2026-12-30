@@ -4,14 +4,19 @@
 {{- end -}}
 {{- end -}}
 {{- define "dfe-extras.tls.engine" -}}
-{{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles and the hyperdx hop for its API calls. */ -}}
-{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) (include "dfe-extras.pushTls" .) -}}
+{{- /* The grpc hop needs the engine's copy of the CA for the endpoints it compiles and the hyperdx hop for its API calls, and the otlp hop for its exporters. */ -}}
+{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) (include "dfe-extras.pushTls" .) (include "dfe-extras.otlpTls" .) -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
 {{- define "dfe-extras.tls.ui" -}}
-{{- /* dfe-ui serves nothing over TLS: the cert's ca.crt is what it trusts the engine's https API with. */ -}}
-{{- if include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine") -}}
+{{- /* dfe-ui serves nothing over TLS: the cert's ca.crt is what it trusts the engine's https API and the collector with. */ -}}
+{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-extras.otlpTls" .) -}}
+{{- include "dfe-extras.tlsCertificate" . -}}
+{{- end -}}
+{{- end -}}
+{{- define "dfe-extras.tls.culvert" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
 {{- include "dfe-extras.tlsCertificate" . -}}
 {{- end -}}
 {{- end -}}
@@ -32,3 +37,4 @@
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.engine" "charts" (list "dfe-engine")) }}
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.hyperdx" "charts" (list "dfe-hyperdx")) }}
 {{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.ui" "charts" (list "dfe-ui")) }}
+{{- include "dfe-extras.render" (dict "root" . "body" "dfe-extras.tls.culvert" "charts" (list "culvert")) }}

@@ -32,6 +32,6 @@ Kafka's SASL user is `dfe-kafka-user`, and the kafka chart has to project its Se
 
 `platformComponents` finds the operators by Service endpoint and not by pod annotation. controller-runtime serves HTTPS on a port named `https` and the port number carries no scheme so the port name picks between two jobs. The HTTPS job sends the collector's ServiceAccount token and skips verifying the serving certificate because the operator's own cert-manager Issuer signs it. The HTTP job sends no token. Both stay inside `operatorNamespaces`.
 
-KEDA needs no receiver. The operator pushes its own metrics over OTLP to the gateway, enabled in `argocd/appsets/layer1-addons.yaml`.
+KEDA isn't scraped. The operator pushes its own metrics over OTLP to a gateway port of its own, 4321, enabled in `argocd/appsets/layer1-addons.yaml`.
 
 If a service pushes the same metrics over OTLP with the pod as `service.instance.id` and is also scraped, its rows land in the `otel_metrics_*` tables twice. A sum then counts it twice. `dfeServices.pushedCharts` is an anchored regex over the pods' `helm.sh/chart` label (`<chart>-<version>`) and drops those pods from the scrape. A chart belongs there only once its image pushes with replica identity, because before that the push merges every replica into one series. Empty drops nothing.

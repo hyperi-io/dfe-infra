@@ -124,6 +124,9 @@ thin chart's env.
             - name: DFE_ENGINE_API_TLS_PROFILE
               value: {{ include "dfe-extras.tlsProfile" . | quote }}
             {{- end }}
+            {{- with include "dfe-extras.otlpCaEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.stackVersion }}
             # From the cluster secret's stack_version annotation. GET /api/v1/system/version prefers the deploy repo's pins.yaml
             # and falls back to this.

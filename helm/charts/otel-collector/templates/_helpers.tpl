@@ -124,6 +124,31 @@ one. See docs/clickhouse-identity.md.
 {{- end -}}
 
 {{/*
+otel-collector.kedaPort -- the gateway's plain OTLP/HTTP port for KEDA's metrics, which argocd/appsets/layer1-addons.yaml names too.
+KEDA installs before the internal CA exists and sends scaler figures and no records.
+*/}}
+{{- define "otel-collector.kedaPort" -}}
+4321
+{{- end -}}
+
+{{/*
+otel-collector.validateKedaPort -- fail the render when another of the gateway's ports is KEDA's.
+*/}}
+{{- define "otel-collector.validateKedaPort" -}}
+{{- $keda := include "otel-collector.kedaPort" . -}}
+{{- $service := .Values.gateway.service -}}
+{{- $ports := dict "gateway.service.grpcPort" $service.grpcPort "gateway.service.httpPort" $service.httpPort "gateway.service.prometheusPort" $service.prometheusPort "healthCheckPort" .Values.healthCheckPort -}}
+{{- if .Values.otel.ingress.enabled -}}
+{{- $_ := set $ports "otel.ingress.port" .Values.otel.ingress.port -}}
+{{- end -}}
+{{- range $key, $port := $ports -}}
+{{- if eq (toString (int $port)) $keda -}}
+{{- fail (printf "otel-collector: %s is %s, the port the gateway keeps for KEDA's metrics (otel-collector.kedaPort), so choose another" $key $keda) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 otel-collector.validateIngress -- the otel.ingress render guards. The messages
 match the gateway chart's (helm/edge/gateway _routes.tpl) word for word.
 */}}
@@ -267,7 +292,7 @@ that names a source it cannot read fails the render.
 {{- end -}}
 
 {{/*
-otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS.
+otel-collector.otlpTls -- "true" when the gateway serves OTLP over TLS, on 4317 and 4318.
 */}}
 {{- define "otel-collector.otlpTls" -}}
 {{- include "dfe-common.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
@@ -283,7 +308,7 @@ otel-collector.hyperdxTls -- "true" when the dfe-services job scrapes dfe-hyperd
 {{- end }}
 
 {{/*
-otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve 4317, or for the CA it scrapes with.
+otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve OTLP, or for the CA it scrapes with.
 */}}
 {{- define "otel-collector.gatewayTls" -}}
 {{- if or (include "otel-collector.otlpTls" .) (include "otel-collector.hyperdxTls" .) -}}true{{- end -}}
@@ -294,6 +319,18 @@ otel-collector.otlpTlsDir -- where the gateway mounts its certificate, and each 
 */}}
 {{- define "otel-collector.otlpTlsDir" -}}
 /etc/otel-tls
+{{- end }}
+
+{{/*
+otel-collector.gatewayServerTls -- the tls block of each in-cluster OTLP receiver, 4317 and 4318.
+*/}}
+{{- define "otel-collector.gatewayServerTls" -}}
+tls:
+  cert_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.crt
+  key_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.key
+  min_version: "1.3"
+  # A renewed certificate is served without a restart.
+  reload_interval: 5m
 {{- end }}
 
 {{/*

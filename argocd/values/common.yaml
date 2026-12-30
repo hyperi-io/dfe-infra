@@ -220,7 +220,7 @@ inClusterTls:
     kind: ClusterIssuer
   # Each hop turns on once both its ends speak TLS. grpc is the Push listeners on the direct transport and every sender that dials them.
   grpc: true
-  # The collector's OTLP/gRPC port, 4317. Its HTTP port, 4318, stays plain.
+  # The collector's OTLP ports, 4317 (gRPC) and 4318 (HTTP).
   otlp: true
   engine: true
   # dfe-hyperdx's app and API. Turning it off needs its three probe schemes set to HTTP too, or the render fails.

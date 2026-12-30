@@ -31,7 +31,7 @@ In the default mode the collector gateway writes ClickHouse's otel tables itself
 
 An empty `hyperdxEndpoint` derives `{project}-otel-collector-gateway` in `telemetry.collectorNamespace` (`otel` unless set) on 4317 and the network policies admit the collector from that namespace. An empty `receiverEndpoint` derives the receiver's OTLP/gRPC listener, which it binds while `config.otlp.enabled` is true.
 
-`apps/_common.yaml` resolves the endpoint. `otel.endpoint` overrides the resolved endpoint and needs a scheme (`https://host:4317`), because it is exported as written. dfe-engine, culvert, dfe-ui and dfe-hyperdx export over HTTP so set theirs in each app's own values file, on the HTTP port. The stack's collector serves that port in plaintext so its scheme is `http://`.
+`apps/_common.yaml` resolves the endpoint. `otel.endpoint` overrides the resolved endpoint and needs a scheme (`https://host:4317`), because it is exported as written. dfe-engine, culvert, dfe-ui and dfe-hyperdx export over HTTP so set theirs in each app's own values file, on the HTTP port. An endpoint that names the stack's own collector gets the in-cluster CA and has to be `https://`, or the render fails. That collector serves plain HTTP only where `inClusterTls.enabled` or `inClusterTls.otlp` is off, or there is no CA to sign with. Any other endpoint is verified against the system's roots.
 
 `otel.ingress` is OTLP ingest from outside the cluster on `otel.{domain}`. It is off by default, and a deployment turns it on in `infra/common.yaml`. The gateway renders the route and the collector the bearer-token receiver behind it. There is no unauthenticated mode: with `auth.remoteKey` empty both charts fail to render.
 
