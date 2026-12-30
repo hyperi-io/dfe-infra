@@ -529,17 +529,22 @@ a_kept_tunnel() {
     [[ "${output}" == *"=== Teardown complete ==="* ]]
 }
 
-@test "a culvert namespace holding only the pull secret goes with it" {
+@test "a culvert namespace holding only the pull secret and the in-cluster certificate goes with them" {
     touch "${STUB_DIR}/tunnel"
     run bash "${DESTROY}" --force
     [ "$status" -eq 0 ]
-    local log_text secret ns
+    local log_text secret ns certificate tls
     log_text="$(log)"
     secret="$(line_of '-n culvert delete secret ghcr-pull-secret' "${log_text}")"
+    certificate="$(line_of '-n culvert delete certificates.cert-manager.io dfe-culvert-tls' "${log_text}")"
+    tls="$(line_of '-n culvert delete secret dfe-culvert-tls' "${log_text}")"
     ns="$(line_of 'delete ns culvert --ignore-not-found --timeout=120s' "${log_text}")"
     [ -n "${secret}" ]
     [ -n "${ns}" ]
     [ "${secret}" -lt "${ns}" ]
+    [ -n "${certificate}" ]
+    [ "${certificate}" -lt "${tls}" ]
+    [ "${tls}" -lt "${ns}" ]
     [[ "${output}" != *"culvert left in place"* ]]
 }
 
