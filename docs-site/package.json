@@ -58,7 +58,7 @@
     },
     "cross-spawn": "7.1.2",
     "docusaurus-plugin-llms": {
-      "minimatch": "11.0.19",
+      "minimatch": "11.0.25",
       "yaml": "2.9.1"
     },
     "katex": "0.19.1"
