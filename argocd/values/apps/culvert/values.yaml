@@ -33,9 +33,9 @@ otel:
   protocol: http/protobuf
 
 extraEnv:
-  CULVERT_OTEL_ENABLED: '{{ ternary "true" "false" (not (empty ((.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpEndpointTemplate .)))) }}'
+  CULVERT_OTEL_ENABLED: '{{ ternary "true" "false" (not (empty (tpl .Values.telemetry.otlpNamedTemplate . | default (tpl .Values.telemetry.otlpEndpointTemplate .)))) }}'
   # The collector's HTTP port, unless otel.endpoint names another.
-  CULVERT_OTEL_ENDPOINT: '{{ (.Values.otel | default dict).endpoint | default (tpl .Values.telemetry.otlpHttpEndpointTemplate .) }}'
+  CULVERT_OTEL_ENDPOINT: '{{ tpl .Values.telemetry.otlpNamedTemplate . | default (tpl .Values.telemetry.otlpHttpEndpointTemplate .) }}'
   CULVERT_OTEL_PROTOCOL: http/protobuf
   # scalo reads these over culvert's own and _common.yaml's is the gRPC port.
   OTEL_EXPORTER_OTLP_ENDPOINT: '{{ tpl .Values.telemetry.otlpHttpEndpointTemplate . }}'
@@ -84,7 +84,7 @@ extraVolumes:
       secretName: '{{ .Values.pki.existingSecret | default "dfe-culvert-pki" }}'
       defaultMode: 256
       optional: true
-  # The collector's CA. Optional: dfe-extras issues it only where inClusterTls.otlp is on.
+  # The collector's CA. Optional: dfe-extras issues it only where inClusterTls.otlp is on, and the exporter reads the file at each connection.
   - name: dfe-tls
     secret:
       secretName: '{{ include "scalo-service.fullname" . }}-tls'

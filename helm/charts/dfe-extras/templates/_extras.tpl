@@ -90,21 +90,23 @@ kafka.securityProtocol, which a managed broker (kafka.mode external) always take
 {{- end }}
 
 {{/*
-dfe-extras.otelEndpoint -- the OTLP/HTTP endpoint a DFE-only workload exports to, the
-one its component's thin chart exports to: otel.endpoint as written, else
-apps/_common.yaml's telemetry.otlpHttpEndpointTemplate. Empty means export nothing.
+dfe-extras.otlpNamed -- the OTLP endpoint the component's own values name, by apps/_common.yaml's telemetry.otlpNamedTemplate.
 */}}
-{{- define "dfe-extras.otelEndpoint" -}}
-{{- $override := toString (dig "endpoint" "" (.Values.otel | default dict)) -}}
-{{- if $override -}}
-{{- $override -}}
-{{- else -}}
-{{- tpl (toString (dig "otlpHttpEndpointTemplate" "" (.Values.telemetry | default dict))) . -}}
-{{- end -}}
+{{- define "dfe-extras.otlpNamed" -}}
+{{- tpl (toString (dig "otlpNamedTemplate" "" (.Values.telemetry | default dict))) . -}}
 {{- end -}}
 
 {{/*
-dfe-extras.otlpTls -- "true" where the collector DFE deploys serves OTLP over TLS, by apps/_common.yaml's telemetry.otlpTlsTemplate.
+dfe-extras.otelEndpoint -- the OTLP/HTTP endpoint a DFE-only workload exports to, the
+one its component's thin chart exports to: dfe-extras.otlpNamed as written, else
+apps/_common.yaml's telemetry.otlpHttpEndpointTemplate. Empty means export nothing.
+*/}}
+{{- define "dfe-extras.otelEndpoint" -}}
+{{- include "dfe-extras.otlpNamed" . | default (tpl (toString (dig "otlpHttpEndpointTemplate" "" (.Values.telemetry | default dict))) .) -}}
+{{- end -}}
+
+{{/*
+dfe-extras.otlpTls -- "true" where the component exports to the collector DFE deploys over TLS, by apps/_common.yaml's telemetry.otlpTlsTemplate.
 */}}
 {{- define "dfe-extras.otlpTls" -}}
 {{- tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}

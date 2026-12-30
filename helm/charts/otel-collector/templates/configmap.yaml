@@ -33,7 +33,7 @@ data:
       otlp/keda:
         protocols:
           http:
-            endpoint: 0.0.0.0:{{ .Values.gateway.service.kedaPort }}
+            endpoint: 0.0.0.0:{{ include "otel-collector.kedaPort" . }}
       {{- if .Values.otel.ingress.enabled }}
       # OTLP/HTTP from outside the cluster, through the gateway's otel route. A
       # request without the bearer token is refused before any pipeline sees it.

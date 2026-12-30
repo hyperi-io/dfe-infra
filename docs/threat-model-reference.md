@@ -124,7 +124,7 @@ gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the Da
 
 HTTP on 4318 serves the same certificate. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx and culvert send there and verify it.
 
-KEDA sends plain HTTP to 4321, which takes metrics and answers 404 to anything else. `dfe-otel-collector-gateway` (`helm/charts/otel-collector`) is the NetworkPolicy that admits KEDA's namespace alone to it, and every other port the gateway serves from anywhere. No value turns the policy off. Where the CNI doesn't enforce NetworkPolicy, 4321 is open to every pod in the cluster.
+KEDA sends plain HTTP to 4321, which takes metrics and answers 404 to anything else. `dfe-otel-collector-gateway` (`helm/charts/otel-collector`) is the NetworkPolicy that admits KEDA's namespace alone to it, and every other port the gateway serves from anywhere. No value turns the policy off, but naming the collector's namespace in network-policies' `dataNamespaces` opens every port in it, 4321 too, to the app, data, operator and gateway namespaces. Where the CNI doesn't enforce NetworkPolicy, 4321 is open to every pod in the cluster.
 
 ### OTel collector to the kubelet
 

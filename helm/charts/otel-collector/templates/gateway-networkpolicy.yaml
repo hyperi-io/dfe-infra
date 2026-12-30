@@ -30,5 +30,5 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ required "kedaNamespace is empty -- name the namespace KEDA runs in" .Values.kedaNamespace }}
       ports:
-        - port: {{ .Values.gateway.service.kedaPort }}
+        - port: {{ include "otel-collector.kedaPort" . }}
           protocol: TCP

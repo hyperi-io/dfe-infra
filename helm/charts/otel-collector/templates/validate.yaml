@@ -1,5 +1,6 @@
 {{/* Renders nothing. It exists so the render guards run on every render. */}}
 {{- include "otel-collector.validateIngress" . -}}
+{{- include "otel-collector.validateKedaPort" . -}}
 {{- include "otel-collector.validatePriorityClass" . -}}
 
 {{- include "otel-collector.validateProviderLogs" . -}}

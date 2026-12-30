@@ -74,7 +74,16 @@ kubectl -n dfe rollout status deploy/dfe-loader
 
 Restart dfe-engine once and wait for it. At startup it takes a lock while it applies the ClickHouse schema. A pod killed partway through leaves that lock behind and the next pod isn't Ready until it expires, up to 6 minutes later.
 
-A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it. A renewed certificate restarts dfe-engine this way so the console and API are away until the new pod is Ready and the data path keeps running. dfe-fetcher is the exception: a restart can lose its place in a source so Reloader leaves it alone when its certificate changes. If you replace the internal CA's root, restart dfe-fetcher by hand, or its telemetry stops arriving.
+A changed secret doesn't need a restart by hand. Reloader restarts the apps that read it. A renewed certificate restarts dfe-engine this way so the console and API are away until the new pod is Ready and the data path keeps running. dfe-fetcher is the exception: a restart can lose its place in a source so Reloader leaves it alone when its certificate changes.
+
+If you replace the internal CA's root, wait for cert-manager to reissue the certificates, then restart the pods that read the CA once and that Reloader doesn't cover. They are dfe-fetcher, the hunt runner, the keda shim and everything the collector runs:
+
+```bash
+kubectl -n dfe rollout restart deploy/dfe-fetcher deploy/dfe-hunt-runner deploy/dfe-keda-shim
+kubectl -n otel rollout restart deploy,ds
+```
+
+Leave culvert running. Reloader skips it too, but it reads the CA again at each connection and a restart drops every tunnel.
 
 ## Read the logs
 

@@ -28,7 +28,12 @@ telemetry:
     {{- $ep = printf "%s://%s" (ternary "https" "http" ((.Values.otel | default dict).tls | default false)) $ep -}}
     {{- end -}}
     {{- $ep -}}
-  # That endpoint for an OTLP/HTTP exporter, on 4318, where the collector DFE deploys takes TLS by otlpTlsTemplate and never by otel.tls.
+  # The endpoint the app's own values name: otel.endpoint, else an extraEnv entry that replaces the template below. Empty means neither.
+  otlpNamedTemplate: |-
+    {{- $env := dig "OTEL_EXPORTER_OTLP_ENDPOINT" "" (.Values.extraEnv | default dict) -}}
+    {{- if or (not (kindIs "string" $env)) (contains "{{" (toString $env)) -}}{{- $env = "" -}}{{- end -}}
+    {{- dig "endpoint" "" (.Values.otel | default dict) | default $env -}}
+  # The resolved endpoint for an OTLP/HTTP exporter, on 4318, where the collector DFE deploys takes TLS by otlpTlsTemplate and never by otel.tls.
   otlpHttpEndpointTemplate: |-
     {{- $t := .Values.telemetry | default dict -}}
     {{- $ep := regexReplaceAll ":4317$" (tpl .Values.telemetry.otlpEndpointTemplate .) ":4318" -}}
@@ -39,12 +44,14 @@ telemetry:
     {{- $ep = replace "http://" "https://" $ep -}}
     {{- end -}}
     {{- $ep -}}
-  # "true" where the collector DFE deploys serves TLS on 4317 and 4318, by dfe-common.inClusterTls's rule. An endpoint a deployment names is left alone.
+  # "true" where the app's endpoint names the collector DFE deploys, whichever value holds it, and that collector serves TLS by dfe-common.inClusterTls's rule.
   otlpTlsTemplate: |-
     {{- $t := .Values.telemetry | default dict -}}
     {{- $tls := .Values.inClusterTls | default dict -}}
     {{- $ca := or (dig "issuerRef" "name" "" $tls) (eq (toString (dig "tls" "internalCA" "present" false (.Values.clickhouse | default dict))) "true") -}}
-    {{- $ours := and (eq ($t.mode | default "hyperdx") "hyperdx") (not $t.hyperdxEndpoint) (not (dig "endpoint" "" (.Values.otel | default dict))) -}}
+    {{- $ep := tpl .Values.telemetry.otlpNamedTemplate . | default (tpl .Values.telemetry.otlpEndpointTemplate .) -}}
+    {{- $host := printf "%s-otel-collector-gateway\\.%s(\\.svc(\\.cluster\\.local)?)?" .Values.global.project ($t.collectorNamespace | default "otel") -}}
+    {{- $ours := regexMatch (printf "^(https?://)?%s([:/]|$)" $host) (lower $ep) -}}
     {{- if and $ours $ca (eq (toString $tls.enabled) "true") (eq (toString $tls.otlp) "true") -}}true{{- end -}}
 
 kafkaCa:

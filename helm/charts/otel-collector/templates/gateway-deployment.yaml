@@ -58,7 +58,7 @@ spec:
             - name: otlp-http
               containerPort: 4318
             - name: otlp-keda
-              containerPort: {{ .Values.gateway.service.kedaPort }}
+              containerPort: {{ include "otel-collector.kedaPort" . }}
             {{- if .Values.otel.ingress.enabled }}
             # The bearer-token receiver the gateway's otel route targets.
             - name: otlp-ingress
