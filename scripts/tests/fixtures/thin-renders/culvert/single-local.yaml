@@ -322,6 +322,7 @@ spec:
           secretName: dfe-culvert-pki
       - name: dfe-tls
         secret:
+          defaultMode: 288
           items:
           - key: ca.crt
             path: ca.crt

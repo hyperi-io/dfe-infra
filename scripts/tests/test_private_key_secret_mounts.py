@@ -122,9 +122,14 @@ def chart_renders(tier: str) -> tuple[tuple[str, tuple[dict, ...]], ...]:
 
 @functools.cache
 def thin_renders(tier: str) -> tuple[tuple[str, tuple[dict, ...]], ...]:
-    return tuple(
-        (APP_NS, tuple(golden(s, tier, c))) for s in COMPONENTS for c in CLOUDS
-    )
+    """(release namespace, objects) for each golden render, by the namespace its objects name."""
+    renders = []
+    for component in COMPONENTS:
+        for cloud in CLOUDS:
+            docs = tuple(golden(component, tier, cloud))
+            named = {_namespace(doc, "") for doc in docs} - {""}
+            renders.append((named.pop() if len(named) == 1 else APP_NS, docs))
+    return tuple(renders)
 
 
 def _namespace(doc: dict, default: str) -> str:
