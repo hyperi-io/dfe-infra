@@ -88,9 +88,9 @@ A client authenticates with a PKI certificate of its own, and with OIDC when `vp
 
 ## In-cluster transport
 
-Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager and its `dfe-internal-ca` ClusterIssuer signs. By default it signs ClickHouse, Keeper's 2281, the brokers' 9093, the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's.
+Every Kubernetes deployment has a CA: bootstrap.sh detects or installs cert-manager and its `dfe-internal-ca` ClusterIssuer signs. By default it signs ClickHouse, Keeper's 2281, the brokers' 9093, the engine API, dfe-hyperdx, the Push gRPC hop and the collector's 4317 and 4318. The DocumentDB store verifies against a CA of its own and Strimzi's broker-to-broker 9091 uses Strimzi's.
 
-The gateway's other backends and the OTel export over HTTP stay plain and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
+The gateway's other backends stay plain and two collector scrapes skip verification. dfe-docker Compose stays on HTTP.
 
 Each hop's detail is in [the transport reference](threat-model-reference.md#in-cluster-transport).
 
@@ -116,6 +116,7 @@ Each hop's detail is in [the transport reference](threat-model-reference.md#in-c
 | Kafka 9092 | Closed. A broker listens there only where a deployment clears `kafka.tls` |
 | Sender -> Push listener, direct transport | gRPC over TLS 6000, verified |
 | Rust apps, the collector's agents and gnmic -> OTel collector | OTLP/gRPC over TLS 4317, verified |
+| dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx and culvert -> OTel collector | OTLP/HTTP over TLS 4318, verified |
 
 These hops stay plain:
 
@@ -127,7 +128,7 @@ These hops stay plain:
 | dfe-engine, the hunt runner and Argo CD -> the bundled Forgejo | Git over HTTP 3000, plaintext, with its admin login |
 | OTel collector -> the services' `/metrics`, except dfe-hyperdx | Plain HTTP |
 | Edge gateway -> OTel collector, where `otel.ingress` is on | OTLP/HTTP 4319, plaintext, with a bearer token |
-| dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
+| KEDA -> OTel collector | OTLP/HTTP 4318, plaintext |
 | KEDA -> keda shim | The scaling score over HTTP 8080, plaintext |
 | The `wait-for-engine` init containers -> dfe-engine | `/readyz` over HTTP 9090, plaintext |
 | Redpanda broker -> broker, scale tier | RPC 33145, plaintext |

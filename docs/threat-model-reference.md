@@ -120,9 +120,9 @@ Inside the pod, the app reaches the API over plain HTTP on 127.0.0.1:8001. OpAMP
 
 ### Apps and DaemonSet to OTel collector
 
-gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts the port back on plaintext and an endpoint a deployment names itself keeps its own scheme.
+gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts both OTLP ports back on plaintext and an endpoint a deployment names itself keeps its own scheme.
 
-HTTP on 4318 is plaintext. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx, culvert and KEDA send there.
+HTTP on 4318 serves the same certificate. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx and culvert send there and verify it. KEDA sends plain HTTP.
 
 ### OTel collector to the kubelet
 
@@ -268,9 +268,9 @@ The images carry no signature, the charts deploy by pinned digest so what runs i
 
 ### Design: plaintext OTLP/HTTP to the collector
 
-Package: the collector's OTLP/HTTP receiver on 4318. Component: dfe-engine, dfe-ui, dfe-hyperdx, culvert, KEDA and the OTel collector. Decision: accepted.
+Package: the collector's OTLP/HTTP receiver on 4318. Component: KEDA and the OTel collector. Decision: accepted.
 
-The HTTP port is plaintext. The risk is very low to none on a cluster that enforces NetworkPolicy. We plan to encrypt it anyway, just in case.
+KEDA's export is plaintext. The risk is very low to none on a cluster that enforces NetworkPolicy. We plan to encrypt it anyway, just in case.
 
 ### Design: connections and signatures below CNSA 2.0
 
