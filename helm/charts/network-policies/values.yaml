@@ -242,10 +242,10 @@ internetEgress:
 # are what keeps a purpose working the day that rule is narrowed to the API
 # server. Only the non-443 ports change reachability today.
 #
-# Only namespaces that ALREADY carry a baseline policy appear here. A
-# NetworkPolicy is the thing that makes a pod default-deny, so adding one to a
-# policy-free namespace (kafbat in `kafka`, the collector in `otel`, ESO, Envoy,
-# cert-manager) would isolate a pod that is currently unrestricted and break it.
+# Only namespaces that ALREADY carry a baseline policy appear here. An egress
+# policy is the thing that makes a pod's egress default-deny, so adding one where
+# there is none (kafbat in `kafka`, the collector in `otel`, ESO, Envoy,
+# cert-manager) would cut off a pod whose egress is currently unrestricted.
 externalEgress:
   # Shared destination defaults. Any purpose may set its own allowCIDRs or
   # exceptCIDRs to override these -- an external ClickHouse has ONE known

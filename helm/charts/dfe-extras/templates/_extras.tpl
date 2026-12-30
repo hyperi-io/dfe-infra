@@ -39,6 +39,8 @@ dfe-common name helper agrees with the thin chart's objects.
 {{- if $override -}}
 {{- $prefix := printf "%s-" (toString $values.project) -}}
 {{- if not (hasPrefix $prefix $override) -}}
+{{- /* Names a renamed project as the cause, because guards.yaml can render after this. */ -}}
+{{- include "dfe-extras.projectGuard" $root -}}
 {{- fail (printf "dfe-extras: fullnameOverride %q does not start with %q, so the %s objects cannot carry the name the thin chart gives its workload" $override $prefix $name) -}}
 {{- end -}}
 {{- $_ := set $values "component" (trimPrefix $prefix $override) -}}
