@@ -29,6 +29,11 @@ data:
             {{- if include "otel-collector.otlpTls" . }}
             {{- include "otel-collector.gatewayServerTls" . | nindent 12 }}
             {{- end }}
+      # In the metrics pipeline alone, so it answers 404 to traces and logs.
+      otlp/keda:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:{{ .Values.gateway.service.kedaPort }}
       {{- if .Values.otel.ingress.enabled }}
       # OTLP/HTTP from outside the cluster, through the gateway's otel route. A
       # request without the bearer token is refused before any pipeline sees it.
@@ -461,6 +466,7 @@ data:
         metrics:
           receivers:
             - otlp
+            - otlp/keda
             {{- if .Values.otel.ingress.enabled }}
             - otlp/ingress
             {{- end }}

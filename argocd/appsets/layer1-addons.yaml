@@ -26,13 +26,13 @@ spec:
                   namespace: keda
                   wave: "3"
                   appProject: infra
-                  # OTLP/HTTP on 4318, not 4317. See docs/deployment/appsets.md#layer-1-addons.
+                  # Plain OTLP/HTTP on the collector's kedaPort. See docs/deployment/appsets.md#layer-1-addons.
                   chartValuesYaml: |
                     opentelemetry:
                       operator:
                         enabled: true
                       collector:
-                        uri: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+                        uri: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4321
                     env:
                       - name: OTEL_SERVICE_NAME
                         value: keda

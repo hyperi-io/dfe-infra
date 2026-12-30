@@ -13,6 +13,9 @@ spec:
     - name: otlp-http
       port: {{ .Values.gateway.service.httpPort }}
       targetPort: otlp-http
+    - name: otlp-keda
+      port: {{ .Values.gateway.service.kedaPort }}
+      targetPort: otlp-keda
     - name: prometheus
       port: {{ .Values.gateway.service.prometheusPort }}
       targetPort: prometheus

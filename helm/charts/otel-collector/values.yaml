@@ -49,6 +49,11 @@ gateway:
     grpcPort: 4317
     httpPort: 4318
     prometheusPort: 8889
+    # Plain OTLP/HTTP, metrics alone: KEDA installs before the internal CA exists and sends scaler figures and no records.
+    kedaPort: 4321
+
+# The one namespace the gateway's NetworkPolicy admits to gateway.service.kedaPort.
+kedaNamespace: keda
 
 daemonset:
   # Root: node pod-log files are root-owned, so a non-root filelog opens none.
