@@ -122,7 +122,9 @@ Inside the pod, the app reaches the API over plain HTTP on 127.0.0.1:8001. OpAMP
 
 gRPC on 4317 is TLS 1.3, verified against the internal CA. The Rust apps, the DaemonSet, the provider-log collector and gnmic send there. The gateway rereads its certificate every five minutes. `inClusterTls.otlp: false` puts both OTLP ports back on plaintext and an endpoint a deployment names itself keeps its own scheme.
 
-HTTP on 4318 serves the same certificate. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx and culvert send there and verify it. KEDA sends plain HTTP.
+HTTP on 4318 serves the same certificate. dfe-engine, its hunt runner and keda shim, dfe-ui, dfe-hyperdx and culvert send there and verify it.
+
+KEDA sends plain HTTP to 4321, which takes metrics and answers 404 to anything else. `dfe-otel-collector-gateway` (`helm/charts/otel-collector`) is the NetworkPolicy that admits KEDA's namespace alone to it, and every other port the gateway serves from anywhere. No value turns the policy off. Where the CNI doesn't enforce NetworkPolicy, 4321 is open to every pod in the cluster.
 
 ### OTel collector to the kubelet
 
@@ -268,9 +270,9 @@ The images carry no signature, the charts deploy by pinned digest so what runs i
 
 ### Design: plaintext OTLP/HTTP to the collector
 
-Package: the collector's OTLP/HTTP receiver on 4318. Component: KEDA and the OTel collector. Decision: accepted.
+Package: the collector's OTLP/HTTP receiver on 4321. Component: KEDA and the OTel collector. Decision: accepted.
 
-KEDA's export is plaintext. The risk is very low to none on a cluster that enforces NetworkPolicy. We plan to encrypt it anyway, just in case.
+KEDA installs before the internal CA exists so it can't verify the collector. It sends its own scaler figures, with no records and no credential. The risk is very low to none on a cluster that enforces NetworkPolicy. On one that doesn't, any pod can send false metrics to 4321. We plan to encrypt it anyway, just in case.
 
 ### Design: connections and signatures below CNSA 2.0
 

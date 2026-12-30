@@ -4,7 +4,7 @@
 
 ## Workloads
 
-- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC) and 4318 (HTTP), both over TLS by default, runs the cluster, ClickHouse, Kafka and Prometheus scrapes and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
+- `<project>-otel-collector-gateway` Deployment, `gateway.replicas` pods. It takes OTLP on 4317 (gRPC) and 4318 (HTTP), both over TLS by default, and KEDA's metrics on 4321 over plain HTTP. It runs the cluster, ClickHouse, Kafka and Prometheus scrapes and writes ClickHouse. It serves what it received on a Prometheus endpoint, 8889.
 - `<project>-otel-collector-daemonset` DaemonSet, one pod per node. It reads container logs and host metrics, and kubelet stats where enabled, then pushes OTLP to the gateway.
 - `<project>-otel-collector-provider-logs`, one pod, or a DaemonSet on Rancher. It runs the provider's log service under its own ServiceAccount, and a failed receiver restarts only this pod.
 - `<project>-otel-collector-gnmic` Deployment, one pod, only with `gnmic.enabled`. It subscribes to network devices over gNMI and pushes OTLP to the gateway. See [gNMI telemetry](gnmi.md).
@@ -56,6 +56,10 @@ The container runtime's log envelope has no severity, so without `logSeverity.en
 `exporters.clickhouse.connectionParams` merges into the exporter's DSN. `type_json_skip_duplicated_paths: "1"` is set because a log body that repeats a JSON path fails its whole batch with code 117 and a retry never drains it. The skip keeps the first occurrence and the raw `Body` column still holds the original text. `input_format_try_infer_dates` and `input_format_try_infer_datetimes` at 0 keep a date in the body as text in `BodyJson` so a search for it matches, as dfe-loader does for events.
 
 `clickhouse.tls` follows the shared block in `argocd/values/common.yaml`: on when it is enabled and there is a CA to sign with (an `issuerRef`, or the internal CA). An in-cluster server then serves the native protocol on `clickhouse.tls.nativePort`, and the collector verifies it against the CA copy in `ca.secretName`. An external server keeps its own port and trust: set `ca.configMapName` for a corporate bundle. The collector verifies every server.
+
+## The gateway's NetworkPolicy
+
+`templates/gateway-networkpolicy.yaml` lists every port the gateway serves. KEDA's namespace (`kedaNamespace`) alone reaches 4321 and any source reaches the rest. A port the policy doesn't list is closed, so add a new one there too. Egress stays open. The policy only holds where the cluster's CNI enforces NetworkPolicy, and elsewhere every pod in the cluster reaches 4321.
 
 ## OTLP ingest from outside the cluster
 
