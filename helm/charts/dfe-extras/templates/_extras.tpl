@@ -102,11 +102,28 @@ apps/_common.yaml's telemetry.otlpHttpEndpointTemplate. Empty means export nothi
 {{- end -}}
 
 {{/*
+dfe-extras.otlpTls -- "true" where the collector DFE deploys serves OTLP over TLS, by apps/_common.yaml's telemetry.otlpTlsTemplate.
+*/}}
+{{- define "dfe-extras.otlpTls" -}}
+{{- tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- end -}}
+
+{{/*
+dfe-extras.otlpCaEnv -- the in-cluster CA for a Python or Go OTLP/HTTP exporter, as env entries, empty where the port is plain.
+*/}}
+{{- define "dfe-extras.otlpCaEnv" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: OTEL_EXPORTER_OTLP_CERTIFICATE
+  value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 dfe-extras.otlpTlsEnv -- the in-cluster CA for a scalo-rs app's metric and span exporters, as a YAML map, empty where
-the collector's gRPC port is plain. scalo rejects a tls section beside an http:// endpoint.
+the collector's port is plain. scalo rejects a tls section beside an http:// endpoint.
 */}}
 {{- define "dfe-extras.otlpTlsEnv" -}}
-{{- if tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- if include "dfe-extras.otlpTls" . -}}
 {{- $prefix := .Chart.Name | upper | replace "-" "_" -}}
 {{- range list "METRICS__OTEL" "OTEL_TRACING" }}
 {{ $prefix }}_{{ . }}__TLS__TRUST: bundle
@@ -125,7 +142,33 @@ dfe-engine.otlpEnv -- the OTLP env of the hunt runner and keda shim.
 {{- end }}
 - name: OTEL_EXPORTER_OTLP_PROTOCOL
   value: http/protobuf
+{{- with include "dfe-extras.otlpCaEnv" . }}
+{{ . }}
+{{- end }}
 {{- end -}}
+
+{{/*
+dfe-engine.otlpCaVolume, dfe-engine.otlpCaMount -- the CA alone, out of the engine's <fullname>-tls Secret, for the hunt
+runner and keda shim. Required, so the pod waits for cert-manager.
+*/}}
+{{- define "dfe-engine.otlpCaVolume" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: otlp-ca
+  secret:
+    secretName: {{ include "dfe-extras.tlsSecret" . }}
+    defaultMode: 0440
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+{{- end }}
+{{- define "dfe-engine.otlpCaMount" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: otlp-ca
+  mountPath: {{ include "dfe-extras.tlsMountPath" . }}
+  readOnly: true
+{{- end -}}
+{{- end }}
 
 {{/*
 dfe-extras.envConfigMap -- the <fullname>-env ConfigMap: every literal entry of

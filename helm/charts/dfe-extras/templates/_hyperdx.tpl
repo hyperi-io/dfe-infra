@@ -16,11 +16,11 @@ co-deployed engine needs no configuration at all. https once the engine serves T
 {{- end -}}
 
 {{/*
-hyperdx.inClusterCa -- "true" when Node trusts the in-cluster CA from the <fullname>-tls Secret: the engine's JWKS or
-the fork's own API is on TLS.
+hyperdx.inClusterCa -- "true" when Node trusts the in-cluster CA from the <fullname>-tls Secret: the engine's JWKS, the
+fork's own API or the collector is on TLS.
 */}}
 {{- define "hyperdx.inClusterCa" -}}
-{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) -}}true{{- end -}}
+{{- if or (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine")) (include "dfe-common.inClusterTls" (dict "ctx" . "hop" "hyperdx")) (include "dfe-extras.otlpTls" .) -}}true{{- end -}}
 {{- end -}}
 
 {{/*

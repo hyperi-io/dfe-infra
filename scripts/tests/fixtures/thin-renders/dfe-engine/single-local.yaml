@@ -128,7 +128,7 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: OTEL_EXPORTER_OTLP_PROTOCOL
           value: http/protobuf
         - name: POD_NAMESPACE
@@ -669,6 +669,7 @@ data:
   DFE_ENGINE_TRANSPORT_BUS_PRESENT: 'true'
   DFE_ENGINE_TRANSPORT_DEFAULT: bus
   DFE_ENGINE_UI_VERSION: <pin:apps.dfe-ui>
+  OTEL_EXPORTER_OTLP_CERTIFICATE: /etc/dfe-tls/ca.crt
 kind: ConfigMap
 metadata:
   labels:
@@ -945,9 +946,11 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: OTEL_EXPORTER_OTLP_PROTOCOL
           value: http/protobuf
+        - name: OTEL_EXPORTER_OTLP_CERTIFICATE
+          value: /etc/dfe-tls/ca.crt
         - name: OTEL_SERVICE_NAME
           value: dfe-hunt-runner
         image: registry.example.com/dfe/dfe-engine:<pin:apps.dfe-engine>@<pin:digests.dfe-engine>
@@ -979,6 +982,9 @@ spec:
           readOnly: true
         - mountPath: /etc/dfe/clickhouse-ca
           name: clickhouse-ca
+          readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: otlp-ca
           readOnly: true
       - args:
         - --repo=https://git.example.com/dfe-deploy.git
@@ -1122,6 +1128,13 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: dfe-clickhouse-ca
+      - name: otlp-ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: dfe-engine-tls
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1184,9 +1197,11 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: OTEL_EXPORTER_OTLP_PROTOCOL
           value: http/protobuf
+        - name: OTEL_EXPORTER_OTLP_CERTIFICATE
+          value: /etc/dfe-tls/ca.crt
         - name: OTEL_SERVICE_NAME
           value: dfe-keda-shim
         image: registry.example.com/dfe/dfe-engine:<pin:apps.dfe-engine>@<pin:digests.dfe-engine>
@@ -1231,6 +1246,9 @@ spec:
           name: tmp
         - mountPath: /etc/dfe/clickhouse-ca
           name: clickhouse-ca
+          readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: otlp-ca
           readOnly: true
       enableServiceLinks: false
       initContainers:
@@ -1278,6 +1296,13 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: dfe-clickhouse-ca
+      - name: otlp-ca
+        secret:
+          defaultMode: 288
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: dfe-engine-tls
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

@@ -267,7 +267,7 @@ that names a source it cannot read fails the render.
 {{- end -}}
 
 {{/*
-otel-collector.otlpTls -- "true" when the gateway serves OTLP/gRPC over TLS.
+otel-collector.otlpTls -- "true" when the gateway serves OTLP over TLS, on 4317 and 4318.
 */}}
 {{- define "otel-collector.otlpTls" -}}
 {{- include "dfe-common.inClusterTls" (dict "ctx" . "hop" "otlp") -}}
@@ -283,7 +283,7 @@ otel-collector.hyperdxTls -- "true" when the dfe-services job scrapes dfe-hyperd
 {{- end }}
 
 {{/*
-otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve 4317, or for the CA it scrapes with.
+otel-collector.gatewayTls -- "true" when the gateway mounts its certificate: to serve OTLP, or for the CA it scrapes with.
 */}}
 {{- define "otel-collector.gatewayTls" -}}
 {{- if or (include "otel-collector.otlpTls" .) (include "otel-collector.hyperdxTls" .) -}}true{{- end -}}
@@ -294,6 +294,18 @@ otel-collector.otlpTlsDir -- where the gateway mounts its certificate, and each 
 */}}
 {{- define "otel-collector.otlpTlsDir" -}}
 /etc/otel-tls
+{{- end }}
+
+{{/*
+otel-collector.gatewayServerTls -- the tls block of each in-cluster OTLP receiver, 4317 and 4318.
+*/}}
+{{- define "otel-collector.gatewayServerTls" -}}
+tls:
+  cert_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.crt
+  key_file: {{ include "otel-collector.otlpTlsDir" . }}/tls.key
+  min_version: "1.3"
+  # A renewed certificate is served without a restart.
+  reload_interval: 5m
 {{- end }}
 
 {{/*

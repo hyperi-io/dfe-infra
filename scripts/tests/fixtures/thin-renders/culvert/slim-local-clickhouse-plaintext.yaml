@@ -158,11 +158,11 @@ spec:
         - name: CULVERT_OTEL_ENABLED
           value: 'true'
         - name: CULVERT_OTEL_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: CULVERT_OTEL_PROTOCOL
           value: http/protobuf
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: OTEL_EXPORTER_OTLP_PROTOCOL
           value: http/protobuf
         - name: POD_NAMESPACE
@@ -256,6 +256,9 @@ spec:
         - mountPath: /etc/vpn/pki-external
           name: pki-external
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       enableServiceLinks: false
       initContainers:
       - command:
@@ -317,6 +320,13 @@ spec:
           defaultMode: 256
           optional: true
           secretName: dfe-culvert-pki
+      - name: dfe-tls
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          optional: true
+          secretName: dfe-culvert-tls
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -399,6 +409,7 @@ data:
   CULVERT_WG_HTTPS_TUNNEL_ENABLED: 'false'
   CULVERT_WG_NETWORK: 100.64.2.0/24
   CULVERT_WG_PORT: '51820'
+  OTEL_EXPORTER_OTLP_CERTIFICATE: /etc/dfe-tls/ca.crt
 kind: ConfigMap
 metadata:
   labels:
@@ -410,3 +421,42 @@ metadata:
     dfe.hyperi.io/cloud: local
     dfe.hyperi.io/env: dev
   name: dfe-culvert-env
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+  labels:
+    app.kubernetes.io/instance: culvert-default-in-cluster
+    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/name: dfe-culvert
+    app.kubernetes.io/part-of: dfe
+    app.kubernetes.io/version: <pin:apps.culvert>
+    dfe.hyperi.io/cloud: local
+    dfe.hyperi.io/env: dev
+  name: dfe-culvert-tls
+spec:
+  commonName: dfe-culvert
+  dnsNames:
+  - dfe-culvert
+  - dfe-culvert.culvert
+  - dfe-culvert.culvert.svc
+  - dfe-culvert.culvert.svc.cluster.local
+  - localhost
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: dfe-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+    size: 384
+  secretName: dfe-culvert-tls
+  secretTemplate:
+    annotations:
+      reloader.stakater.com/ignore: 'true'
+  usages:
+  - digital signature
+  - server auth
+  - client auth

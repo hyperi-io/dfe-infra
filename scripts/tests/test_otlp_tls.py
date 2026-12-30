@@ -1,11 +1,11 @@
 #  Project:      dfe-infra
 #  File:         test_otlp_tls.py
-#  Purpose:      The collector's OTLP/gRPC port runs TLS at both ends.
+#  Purpose:      The collector's OTLP ports run TLS at both ends.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""inClusterTls.otlp turns 4317 and every sender that dials it together.
+"""inClusterTls.otlp turns 4317, 4318 and every sender that dials them together.
 
 Needs `helm` on PATH.
 """
@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from _charts import REPO_ROOT
-from _gate import effective_env, golden, render_app
+from _gate import INSTANCE, effective_env, golden, object_id, pod_spec, render_app
 
 VALUES = REPO_ROOT / "argocd" / "values"
 COLLECTOR = "dfe-otel-collector-gateway.otel.svc.cluster.local"
@@ -61,6 +61,79 @@ def test_an_app_trusts_the_in_cluster_ca_only_where_it_dials_our_collector(
     assert len([d for d in docs if d["kind"] == "Certificate"]) == trusts
 
 
+HTTP_SENDERS = {
+    "dfe-engine": ("dfe-engine", "OTEL_EXPORTER_OTLP_CERTIFICATE"),
+    "dfe-hunt-runner": ("dfe-engine", "OTEL_EXPORTER_OTLP_CERTIFICATE"),
+    "dfe-keda-shim": ("dfe-engine", "OTEL_EXPORTER_OTLP_CERTIFICATE"),
+    "dfe-culvert": ("culvert", "OTEL_EXPORTER_OTLP_CERTIFICATE"),
+    "dfe-ui": ("dfe-ui", "NODE_EXTRA_CA_CERTS"),
+    "dfe-hyperdx": ("dfe-hyperdx", "NODE_CA_SOURCES"),
+}
+CA = "/etc/dfe-tls/ca.crt"
+# dfe-hyperdx's render refuses its hop off without these.
+HTTP_PROBE = {"httpGet": {"scheme": "HTTP"}}
+OVERLAYS = {
+    "culvert": INSTANCE["culvert"]["local"],
+    "dfe-hyperdx": {
+        f"{name}Probe": HTTP_PROBE for name in ("liveness", "readiness", "startup")
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("infra", "endpoint", "trusts"),
+    [
+        ({}, f"https://{COLLECTOR}:4318", True),
+        (OFF, f"http://{COLLECTOR}:4318", False),
+        (
+            {"telemetry": {"hyperdxEndpoint": "otlp.example.com:4317"}},
+            "http://otlp.example.com:4318",
+            False,
+        ),
+        ({"otel": {"endpoint": ELSEWHERE}}, ELSEWHERE, False),
+    ],
+    ids=["on", "off", "another-collector", "endpoint-override"],
+)
+@pytest.mark.parametrize("workload", HTTP_SENDERS)
+def test_an_http_sender_trusts_the_collector_with_every_other_hop_plain(
+    workload: str, infra: dict, endpoint: str, trusts: bool
+) -> None:
+    """Another hop's CA would hide a lost one, so only the otlp hop is on here."""
+    app, variable = HTTP_SENDERS[workload]
+    hops = {"engine": False, "hyperdx": False, "grpc": False}
+    tls = hops | infra.get("inClusterTls", {})
+    values = infra | {"inClusterTls": tls}
+    docs = render_app(app, "single", "local", infra=values, overlay=OVERLAYS.get(app))
+    env = effective_env(docs, f"Deployment/{workload}")
+    assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == endpoint
+    assert (CA in str(env.get(variable, "")).split()) == trusts
+    issued = [d["spec"]["secretName"] for d in docs if d["kind"] == "Certificate"]
+    assert len(issued) == trusts, issued
+    if not trusts:
+        return
+    pod = pod_spec(next(d for d in docs if object_id(d) == f"Deployment/{workload}"))
+    volumes = {v["name"]: v.get("secret") or {} for v in pod["volumes"]}
+    readers = pod["containers"][:1] + [
+        c for c in pod.get("initContainers", []) if c["name"].endswith("-ca")
+    ]
+    assert len(readers) == (2 if variable.startswith("NODE_") else 1)
+    for container in readers:
+        (name,) = [
+            m["name"]
+            for m in container["volumeMounts"]
+            if m["mountPath"] == "/etc/dfe-tls"
+        ]
+        assert volumes[name]["secretName"] == issued[0], container["name"]
+
+
+def test_a_renewed_certificate_never_restarts_the_tunnel() -> None:
+    """culvert reads only ca.crt, and a restart drops every tunnel."""
+    docs = golden("culvert", "single", "local")
+    (cert,) = [d for d in docs if d["kind"] == "Certificate"]
+    notes = cert["spec"]["secretTemplate"]["annotations"]
+    assert notes["reloader.stakater.com/ignore"] == "true"
+
+
 def _collector(*sets: str) -> list[dict]:
     """The collector chart as Argo renders it, with every sender it has turned on."""
     gnmic = ("gnmic.enabled=true", "gnmic.targets.sw1.address=192.0.2.1")
@@ -87,11 +160,17 @@ def test_the_collector_serves_a_certificate_its_agents_verify() -> None:
     configs = _configs(docs)
     (cert,) = [d for d in docs if d["kind"] == "Certificate"]
     assert COLLECTOR in cert["spec"]["dnsNames"]
-    grpc = configs["gateway-config.yaml"]["receivers"]["otlp"]["protocols"]["grpc"]
-    assert (grpc["tls"]["cert_file"], grpc["tls"]["min_version"]) == (
-        "/etc/otel-tls/tls.crt",
-        "1.3",
-    )
+    served = {
+        "cert_file": "/etc/otel-tls/tls.crt",
+        "key_file": "/etc/otel-tls/tls.key",
+        "min_version": "1.3",
+        "reload_interval": "5m",
+    }
+    protocols = configs["gateway-config.yaml"]["receivers"]["otlp"]["protocols"]
+    assert {name: port["tls"] for name, port in protocols.items()} == {
+        "grpc": served,
+        "http": served,
+    }
     agent = configs["daemonset-config.yaml"]["exporters"]["otlp/gateway"]
     assert agent["endpoint"].rsplit(":", 1)[0] in cert["spec"]["dnsNames"]
     assert agent["tls"]["ca_file"] == "/etc/otel-tls/ca.crt"

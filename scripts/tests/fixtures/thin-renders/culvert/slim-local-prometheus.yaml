@@ -256,6 +256,9 @@ spec:
         - mountPath: /etc/vpn/pki-external
           name: pki-external
           readOnly: true
+        - mountPath: /etc/dfe-tls
+          name: dfe-tls
+          readOnly: true
       enableServiceLinks: false
       initContainers:
       - command:
@@ -317,6 +320,13 @@ spec:
           defaultMode: 256
           optional: true
           secretName: dfe-culvert-pki
+      - name: dfe-tls
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          optional: true
+          secretName: dfe-culvert-tls
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

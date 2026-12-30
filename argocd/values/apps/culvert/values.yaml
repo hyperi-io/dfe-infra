@@ -84,11 +84,22 @@ extraVolumes:
       secretName: '{{ .Values.pki.existingSecret | default "dfe-culvert-pki" }}'
       defaultMode: 256
       optional: true
+  # The collector's CA. Optional: dfe-extras issues it only where inClusterTls.otlp is on.
+  - name: dfe-tls
+    secret:
+      secretName: '{{ include "scalo-service.fullname" . }}-tls'
+      optional: true
+      items:
+        - key: ca.crt
+          path: ca.crt
 extraVolumeMounts:
   - name: tun
     mountPath: /dev/net/tun
   - name: pki-external
     mountPath: '{{ .Values.pki.mountPath }}'
+    readOnly: true
+  - name: dfe-tls
+    mountPath: /etc/dfe-tls
     readOnly: true
 
 # One Service per protocol family. publicService cannot pin the nodePort that terraform/modules/edge/aws forwards to.

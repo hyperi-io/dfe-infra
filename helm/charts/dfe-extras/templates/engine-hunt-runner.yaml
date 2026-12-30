@@ -179,6 +179,9 @@ spec:
             {{- with (include "dfe-engine.clickhouseCaMount" .) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with (include "dfe-engine.otlpCaMount" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.huntRunner.resources | nindent 12 }}
         {{- if $gitSync }}
@@ -222,6 +225,9 @@ spec:
           emptyDir: {}
         {{- end }}
         {{- with (include "dfe-engine.clickhouseCaVolume" .) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "dfe-engine.otlpCaVolume" .) }}
         {{- . | nindent 8 }}
         {{- end }}
 {{- if .Values.huntRunner.autoscaling.enabled }}

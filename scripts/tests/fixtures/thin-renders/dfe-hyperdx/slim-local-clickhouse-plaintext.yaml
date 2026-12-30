@@ -88,7 +88,7 @@ spec:
         - name: MONGO_URI
           value: mongodb://hyperdx:$(MONGO_PASSWORD)@documentdb-service-dfe-documentdb.cnpg.svc.cluster.local:10260/hyperdx?tls=true&tlsCAFile=/etc/dfe/documentdb-ca/ca.crt&authMechanism=SCRAM-SHA-256
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
-          value: http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
+          value: https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
