@@ -172,7 +172,15 @@ Package: `html-minifier-terser 7.2.0` and `6.1.0`. Component: the docs-site buil
 
 The others are GHSA-8hjf-fpv2-qp3w, GHSA-8qm5-hj8f-2jcg, GHSA-rhj3-8v7v-9x9v, GHSA-w94h-pxwq-2r67, GHSA-xwg2-h89f-j6f4, GHSA-64vc-xmc6-68xc and GHSA-xj2w-hgmw-33h3. It minifies the pages CI renders from our own docs and the engine's OpenAPI spec. No visitor input reaches it and nothing ships in the deployed stack.
 
-No release has a fix: 8.0.0, the latest, is still affected. Revisit when a fixed release ships, or if the site renders text from outside our repositories.
+No release has a fix. Revisit when a fixed release ships, or if the site renders text from outside our repositories.
+
+### GHSA-42h4-gpjh-8xhf and five more: domutils in the docs-site build
+
+Package: `domutils`, every copy in `docs-site/package-lock.json`. Component: the docs-site build, through `cheerio`, `css-select` and `renderkid`. Decision: not reachable.
+
+The others are GHSA-67qx-9g9r-35qr, GHSA-5pwf-qwq7-cwxj, GHSA-f3vc-4w2g-4762, GHSA-pvqx-4ghw-x6gp and GHSA-qx47-vpjg-465w. It runs only while CI builds the site from our own docs and the engine's OpenAPI spec. No visitor input reaches it and nothing ships in the deployed stack.
+
+The fix is a new domutils major, which the latest cheerio doesn't accept. Revisit when cheerio moves.
 
 ### RUSTSEC-2024-0449: unsafe-libyaml in dfe-transform-vrl
 
