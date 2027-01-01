@@ -87,7 +87,9 @@ APPLIES_TO = (
     "kafka",
     "kraft-controller",
     "clickhouse",
+    "clickhouse-cloud",
     "keeper",
+    "apps",
     "loader",
     "event",
     "deployment",
@@ -175,9 +177,9 @@ VOLUME_FIELDS = (
     "size_derived_iops_ceiling",
     "size_derived_throughput_mib_s_ceiling",
 )
-# An optional sibling of `throughput_mib_s`: the resolver derives the real
-# figure from the instance's baseline, so this policy stands in for a number.
-THROUGHPUT_POLICIES = ("instance-baseline",)
+# An optional sibling of `throughput_mib_s`: `instance-baseline` stands in for the
+# number, and `demand` takes it as the floor.
+THROUGHPUT_POLICIES = ("instance-baseline", "demand")
 # The fields the silent-cap work fills. Empty is legal, a number is legal,
 # anything else means someone wrote prose where an assertion has to read a limit.
 CEILING_FIELDS = (

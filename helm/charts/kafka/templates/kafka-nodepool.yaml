@@ -31,6 +31,9 @@ spec:
         {{- with (.Values.kafka.storage.storageClass | default .Values.storageClass) }}
         class: {{ . }}
         {{- end }}
+        {{- if .Values.kafka.storage.volumeAttributes }}
+        volumeAttributesClass: {{ include "dfe-kafka.volumeAttributesClass" . }}
+        {{- end }}
   resources:
     requests:
       cpu: {{ .Values.kafka.resources.requests.cpu }}

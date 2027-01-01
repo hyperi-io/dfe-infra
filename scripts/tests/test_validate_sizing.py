@@ -267,7 +267,9 @@ def test_a_volume_with_no_policy_still_needs_a_numeric_throughput(
     """The numeric form stays valid, and stays required, with no policy set."""
     broken = tmp_path / "compute-shapes.yaml"
     body = SHAPES.read_text(encoding="utf-8").replace(
-        "            throughput_mib_s: 500\n", '            throughput_mib_s: ""\n', 1
+        "            throughput_mib_s: 125\n            instance_store: none\n",
+        '            throughput_mib_s: ""\n            instance_store: none\n',
+        1,
     )
     broken.write_text(body, encoding="utf-8")
     assert _run(shapes=broken) == 1

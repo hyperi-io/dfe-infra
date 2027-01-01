@@ -185,3 +185,12 @@ jvmOptions:
 {{- fail (printf "kafka.provider is %q, but it names only the broker DFE deploys: strimzi or redpanda. Name a managed broker (msk, confluent-cloud, redpanda-cloud) in kafka.external.provider with kafka.mode=external." .Values.kafka.provider) -}}
 {{- end -}}
 {{- end }}
+
+{{/* The brokers' VolumeAttributesClass, named by its parameters because the API lets none of them change. */}}
+{{- define "dfe-kafka.volumeAttributesClass" -}}
+{{- $values := list -}}
+{{- range $key, $value := .Values.kafka.storage.volumeAttributes.parameters -}}
+{{- $values = append $values (printf "%s-%v" $key $value) -}}
+{{- end -}}
+{{- printf "%s-%s" .Values.kafka.name (join "-" $values) | lower | trunc 63 | trimSuffix "-" -}}
+{{- end }}
