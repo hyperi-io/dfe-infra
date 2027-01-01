@@ -7,11 +7,11 @@ locals {
 
   mb_per_s_to_bytes_per_s = 1000000
 
-  autoscaling_threshold_bytes_per_sec_per_broker = (
+  autoscaling_threshold_bytes_per_sec_per_broker = local.autoscaling_enabled ? (
     var.autoscaling.per_broker_capacity_mb_s
     * local.mb_per_s_to_bytes_per_s
     * var.autoscaling.headroom
-  )
+  ) : null
 
   // Unset is on for express and off for standard, where an added broker takes no partition.
   autoscaling_enabled = coalesce(var.autoscaling.enabled, var.broker_type == "express")
