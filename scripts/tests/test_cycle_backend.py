@@ -81,7 +81,7 @@ def test_msk_turns_the_broker_into_msk_and_renders_for_the_root(tmp_path: Path) 
     assert "kafka.msk.broker_version" in changed
     _, variables = render_dial._tofu_vars(parse_dial(path.read_text(encoding="utf-8")))
     assert variables["kafka"]["provider"] == "msk"
-    assert variables["kafka"]["msk"]["broker_count"] == 3
+    assert variables["kafka"]["msk"]["broker_count"] is None
     assert variables["kafka"]["msk"]["bootstrap_job"] == {
         "namespace": "strimzi",
         "service_account": "dfe-kafka-bootstrap",

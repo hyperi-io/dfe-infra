@@ -507,6 +507,10 @@ def destroy_tfvars(record: Mapping[str, object]) -> dict[str, object]:
         )
         return dict(stored)
     filled = merge_under(rendered, stored)
+    # The msk module checks the scaler's figures only when it is on, and a teardown needs no scaler.
+    autoscaling = yaml_subset.at(filled, ("kafka", "msk", "autoscaling"))
+    if isinstance(autoscaling, dict):
+        autoscaling["enabled"] = False
     shapes = shape_defaults(catalogue, cloud, filled, stored)
     if shapes:
         resolved = stored.get("resolved_shapes")

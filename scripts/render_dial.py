@@ -1355,13 +1355,11 @@ def disruption_summary(disruption: Disruption) -> tuple[str, list[str]]:
     return line, []
 
 
-# The broker scaler's sizing when the dial names none. The scaler runs every
+# When the broker scaler acts, where the dial doesn't say. It runs every
 # period_seconds and adds brokers only when all evaluation_periods were over
 # per_broker_capacity_mb_s x headroom (docs/deployment/kafka/aws-msk-operations.md).
 MSK_AUTOSCALING_DEFAULTS: dict[str, int | float] = {
-    "max_brokers": 6,
-    "per_broker_capacity_mb_s": 50,
-    "headroom": 1.3,
+    "headroom": 0.8,
     "period_seconds": 300,
     "evaluation_periods": 3,
 }
@@ -1371,9 +1369,10 @@ def _msk_autoscaling(dial: dict[str, object]) -> dict[str, object]:
     """kafka.msk.autoscaling -- MSK's broker-count scaler, `var.autoscaling` for
     the msk module (terraform/modules/managed-kafka/msk/variables.tf).
 
-    The ceiling, the per-broker capacity, the headroom and the evaluation window are
-    always sent, from the dial or MSK_AUTOSCALING_DEFAULTS, because the root
-    declares none of them a default. `enabled` is sent only when the dial sets it, and `step` too: the
+    The headroom and the evaluation window are always sent, from the dial or
+    MSK_AUTOSCALING_DEFAULTS. `max_brokers` and `per_broker_capacity_mb_s` go as
+    null when the dial leaves them empty, and the root then takes the figures
+    scripts/resolve_sizing.py wrote for the broker shape. `enabled` is sent only when the dial sets it, and `step` too: the
     module derives it from the subnet count when unset, so it is never invented
     here.
     """
@@ -1389,12 +1388,9 @@ def _msk_autoscaling(dial: dict[str, object]) -> dict[str, object]:
                 f"kafka.msk.autoscaling.step must be a whole number, got {step!r}"
             )
         out["step"] = int(step)
-    for field_name in (
-        "max_brokers",
-        "per_broker_capacity_mb_s",
-        "period_seconds",
-        "evaluation_periods",
-    ):
+    for field_name in ("max_brokers", "per_broker_capacity_mb_s"):
+        out[field_name] = _number_or_none(dial, (*at, field_name))
+    for field_name in ("period_seconds", "evaluation_periods"):
         out[field_name] = _optional_number(
             dial, (*at, field_name), int(MSK_AUTOSCALING_DEFAULTS[field_name])
         )
@@ -1727,7 +1723,9 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
     from kafka.msk. The two SaaS bodies size, version and tune themselves and
     create no topic -- dfe-engine creates every one -- so they take only
     kafka.msk.message_max_bytes and kafka.msk.log_retention_ms, which the engine
-    creates the topics with, and the keys _saas_kafka_settings reads. None of
+    creates the topics with, and the keys _saas_kafka_settings reads. An empty
+    broker_count, broker storage or num_partitions goes as null, and the root
+    takes the figure scripts/resolve_sizing.py wrote. None of
     the values is defaulted here, because a defaulted value rots into a stale
     one silently.
     """
@@ -1758,14 +1756,14 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
         "msk": {
             "broker_type": broker_type,
             "shape_ref": _required(dial, (*at, "shape_ref")),
-            "broker_count": _number(dial, (*at, "broker_count")),
+            "broker_count": _number_or_none(dial, (*at, "broker_count")),
             "broker_storage_gib": _number_or_none(dial, (*at, "broker_storage_gib")),
             "broker_storage_throughput_mib_s": _number_or_none(
                 dial, (*at, "broker_storage_throughput_mib_s")
             ),
             "broker_version": _required(dial, (*at, "broker_version")),
             "tls_security_policy": _scalar(dial, (*at, "tls_security_policy")),
-            "num_partitions": _number(dial, (*at, "num_partitions")),
+            "num_partitions": _number_or_none(dial, (*at, "num_partitions")),
             "log_retention_ms": log_retention_ms,
             "message_max_bytes": message_max_bytes,
             "scram_username": _required(dial, (*at, "scram_username")),

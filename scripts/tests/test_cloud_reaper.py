@@ -931,6 +931,7 @@ def test_an_msk_record_keeps_its_broker_and_gains_the_scaler_settings(
         "period_seconds",
         "evaluation_periods",
     } <= set(filled["autoscaling"])
+    assert filled["autoscaling"]["enabled"] is False
     assert "redpanda_tier" not in overlay["kafka"]
 
 

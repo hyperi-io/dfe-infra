@@ -613,7 +613,7 @@ run "msk_keeps_one_copy_of_the_credential" {
         autoscaling = {
           max_brokers              = 6
           per_broker_capacity_mb_s = 50
-          headroom                 = 1.3
+          headroom                 = 0.8
           period_seconds           = 300
           evaluation_periods       = 3
         }
@@ -666,9 +666,89 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
         root_volume    = { type = "gp3", size_gib = 20 }
       }
       msk-broker = {
-        instance_types = ["express.m7g.large"]
+        instance_types      = ["express.m7g.large"]
+        arch                = "arm64"
+        count               = 6
+        num_partitions      = 36
+        broker_ingress_mb_s = 15.5
+        max_brokers         = 12
+      }
+    }
+
+    kafka = {
+      provider = "msk"
+      msk = {
+        broker_type       = "express"
+        shape_ref         = "msk-broker"
+        broker_count      = 3
+        broker_version    = "4.2.x.kraft"
+        num_partitions    = 12
+        log_retention_ms  = 259200000
+        message_max_bytes = 16777216
+        scram_username    = "dfe-kafka-user"
+        bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+        autoscaling = {
+          headroom           = 0.8
+          period_seconds     = 300
+          evaluation_periods = 3
+        }
+      }
+    }
+
+    seeds = {
+      "ui/nextauth" = { secret = "" }
+    }
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_count == 6
+    error_message = "MSK builds the broker count the resolver sized the shape for, not the dial's fallback"
+  }
+
+  assert {
+    condition     = module.kafka[0].num_partitions == 36
+    error_message = "the resolver's partition count wins over the dial's"
+  }
+
+  assert {
+    condition     = module.kafka[0].autoscaler_limits.max_brokers == 12 && module.kafka[0].autoscaler_limits.threshold_bytes_per_sec_per_broker == 12400000
+    error_message = "a dial that leaves the scaler's ceiling and capacity empty takes the resolver's"
+  }
+
+  assert {
+    condition     = output.DFE_KAFKA_TLS_POLICY == ""
+    error_message = "Express brokers take no TLS policy, so bootstrap gets none and the clients take TLS 1.2"
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_gib == null
+    error_message = "an express broker takes no EBS storage"
+  }
+}
+
+// The scaler's figures go the other way: one an operator sets by hand wins.
+run "msk_scaler_figures_set_in_the_dial_win" {
+  command = plan
+
+  variables {
+    resolved_shapes = {
+      eks-system = {
+        instance_types = ["m7g.large"]
         arch           = "arm64"
-        count          = 6
+        root_volume    = { type = "gp3", size_gib = 40 }
+      }
+      toolbox = {
+        instance_types = ["t4g.small"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 20 }
+      }
+      msk-broker = {
+        instance_types      = ["express.m7g.large"]
+        arch                = "arm64"
+        count               = 6
+        num_partitions      = 36
+        broker_ingress_mb_s = 15.5
+        max_brokers         = 12
       }
     }
 
@@ -686,8 +766,8 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
         bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
         autoscaling = {
           max_brokers              = 9
-          per_broker_capacity_mb_s = 50
-          headroom                 = 1.3
+          per_broker_capacity_mb_s = 20
+          headroom                 = 0.5
           period_seconds           = 300
           evaluation_periods       = 3
         }
@@ -700,18 +780,8 @@ run "msk_builds_the_broker_count_the_resolver_sized" {
   }
 
   assert {
-    condition     = module.kafka[0].broker_count == 6
-    error_message = "MSK builds the broker count the resolver sized the shape for, not the dial's fallback"
-  }
-
-  assert {
-    condition     = output.DFE_KAFKA_TLS_POLICY == ""
-    error_message = "Express brokers take no TLS policy, so bootstrap gets none and the clients take TLS 1.2"
-  }
-
-  assert {
-    condition     = module.kafka[0].broker_storage_gib == null
-    error_message = "an express broker takes no EBS storage"
+    condition     = module.kafka[0].autoscaler_limits.max_brokers == 9 && module.kafka[0].autoscaler_limits.threshold_bytes_per_sec_per_broker == 10000000
+    error_message = "the dial's own ceiling and capacity win over the resolver's"
   }
 }
 
@@ -735,7 +805,8 @@ run "msk_standard_takes_the_resolvers_storage" {
         instance_types = ["kafka.m7g.large"]
         arch           = "arm64"
         count          = 6
-        data_volume    = { size_gib = 120 }
+        num_partitions = 36
+        data_volume    = { size_gib = 120, throughput_mib_s = 400 }
       }
     }
 
@@ -744,21 +815,19 @@ run "msk_standard_takes_the_resolvers_storage" {
       msk = {
         broker_type        = "standard"
         broker_storage_gib = 50
-        shape_ref          = "msk-broker"
-        broker_count       = 3
-        broker_version     = "4.2.x.kraft"
-        num_partitions     = 12
-        log_retention_ms   = 259200000
-        message_max_bytes  = 16777216
-        scram_username     = "dfe-kafka-user"
-        bootstrap_job      = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+
+        broker_storage_throughput_mib_s = 300
+
+        shape_ref         = "msk-broker"
+        broker_version    = "4.2.x.kraft"
+        log_retention_ms  = 259200000
+        message_max_bytes = 16777216
+        scram_username    = "dfe-kafka-user"
+        bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
         autoscaling = {
-          enabled                  = false
-          max_brokers              = 9
-          per_broker_capacity_mb_s = 50
-          headroom                 = 1.3
-          period_seconds           = 300
-          evaluation_periods       = 3
+          headroom           = 0.8
+          period_seconds     = 300
+          evaluation_periods = 3
         }
       }
     }
@@ -771,6 +840,16 @@ run "msk_standard_takes_the_resolvers_storage" {
   assert {
     condition     = module.kafka[0].broker_storage_gib == 120
     error_message = "a standard broker takes the resolver's data_volume over the dial's broker_storage_gib"
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_throughput_mib_s == 400
+    error_message = "a standard broker takes the resolver's volume speed over the dial's broker_storage_throughput_mib_s"
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_count == 6 && module.kafka[0].num_partitions == 36
+    error_message = "a dial that names no broker count or partition count takes the resolver's"
   }
 }
 

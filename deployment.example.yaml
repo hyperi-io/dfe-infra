@@ -664,8 +664,7 @@ kafka:
     ## storage and rebalances itself. Re-run scripts/resolve_sizing.py after a change.
     broker_type: standard
     shape_ref: msk-broker     # indexes shapes/resolved/<cloud>-<region>.json
-    broker_count: 3           # >= 3, a multiple of the zone count, and only used when the resolved shape carries no count:
-                              # scripts/resolve_sizing.py sizes the broker for its own count and that count wins
+    broker_count: ""          # empty: scripts/resolve_sizing.py sets it, and its count wins over one written here
     ## The BROKER version, in MSK's own spelling, and defaulted nowhere, because
     ## a default rots into a deprecated line silently. Nothing resolves it: set
     ## the newest ACTIVE one `aws kafka list-kafka-versions` prints. (`version:`
@@ -679,7 +678,7 @@ kafka:
     ## provisioned throughput (250-1000 MiB/s, kafka.m7g.2xlarge and up).
     # broker_storage_gib: 100
     # broker_storage_throughput_mib_s: 250
-    num_partitions: 12            # NOT yet wired to the chart's own partition count at these defaults (kafka.external.numPartitions) -- see helm/charts/kafka/values.yaml
+    num_partitions: ""            # empty: scripts/resolve_sizing.py sets it, and its figure wins over one written here
     log_retention_ms: 259200000   # three days in front of the archiver
     message_max_bytes: 16777216   # 16 MiB, the one size the whole chain carries
     scram_username: dfe-kafka-user  # matches the kafka chart's user.name
@@ -698,15 +697,15 @@ kafka:
     ## brokers' BytesInPerSec and raises the broker count (MSK Express has no native
     ## equivalent -- UpdateBrokerCount is a manual API with no scaling policy of
     ## its own). A standard broker added later takes no partition, so the scaler
-    ## is off there and enabled: "true" is refused. Every field is optional: a value left blank takes the one
-    ## render_dial.py documents here, and step left blank takes the zone count,
-    ## so an operator only ever states what they want to CHANGE.
+    ## is off there and enabled: "true" is refused. Every field is optional, and one set
+    ## here wins. scripts/resolve_sizing.py sets max_brokers and
+    ## per_broker_capacity_mb_s, and render_dial.py the rest.
     autoscaling:
       enabled: ""              # blank: on for express, off for standard
-      max_brokers: 6           # the ceiling; must be >= broker_count and a multiple of the zone count
+      max_brokers: ""          # the ceiling; must be >= the broker count and a multiple of the zone count
       step: ""                 # brokers added per scale-out; empty takes the zone count
-      per_broker_capacity_mb_s: 50  # the resolved broker shape's published network throughput
-      headroom: 1.3            # multiplies per_broker_capacity_mb_s for the per-broker threshold; must be > 1
+      per_broker_capacity_mb_s: ""  # what one broker takes in, sustained
+      headroom: ""             # the fraction of that capacity the scaler adds brokers above, below 1; empty is 0.8
       period_seconds: 300      # how often the scaler runs and reads; a multiple of 60, since MSK publishes BytesInPerSec once a minute
       evaluation_periods: 3    # periods in breach before a scale-out; with the period, the stabilisation window
 

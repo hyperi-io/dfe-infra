@@ -103,16 +103,16 @@ variable "resolved_shapes" {
 }
 
 variable "broker_count" {
-  description = "Total brokers in the cluster. The aws root passes the count scripts/resolve_sizing.py sized the broker shape for (resolved_shapes[shape_ref].count), else the dial's kafka.msk.broker_count for a shape that carries none. Three is the floor -- one per availability zone -- and MSK requires a multiple of the client subnet count so the zones stay evenly loaded."
+  description = "Total brokers in the cluster. Auto-sized by scripts/resolve_sizing.py (resolved_shapes[shape_ref].count), else the dial's kafka.msk.broker_count. Three is the floor -- one per availability zone -- and MSK requires a multiple of the client subnet count so the zones stay evenly loaded."
   type        = number
 
   validation {
-    condition     = var.broker_count >= 3
-    error_message = "broker_count must be at least 3 -- replication factor 3 and minimum in-sync replicas 2 need three brokers to survive losing one."
+    condition     = try(var.broker_count >= 3, false)
+    error_message = "broker_count must be at least 3, from the broker shape's count or the dial's kafka.msk.broker_count -- replication factor 3 and minimum in-sync replicas 2 need three brokers to survive losing one."
   }
 
   validation {
-    condition     = var.broker_count % length(var.network.private_subnet_ids) == 0
+    condition     = try(var.broker_count % length(var.network.private_subnet_ids) == 0, true)
     error_message = "broker_count must be a multiple of the number of client subnets, which is the number of availability zones the cluster module built."
   }
 }
@@ -129,7 +129,7 @@ variable "broker_storage_gib" {
 }
 
 variable "broker_storage_throughput_mib_s" {
-  description = "Provisioned EBS throughput per Standard broker, in MiB/s, from the dial's kafka.msk.broker_storage_throughput_mib_s, or null for the volume's baseline. MSK offers it on kafka.m7g.2xlarge and up."
+  description = "Provisioned EBS throughput per Standard broker, in MiB/s. Auto-sized by scripts/resolve_sizing.py (resolved_shapes[shape_ref].data_volume.throughput_mib_s), else the dial's kafka.msk.broker_storage_throughput_mib_s, or null for the volume's baseline. MSK offers it on kafka.m7g.2xlarge and up."
   type        = number
   default     = null
 
@@ -187,12 +187,12 @@ variable "kms_key_arn" {
 }
 
 variable "num_partitions" {
-  description = "Default partitions for a topic the brokers create. Derived by the chart from the same rule (S1.T7): a highly divisible multiple of the broker count, at least the consumer-parallelism ceiling, so a 3 -> 6 -> 12 scale-out divides evenly every time. No default: the caller's dial states it, so a value cannot drift from confluent-cloud's and redpanda-cloud's copies of the same setting silently."
+  description = "Default partitions for a topic the brokers create. Auto-sized by scripts/resolve_sizing.py (resolved_shapes[shape_ref].num_partitions), else the dial's kafka.msk.num_partitions. No default."
   type        = number
 
   validation {
-    condition     = var.num_partitions > 0
-    error_message = "num_partitions must be positive."
+    condition     = try(var.num_partitions > 0, false)
+    error_message = "num_partitions must be positive, from the broker shape's num_partitions or the dial's kafka.msk.num_partitions. Re-run scripts/resolve_sizing.py."
   }
 }
 
@@ -322,27 +322,25 @@ variable "pod_identity_trust_policy_json" {
 
 variable "autoscaling" {
   description = <<-DESCRIPTION
-    Broker-count scaling for the Express cluster, from tfvars (the dial's
-    kafka.msk.autoscaling). AWS gives MSK Express no native equivalent --
+    Broker-count scaling for the Express cluster. max_brokers and
+    per_broker_capacity_mb_s are auto-sized by scripts/resolve_sizing.py, and a
+    figure in the dial's kafka.msk.autoscaling wins over either. The rest is
+    the dial's. AWS gives MSK Express no native equivalent --
     UpdateBrokerCount is a manual API with no scaling policy -- so this is a
     Lambda EventBridge runs every period_seconds, reading the current brokers'
     BytesInPerSec and calling it. enabled defaults true on express and false
     on standard, and true on standard is refused: a broker added to a Standard
     cluster takes no partition, because intelligent rebalancing is Express
-    only. Every other field is the caller's, because none of them has a value
-    that is safe to guess:
+    only. No sizing field here has a default:
       - max_brokers: the ceiling. Must be >= broker_count and a multiple of
         the client subnet count, exactly like broker_count itself.
       - step: brokers added per scale-out. Defaults to the client subnet
         count when unset, which is what keeps every step a multiple of the
         zone count the way MSK requires.
-      - per_broker_capacity_mb_s: the resolved broker shape's published
-        network throughput, in MB/s. Not derived here -- resolved_shapes
-        carries instance_types and arch only, no throughput figure, so this
-        is the caller's own reading of AWS's per-instance-type numbers.
-      - headroom: multiplies per_broker_capacity_mb_s to get the per-broker
-        threshold. A margin ABOVE full utilisation, so it is always greater
-        than 1.
+      - per_broker_capacity_mb_s: what one broker of the resolved type takes
+        in, sustained, in MB/s (resolved_shapes[shape_ref].broker_ingress_mb_s).
+      - headroom: the fraction of per_broker_capacity_mb_s the scaler adds
+        brokers above, below 1 so a step starts before a broker is full.
       - period_seconds and evaluation_periods: how often the scaler runs, and
         how many consecutive periods every broker's mean has to be over the
         threshold before it adds a step.
@@ -350,9 +348,9 @@ variable "autoscaling" {
 
   type = object({
     enabled                  = optional(bool)
-    max_brokers              = number
+    max_brokers              = optional(number)
     step                     = optional(number)
-    per_broker_capacity_mb_s = number
+    per_broker_capacity_mb_s = optional(number)
     headroom                 = number
     period_seconds           = number
     evaluation_periods       = number
@@ -364,23 +362,33 @@ variable "autoscaling" {
   }
 
   validation {
-    condition     = var.autoscaling.max_brokers >= var.broker_count
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || var.autoscaling.max_brokers != null
+    error_message = "autoscaling.max_brokers has no source: the broker shape carries no max_brokers and the dial's kafka.msk.autoscaling.max_brokers is empty. Re-run scripts/resolve_sizing.py."
+  }
+
+  validation {
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || var.autoscaling.per_broker_capacity_mb_s != null
+    error_message = "autoscaling.per_broker_capacity_mb_s has no source: the broker shape carries no broker_ingress_mb_s and the dial's kafka.msk.autoscaling.per_broker_capacity_mb_s is empty. Re-run scripts/resolve_sizing.py."
+  }
+
+  validation {
+    condition     = try(var.autoscaling.max_brokers >= var.broker_count, true)
     error_message = "autoscaling.max_brokers must be at least broker_count -- a ceiling below the starting count forecloses scaling before it starts."
   }
 
   validation {
-    condition     = var.autoscaling.max_brokers % length(var.network.private_subnet_ids) == 0
+    condition     = try(var.autoscaling.max_brokers % length(var.network.private_subnet_ids) == 0, true)
     error_message = "autoscaling.max_brokers must be a multiple of the client subnet count, exactly like broker_count -- MSK requires an even spread across zones at every step."
   }
 
   validation {
-    condition     = var.autoscaling.per_broker_capacity_mb_s > 0
+    condition     = try(var.autoscaling.per_broker_capacity_mb_s > 0, true)
     error_message = "autoscaling.per_broker_capacity_mb_s must be positive -- the per-broker threshold is built from it."
   }
 
   validation {
-    condition     = var.autoscaling.headroom > 1
-    error_message = "autoscaling.headroom must be greater than 1 -- it is a margin ABOVE full utilisation, not a fraction of it."
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || (var.autoscaling.headroom > 0 && var.autoscaling.headroom < 1)
+    error_message = "autoscaling.headroom must be above 0 and below 1 -- it is the fraction of per_broker_capacity_mb_s the scaler adds brokers above."
   }
 
   validation {

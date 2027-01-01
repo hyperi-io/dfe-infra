@@ -123,7 +123,7 @@ variables {
   autoscaling = {
     max_brokers              = 6
     per_broker_capacity_mb_s = 50
-    headroom                 = 1.3
+    headroom                 = 0.8
     period_seconds           = 300
     evaluation_periods       = 3
   }
@@ -633,7 +633,7 @@ run "msk_standard_rejects_the_scaler" {
       enabled                  = true
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -658,7 +658,7 @@ run "msk_a_large_cluster_still_autoscales" {
       enabled                  = true
       max_brokers              = 15
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -684,7 +684,7 @@ run "msk_a_large_cluster_plans_cleanly_with_autoscaling_off" {
       enabled                  = false
       max_brokers              = 12
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -696,6 +696,102 @@ run "msk_a_large_cluster_plans_cleanly_with_autoscaling_off" {
   }
 }
 
+// A scaler that is on needs its ceiling and capacity from the resolver or the dial, and a threshold below full.
+run "msk_a_scaler_with_no_ceiling_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      per_broker_capacity_mb_s = 50
+      headroom                 = 0.8
+      period_seconds           = 300
+      evaluation_periods       = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_with_no_capacity_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      max_brokers        = 6
+      headroom           = 0.8
+      period_seconds     = 300
+      evaluation_periods = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_threshold_past_full_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      max_brokers              = 6
+      per_broker_capacity_mb_s = 50
+      headroom                 = 1.3
+      period_seconds           = 300
+      evaluation_periods       = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_that_is_off_needs_neither_figure" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      enabled            = false
+      headroom           = 0.8
+      period_seconds     = 300
+      evaluation_periods = 3
+    }
+  }
+
+  assert {
+    condition     = output.autoscaler_limits == null
+    error_message = "a scaler that is off has no limits to report"
+  }
+}
+
+run "msk_partitions_and_brokers_with_no_source_are_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    num_partitions = null
+    broker_count   = null
+  }
+
+  expect_failures = [var.num_partitions, var.broker_count]
+}
+
 // The per-broker threshold is per_broker_capacity_mb_s x 1e6 x headroom, the same at every broker count.
 run "msk_autoscaler_threshold_and_schedule" {
   command = plan
@@ -705,7 +801,7 @@ run "msk_autoscaler_threshold_and_schedule" {
   }
 
   assert {
-    condition     = tonumber(aws_lambda_function.broker_scaler[0].environment[0].variables["THRESHOLD_BYTES_PER_SEC_PER_BROKER"]) == 50 * 1000000 * 1.3
+    condition     = tonumber(aws_lambda_function.broker_scaler[0].environment[0].variables["THRESHOLD_BYTES_PER_SEC_PER_BROKER"]) == 50 * 1000000 * 0.8
     error_message = "the per-broker threshold must be per_broker_capacity_mb_s x 1e6 x headroom"
   }
 
@@ -751,7 +847,7 @@ run "msk_autoscaler_takes_the_callers_window" {
     autoscaling = {
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 60
       evaluation_periods       = 5
     }
@@ -779,7 +875,7 @@ run "msk_autoscaler_refuses_a_period_that_is_not_whole_minutes" {
     autoscaling = {
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 90
       evaluation_periods       = 3
     }
@@ -853,7 +949,7 @@ run "msk_scaler_runtime_is_checked_with_autoscaling_off" {
       enabled                  = false
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -974,7 +1070,7 @@ run "msk_autoscaler_disabled_renders_nothing" {
       enabled                  = false
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }

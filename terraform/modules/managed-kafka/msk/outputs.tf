@@ -56,6 +56,24 @@ output "broker_storage_gib" {
   value       = try(aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].volume_size, null)
 }
 
+output "broker_storage_throughput_mib_s" {
+  description = "Provisioned throughput per Standard broker, read back from the cluster resource. Null where the volume keeps its baseline."
+  value       = try(aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].provisioned_throughput[0].volume_throughput, null)
+}
+
+output "num_partitions" {
+  description = "Default partitions for a topic the brokers create."
+  value       = var.num_partitions
+}
+
+output "autoscaler_limits" {
+  description = "The broker scaler's ceiling, and its per-broker threshold in bytes a second. Null when the scaler is off."
+  value = local.autoscaling_enabled ? {
+    max_brokers                        = var.autoscaling.max_brokers
+    threshold_bytes_per_sec_per_broker = local.autoscaling_threshold_bytes_per_sec_per_broker
+  } : null
+}
+
 output "broker_count" {
   description = "How many brokers the cluster is built with, read back from the cluster resource."
   value       = aws_msk_cluster.this.number_of_broker_nodes

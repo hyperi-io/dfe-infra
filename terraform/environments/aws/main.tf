@@ -236,6 +236,10 @@ resource "random_password" "kafka_scram" {
   }
 }
 
+locals {
+  msk_shape = try(var.resolved_shapes[var.kafka.msk.shape_ref], null)
+}
+
 module "kafka" {
   count = var.kafka.provider == "msk" ? 1 : 0
 
@@ -252,16 +256,16 @@ module "kafka" {
   broker_shape_ref = var.kafka.msk.shape_ref
   resolved_shapes  = var.resolved_shapes
   // The resolver's count wins. broker_count serves a hand-written shape with none.
-  broker_count  = coalesce(try(var.resolved_shapes[var.kafka.msk.shape_ref].count, null), var.kafka.msk.broker_count)
+  broker_count  = try(coalesce(try(local.msk_shape.count, null), var.kafka.msk.broker_count), null)
   kafka_version = var.kafka.msk.broker_version
 
   // The resolver's data_volume wins, as its count does. Express has neither, so both are null.
-  broker_storage_gib              = try(coalesce(try(var.resolved_shapes[var.kafka.msk.shape_ref].data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
-  broker_storage_throughput_mib_s = var.kafka.msk.broker_storage_throughput_mib_s
+  broker_storage_gib              = try(coalesce(try(local.msk_shape.data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
+  broker_storage_throughput_mib_s = try(coalesce(try(local.msk_shape.data_volume.throughput_mib_s, null), var.kafka.msk.broker_storage_throughput_mib_s), null)
 
   tls_security_policy = var.kafka.msk.tls_security_policy
 
-  num_partitions    = var.kafka.msk.num_partitions
+  num_partitions    = try(coalesce(try(local.msk_shape.num_partitions, null), var.kafka.msk.num_partitions), null)
   log_retention_ms  = var.kafka.msk.log_retention_ms
   message_max_bytes = var.kafka.msk.message_max_bytes
 
@@ -277,8 +281,12 @@ module "kafka" {
 
   pod_identity_trust_policy_json = module.cluster.pod_identity_trust_policy_json
 
-  autoscaling = var.kafka.msk.autoscaling
-  telemetry   = var.telemetry
+  // A figure the dial sets by hand wins here. One with no source arrives null and the module refuses it by name.
+  autoscaling = merge(var.kafka.msk.autoscaling, {
+    max_brokers              = try(coalesce(var.kafka.msk.autoscaling.max_brokers, try(local.msk_shape.max_brokers, null)), null)
+    per_broker_capacity_mb_s = try(coalesce(var.kafka.msk.autoscaling.per_broker_capacity_mb_s, try(local.msk_shape.broker_ingress_mb_s, null)), null)
+  })
+  telemetry = var.telemetry
 
   // An empty string when the pin is absent, which the module's own validation refuses by name.
   broker_scaler_runtime = lookup(var.lambda_runtimes, "msk-broker-scaler", "")

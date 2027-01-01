@@ -363,12 +363,23 @@ def test_an_in_cluster_broker_renders_no_msk_block() -> None:
 _AFTER_BOOTSTRAP_JOB = "      service_account: dfe-kafka-bootstrap\n"
 
 
-def test_msk_autoscaling_sends_its_sizing_when_the_dial_sets_nothing() -> None:
-    """The root declares no default for the ceiling, the capacity or the headroom,
-    so the render sends its own documented values; step stays the module's."""
-    assert (
-        render()["kafka"]["msk"]["autoscaling"] == render_dial.MSK_AUTOSCALING_DEFAULTS
-    )
+def test_msk_autoscaling_leaves_the_resolvers_figures_null() -> None:
+    """The root takes the ceiling and the capacity from the resolver when the dial sets neither."""
+    assert render()["kafka"]["msk"]["autoscaling"] == {
+        "max_brokers": None,
+        "per_broker_capacity_mb_s": None,
+        "headroom": 0.8,
+        "period_seconds": 300,
+        "evaluation_periods": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("broker_count", 3), ("num_partitions", 12)]
+)
+def test_an_empty_msk_count_is_left_to_the_resolver(field: str, value: int) -> None:
+    kafka = render(replace=(f"    {field}: {value}\n", f"    {field}:\n"))["kafka"]
+    assert kafka["msk"][field] is None
 
 
 def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
@@ -381,7 +392,7 @@ def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
             "      max_brokers: 9\n"
             "      step: 3\n"
             "      per_broker_capacity_mb_s: 75\n"
-            "      headroom: 1.5\n"
+            "      headroom: 0.6\n"
             "      period_seconds: 120\n"
             "      evaluation_periods: 5\n",
         )
@@ -391,7 +402,7 @@ def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
         "max_brokers": 9,
         "step": 3,
         "per_broker_capacity_mb_s": 75,
-        "headroom": 1.5,
+        "headroom": 0.6,
         "period_seconds": 120,
         "evaluation_periods": 5,
     }

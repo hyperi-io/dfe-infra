@@ -297,7 +297,6 @@ class Answers:
     focus: str = "economy"
     kafka_provider: str = "strimzi"
     controller_pool: str = "combined"
-    msk_broker_count: str = "3"
     clickhouse_storage_model: str = "auto"
     clickhouse_instance_override: str = ""
     ui_public: dict[str, bool] = field(
@@ -439,36 +438,18 @@ def step_kafka(io: WizardIO, a: Answers) -> None:
 
     if a.kafka_provider not in render_dial.MANAGED_KAFKA_PROVIDERS:
         io.write(
-            "KRaft metadata quorum: combined runs it on the brokers and is the chart's own "
-            "default; separate gives it a controller pool of its own, which the resolver "
-            "then sizes. Moving it later on a live cluster re-forms the quorum."
+            "KRaft metadata quorum: brokers can be added later only when the controllers "
+            "have their own nodes, which is separate. combined runs them on the brokers. "
+            "Moving it later on a live cluster re-forms the quorum."
         )
+        if a.kafka_provider == "strimzi" and a.profile == "scale":
+            a.controller_pool = "separate"
         a.controller_pool = ask_choice(
             io,
             "controller_pool",
             "KRaft metadata quorum",
             a.controller_pool,
             render_dial.CONTROLLER_POOLS,
-        )
-
-    if a.kafka_provider == "msk":
-
-        def validate_count(raw: str) -> str:
-            try:
-                render_dial._number(
-                    _wrap(("kafka", "msk", "broker_count"), raw),
-                    ("kafka", "msk", "broker_count"),
-                )
-            except render_dial.DialError as err:
-                raise ValueError(str(err)) from err
-            return raw
-
-        a.msk_broker_count = ask(
-            io,
-            "msk_broker_count",
-            "MSK broker count",
-            a.msk_broker_count,
-            validate=validate_count,
         )
 
 
@@ -789,14 +770,12 @@ def _kafka_block(a: Answers) -> str:
     if a.kafka_provider == "msk":
         return (
             "kafka:\n"
-            f"  provider: msk\n"
+            "  provider: msk\n"
             "  msk:\n"
             "    broker_type: standard\n"
             "    shape_ref: msk-broker\n"
-            f"    broker_count: {a.msk_broker_count}\n"
             "    broker_version: 4.2.x.kraft\n"
             "    tls_security_policy: MSK-TLSv1.3-Only-2026\n"
-            "    num_partitions: 12\n"
             "    log_retention_ms: 259200000\n"
             "    message_max_bytes: 16777216\n"
             "    scram_username: dfe-kafka-user\n"
@@ -805,10 +784,7 @@ def _kafka_block(a: Answers) -> str:
             "      service_account: dfe-kafka-bootstrap\n"
             "    autoscaling:\n"
             '      enabled: ""\n'
-            "      max_brokers: 6\n"
             '      step: ""\n'
-            "      per_broker_capacity_mb_s: 50\n"
-            "      headroom: 1.3\n"
         )
 
     # confluent-cloud / redpanda-cloud: the retention and message size dfe-engine
