@@ -27,7 +27,6 @@ Needs the site's npm dependencies installed (npm ci). Ctrl-C stops it.
 
 import argparse
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -36,10 +35,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aggregate
+import build_site
 
 DOCUSAURUS = aggregate.SITE_ROOT / "node_modules" / ".bin" / "docusaurus"
-# The dev server runs out of the default heap once the API pages are generated.
-HEAP_MB = 8192
 POLL_SECONDS = 1.0
 
 
@@ -137,9 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     name = site["newest"]
     if not name:
         raise SystemExit("error: content/site.json names no release to preview")
-    env = {**os.environ, "DFE_DOCS_BUILD": name}
-    heap = f"--max-old-space-size={HEAP_MB}"
-    env["NODE_OPTIONS"] = f"{env.get('NODE_OPTIONS', '')} {heap}".strip()
+    env = build_site.docusaurus_env(name)
     run(str(DOCUSAURUS), "gen-api-docs", "all", env=env)
 
     build_root = aggregate.DEFAULT_OUT / name
