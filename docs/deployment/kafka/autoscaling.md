@@ -6,7 +6,7 @@
 
 KEDA's `ScaledObject` schema rejects an empty `triggers` list, so the `ScaledObject` renders only when `kafka.autoscaling.enabled` and `kafka.autoscaling.metrics.usePrometheus` are both true. Otherwise nothing renders, and the chart's `NOTES.txt` says why. Consumer lag is no trigger, because more brokers don't cure it.
 
-The trigger divides the cluster's bytes-in by its brokers and compares each broker's share against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. It needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `usePrometheus: true` once both exist. The chart fails the render when the URL is empty.
+The trigger divides the cluster's bytes-in by its brokers and compares each broker's share against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. `scripts/resolve_sizing.py` writes it as what one broker takes at the sized peak. It needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `usePrometheus: true` once both exist. The chart fails the render when the URL is empty.
 
 The brokers can't be scaled while they hold the KRaft controllers, so the chart also fails the render unless `kafka.controllerPool.enabled` is true.
 

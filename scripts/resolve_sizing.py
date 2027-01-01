@@ -3828,6 +3828,11 @@ def build_values(
         autoscaling: dict[str, object] = {
             "maxBrokers": min(core.partitions, broker.count * 2)
         }
+        if core.broker_mb_s_per_vcpu:
+            # What a broker takes at the sized peak, so a broker is added as the load passes it.
+            autoscaling["bytesInPerBrokerThresholdMBs"] = math.floor(
+                broker.vcpu * core.broker_mb_s_per_vcpu / (1 + core.headroom)
+            )
         if broker_scale_in is not None:
             autoscaling["scaleIn"] = {
                 "enabled": True,
