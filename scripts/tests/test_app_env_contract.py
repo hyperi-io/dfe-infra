@@ -1153,7 +1153,7 @@ def test_the_ui_pushes_otlp_to_the_http_port() -> None:
     exporters are http/protobuf and http/json, posted to {endpoint}/v1/traces. A
     deployer endpoint on the gRPC port moves to the HTTP port; any other is kept as given.
     """
-    derived = "http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"
+    derived = "https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"
     cases = (
         ("the derived collector", None, derived),
         (
@@ -1186,7 +1186,7 @@ def test_every_engine_workload_pushes_otlp_to_the_http_port() -> None:
     """scalo-py's TLS exporters are HTTP alone so the engine and the two beside it use 4318."""
     override = "https://otlp.example.com"
     for overlay, wanted in (
-        (None, "http://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"),
+        (None, "https://dfe-otel-collector-gateway.otel.svc.cluster.local:4318"),
         ({"otel": {"endpoint": override}}, override),
     ):
         docs = render_app("dfe-engine", *DIAL_CELL, overlay=overlay)

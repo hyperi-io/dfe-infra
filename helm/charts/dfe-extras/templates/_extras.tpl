@@ -39,6 +39,8 @@ dfe-common name helper agrees with the thin chart's objects.
 {{- if $override -}}
 {{- $prefix := printf "%s-" (toString $values.project) -}}
 {{- if not (hasPrefix $prefix $override) -}}
+{{- /* Names a renamed project as the cause, because guards.yaml can render after this. */ -}}
+{{- include "dfe-extras.projectGuard" $root -}}
 {{- fail (printf "dfe-extras: fullnameOverride %q does not start with %q, so the %s objects cannot carry the name the thin chart gives its workload" $override $prefix $name) -}}
 {{- end -}}
 {{- $_ := set $values "component" (trimPrefix $prefix $override) -}}
@@ -88,25 +90,44 @@ kafka.securityProtocol, which a managed broker (kafka.mode external) always take
 {{- end }}
 
 {{/*
+dfe-extras.otlpNamed -- the OTLP endpoint the component's own values name, by apps/_common.yaml's telemetry.otlpNamedTemplate.
+*/}}
+{{- define "dfe-extras.otlpNamed" -}}
+{{- tpl (toString (dig "otlpNamedTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- end -}}
+
+{{/*
 dfe-extras.otelEndpoint -- the OTLP/HTTP endpoint a DFE-only workload exports to, the
-one its component's thin chart exports to: otel.endpoint as written, else
+one its component's thin chart exports to: dfe-extras.otlpNamed as written, else
 apps/_common.yaml's telemetry.otlpHttpEndpointTemplate. Empty means export nothing.
 */}}
 {{- define "dfe-extras.otelEndpoint" -}}
-{{- $override := toString (dig "endpoint" "" (.Values.otel | default dict)) -}}
-{{- if $override -}}
-{{- $override -}}
-{{- else -}}
-{{- tpl (toString (dig "otlpHttpEndpointTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- include "dfe-extras.otlpNamed" . | default (tpl (toString (dig "otlpHttpEndpointTemplate" "" (.Values.telemetry | default dict))) .) -}}
+{{- end -}}
+
+{{/*
+dfe-extras.otlpTls -- "true" where the component exports to the collector DFE deploys over TLS, by apps/_common.yaml's telemetry.otlpTlsTemplate.
+*/}}
+{{- define "dfe-extras.otlpTls" -}}
+{{- tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- end -}}
+
+{{/*
+dfe-extras.otlpCaEnv -- the in-cluster CA for a Python or Go OTLP/HTTP exporter, as env entries, empty where the port is plain.
+*/}}
+{{- define "dfe-extras.otlpCaEnv" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: OTEL_EXPORTER_OTLP_CERTIFICATE
+  value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
 {{- end -}}
 {{- end -}}
 
 {{/*
 dfe-extras.otlpTlsEnv -- the in-cluster CA for a scalo-rs app's metric and span exporters, as a YAML map, empty where
-the collector's gRPC port is plain. scalo rejects a tls section beside an http:// endpoint.
+the collector's port is plain. scalo rejects a tls section beside an http:// endpoint.
 */}}
 {{- define "dfe-extras.otlpTlsEnv" -}}
-{{- if tpl (toString (dig "otlpTlsTemplate" "" (.Values.telemetry | default dict))) . -}}
+{{- if include "dfe-extras.otlpTls" . -}}
 {{- $prefix := .Chart.Name | upper | replace "-" "_" -}}
 {{- range list "METRICS__OTEL" "OTEL_TRACING" }}
 {{ $prefix }}_{{ . }}__TLS__TRUST: bundle
@@ -125,7 +146,33 @@ dfe-engine.otlpEnv -- the OTLP env of the hunt runner and keda shim.
 {{- end }}
 - name: OTEL_EXPORTER_OTLP_PROTOCOL
   value: http/protobuf
+{{- with include "dfe-extras.otlpCaEnv" . }}
+{{ . }}
+{{- end }}
 {{- end -}}
+
+{{/*
+dfe-engine.otlpCaVolume, dfe-engine.otlpCaMount -- the CA alone, out of the engine's <fullname>-tls Secret, for the hunt
+runner and keda shim. Required, so the pod waits for cert-manager.
+*/}}
+{{- define "dfe-engine.otlpCaVolume" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: otlp-ca
+  secret:
+    secretName: {{ include "dfe-extras.tlsSecret" . }}
+    defaultMode: 0440
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+{{- end }}
+{{- define "dfe-engine.otlpCaMount" -}}
+{{- if include "dfe-extras.otlpTls" . -}}
+- name: otlp-ca
+  mountPath: {{ include "dfe-extras.tlsMountPath" . }}
+  readOnly: true
+{{- end -}}
+{{- end }}
 
 {{/*
 dfe-extras.envConfigMap -- the <fullname>-env ConfigMap: every literal entry of

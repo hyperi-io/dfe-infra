@@ -77,6 +77,9 @@ spec:
             {{- with (include "dfe-engine.clickhouseCaMount" .) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with (include "dfe-engine.otlpCaMount" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.kedaShim.resources | nindent 12 }}
           # The engine image's Python boot outlasts the liveness window, so liveness is held off until this passes.
@@ -102,6 +105,9 @@ spec:
         - name: tmp
           emptyDir: {}
         {{- with (include "dfe-engine.clickhouseCaVolume" .) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "dfe-engine.otlpCaVolume" .) }}
         {{- . | nindent 8 }}
         {{- end }}
 ---

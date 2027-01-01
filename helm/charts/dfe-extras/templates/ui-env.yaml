@@ -2,8 +2,8 @@
 {{- $tls := include "dfe-common.inClusterTls" (dict "ctx" . "hop" "engine") -}}
 - name: INTERNAL_API_URL
   value: {{ .Values.config.internalApiUrl | default (printf "%s://dfe-engine.%s.svc.cluster.local:8000" (ternary "https" "http" (eq $tls "true")) .Release.Namespace) | quote }}
-{{- if $tls }}
-# The in-cluster CA, beside Node's bundled roots, for the engine's https API.
+{{- if or $tls (include "dfe-extras.otlpTls" .) }}
+# The in-cluster CA, beside Node's bundled roots, for the engine's https API and the collector's.
 - name: NODE_EXTRA_CA_CERTS
   value: {{ printf "%s/ca.crt" (include "dfe-extras.tlsMountPath" .) | quote }}
 {{- end }}

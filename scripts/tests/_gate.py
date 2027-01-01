@@ -747,7 +747,7 @@ def unresolved_refs(docs: list[dict], elsewhere: set[tuple[str, str]]) -> list[s
     """Each Secret or ConfigMap a render names that nothing provides; empty is a pass.
 
     A reference resolves when it is optional, when the render holds the object (or an
-    ExternalSecret writing it), when the cluster provides it, or when ``elsewhere``
+    ExternalSecret or Certificate writing it), when the cluster provides it, or when ``elsewhere``
     names it: a stack object another Application or bootstrap provides.
     """
     provided = {(d.get("kind"), d.get("metadata", {}).get("name")) for d in docs}
@@ -756,6 +756,8 @@ def unresolved_refs(docs: list[dict], elsewhere: set[tuple[str, str]]) -> list[s
         if doc.get("kind") == "ExternalSecret":
             target = (doc.get("spec") or {}).get("target") or {}
             provided.add(("Secret", target.get("name") or doc["metadata"]["name"]))
+        if doc.get("kind") == "Certificate":
+            provided.add(("Secret", doc["spec"]["secretName"]))
     return [
         f"{where} -> {kind} {name}"
         for kind, name, optional, where in references(docs)

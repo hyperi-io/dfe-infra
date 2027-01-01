@@ -4,7 +4,7 @@
 otel:
   protocol: http/protobuf
 
-# INTERNAL_API_URL and NODE_EXTRA_CA_CERTS, from dfe-extras: both follow inClusterTls.engine.
+# INTERNAL_API_URL and NODE_EXTRA_CA_CERTS, from dfe-extras: the URL follows inClusterTls.engine, the CA inClusterTls.otlp too.
 extraEnvFrom:
   - configMapRef:
       name: '{{ include "scalo-service.fullname" . }}-env'
@@ -67,7 +67,7 @@ initContainers:
         cpu: 100m
         memory: 32Mi
 
-# Optional: dfe-extras issues it only where the engine API runs TLS.
+# Optional: dfe-extras issues it only where the engine API or the collector runs TLS.
 extraVolumes:
   - name: dfe-tls
     secret:

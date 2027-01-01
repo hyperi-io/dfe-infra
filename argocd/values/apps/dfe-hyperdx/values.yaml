@@ -116,7 +116,7 @@ initContainers:
       - name: clickhouse-ca
         mountPath: /etc/dfe/clickhouse-ca
         readOnly: true
-      # The in-cluster CA, for the engine's https JWKS.
+      # The in-cluster CA, for the engine's https JWKS and the collector.
       - name: dfe-tls
         mountPath: /etc/dfe-tls
         readOnly: true

@@ -92,12 +92,10 @@ OTLP_HTTP: dict[str, list[str]] = {
 
 
 def _for(service: str, mode: str, tls: bool) -> str:
-    """The endpoint an app exports to: for an OTLP/HTTP app the HTTP port, which DFE's own collector serves in plaintext whatever otel.tls says."""
+    """The endpoint an app exports to: for an OTLP/HTTP app the HTTP port on the same scheme."""
     endpoint = KNOWN[(mode, tls)]
     if service not in OTLP_HTTP:
         return endpoint
-    if mode == "hyperdx":
-        endpoint = endpoint.replace("https://", "http://")
     return re.sub(r":4317$", ":4318", endpoint)
 
 

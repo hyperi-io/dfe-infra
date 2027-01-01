@@ -337,6 +337,9 @@ apps:
         otlp_auth: config.otlp.auth
         splunk_hec_auth: config.splunk_hec.auth
         prometheus_rw_auth: config.prometheus_rw.auth
+        # Both written while a remote site's credential exists, never over a value they hold.
+        server_acknowledgements: config.server.acknowledgements.enabled
+        otlp_acknowledgements: config.otlp.acknowledgements.enabled
         # A Windows event listener for each sign-in method an ingest credential uses.
         wec_enabled: config.wec.enabled
         wec_listeners: config.wec.listeners

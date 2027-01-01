@@ -63,6 +63,17 @@ template reads it.
 {{- end -}}
 
 {{/*
+dfe-extras.otlpSchemeGuard -- fail the render on an http:// endpoint that names the stack's own collector while it serves TLS.
+*/}}
+{{- define "dfe-extras.otlpSchemeGuard" -}}
+{{- $t := .Values.telemetry | default dict -}}
+{{- $written := include "dfe-extras.otlpNamed" . | default (toString (get $t (printf "%sEndpoint" ($t.mode | default "hyperdx")))) -}}
+{{- if and (include "dfe-extras.otlpTls" .) (regexMatch "^http://[^/]+:431[78](/|$)" (lower $written)) -}}
+{{- fail (printf "dfe-extras: %s names the stack's own collector, which serves OTLP over TLS, so write the endpoint with https://" $written) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 dfe-extras.receiverExposureGuard -- the receiver's door, refused where it would
 not do what it says.
 

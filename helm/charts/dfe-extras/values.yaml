@@ -147,6 +147,9 @@ extras:
     culvert:
       project: dfe
       component: culvert
+      tlsCertificate:
+        # culvert reads only ca.crt from its certificate's Secret so a renewed leaf never drops a tunnel.
+        restartOnRenewal: false
       env: local
       cloud: local
       # The receiver's namespace, passed by appsets/layer2-edge.yaml. Empty selects the tunnel's own.

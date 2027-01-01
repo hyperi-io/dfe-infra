@@ -62,7 +62,8 @@ def test_config_internal_api_url_names_an_engine_elsewhere() -> None:
 
 
 def test_the_ui_trusts_the_in_cluster_ca_for_the_engine() -> None:
-    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local")
+    off = {"inClusterTls": {"otlp": False}}
+    docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local", overlay=off)
     env = effective_env(docs, "Deployment/dfe-ui")
     assert env["NODE_EXTRA_CA_CERTS"] == "/etc/dfe-tls/ca.crt"
     cert = next(d for d in docs if d["kind"] == "Certificate")
@@ -77,8 +78,8 @@ def test_the_ui_trusts_the_in_cluster_ca_for_the_engine() -> None:
             assert paths["dfe-tls"] == "/etc/dfe-tls", container["name"]
 
 
-def test_without_the_engine_hop_no_ca_is_named_and_no_cert_is_issued() -> None:
-    off = {"inClusterTls": {"engine": False}}
+def test_with_both_its_hops_off_no_ca_is_named_and_no_cert_is_issued() -> None:
+    off = {"inClusterTls": {"engine": False, "otlp": False}}
     docs = render_app("dfe-ui", "slim", "local", namespace="dfe-local", overlay=off)
     env = effective_env(docs, "Deployment/dfe-ui")
     assert env["INTERNAL_API_URL"] == (

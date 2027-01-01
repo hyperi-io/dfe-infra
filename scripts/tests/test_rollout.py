@@ -316,19 +316,22 @@ def test_a_budget_never_blocks_a_drain_the_autoscaler_can_cause() -> None:
         )
 
 
-def test_only_the_fetcher_sits_out_a_certificate_renewal() -> None:
-    """Reloader hashes the whole Secret and the fetcher reads its ca.crt alone."""
+def test_only_the_fetcher_and_culvert_sit_out_a_certificate_renewal() -> None:
+    """Reloader hashes the whole Secret and these two read its ca.crt alone."""
     ignored = {"annotations": {"reloader.stakater.com/ignore": "true"}}
+    seen = set()
     for where in CELLS:
         for doc in golden(*where):
             if doc.get("kind") != "Certificate":
                 continue
+            seen.add(where[0])
             got = doc["spec"].get("secretTemplate")
             expect(
                 f"{doc['metadata']['name']} on {label(where)}",
-                got == (ignored if where[0] == FETCHER else None),
+                got == (ignored if where[0] in (FETCHER, "culvert") else None),
                 f"got {got!r}",
             )
+    expect("both have one", {FETCHER, "culvert"} <= seen, f"got {sorted(seen)}")
 
 
 def main() -> int:
