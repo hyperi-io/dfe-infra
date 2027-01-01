@@ -17,10 +17,10 @@ kafka:
   msk:
     broker_type: standard
     shape_ref: msk-broker
-    broker_count: 3
+    broker_count: ""
     broker_version: 4.2.x.kraft
     tls_security_policy: MSK-TLSv1.3-Only-2026
-    num_partitions: 12
+    num_partitions: ""
     log_retention_ms: 259200000
     message_max_bytes: 16777216
     scram_username: dfe-kafka-user
