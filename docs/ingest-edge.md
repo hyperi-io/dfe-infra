@@ -90,6 +90,12 @@ With the annotation, the render also fails where:
 
 The render can't see what an `extraEnvFrom` source sets or how big an `existingClaim` is, so check both. The render allows `batch_processing.parse_error_action: skip` on the loader, which drops an unparsable record with no dead letter.
 
+On a cluster with the PrometheusRule API the annotation adds two alerts. The `relayAlerts` values of dfe-receiver set them.
+
+`DfeRelaySiteSilent` fires when a site hasn't signed in for longer than `silent.afterSeconds`. It also fires for a site never heard from.
+
+`DfeRelaySiteNotStoring` fires when a site is still in contact but a record there has waited longer than `notStoring.afterSeconds`. The alert also needs nothing from the site to have been stored for that long.
+
 #### Reading a dead letter
 
 With a Kafka, look in the `dfe_receiver_dlq` and `dfe_loader_dlq` topics or the `dlq` table. While Kafka is down the receiver refuses a site's block, so the site keeps it. Files hold only what Kafka turns away. Read every pod's files (`dfe` is the default namespace):

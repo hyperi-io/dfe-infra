@@ -54,6 +54,17 @@ extras:
           enabled: true
       # The DFE-wide record cap, in bytes.
       maxBodySize: 8000000
+      # Alerts on remote sites, a PrometheusRule rendered where the cluster takes a relay.
+      relayAlerts:
+        enabled: true               # false renders no rule
+        silent:
+          afterSeconds: 900         # no contact from a site for longer than this
+          for: 5m                   # how long that holds before it fires, which gives a live site time to report after a restart
+          severity: warning
+        notStoring:
+          afterSeconds: 1800        # a site in contact has had a record waiting, and nothing stored, for longer than this
+          for: 5m                   # how long that holds before it fires
+          severity: warning
       kafka:
         mode: ""
         bootstrapServers: ""
