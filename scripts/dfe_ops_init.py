@@ -941,7 +941,6 @@ def build_dial_text(a: Answers) -> str:
         f'  ingest_gb_per_day: "{a.ingest_gb_per_day}"\n'
         f"  focus: {a.focus}\n"
         '  peak_factor: ""\n'
-        '  avg_event_bytes: ""\n'
         '  compression_ratio: ""\n'
         '  hunt_window_days: ""\n'
         '  archiver_lag_hours: ""\n'

@@ -117,7 +117,7 @@ spec:
         volumeSize: "40Gi"
         volumeType: gp3
         iops: 3000
-        throughput: 125
+        throughput: 750
         encrypted: true
         # The deployment's own key, the same one EKS secrets and Kafka take.
         kmsKeyID: "arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000000"
@@ -297,7 +297,7 @@ spec:
         volumeSize: "40Gi"
         volumeType: gp3
         iops: 3000
-        throughput: 250
+        throughput: 125
         encrypted: true
         # The deployment's own key, the same one EKS secrets and Kafka take.
         kmsKeyID: "arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000000"
@@ -447,8 +447,8 @@ metadata:
 spec:
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "48"
-    memory: 384Gi
+    cpu: "192"
+    memory: 1536Gi
   disruption:
     consolidationPolicy: WhenEmpty
     consolidateAfter: "10m"
@@ -613,8 +613,8 @@ spec:
   weight: 10
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "24"
-    memory: 96Gi
+    cpu: "48"
+    memory: 192Gi
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: "30m"
@@ -708,8 +708,8 @@ metadata:
 spec:
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "96"
-    memory: 384Gi
+    cpu: "24"
+    memory: 96Gi
   disruption:
     consolidationPolicy: WhenEmpty
     consolidateAfter: "10m"

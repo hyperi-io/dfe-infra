@@ -520,8 +520,8 @@ metadata:
 spec:
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "24"
-    memory: 96Gi
+    cpu: "48"
+    memory: 192Gi
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: "30m"

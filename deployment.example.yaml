@@ -574,8 +574,6 @@ sizing:
   ## then holds that share twice, raw and enriched, and the broker disk is sized
   ## for both. Empty is 0: the default path has no transform and no _load topic.
   transformed_share: ""
-  ## Average event size in bytes, which is what decides ClickHouse rows a second.
-  avg_event_bytes: ""
   ## Uncompressed bytes in to compressed bytes on disk. Empty takes the
   ## conservative 5, which is the largest unmeasured line in the disk estimate.
   compression_ratio: ""

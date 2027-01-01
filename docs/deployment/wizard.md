@@ -217,7 +217,6 @@ sizing:
   ingest_gb_per_day: "50"
   focus: economy
   peak_factor: ""
-  avg_event_bytes: ""
   compression_ratio: ""
   hunt_window_days: ""
   archiver_lag_hours: ""
