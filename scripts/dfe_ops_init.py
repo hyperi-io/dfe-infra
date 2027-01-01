@@ -297,6 +297,9 @@ class Answers:
     focus: str = "economy"
     kafka_provider: str = "strimzi"
     controller_pool: str = "combined"
+    msk_broker_type: str = "standard"
+    clickhouse_mode: str = "in_cluster"
+    clickhouse_host: str = ""
     clickhouse_storage_model: str = "auto"
     clickhouse_instance_override: str = ""
     ui_public: dict[str, bool] = field(
@@ -406,6 +409,11 @@ def step_tier(io: WizardIO, a: Answers) -> None:
         a.ingest_gb_per_day,
         validate=validate_ingest,
     )
+    if a.ingest_gb_per_day and a.profile != "scale":
+        io.write(
+            "  This tier's ClickHouse and in-cluster Kafka volumes aren't sized from the "
+            "estimate. Large (scale) sizes them."
+        )
 
     focus_choices = _focus_choices() or tuple(FOCUS_HELP)
     io.write("Focus:")
@@ -451,12 +459,62 @@ def step_kafka(io: WizardIO, a: Answers) -> None:
             a.controller_pool,
             render_dial.CONTROLLER_POOLS,
         )
+    elif a.kafka_provider == "msk":
+        io.write(
+            "MSK brokers: standard keeps the retention you set on volumes the resolver "
+            "sizes. express has storage AWS manages, and can add brokers later."
+        )
+        a.msk_broker_type = ask_choice(
+            io,
+            "msk_broker_type",
+            "MSK broker type",
+            a.msk_broker_type,
+            render_dial.MSK_BROKER_TYPES,
+        )
 
 
 STORAGE_MODEL_CHOICES = ("auto", "cached-object", "local")
 
 
+def step_clickhouse_mode(io: WizardIO, a: Answers) -> None:
+    """Where ClickHouse runs, asked only where the tofu root reads it."""
+    if a.target != "aws":
+        return
+    io.write(
+        "ClickHouse: external is a server you buy, such as ClickHouse Cloud. DFE then "
+        "builds no ClickHouse or Keeper nodes, and on Large the sizing report says what to buy."
+    )
+    a.clickhouse_mode = ask_choice(
+        io,
+        "clickhouse_mode",
+        "ClickHouse",
+        a.clickhouse_mode,
+        render_dial.CLICKHOUSE_MODES,
+    )
+    if a.clickhouse_mode != "external":
+        return
+
+    def validate_host(raw: str) -> str:
+        host = raw.strip()
+        try:
+            return render_dial._clickhouse_host(
+                {"clickhouse": {"mode": "external", "host": host}}
+            )
+        except render_dial.DialError as err:
+            raise ValueError(str(err)) from err
+
+    a.clickhouse_host = ask(
+        io, "clickhouse_host", "ClickHouse host name", "", validate=validate_host
+    )
+    io.write(
+        "  Its password never goes in the dial. Set TF_VAR_clickhouse_external_password "
+        "where the plan runs."
+    )
+
+
 def step_clickhouse_storage(io: WizardIO, a: Answers) -> None:
+    if a.clickhouse_mode == "external":
+        return
     io.write("ClickHouse storage model:")
     io.write(
         "  auto           cached-object when an object-store endpoint exists (always on a "
@@ -720,6 +778,7 @@ STEPS = (
     step_target,
     step_tier,
     step_kafka,
+    step_clickhouse_mode,
     step_clickhouse_storage,
     step_public_uis,
     step_telemetry,
@@ -768,14 +827,16 @@ def _kafka_block(a: Answers) -> str:
         return f"kafka:\n  provider: {a.kafka_provider}\n  controller_pool: {a.controller_pool}\n"
 
     if a.kafka_provider == "msk":
+        # AWS lists no TLS policy setting for Express.
+        policy = '""' if a.msk_broker_type == "express" else "MSK-TLSv1.3-Only-2026"
         return (
             "kafka:\n"
             "  provider: msk\n"
             "  msk:\n"
-            "    broker_type: standard\n"
+            f"    broker_type: {a.msk_broker_type}\n"
             "    shape_ref: msk-broker\n"
             "    broker_version: 4.2.x.kraft\n"
-            "    tls_security_policy: MSK-TLSv1.3-Only-2026\n"
+            f"    tls_security_policy: {policy}\n"
             "    log_retention_ms: 259200000\n"
             "    message_max_bytes: 16777216\n"
             "    scram_username: dfe-kafka-user\n"
@@ -955,6 +1016,12 @@ def build_dial_text(a: Answers) -> str:
         overrides["clickhouse"]["instance_type"] = a.clickhouse_instance_override
     sizing_block += _overrides_block(overrides)
 
+    clickhouse_block = ""
+    if a.clickhouse_mode == "external":
+        clickhouse_block = (
+            f"clickhouse:\n  mode: external\n  host: {a.clickhouse_host}\n\n"
+        )
+
     k8s_block = (
         "k8s:\n"
         "  env: local\n"
@@ -1042,6 +1109,7 @@ def build_dial_text(a: Answers) -> str:
             "  default_ttl_days: 90\n\n",
             k8s_block,
             "\n",
+            clickhouse_block,
             "endpoints:\n",
             '  clickhouse_host: ""\n',
             '  kafka_bootstrap: ""\n',

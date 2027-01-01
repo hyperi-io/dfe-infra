@@ -254,6 +254,60 @@ def test_aws_msk_answers_produce_a_tofu_dial_once_estate_fields_are_filled(
     assert tfvars["dns"]["parent_zone_id"] == "Z0PARENT"
 
 
+@pytest.mark.parametrize(
+    ("answers", "kafka", "clickhouse"),
+    [
+        ({}, ("standard", "MSK-TLSv1.3-Only-2026"), ("in_cluster", "")),
+        ({"msk_broker_type": "express"}, ("express", None), ("in_cluster", "")),
+        (
+            {"clickhouse_mode": "external", "clickhouse_host": "ch.example.com"},
+            ("standard", "MSK-TLSv1.3-Only-2026"),
+            ("external", "ch.example.com"),
+        ),
+    ],
+    ids=["defaults", "msk-express", "external-clickhouse"],
+)
+def test_the_managed_choices_reach_the_tofu_root(
+    tmp_path: Path, answers: dict, kafka: tuple, clickhouse: tuple
+) -> None:
+    given = {**AWS_MSK_ANSWERS, "parent_zone_id": "Z0PARENT", **answers}
+    text = wiz.build_dial_text(wiz.run_wizard(wiz.WizardIO(answers=given)))
+    dial = tmp_path / "deployment.yaml"
+    dial.write_text(_fill_estate_fields(text), encoding="utf-8")
+    out = tmp_path / "dial.auto.tfvars.json"
+    render = [sys.executable, str(SCRIPTS / "render_dial.py"), "--dial", str(dial)]
+    done = subprocess.run(
+        [*render, "--tofu", "--out", str(out)], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    tfvars = json.loads(out.read_text(encoding="utf-8"))
+    msk = tfvars["kafka"]["msk"]
+    assert (msk["broker_type"], msk["tls_security_policy"]) == kafka
+    got = (tfvars["clickhouse"]["mode"], tfvars["endpoints"]["clickhouse_host"])
+    assert got == clickhouse
+
+
+def test_an_external_clickhouse_host_with_a_scheme_is_refused() -> None:
+    given = {
+        "clickhouse_mode": "external",
+        "clickhouse_host": "https://ch.example.com",
+    }
+    with pytest.raises(wiz.InitError, match="bare host name"):
+        wiz.step_clickhouse_mode(wiz.WizardIO(answers=given), wiz.Answers(target="aws"))
+
+
+@pytest.mark.parametrize(
+    ("profile", "ingest", "told"),
+    [("single", "500", True), ("scale", "500", False), ("single", "", False)],
+)
+def test_a_tier_that_sizes_no_volume_says_so(
+    profile: str, ingest: str, told: bool
+) -> None:
+    io, _, messages = _scripted([profile, ingest, ""])
+    wiz.step_tier(io, wiz.Answers())
+    assert any("aren't sized from the estimate" in m for m in messages) is told
+
+
 # ---------------------------------------------------------------------------
 # The OIDC refusal
 # ---------------------------------------------------------------------------
