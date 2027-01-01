@@ -70,7 +70,6 @@ AWS_MSK_ANSWERS = {
     "ingest_gb_per_day": "500",
     "focus": "economy",
     "kafka_provider": "msk",
-    "msk_broker_count": "3",
     "ui_dfe_ui": "y",
     "ui_kafbat": "n",
     "ui_cruise_control": "n",
@@ -243,7 +242,11 @@ def test_aws_msk_answers_produce_a_tofu_dial_once_estate_fields_are_filled(
     assert accepted.returncode == 0, accepted.stderr
     tfvars = json.loads(tfvars_path.read_text(encoding="utf-8"))
     assert tfvars["kafka"]["provider"] == "msk"
-    assert tfvars["kafka"]["msk"]["broker_count"] == 3
+    msk = tfvars["kafka"]["msk"]
+    assert msk["broker_count"] is None
+    assert msk["num_partitions"] is None
+    assert msk["autoscaling"]["max_brokers"] is None
+    assert msk["autoscaling"]["per_broker_capacity_mb_s"] is None
     assert tfvars["network"]["az_count"] == 3
     # The AWS root accepts only aws-sm (terraform/environments/aws/variables.tf, var.secrets).
     assert tfvars["secrets"]["backend"] == "aws-sm"
@@ -353,17 +356,21 @@ def test_invalid_kafka_provider_refuses_immediately_through_answers() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_an_in_cluster_broker_defaults_the_quorum_to_combined() -> None:
-    io = wiz.WizardIO(answers=dict(ONPREM_ANSWERS))
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"kafka_provider": "strimzi"}, "separate"),
+        ({"kafka_provider": "redpanda"}, "combined"),
+        ({"kafka_provider": "strimzi", "controller_pool": "combined"}, "combined"),
+    ],
+)
+def test_the_quorum_answer_reaches_the_dial(
+    overrides: dict[str, str], expected: str
+) -> None:
+    """Strimzi defaults to its own controllers, and the operator's answer wins."""
+    io = wiz.WizardIO(answers={**ONPREM_ANSWERS, "profile": "scale", **overrides})
     answers = wiz.run_wizard(io)
-    assert answers.controller_pool == "combined"
-    assert "controller_pool: combined" in wiz.build_dial_text(answers)
-
-
-def test_the_quorum_answer_reaches_the_dial() -> None:
-    io = wiz.WizardIO(answers={**ONPREM_ANSWERS, "controller_pool": "separate"})
-    answers = wiz.run_wizard(io)
-    assert "controller_pool: separate" in wiz.build_dial_text(answers)
+    assert f"controller_pool: {expected}" in wiz.build_dial_text(answers)
 
 
 def test_a_managed_broker_is_never_asked_where_its_quorum_runs() -> None:
