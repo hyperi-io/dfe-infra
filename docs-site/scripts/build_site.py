@@ -44,12 +44,20 @@ HEADERS = "".join(
     for path in ("/quickstart.json", "/v/*/quickstart.json")
 )
 DOCUSAURUS = SITE_ROOT / "node_modules" / ".bin" / "docusaurus"
+# Node's default heap runs out once the API pages are generated.
+HEAP_MB = 8192
 # Workers static assets on the Paid plan: files per deployed version, and bytes per file.
 # The Free plan takes 20,000 files.
 FILE_LIMIT = 100_000
 FILE_SIZE_LIMIT = 25 * 1024 * 1024
 # Build output directories that hold assets, not pages, so they get no unversioned alias.
 STATIC_DIRS = frozenset({"assets", "img"})
+
+
+def docusaurus_env(build: str) -> dict[str, str]:
+    """Return the environment that builds *build* with room for its API pages."""
+    options = f"{os.environ.get('NODE_OPTIONS', '')} --max-old-space-size={HEAP_MB}"
+    return {**os.environ, "DFE_DOCS_BUILD": build, "NODE_OPTIONS": options.strip()}
 
 
 def docusaurus(*args: str, build: str) -> None:
@@ -62,7 +70,7 @@ def docusaurus(*args: str, build: str) -> None:
     Raises:
         SystemExit: The command failed.
     """
-    env = {**os.environ, "DFE_DOCS_BUILD": build}
+    env = docusaurus_env(build)
     done = subprocess.run([str(DOCUSAURUS), *args], cwd=SITE_ROOT, env=env, check=False)
     if done.returncode != 0:
         raise SystemExit(f"error: docusaurus {' '.join(args)} failed for {build}")
