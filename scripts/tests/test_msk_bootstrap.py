@@ -65,9 +65,6 @@ MSK_VALUES = {
             "bootstrap": "b-1.dfe.example:9096,b-2.dfe.example:9096",
             "msk": {"bootstrapIam": "b-1.dfe.example:9098,b-2.dfe.example:9098"},
         },
-        "landingTopics": {
-            "sources": [{"name": "okta"}, {"name": "m365", "partitions": 24}]
-        },
     },
 }
 

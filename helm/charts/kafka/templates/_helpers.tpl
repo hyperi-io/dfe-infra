@@ -100,8 +100,7 @@
 {{/* "true" when kafka-autoscaler.yaml renders its ScaledObject. The broker pool's dfe.hyperi.io/replicas-owner label keys on it, which is how layer2-data leaves spec.replicas to KEDA. */}}
 {{- define "dfe-kafka.autoscalerRendered" -}}
 {{- $a := .Values.kafka.autoscaling -}}
-{{- $hasPrometheusTrigger := and $a.metrics.usePrometheus $a.metrics.prometheusUrl -}}
-{{- if and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") $a.enabled (or .Values.kafka.landingTopics.sources $hasPrometheusTrigger) -}}
+{{- if and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") $a.enabled $a.metrics.usePrometheus $a.metrics.prometheusUrl -}}
 true
 {{- end -}}
 {{- end }}
@@ -151,6 +150,9 @@ jvmOptions:
 {{- if lt (int $a.maxBrokers) $brokers -}}
 {{- fail (printf "kafka.autoscaling.maxBrokers (%d) is below the resolved broker count (%d) -- KEDA's maxReplicaCount can never be lower than kafka.replicas" (int $a.maxBrokers) $brokers) -}}
 {{- end -}}
+{{- if and (include "dfe-kafka.autoscalerRendered" .) (not .Values.kafka.controllerPool.enabled) -}}
+{{- fail "the broker autoscaler needs kafka.controllerPool.enabled=true: Strimzi can't scale a node pool that holds controllers. Set it on a new deployment, or turn kafka.autoscaling.enabled off" -}}
+{{- end -}}
 {{- if $a.scaleIn.enabled -}}
 {{- if le (int $a.scaleIn.cooldownSeconds) 0 -}}
 {{- fail (printf "kafka.autoscaling.scaleIn.enabled=true needs kafka.autoscaling.scaleIn.cooldownSeconds > 0, got %d" (int $a.scaleIn.cooldownSeconds)) -}}
@@ -186,7 +188,7 @@ jvmOptions:
 {{- end -}}
 {{- end }}
 
-{{/* The brokers' VolumeAttributesClass, named by its parameters because the API lets none of them change. */}}
+{{/* The brokers' VolumeAttributesClass, or Redpanda's StorageClass, named by its parameters because the API lets none of them change. */}}
 {{- define "dfe-kafka.volumeAttributesClass" -}}
 {{- $values := list -}}
 {{- range $key, $value := .Values.kafka.storage.volumeAttributes.parameters -}}

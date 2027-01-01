@@ -10,3 +10,24 @@ driverName: {{ required "kafka.storage.volumeAttributes.driverName" .Values.kafk
 parameters:
   {{- toYaml .Values.kafka.storage.volumeAttributes.parameters | nindent 2 }}
 {{- end }}
+{{- if and .Values.kafka.storage.volumeAttributes (eq .Values.kafka.provider "redpanda") (eq .Values.kafka.mode "cluster") }}
+{{- $driver := required "kafka.storage.volumeAttributes.driverName" .Values.kafka.storage.volumeAttributes.driverName }}
+# Redpanda's own class, because its CR takes only a storageClass.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ include "dfe-kafka.volumeAttributesClass" . }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+provisioner: {{ $driver }}
+parameters:
+  {{- if eq $driver "ebs.csi.aws.com" }}
+  # As bootstrap/templates/storageclass-aws.yaml.tpl.
+  type: gp3
+  encrypted: "true"
+  {{- end }}
+  {{- toYaml .Values.kafka.storage.volumeAttributes.parameters | nindent 2 }}
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+{{- end }}

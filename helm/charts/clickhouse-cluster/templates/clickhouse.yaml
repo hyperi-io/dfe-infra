@@ -55,6 +55,9 @@ spec:
     {{- with (.Values.clickhouse.storage.storageClass | default .Values.storageClass) }}
     storageClassName: {{ . | quote }}
     {{- end }}
+    {{- if .Values.clickhouse.storage.volumeAttributes }}
+    volumeAttributesClassName: {{ include "dfe-clickhouse.volumeAttributesClass" . }}
+    {{- end }}
   {{- if eq (include "dfe-clickhouse.storageBulk" .) "block" }}
   # The operator mounts each entry at /var/lib/clickhouse/disks/<name> and registers a disk of that name.
   additionalVolumeClaimTemplates:

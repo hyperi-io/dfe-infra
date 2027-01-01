@@ -64,9 +64,11 @@ TWO_PROVIDERS = [
 ]
 
 
-def render(chart: Path, *sets: str, values: Path | None = None) -> list[dict]:
+def render(
+    chart: Path, *sets: str, values: Path | None = None, string: bool = False
+) -> list[dict]:
     """Rendered docs. Raises with helm's own message when the chart refuses."""
-    out = _helm(chart, *sets, values=values)
+    out = _helm(chart, *sets, values=values, string=string)
     if out.returncode != 0:
         raise SystemExit(f"helm template failed for {chart.name} {sets}:\n{out.stderr}")
     return [d for d in yaml.safe_load_all(out.stdout) if d]
@@ -79,13 +81,14 @@ def render_error(chart: Path, *sets: str, values: Path | None = None) -> str:
 
 
 def _helm(
-    chart: Path, *sets: str, values: Path | None
+    chart: Path, *sets: str, values: Path | None, string: bool = False
 ) -> subprocess.CompletedProcess[str]:
     cmd = ["helm", "template", chart.name, str(chart)]
     if values is not None:
         cmd += ["-f", str(values)]
     for s in sets:
-        cmd += ["--set", s]
+        # An object's parameters are strings, which --set would read as numbers.
+        cmd += ["--set-string" if string and ".parameters." in s else "--set", s]
     return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
@@ -267,6 +270,75 @@ def test_the_redpanda_cluster_turns_off_both_enterprise_balancers() -> None:
             f"rebalancing={rebalancing}: core balancing is off",
             cluster["core_balancing_continuous"] is False,
             f"got {cluster.get('core_balancing_continuous')!r}",
+        )
+
+
+def test_a_sized_volume_speed_renders_a_class_the_volume_names() -> None:
+    """Redpanda's CR takes no VolumeAttributesClass, so its brokers get a StorageClass."""
+    kafka = ("kafka.mode=cluster", "appNamespace=dfe-local")
+    speed = {"iops": "6000", "throughput": "500"}
+    # chart, values prefix, sets, the class's kind, its extra parameters, the claim's field
+    cases = (
+        (
+            KAFKA,
+            "kafka",
+            kafka,
+            "VolumeAttributesClass",
+            {},
+            lambda d: d["KafkaNodePool"]["spec"]["storage"]["volumes"][0].get(
+                "volumeAttributesClass"
+            ),
+        ),
+        (
+            KAFKA,
+            "kafka",
+            REDPANDA_CLUSTER,
+            "StorageClass",
+            {"type": "gp3", "encrypted": "true"},
+            lambda d: d["Redpanda"]["spec"]["clusterSpec"]["storage"][
+                "persistentVolume"
+            ].get("storageClass"),
+        ),
+        (
+            CHARTS / "clickhouse-cluster",
+            "clickhouse",
+            ("clickhouse.mode=cluster",),
+            "VolumeAttributesClass",
+            {},
+            lambda d: d["ClickHouseCluster"]["spec"]["dataVolumeClaimSpec"].get(
+                "volumeAttributesClassName"
+            ),
+        ),
+    )
+    for chart, key, sets, kind, extra, claimed in cases:
+        plain = {d["kind"]: d for d in render(chart, *sets)}
+        expect(
+            f"{chart.name} {kind}: no speed, no class",
+            kind not in plain and not claimed(plain),
+            sorted(plain),
+        )
+        at = f"{key}.storage.volumeAttributes"
+        sized = {
+            d["kind"]: d
+            for d in render(
+                chart,
+                *sets,
+                f"{at}.driverName=ebs.csi.aws.com",
+                *(f"{at}.parameters.{k}={v}" for k, v in speed.items()),
+                string=True,
+            )
+        }
+        made = sized.get(kind, {})
+        expect(
+            f"{chart.name} {kind}: the volume names the class",
+            made.get("metadata", {}).get("name") == claimed(sized),
+            f"{made} against {claimed(sized)}",
+        )
+        expect(
+            f"{chart.name} {kind}: it carries the speed",
+            made.get("parameters") == speed | extra
+            and made.get("driverName", made.get("provisioner")) == "ebs.csi.aws.com",
+            made,
         )
 
 
