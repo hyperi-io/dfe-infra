@@ -166,6 +166,14 @@ Two low surrogates in a row make parse5 throw, which would stop the build. It pa
 
 The fix is parse5 8.1.1. `hast-util-raw 9.2.2` accepts it, but `cheerio 1.2.0` still needs parse5 7. Revisit when cheerio moves.
 
+### GHSA-fqqw-8w82-9whr and seven more: html-minifier-terser in the docs-site build
+
+Package: `html-minifier-terser 7.2.0` and `6.1.0`. Component: the docs-site build, through `@docusaurus/bundler` and `html-webpack-plugin`. Decision: not reachable.
+
+The others are GHSA-8hjf-fpv2-qp3w, GHSA-8qm5-hj8f-2jcg, GHSA-rhj3-8v7v-9x9v, GHSA-w94h-pxwq-2r67, GHSA-xwg2-h89f-j6f4, GHSA-64vc-xmc6-68xc and GHSA-xj2w-hgmw-33h3. It minifies the pages CI renders from our own docs and the engine's OpenAPI spec. No visitor input reaches it and nothing ships in the deployed stack.
+
+No release has a fix: 8.0.0, the latest, is still affected. Revisit when a fixed release ships, or if the site renders text from outside our repositories.
+
 ### RUSTSEC-2024-0449: unsafe-libyaml in dfe-transform-vrl
 
 Package: `unsafe-libyaml 0.2.11`. Component: dfe-transform-vrl, through `vrl 0.35`'s serde_yaml_ng. Decision: accepted.
