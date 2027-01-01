@@ -126,6 +126,9 @@ kafka:
     type: persistent-claim
     size: 20Gi
     storageClass: ""
+    # A VolumeAttributesClass for the broker volumes, as driverName and string parameters. It needs Strimzi cluster mode, Kubernetes 1.34 and a CSI driver that modifies volumes.
+    # scripts/resolve_sizing.py writes it on AWS, where the cluster's own class gives every volume 125 MiB/s. Empty leaves the volumes as their StorageClass made them.
+    volumeAttributes: {}
   resources:
     requests:
       cpu: 500m
