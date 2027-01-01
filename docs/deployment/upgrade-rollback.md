@@ -80,11 +80,37 @@ values overlay, the tofu tfvars. It writes no infrastructure and moves no data. 
 - `storage_model`, `kafka_provider`, `controller_mode` and `cloud_token` each need the migration sizing.yaml's reason names: a data migration, a cluster replacement, a quorum re-formation, a new deployment. You carry it out by hand before the config reversal means anything.
 - `az_count` needs every replica and volume re-homed.
 
+## Replacing the EKS node groups
+
+A new instance type replaces a node group, and so does the first apply onto groups whose names have no generated suffix. OpenTofu creates the new group and then deletes the old one in the same apply, even with `-target`. EKS doesn't honour disruption budgets when it deletes a group, so every broker or ClickHouse node would stop together. Take the old stateful groups out of the state first, and drain them by hand.
+
+Work in `terraform/environments/aws`, one stateful group at a time: `kafka-broker`, `kraft-controller`, `clickhouse`, `keeper`. Skip any that `tofu state list` doesn't show.
+
+1. Note the old group's name, then drop it from the state. It keeps running.
+
+       tofu state show 'module.cluster.aws_eks_node_group.this["kafka-broker"]' | grep node_group_name
+       tofu state rm 'module.cluster.aws_eks_node_group.this["kafka-broker"]'
+
+2. Create the new group beside it. The plan must show nothing to destroy.
+
+       tofu apply -target='module.cluster.aws_eks_node_group.this["kafka-broker"]'
+
+3. Cordon every old node, so no pod moves from one to another. Then drain them one at a time, and wait for each pod to be Ready, and for no under-replicated partition or read-only ClickHouse replica, before the next.
+
+       kubectl cordon -l eks.amazonaws.com/nodegroup=<old group>
+       kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+
+4. Delete the old group, which OpenTofu no longer manages.
+
+       aws eks delete-nodegroup --cluster-name <cluster> --nodegroup-name <old group>
+
+After the last stateful group, run `tofu apply` for the rest.
+
 ## Soak before finalise
 
 Between the Kafka broker roll (the `services.kafka-version` pin move) and its `finalise` (the `metadata.version` bump), run the cluster at the new version under normal ingest for 24 hours by default. Watch:
 
-- consumer lag against `kafka.autoscaling.lagThreshold` (default 10) on every `<source>_land` topic
+- consumer lag on every `<source>_land` topic, which should fall back after each broker restarts
 - under-replicated partitions
 - ClickHouse's merge backlog, using the same `system.merges` query `dfe-ops upgrade preflight`'s ClickHouse check runs (`elapsed > 300s` by default)
 - insert errors: `FailedInsertQuery` against `InsertedRows` in the otel-collector's ClickHouse metrics

@@ -115,7 +115,7 @@ The four keys:
 
 - `sizing.ingest_gb_per_day` takes GB/day, or blank. Blank gives the tyre-kick floor, the smallest size that runs the profile without an out-of-memory kill. It reports whatever throughput it handles and doesn't target one.
 - `sizing.focus` takes `economy` (40%), `balanced` (60%) or `performance` (100%) headroom over the sized peak. None of the three trades away RF3 or `min.insync.replicas=2`.
-- `kafka.controller_pool` takes `combined` (the default) or `separate`. It sets where the KRaft metadata quorum runs, and `separate` adds three controllers.
+- `kafka.controller_pool` takes `combined` (what an empty dial means) or `separate` (what `dfe-ops init` picks for Strimzi on the Large tier). It sets where the KRaft metadata quorum runs, and `separate` adds three controllers.
 - `sizing.overrides` is per workload and applied last, over whatever the ratios derived. Storage-cap assertions check overridden values too.
 
 On AWS economy focus the floor is S, the smallest size the resolver accepts. With `kafka.provider: msk` the managed brokers are its largest single line. With Kafka in the cluster (`strimzi`) that line goes and the floor stays S. Instance types resolve to the newest arm64 generation in the region, priced from on-demand Linux rates in the AWS Pricing API, and the report names them.

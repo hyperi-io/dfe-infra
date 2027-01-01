@@ -4,11 +4,13 @@
 
 ## When it renders
 
-KEDA's `ScaledObject` schema rejects an empty `triggers` list. So the whole autoscaler (ConfigMap, TriggerAuthentication and ScaledObject) renders when `kafka.autoscaling.enabled` is true AND at least one trigger would fire, and not otherwise. That's a landing source under `kafka.landingTopics.sources`, or the opt-in Prometheus trigger below. With `enabled: true` and neither, nothing renders, and the chart's `NOTES.txt` says why, so nobody reads "no ScaledObject" as a bug.
+KEDA's `ScaledObject` schema rejects an empty `triggers` list, so the `ScaledObject` renders only when `kafka.autoscaling.enabled` and `kafka.autoscaling.metrics.usePrometheus` are both true. Otherwise nothing renders, and the chart's `NOTES.txt` says why. Consumer lag is no trigger, because more brokers don't cure it.
 
-The default, always-available triggers are one per `kafka.landingTopics.sources` entry. Each is Kafka consumer lag on `<source>_land`, in that source's transform consumer group (`dfe-transform-<kind>-<source>`), against the shared `kafka.autoscaling.lagThreshold` (default 10). A second, opt-in trigger compares total broker bytes-in against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. It needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `kafka.autoscaling.metrics.usePrometheus: true` once both exist and not before, because the chart fails the render otherwise.
+The trigger divides the cluster's bytes-in by its brokers and compares each broker's share against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. It needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `usePrometheus: true` once both exist. The chart fails the render when the URL is empty.
 
-`kafka.autoscaling.maxBrokers` is the ceiling (default 6, kept under the sizing-derived partition count so an added broker still gets partitions). There's no floor dial. `minReplicaCount` is always the resolved `kafka.replicas`. `kafka.autoscaling.pollingInterval` (default 30s) covers both triggers.
+The brokers can't be scaled while they hold the KRaft controllers, so the chart also fails the render unless `kafka.controllerPool.enabled` is true.
+
+`kafka.autoscaling.maxBrokers` is the ceiling (default 6, kept under the sizing-derived partition count so an added broker still gets partitions). There's no floor dial. `minReplicaCount` is always the resolved `kafka.replicas`. `kafka.autoscaling.pollingInterval` is 30s by default.
 
 ## Scale-in
 
