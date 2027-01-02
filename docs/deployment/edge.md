@@ -86,7 +86,7 @@ The families are chart data (`routes.dfeEngine`), not a dial list, because they 
 - dfe-hyperdx reaches `/api/v1/hyperdx` from in-cluster, so its engine origin stays the internal hostname or the Service.
 - `/api/v1/tasks` has the one SSE stream, and stays private until the console wants it.
 - `config/client` is two segments: the prefix is `/api/v1/config/client`, never `/api/v1/config`.
-- No key names `/api/e2e`, `/docs`, `/redoc`, `/livez` or `/readyz`, so no flag makes them public.
+- No key names `/api/e2e`, `/docs`, `/redoc`, `/mcp`, `/livez` or `/readyz`, so no flag makes them public.
 - A family in neither `browserFamilies` nor `cliFamilies` answers nowhere.
 
 ## Response hardening
@@ -101,7 +101,7 @@ An explicit `true` or `false` wins over that list. `edge.product.tls.hsts` doesn
 
 `bootstrap.sh` sets `tls.internalCA.persist.enabled=true` only for its own pre-apply of the root restore, and no appset sets it for Argo. If you persist the root (`DFE_CA_PERSIST=true`), set `tls.internalCA.persist.enabled: true` and the store name in your deploy repo's `infra/common.yaml` too. The internal-ca chart and the gateway both read that file. Without it Argo renders no persist objects and the wildcard's HSTS stays off.
 
-`routes.<key>.hiddenPaths` answers a path with a 404 from the proxy. dfe-ui uses it to hide its unauthenticated `/metrics`. `/docs` and `/redoc` follow `api.docsEnabled` in `infra/common.yaml`, which the engine, the gateway and the links page all read.
+`routes.<key>.hiddenPaths` answers a path with a 404 from the proxy. dfe-ui uses it to hide its unauthenticated `/metrics`. `/docs` and `/redoc` follow `api.docsEnabled` in `infra/common.yaml`, which the engine, the gateway and the links page all read. `/mcp` follows `api.mcpEnabled` the same way.
 
 ## GCP, Azure and on-prem
 

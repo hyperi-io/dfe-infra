@@ -37,6 +37,8 @@ The components that face a user or the internet:
 - dfe-receiver is the ingest edge. It takes arbitrary data from whoever can route to it, so it's the primary attack surface.
 - dfe-ui is a browser-facing Next.js app, behind its own login in every deployment, against the engine's account store or a federated IdP.
 - dfe-engine's browser routes, its login included, sit on dfe-ui's hostname and are as exposed as dfe-ui. The CLI families, `/openapi.json` and SCIM are public only when opted in, and then answer to the api group's list. Every call past the login is authenticated.
+  - Direct SQL (`POST /api/v1/queries/sql`, off until `api.directSqlEnabled`) sends a caller's SQL to ClickHouse, so a ClickHouse flaw a `SELECT` reaches is reachable by a holder of `query:direct`.
+  - The MCP server at `/mcp` is off until `api.mcpEnabled`, and then answers the api group alone. Its tools only read, each with the caller's own permissions.
 - dfe-hyperdx is the search and dashboards embedded in dfe-ui.
   - It verifies the engine's token on every request and queries ClickHouse as the one ClickHouse user the engine hands that session. There's one dfe-hyperdx team per ClickHouse identity, and a team holding any other user's connection refuses the session. Admin surfaces are engine-only.
   - Its store holds every team's connection, the unrestricted platform reader's included, so a flaw that crosses the team fence reaches every org's data.
@@ -177,6 +179,7 @@ Each risk has a decision and a revisit condition in [the register](threat-model-
 | RUSTSEC-2024-0449, unsafe-libyaml | dfe-transform-vrl | Accepted |
 | VRL functions a transform author can call | dfe-transform-vrl | Accepted, narrowed |
 | Fetcher credential references | dfe-fetcher, dfe-engine | Accepted |
+| Direct SQL under a group's ClickHouse user | dfe-engine, ClickHouse | Accepted, narrowed |
 | No rate limit inside the dfe-hyperdx API | dfe-hyperdx | Accepted |
 | zod v3 array walk | dfe-hyperdx | Mitigated, not fixed |
 | Webhook URL guard | dfe-hyperdx | Not reachable in DFE |

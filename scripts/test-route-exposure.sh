@@ -397,7 +397,7 @@ CLI_PREFIXES=(
   /api/v1/operations /api/v1/rules-v2 /openapi.json
 )
 # Never on a public route, whatever the two opt-ins say.
-NEVER_PUBLIC=(/api/e2e /docs /redoc /livez /readyz)
+NEVER_PUBLIC=(/api/e2e /docs /redoc /mcp /livez /readyz)
 SCIM_ON=(--set exposure.groups.api.scim=true)
 
 echo ""
@@ -446,7 +446,7 @@ echo ""
 echo "case 20 -- the never-public paths stay off both public routes under every combination"
 for flags in "" "--set ui.engine_api.cli_families_public=true" \
              "--set ui.engine_api.scim_public=true --set exposure.groups.api.scim=true" \
-             "--set ui.engine_api.cli_families_public=true --set ui.engine_api.scim_public=true --set exposure.groups.api.scim=true"; do
+             "--set ui.engine_api.cli_families_public=true --set ui.engine_api.scim_public=true --set exposure.groups.api.scim=true --set api.mcpEnabled=true"; do
   for route in dfe-engine-public dfe-engine-cli-public; do
     # The flags are this script's own and are deliberately word-split.
     # shellcheck disable=SC2086
@@ -472,6 +472,13 @@ for p in "${BROWSER_PREFIXES[@]}" /.well-known /api/v1 /api/v1/scim/v2; do
   assert_absent "engine-internal-cli" "${p}" "${P}"
 done
 assert_has "engine-internal-cli-scim" "/api/v1/scim/v2" "$(route_paths dfe-engine-cli "${SCIM_ON[@]}")"
+
+echo ""
+echo "case 20c -- /mcp is on the api group's internal route only where api.mcpEnabled is true"
+assert_absent "engine-mcp-default" "/mcp" "${P}"
+assert_has "engine-mcp-on" "/mcp" "$(route_paths dfe-engine-cli --set api.mcpEnabled=true)"
+assert_absent "engine-mcp-browser" "/mcp" "$(route_paths dfe-engine --set api.mcpEnabled=true)"
+assert_render_refused "engine-mcp-word" "api.mcpEnabled is" --set api.mcpEnabled=yes
 
 echo ""
 echo "case 21 -- the engine rides dfe-ui's listener, so no listener and no certificate are added"

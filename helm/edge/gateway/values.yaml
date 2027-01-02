@@ -187,10 +187,11 @@ otel:
       # Where the secret store holds the token. On with this empty refuses.
       remoteKey: ""
 
-# Read-only here, owned by the dfe-engine chart: /docs and /redoc are routed only
-# where the engine serves them. Same key as argocd/values/common.yaml.
+# Read-only here, owned by the dfe-engine chart: /docs, /redoc and /mcp are routed
+# only where the engine serves them. Same keys as argocd/values/common.yaml.
 api:
   docsEnabled: ""
+  mcpEnabled: false
 
 # Who may reach each surface, by group (console, api, admin, ingest): docs/edge-auth.md and
 # docs/edge-auth-cloud.md. Shared with the dfe-receiver and culvert charts, and a missing group refuses to render.

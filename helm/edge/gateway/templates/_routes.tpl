@@ -134,6 +134,16 @@ true
 {{- end -}}
 {{- end -}}
 
+{{- /* The engine render refuses the same words, so /mcp is routed only where it is served. */ -}}
+{{- define "envoy-gateway-config.engineMcp" -}}
+{{- $v := toString (dig "mcpEnabled" "" (.ctx.Values.api | default dict)) -}}
+{{- if eq $v "true" -}}
+true
+{{- else if not (has $v (list "false" "" "<nil>")) -}}
+{{- fail (printf "api.mcpEnabled is %q -- it takes true, false or empty, because the engine and the gateway each read it and must agree" $v) -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The Gateway API takes one filter of each type per rule, so HSTS and a
        route's own headers share one ResponseHeaderModifier. Renders its own
        leading newline at .indent, so an empty result leaves no blank line. */ -}}
@@ -636,7 +646,7 @@ true
 {{- end -}}
 
 {{- /* The internal face carries every family of its group, the Swagger pages
-       where the engine serves them, and SCIM with exposure.groups.api.scim; the
+       and /mcp where the engine serves them, and SCIM with exposure.groups.api.scim; the
        public face carries the CLI families and SCIM only on their own flags. */ -}}
 {{- define "envoy-gateway-config.enginePaths" -}}
 {{- $r := index .ctx.Values.routes .key -}}
@@ -656,6 +666,9 @@ true
 {{- end -}}
 {{- if and (not .public) (include "envoy-gateway-config.engineDocs" (dict "ctx" .ctx)) -}}
 {{- $paths = concat $paths (list "/docs" "/redoc") -}}
+{{- end -}}
+{{- if and (not .public) (include "envoy-gateway-config.engineMcp" (dict "ctx" .ctx)) -}}
+{{- $paths = append $paths "/mcp" -}}
 {{- end -}}
 {{- if and $api.scim (or (not .public) $engine.scim_public) -}}
 {{- $paths = append $paths $r.scimPrefix -}}

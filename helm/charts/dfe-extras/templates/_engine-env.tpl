@@ -223,6 +223,15 @@ thin chart's env.
             - name: DFE_ENGINE_API_DOCS_ENABLED
               value: {{ . | quote }}
             {{- end }}
+            {{- with (include "dfe-engine.optionalBool" (dict "key" "api.mcpEnabled" "value" .Values.api.mcpEnabled)) }}
+            # The gateway reads the same key for its /mcp route.
+            - name: DFE_ENGINE_MCP_ENABLED
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with (include "dfe-engine.optionalBool" (dict "key" "api.directSqlEnabled" "value" .Values.api.directSqlEnabled)) }}
+            - name: DFE_ENGINE_QUERY_VIEWS_DIRECT_SQL_ENABLED
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.auth.proxyProvider }}
             # The provider a gateway login is stamped with, the only one whose group links its asserted groups reach.
             # Unset leaves `oidc`.

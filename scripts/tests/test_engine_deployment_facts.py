@@ -454,6 +454,20 @@ AUTH_DIALS = {
     "auth.loginThrottle.maxDelaySeconds": "DFE_ENGINE_AUTH_LOGIN_THROTTLE_MAX_DELAY_SECONDS",
 }
 
+# Switches the values file holds at false, so the gateway and the engine read one key.
+OFF_SWITCHES = {
+    "api.mcpEnabled": "DFE_ENGINE_MCP_ENABLED",
+    "api.directSqlEnabled": "DFE_ENGINE_QUERY_VIEWS_DIRECT_SQL_ENABLED",
+}
+
+
+def test_the_mcp_server_and_direct_sql_are_off_unless_turned_on() -> None:
+    for profile, cloud in CELLS:
+        env = engine_env(golden(ENGINE, profile, cloud))
+        for key, name in OFF_SWITCHES.items():
+            got = env.get(name)
+            expect(f"{profile}/{cloud}: {key} is off", got == "false", f"got {got!r}")
+
 
 def test_an_unset_auth_dial_renders_no_variable() -> None:
     """Absent, the engine takes its own default; an empty variable is not absent."""
@@ -472,6 +486,8 @@ def test_each_auth_dial_reaches_the_engine() -> None:
     sets = {
         "api.maxSessionMinutes": "240",
         "api.docsEnabled": "false",
+        "api.mcpEnabled": "true",
+        "api.directSqlEnabled": "true",
         "auth.proxyProvider": "dex",
         "auth.apiKeyDefaultTtlDays": "30",
         "auth.loginThrottle.enabled": "false",
@@ -481,7 +497,7 @@ def test_each_auth_dial_reaches_the_engine() -> None:
     }
     env = engine_env(render_app(ENGINE, "slim", "local", overlay=nested(sets)))
     for key, value in sets.items():
-        name = AUTH_DIALS[key]
+        name = (AUTH_DIALS | OFF_SWITCHES)[key]
         expect(
             f"{key}={value} renders {name}",
             env.get(name) == value,
@@ -526,6 +542,8 @@ def test_a_value_the_engine_cannot_take_fails_the_render() -> None:
     startup on a count under its floor, so each is refused by name instead."""
     cases = (
         ("api.docsEnabled", "yes"),
+        ("api.mcpEnabled", "on"),
+        ("api.directSqlEnabled", "on"),
         ("auth.loginThrottle.enabled", "off"),
         ("auth.loginThrottle.usernameFailures", 0),
         ("auth.loginThrottle.clientFailures", 0),

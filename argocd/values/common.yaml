@@ -104,6 +104,10 @@ otel:
 # "true", "false" or empty, which serves the pages in development environments. See docs/deployment/values-shared.md#shared-facts.
 api:
   docsEnabled: ""
+  # dfe-engine's read-only MCP server at /mcp, for AI clients.
+  mcpEnabled: false
+  # Lets a role holding query:direct send its own SQL. Read only.
+  directSqlEnabled: false
 
 # Secret dfe-engine writes ingest bearer tokens into. See docs/deployment/values-shared.md#shared-facts.
 ingestBearer:
