@@ -64,9 +64,9 @@ Settable means you can set it to the DFE default. Locked means the platform fixe
 | Setting | Self-hosted | MSK Provisioned | Confluent Cloud | Redpanda Cloud |
 |---|---|---|---|---|
 | Auth | SCRAM-SHA-512 | SCRAM-SHA-512 (Secrets Manager) | API-key PLAIN over TLS | SCRAM-SHA-512 |
-| `replication.factor` | Settable (3) | Locked, forced to 3 | Locked at 3 across 3 AZs | Per topic on Dedicated and BYOC, managed on Serverless |
-| `min.insync.replicas` | Settable (2) | Broker settable, topic level protected | Per topic, 1 or 2 only (use 2) | Per topic, else Raft quorum |
-| `unclean.leader.election.enable` | Kafka default (false) | Broker settable, topic level protected | Locked, not exposed | Not needed, Raft never elects a non-quorum leader |
+| `replication.factor` | Settable (3) | Express locks it at 3, Standard settable (3) | Locked at 3 across 3 AZs | Per topic on Dedicated and BYOC, managed on Serverless |
+| `min.insync.replicas` | Settable (2) | Express locks it, Standard settable (2) | Per topic, 1 or 2 only (use 2) | Per topic, else Raft quorum |
+| `unclean.leader.election.enable` | Kafka default (false) | Express locks it, Standard settable (false) | Locked, not exposed | Not needed, Raft never elects a non-quorum leader |
 | `num.partitions` default | Derived (12 on scale, 3 on single) | Broker default settable (12) | Per topic, increase-only (set 12) | Per topic, Serverless auto-scales |
 | `compression.type` | Per topic, set by dfe-engine | Per topic, set by dfe-engine | Per topic, set by dfe-engine | Managed (`producer` default) |
 | `log.retention.hours/ms` | Settable (24h) | Broker settable (72h) | Per topic `retention.ms` | Per topic, or cluster `log_retention_ms` on Dedicated |

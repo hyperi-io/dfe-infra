@@ -252,7 +252,7 @@ run "medium_with_msk_plans_on_the_resolvers_tfvars" {
   }
 
   assert {
-    condition     = module.kafka[0].broker_count == 3 && module.kafka[0].broker_storage_gib == 725
+    condition     = module.kafka[0].broker_count == 3 && module.kafka[0].broker_storage_gib == 708
     error_message = "the dial's count and the resolved volume must both reach MSK"
   }
 }

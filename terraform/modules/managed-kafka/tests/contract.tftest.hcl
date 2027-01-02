@@ -321,6 +321,41 @@ run "msk_configuration_contents" {
 }
 
 // Unset keeps MSK's TLS 1.2 default.
+run "msk_standard_sets_what_keeps_three_copies" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes    = { msk-broker = { instance_types = ["kafka.m7g.large"], arch = "arm64" } }
+  }
+
+  assert {
+    condition = alltrue([
+      for line in ["default.replication.factor=3", "min.insync.replicas=2", "unclean.leader.election.enable=false"] :
+      contains(split("\n", aws_msk_configuration.this.server_properties), line)
+    ])
+    error_message = "a Standard broker must set its copies, its in-sync minimum and no unclean leader"
+  }
+}
+
+run "msk_express_leaves_out_what_it_fixes" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = length(regexall("replication.factor|min.insync|unclean", aws_msk_configuration.this.server_properties)) == 0
+    error_message = "Express fixes these settings, so the configuration must not name them"
+  }
+}
+
 run "msk_no_tls_policy_renders_none" {
   command = plan
 
@@ -555,12 +590,13 @@ run "msk_standard_takes_provisioned_throughput" {
   }
 
   variables {
-    broker_type                     = "standard"
-    broker_storage_gib              = 1000
-    broker_storage_throughput_mib_s = 500
+    broker_type                         = "standard"
+    broker_storage_gib                  = 1000
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 625
     resolved_shapes = {
       msk-broker = {
-        instance_types = ["kafka.m7g.2xlarge"]
+        instance_types = ["kafka.m7g.4xlarge"]
         arch           = "arm64"
       }
     }
@@ -570,6 +606,52 @@ run "msk_standard_takes_provisioned_throughput" {
     condition     = aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].provisioned_throughput[0].volume_throughput == 500
     error_message = "a set broker_storage_throughput_mib_s provisions that throughput"
   }
+}
+
+run "msk_standard_refuses_a_speed_above_its_broker_size" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type                         = "standard"
+    broker_storage_gib                  = 1000
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 312.5
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.2xlarge"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  expect_failures = [var.broker_storage_throughput_mib_s]
+}
+
+run "msk_standard_refuses_a_speed_on_a_tiny_volume" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type                         = "standard"
+    broker_storage_gib                  = 9
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 625
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.4xlarge"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  expect_failures = [aws_msk_cluster.this]
 }
 
 run "msk_standard_needs_storage" {
@@ -1220,6 +1302,24 @@ run "msk_express_grows_a_smaller_live_cluster" {
   assert {
     condition     = aws_msk_cluster.this.number_of_broker_nodes == 6
     error_message = "the sized count wins over a smaller live cluster"
+  }
+}
+
+run "msk_takes_the_capacity_aws_publishes" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling     = { max_brokers = 6, per_broker_capacity_mb_s = 250, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.8xlarge"], arch = "arm64", broker_ingress_mb_s = 249.9 } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.broker_scaler) == 1
+    error_message = "a whole-number capacity the shape's rate rounds to is accepted"
   }
 }
 

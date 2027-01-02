@@ -42,7 +42,7 @@
       ],
       "arch": "arm64",
       "data_volume": {
-        "size_gib": 725
+        "size_gib": 708
       }
     },
     "toolbox": {

@@ -155,7 +155,7 @@ The stack mints the secrets nothing outside needs, such as the engine's JWT sign
 
 ## Storage model - decided at deploy, not after
 
-> **Coming from Splunk or Elastic?** Retention capacity and hot-disk capacity are separate choices here. `tiered-block` moves older parts to a second volume, and `cached-object` keeps them in object storage behind a local cache. The model is fixed at deploy because a PVC can't grow in place without a StatefulSet recreate.
+> **Coming from Splunk or Elastic?** Retention capacity and hot-disk capacity are separate choices here. `tiered-block` moves older parts to a second volume, and `cached-object` keeps them in object storage behind a local cache. The model is fixed at deploy because a live deployment can't move its data to another one in place.
 
 Both data stores take a `storageModel`, and it fixes the on-disk layout for the life of the deployment. Kafka defaults to `local`, which changes nothing. `clickhouse-cluster` defaults to `auto`, which picks `cached-object` when an object-store endpoint is set and `local` otherwise. Models are named `<family>-<bulk>`. The family says whether data moves to the bulk store or is copied to it, and the bulk half says what that store is.
 
@@ -164,7 +164,7 @@ Each chart's models:
 - `clickhouse-cluster` keeps parts on the PVC under `local`. `cached-object` puts parts on an object-store disk behind a local read-through cache. `tiered-block` uses a hot SSD volume and a cold bulk volume, and demotes parts as the hot one fills.
 - `kafka` keeps every segment on the PVC under `local`. `tiered-object` moves closed segments to object storage (KIP-405 tiered storage), with the PVC sizing the hot window.
 
-The alternative is growing a PVC later. That needs `allowVolumeExpansion: true` on the StorageClass and a StatefulSet recreate, because `volumeClaimTemplates` are immutable. `local-path` can't resize at all. Choose the storage model before deploying.
+The alternative is [growing the volume later](storage.md#growing-a-single-node-volume), which needs `allowVolumeExpansion: true` on the StorageClass. `local-path` can't resize at all. Choose the storage model before deploying.
 
 Every model with an object bulk store reads its credentials from the environment. ESO materialises them from `<project>/<env>/clickhouse/s3` and `<project>/<env>/kafka/tiered`, never inline in a values file. On AWS the ClickHouse bucket needs none, because `clickhouse.objectStore.usePodIdentity` reaches it through EKS Pod Identity.
 

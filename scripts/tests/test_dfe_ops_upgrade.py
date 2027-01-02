@@ -902,7 +902,8 @@ def test_check_locked_sizing_resolver_failure(
 # Everything resolve_sizing.py writes under --out on a populated cloud, sizing/
 # and the two root-level artefacts that belong beside the OpenTofu root.
 RESOLVER_OUTPUT = {
-    "sizing/resolved.yaml": "locked:\n  az_count: 4\n",
+    "sizing/resolved.yaml": "tier: scale\nlocked:\n  az_count: 4\n",
+    "sizing/scale.pools.json": '{"classes":{}}\n',
     "sizing/scale.values.yaml": "kafka: {}\n",
     "sizing/scale.report.md": "# report\n",
     "sizing.auto.tfvars.json": "{}\n",
@@ -2285,6 +2286,7 @@ def test_cmd_upgrade_apply_refuses_when_compat_check_fails(
 def _apply_args(**overrides: object) -> _Args:
     """The apply _Args shape every dry-run test shares, with per-test overrides."""
     base = dict(
+        migrate=False,
         dial=None,
         fixtures=None,
         live=False,
@@ -2465,7 +2467,12 @@ def test_cmd_upgrade_apply_stop_before_unknown_stage_refuses(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("migrate", "push"), [(True, True), (True, False), (False, True)]
+)
 def test_cmd_upgrade_apply_dial_commits_the_refreshed_sizing(
+    migrate: bool,
+    push: bool,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     deploy: Path,
@@ -2487,6 +2494,8 @@ def test_cmd_upgrade_apply_dial_commits_the_refreshed_sizing(
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
         calls.append(cmd)
         if str(u.RESOLVE_SIZING) in cmd:
+            if "--migrate" not in cmd:
+                return _proc(3, stderr="resolve_sizing: LOCKED controller_mode\n")
             _write_resolver_output(cmd)
         if cmd[:1] == ["git"] and "add" in cmd:
             staged["resolved.yaml"] = committed_sizing.read_text(encoding="utf-8")
@@ -2504,10 +2513,23 @@ def test_cmd_upgrade_apply_dial_commits_the_refreshed_sizing(
         dry_run=False,
         stop_before="20-operators",
         namespace="dfe",
+        push=push,
+        migrate=migrate,
     )
     rc = u.cmd_upgrade_apply(args)
 
+    if not migrate:
+        assert rc == u.EXIT_BLOCKED
+        assert committed_sizing.read_text(encoding="utf-8") == PREVIOUS_RESOLVED
+        assert not [cmd for cmd in calls if "add" in cmd or "annotate" in cmd]
+        return
     assert rc == u.EXIT_OK
+    pools = f'{u.NODE_POOLS_ANNOTATION}={{"classes":{{}}}}'
+    annotated = [i for i, cmd in enumerate(calls) if pools in cmd]
+    pushed = [i for i, cmd in enumerate(calls) if cmd[0] == "git" and "push" in cmd]
+    # Without the push Argo still renders the old sizes, so the pools stay too.
+    assert [len(annotated), len(pushed)] == ([1, 1] if push else [0, 0])
+    assert annotated <= pushed
     assert staged["resolved.yaml"] == RESOLVER_OUTPUT["sizing/resolved.yaml"]
     git_add = next(cmd for cmd in calls if cmd[:1] == ["git"] and "add" in cmd)
     # upgrades/ does not exist in this deploy, and naming it would make git stage nothing.
@@ -2515,7 +2537,9 @@ def test_cmd_upgrade_apply_dial_commits_the_refreshed_sizing(
     assert not (deploy / "sizing.auto.tfvars.json").exists()
 
 
+@pytest.mark.parametrize("cloud", ["aws", "local", None])
 def test_cmd_upgrade_apply_dry_run_dial_names_where_the_sizing_lands(
+    cloud: str | None,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     deploy: Path,
@@ -2528,6 +2552,10 @@ def test_cmd_upgrade_apply_dry_run_dial_names_where_the_sizing_lands(
     calls = _mock_run(
         monkeypatch, _proc(0, stdout="compat-check 1.1.0: 0 rule(s) checked")
     )
+    if cloud:
+        (tmp_path / "deployment.yaml").write_text(
+            f"k8s:\n  cloud: {cloud}\n", encoding="utf-8"
+        )
 
     args = _apply_args(
         deploy=str(deploy),
@@ -2541,6 +2569,7 @@ def test_cmd_upgrade_apply_dry_run_dial_names_where_the_sizing_lands(
     err = capsys.readouterr().err
     assert f"then copy <tmp>/sizing/ over {deploy / 'sizing'}" in err
     assert f"--out {deploy}" not in err
+    assert ("EKS managed node groups" in err) == (cloud == "aws")
     assert len(calls) == 1
 
 

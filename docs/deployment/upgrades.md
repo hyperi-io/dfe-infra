@@ -72,7 +72,13 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 `plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. An older `dfe-ops init` wrote "1.2". The upgrade never changes it.
 
-A Strimzi cluster that KEDA grew on consumer lag takes one step before the upgrade. Set `kafka.replicas` in the deploy repo to the live broker count, which `kubectl get kafkanodepool dfe-kafka-pool -n strimzi -o jsonpath='{.spec.replicas}'` prints, so the upgrade doesn't shrink the cluster.
+A Strimzi cluster that KEDA grew on consumer lag takes one step before the upgrade. Set `kafka.replicas` in the deploy repo to the live broker count, which `kubectl get kafkanodepool dfe-kafka-pool -n strimzi -o jsonpath='{.spec.replicas}'` prints, so the upgrade doesn't shrink the cluster. Pause the scaler first, or it can add a broker after you read the count:
+
+```bash
+kubectl annotate scaledobject dfe-kafka-broker-scaler -n strimzi autoscaling.keda.sh/paused=true
+```
+
+After the upgrade set `sizing.overrides.kafka-broker.replicas` to the same count, re-run the resolver with `--previous` and commit its `sizing/` to the deploy repo. Then take both settings out, because either one hides every broker a later re-size adds. The recorded count holds from then on. Then clear the pause with `autoscaling.keda.sh/paused-`, if the scaler is still there.
 
 ## Fetcher cursors and the Redpanda user
 
@@ -130,9 +136,15 @@ A failed push leaves its stage's commit behind. A re-run pushes a stage 1 commit
 
 Re-run the sizing resolver with a changed estimate, focus or ratio and diff the result against `sizing/resolved.yaml`. <!-- doc-paths: ignore --> Every changed field is classified:
 
-- LIVE-SAFE: broker count up, ClickHouse replicas up, a PVC growing, an instance type moving under a Karpenter node roll, retention, any dynamically updatable dial. An instance type that moves on an EKS managed node group replaces the group, so follow [replacing the EKS node groups](upgrade-rollback.md#replacing-the-eks-node-groups) before the apply.
+- LIVE-SAFE: broker count up, ClickHouse replicas up, a PVC growing ([by hand on one node](storage.md#growing-a-single-node-volume)), an instance type moving under a Karpenter node roll, retention, any dynamically updatable dial. An instance type that moves on an EKS managed node group replaces the group, so follow [replacing the EKS node groups](upgrade-rollback.md#replacing-the-eks-node-groups) before the apply.
 - DRAIN-FIRST: broker count down. `remove-brokers` moves data off the broker before its pod goes. With `--previous` and the same `kafka_provider`, the resolver never lowers the count and rejects an override below it.
-- LOCKED: the fields in `sizing.yaml`'s `locked:` section: partition count, ClickHouse mode, storage model, Kafka provider, combined against separate KRaft controllers, the cloud token and the AZ count. The resolver rejects a move in any of them without `--migrate`, except partition count, which grows without it.
+- LOCKED: the fields in `sizing.yaml`'s `locked:` section: partition count, ClickHouse mode, storage model, Kafka provider, combined against separate KRaft controllers, the cloud token and the AZ count. The resolver rejects a move in any of them without `--migrate`, except partition count, which grows without it. `dfe-ops upgrade apply --dial` stops before its first stage on the same move, and takes its own `--migrate`. That check needs `--live` or `--fixtures` and a committed `sizing/resolved.yaml`, and reports itself skipped without them.
+
+On AWS, run the OpenTofu apply with the new `sizing.auto.tfvars.json` before `dfe-ops upgrade apply --dial`. With `--live` the upgrade gives Karpenter its new pools, but it doesn't resize an EKS managed node group. On the stack you already run it has nothing to move and stops, so commit the new `sizing/` to the deploy repo and run `dfe-ops stack-deploy` again instead.
+
+A broker added to MSK Standard takes none of the partitions already there. Move them with `kafka-reassign-partitions.sh` before you raise the traffic, or the first brokers' disks fill. A live Redpanda needs [its volumes changed by hand](storage.md#dimension-2-x-3-kafka).
+
+Leave `max_brokers`, `per_broker_capacity_mb_s` and `headroom` empty under `kafka.msk.autoscaling` in an Express dial, so the resolver's figures apply. On Medium with your own `sizing.overrides.kafka-broker.instance_type`, set `per_broker_capacity_mb_s` for that type, because the blank figure is the smallest type's. `headroom` is a fraction, and the plan refuses 1 or more.
 
 On EKS the control plane goes first, then Karpenter drift rolls the nodes. On MSK the Kafka version moves in place and Express broker size moves vertically. `plan` and `apply` run `dfe-stack compat-check --strict`, which enforces the operator, datastore and app pairing rules in `constraints/<stack>.yaml`.
 

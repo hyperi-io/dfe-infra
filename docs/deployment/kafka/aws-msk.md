@@ -41,9 +41,9 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 | DFE default | On MSK Provisioned |
 |---|---|
 | KRaft (no ZooKeeper) | Managed, nothing to set |
-| `default.replication.factor=3` | Settable, and MSK forces topic RF to 3 |
-| `min.insync.replicas=2` | Broker settable, topic override protected |
-| `unclean.leader.election.enable=false` | Broker settable, topic override protected |
+| `default.replication.factor=3` | Express fixes it at 3. The module sets it on Standard, and a topic can still ask for fewer |
+| `min.insync.replicas=2` | Express fixes it. The module sets it on Standard, and a topic can override it |
+| `unclean.leader.election.enable=false` | Express fixes it. The module sets it on Standard, and a topic can override it |
 | `num.partitions=12` | Broker settable (applies to auto-created topics) |
 | `compression.type=producer` | Set per topic by dfe-engine |
 | `log.retention.hours=72` | Settable, from the dial's `kafka.msk.log_retention_ms` |
@@ -51,9 +51,9 @@ MSK Provisioned gives you a full `server.properties` through an `aws_msk_configu
 | `log.segment.bytes` (1 GiB) | Settable, DFE keeps the default |
 | `message.max.bytes=16777216` | Settable, keep it in step with `replica.fetch.max.bytes` |
 
-MSK coerces a topic created with an RF other than 3 to 3, which matches DFE. `dfe-ops init` writes 72 hours to `kafka.msk.log_retention_ms` for a managed broker. dfe-engine sets `compression.type` on each topic it creates, so the broker needs none.
+`dfe-ops init` writes 72 hours to `kafka.msk.log_retention_ms` for a managed broker. dfe-engine sets `compression.type` on each topic it creates, so the broker needs none.
 
-MSK protects the topic-level overrides of `min.insync.replicas`, `unclean.leader.election.enable` and the replication factor, so you can't weaken them per topic. The DFE defaults for those three (2, false and 3) are the values you set at broker level, so nothing needs a topic-level override.
+Express holds every topic at three copies and you can't weaken it per topic. On Standard the module sets all three on the broker, because AWS's own default lets a broker that missed writes become leader. They cover a topic that doesn't name them. A topic made with two copies keeps two, and has one left while MSK restarts a broker, so check any topic you made by hand with `kafka-topics.sh --describe`.
 
 ### Broker type and TLS version
 
@@ -67,7 +67,7 @@ MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says oth
 
 - A new cluster takes `MSK-TLSv1.3-Only-2026` directly. An existing one moves one policy at a time, through `MSK-TLSv1.3-2026` first. The root ignores `configuration_info` after create, so you make that move with `aws kafka update-cluster-configuration`.
 - Every policy needs Kafka 3.6 or later. The root rejects a set policy below that.
-- The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. The aws root provisions throughput at the larger of the resolver's figure and `kafka.msk.broker_storage_throughput_mib_s`. MSK offers it on `kafka.m7g.2xlarge` and up.
+- The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. The aws root provisions throughput at the larger of the resolver's figure and `kafka.msk.broker_storage_throughput_mib_s`. The plan refuses more than the broker size takes, which `sizing/sizing.yaml` lists under `provisioned_throughput_max_mib_s`.
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
 - Changing `broker_type` changes the resolver's provider, which it locks: re-run `scripts/resolve_sizing.py` with `--previous sizing/resolved.yaml --migrate`.
 
@@ -102,6 +102,7 @@ resource "aws_msk_configuration" "dfe" {
     auto.create.topics.enable=false
     default.replication.factor=3
     min.insync.replicas=2
+    unclean.leader.election.enable=false
     num.partitions=12
     log.retention.ms=259200000
     message.max.bytes=16777216
@@ -193,7 +194,7 @@ To drive the bootstrap Job that writes the ACLs by hand, scale brokers, route te
 Confirmed against the platform's documentation (sources in the README):
 
 - MSK Provisioned exposes `server_properties`, including all the DFE broker defaults.
-- Topic-level RF, `min.insync.replicas` and `unclean.leader.election.enable` are protected, and RF is forced to 3.
+- On Express, topic-level RF, `min.insync.replicas` and `unclean.leader.election.enable` are protected, and RF is forced to 3.
 - The `aws_msk_configuration` and `aws_msk_scram_secret_association` resources are current in the provider.
 
 The bootstrap Job's pinned jar is verified. `versions.yaml` pins `services.aws-msk-iam-auth`, and the Job checks the downloaded jar against the sha256 in `values.yaml`.

@@ -342,6 +342,13 @@ def test_a_sized_volume_speed_renders_a_class_the_volume_names() -> None:
             and made.get("driverName", made.get("provisioner")) == "ebs.csi.aws.com",
             made,
         )
+        notes = made.get("metadata", {}).get("annotations", {})
+        expect(
+            f"{chart.name} {kind}: a class a re-size retires leaves the app Synced",
+            notes.get("argocd.argoproj.io/compare-options") == "IgnoreExtraneous"
+            and notes.get("argocd.argoproj.io/sync-options") == "Prune=false",
+            notes,
+        )
 
 
 def test_the_chart_takes_a_set_partition_count() -> None:
@@ -451,21 +458,55 @@ def test_a_volume_class_is_named_for_all_it_carries() -> None:
 
 
 def test_an_explicit_storage_class_beats_the_sized_one() -> None:
-    at = "kafka.storage.volumeAttributes"
-    docs = render(
-        KAFKA,
-        *REDPANDA_CLUSTER,
-        "kafka.storage.storageClass=fast",
-        f"{at}.driverName=ebs.csi.aws.com",
-        f"{at}.parameters.iops=6000",
-        string=True,
+    # chart, values prefix, sets, the claim, its class field
+    cases = (
+        (
+            KAFKA,
+            "kafka",
+            REDPANDA_CLUSTER,
+            lambda d: d["Redpanda"]["spec"]["clusterSpec"]["storage"][
+                "persistentVolume"
+            ],
+            "storageClass",
+        ),
+        (
+            KAFKA,
+            "kafka",
+            ("kafka.mode=cluster", "appNamespace=dfe-local"),
+            lambda d: d["KafkaNodePool"]["spec"]["storage"]["volumes"][0],
+            "class",
+        ),
+        (
+            CHARTS / "clickhouse-cluster",
+            "clickhouse",
+            ("clickhouse.mode=cluster",),
+            lambda d: d["ClickHouseCluster"]["spec"]["dataVolumeClaimSpec"],
+            "storageClassName",
+        ),
     )
-    made = {d["kind"]: d for d in docs}
-    claim = made["Redpanda"]["spec"]["clusterSpec"]["storage"]["persistentVolume"]
-    expect(
-        "redpanda claims the class it was given", claim["storageClass"] == "fast", claim
-    )
-    expect("and no unused class is made", "StorageClass" not in made, sorted(made))
+    for chart, key, sets, claimed, field in cases:
+        at = f"{key}.storage.volumeAttributes"
+        docs = render(
+            chart,
+            *sets,
+            f"{key}.storage.storageClass=fast",
+            f"{at}.driverName=ebs.csi.aws.com",
+            f"{at}.parameters.iops=6000",
+            string=True,
+        )
+        made = {d["kind"]: d for d in docs}
+        claim = claimed(made)
+        expect(
+            f"{chart.name}: the volume takes the class it was given",
+            claim[field] == "fast"
+            and not [name for name in claim if name.startswith("volumeAttributes")],
+            claim,
+        )
+        expect(
+            f"{chart.name}: and no unused class is made",
+            not {"StorageClass", "VolumeAttributesClass"} & set(made),
+            sorted(made),
+        )
 
 
 def test_the_redpanda_user_finds_its_cluster_by_name() -> None:

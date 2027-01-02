@@ -206,6 +206,10 @@ def _reap(
     destroyed: list[tuple] = []
 
     def fake_tofu(args: list[str], cwd: Path, env: dict) -> int:
+        for tf in cwd.glob("*.tf"):
+            text = tf.read_text(encoding="utf-8")
+            for read in re.findall(r'file\("\$\{path\.module\}/([^"$]+)"', text):
+                assert (cwd / read).is_file(), f"{tf.name} reads {read}"
         destroyed.append(
             (
                 tuple(args),
@@ -933,6 +937,22 @@ def test_an_msk_record_keeps_its_broker_and_gains_the_scaler_settings(
     } <= set(filled["autoscaling"])
     assert filled["autoscaling"]["enabled"] is False
     assert "redpanda_tier" not in overlay["kafka"]
+
+
+def test_an_express_record_is_filled_with_express_fields_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    msk = {"broker_type": "express", "broker_count": 3}
+    record = _pre_sweep_record(kafka={"provider": "msk", "msk": msk})
+    filled = _overlay_destroyed_with(monkeypatch, record)["kafka"]["msk"]
+    assert filled["num_partitions"]
+    # The msk module refuses each of these on an Express broker.
+    for name in (
+        "broker_storage_gib",
+        "broker_storage_throughput_mib_s",
+        "tls_security_policy",
+    ):
+        assert filled[name] is None, name
 
 
 def test_an_external_clickhouse_record_is_filled_for_its_own_server(

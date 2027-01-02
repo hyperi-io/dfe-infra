@@ -1241,14 +1241,54 @@ floors:
     read: 2026-10-22
     confidence: vendor-documented
     spot_test: Compare status.capacity.memory on a dedicated node with its type's MemoryInfo.SizeInMiB.
-  ## nodeadm reserves 11 MiB a pod plus 255 MiB. The resolver reads no ENI limits, so it uses nodeadm's 110-pod fallback.
+  ## nodeadm and Karpenter reserve 11 MiB for each pod the type's ENIs take, plus 255 MiB. The resolver reads no ENI limits, so each step is the highest the arm64 c, m and r families reach.
   node_max_pods:
-    value: 110
+    value: 118
     unit: pods
     applies_to: all-workloads
-    source: https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/internal/kubelet/eni_max_pods.go
-    read: 2026-10-22
-    confidence: rule-of-thumb
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
+    spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  node_max_pods_from_16_vcpu:
+    value: 394
+    unit: pods
+    applies_to: all-workloads
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
+    spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  node_max_pods_from_32_vcpu:
+    value: 492
+    unit: pods
+    applies_to: all-workloads
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
+    spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  node_max_pods_from_48_vcpu:
+    value: 590
+    unit: pods
+    applies_to: all-workloads
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
+    spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  node_max_pods_from_64_vcpu:
+    value: 1010
+    unit: pods
+    applies_to: all-workloads
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
+    spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  node_max_pods_from_96_vcpu:
+    value: 1514
+    unit: pods
+    applies_to: all-workloads
+    source: https://karpenter.sh/docs/reference/instance-types/
+    read: 2027-01-02
+    confidence: vendor-documented
     spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
   ## slim and single run one of everything on one general machine. These are its pods' requests, held to the render by scripts/tests/test_fixed_tiers.py.
   fixed_tiers:
@@ -1263,7 +1303,7 @@ floors:
       spot_test: Drift the general node and confirm its replacement launches before it drains.
     slim:
       pods_cpu_millicores:
-        value: 3100
+        value: 3150
         unit: millicores
         applies_to: apps
         source: argocd/values/profile-slim.yaml
@@ -1271,7 +1311,7 @@ floors:
         confidence: dfe-core-evidence
         spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
       pods_memory_mib:
-        value: 5376
+        value: 5504
         unit: mib
         applies_to: apps
         source: argocd/values/profile-slim.yaml
@@ -1280,7 +1320,7 @@ floors:
         spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
     single:
       pods_cpu_millicores:
-        value: 5450
+        value: 5500
         unit: millicores
         applies_to: apps
         source: argocd/values/profile-single.yaml
@@ -1288,7 +1328,7 @@ floors:
         confidence: dfe-core-evidence
         spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
       pods_memory_mib:
-        value: 10240
+        value: 10368
         unit: mib
         applies_to: apps
         source: argocd/values/profile-single.yaml

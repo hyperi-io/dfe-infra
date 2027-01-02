@@ -166,7 +166,7 @@ clickhouse:
     size: 50Gi
     storageClass: ""
     # The data volume's speed in cluster mode, as driverName and string parameters for a VolumeAttributesClass, which needs Kubernetes 1.34 and a CSI driver that modifies volumes.
-    # scripts/resolve_sizing.py writes it on AWS. Empty leaves the volumes as their StorageClass made them.
+    # scripts/resolve_sizing.py writes it on AWS. Empty, or with storageClass set above, leaves the volumes as their StorageClass made them.
     volumeAttributes: {}
   resources:
     requests:

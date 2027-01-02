@@ -46,6 +46,7 @@ import argparse
 import ipaddress
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -64,6 +65,19 @@ ENV_TEMPLATE = REPO_ROOT / "bootstrap" / "local.env.example"
 TOFU_ROOTS = REPO_ROOT / "terraform" / "environments"
 VERSIONS_FILE = REPO_ROOT / "versions.yaml"
 TFVARS_NAME = "dial.auto.tfvars.json"
+
+
+def sizing_root(cloud: str) -> Path:
+    """The folder bootstrap.sh reads the sizing files from by default, for a DFE_CLOUD."""
+    root = TOFU_ROOTS / cloud
+    return root if root.is_dir() else REPO_ROOT
+
+
+def sizing_dir(cloud: str) -> Path:
+    """The folder that holds the sizing files: DFE_SIZING_DIR, else the default."""
+    named = os.environ.get("DFE_SIZING_DIR")
+    return Path(named) if named else sizing_root(cloud)
+
 
 # (dial path) -> DFE_* env key. These are the flat env-file keys dfe-ops reads
 # (bootstrap/local.env.example is the SSoT for the vocabulary). The three deploy
@@ -1985,6 +1999,11 @@ def _clickhouse_host(dial: dict[str, object]) -> str:
     if not _HOSTNAME.match(host):
         raise DialError(
             "clickhouse.host must be a bare host name, with no scheme, port, path or space"
+        )
+    if host.endswith((".svc", ".cluster.local")):
+        raise DialError(
+            "clickhouse.host must name a server outside the cluster, and .svc and "
+            ".cluster.local names resolve only inside it"
         )
     if endpoint and endpoint != host:
         raise DialError(

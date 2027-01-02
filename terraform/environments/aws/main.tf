@@ -238,6 +238,18 @@ resource "random_password" "kafka_scram" {
 
 locals {
   msk_shape = try(var.resolved_shapes[var.kafka.msk.shape_ref], null)
+  msk_size  = try(trimprefix(local.msk_shape.instance_types[0], "kafka."), null)
+  msk_speed = try(max([for speed in [try(local.msk_shape.data_volume.throughput_mib_s, null), var.kafka.msk.broker_storage_throughput_mib_s] : speed if speed != null]...), null)
+
+  // AWS's limits for each Standard broker size, from the file the resolver reads.
+  msk_limits = yamldecode(file("${path.module}/../../../sizing/sizing.yaml")).kafka["msk-standard"]
+
+  // A provisioned speed needs the fetcher count of its broker size, whoever set the speed.
+  msk_shapes = local.msk_speed == null || local.msk_shape == null ? var.resolved_shapes : merge(var.resolved_shapes, {
+    (var.kafka.msk.shape_ref) = merge(local.msk_shape, {
+      replica_fetchers = try(coalesce(local.msk_shape.replica_fetchers, try(local.msk_limits.replica_fetchers[split(".", local.msk_size)[1]].value, null)), null)
+    })
+  })
 }
 
 module "kafka" {
@@ -254,14 +266,15 @@ module "kafka" {
 
   broker_type      = var.kafka.msk.broker_type
   broker_shape_ref = var.kafka.msk.shape_ref
-  resolved_shapes  = var.resolved_shapes
+  resolved_shapes  = local.msk_shapes
   // The resolver's count wins. broker_count serves a hand-written shape with none.
   broker_count  = try(coalesce(try(local.msk_shape.count, null), var.kafka.msk.broker_count), null)
   kafka_version = var.kafka.msk.broker_version
 
-  // The resolver's size wins, as its count does, and a dial speed above its speed is kept. Express has neither, so both are null.
-  broker_storage_gib              = try(coalesce(try(local.msk_shape.data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
-  broker_storage_throughput_mib_s = try(max(local.msk_shape.data_volume.throughput_mib_s, var.kafka.msk.broker_storage_throughput_mib_s), local.msk_shape.data_volume.throughput_mib_s, var.kafka.msk.broker_storage_throughput_mib_s, null)
+  // The resolver's size wins, as its count does, and the higher of its speed and the dial's. Express has neither, so both are null.
+  broker_storage_gib                  = try(coalesce(try(local.msk_shape.data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
+  broker_storage_throughput_mib_s     = local.msk_speed
+  broker_storage_throughput_max_mib_s = try(local.msk_limits.provisioned_throughput_max_mib_s[local.msk_size].value, null)
 
   tls_security_policy = var.kafka.msk.tls_security_policy
 

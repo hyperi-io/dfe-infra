@@ -31,7 +31,7 @@ spec:
         {{- with (.Values.kafka.storage.storageClass | default .Values.storageClass) }}
         class: {{ . }}
         {{- end }}
-        {{- if .Values.kafka.storage.volumeAttributes }}
+        {{- if and .Values.kafka.storage.volumeAttributes (not .Values.kafka.storage.storageClass) }}
         volumeAttributesClass: {{ include "dfe-kafka.volumeAttributesClass" . }}
         {{- end }}
   resources:

@@ -108,7 +108,7 @@ spec:
             # instance-memory is in MiB and the pool states GiB, so 1024x - 1.
             - {{ sub (mul (int .) 1024) 1 | quote }}
         {{- end }}
-        {{- if and $p.aws.tags $p.aws.runInstanceSizes }}
+        {{- if and (omit ($p.aws.tags | default dict) "InspectorEc2Exclusion") $p.aws.runInstanceSizes }}
         # Set only during a test run, whose account may deny every other size at
         # RunInstances (pools.aws.runInstanceSizes).
         - key: karpenter.k8s.aws/instance-size

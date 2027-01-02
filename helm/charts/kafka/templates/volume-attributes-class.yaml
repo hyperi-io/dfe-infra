@@ -1,4 +1,4 @@
-{{- if and .Values.kafka.storage.volumeAttributes (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") }}
+{{- if and .Values.kafka.storage.volumeAttributes (not .Values.kafka.storage.storageClass) (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") }}
 # What the broker volumes are changed to after they bind, live. A class can't be edited, so its name carries its parameters and a re-size moves the brokers to another.
 apiVersion: storage.k8s.io/v1
 kind: VolumeAttributesClass
@@ -9,6 +9,7 @@ metadata:
   annotations:
     # A live volume still names the class a re-size leaves behind.
     argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 driverName: {{ required "kafka.storage.volumeAttributes.driverName" .Values.kafka.storage.volumeAttributes.driverName }}
 {{- $parameters := dict }}
 {{- range $name, $value := .Values.kafka.storage.volumeAttributes.parameters }}
@@ -27,6 +28,7 @@ metadata:
     {{- include "dfe-common.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 provisioner: {{ $driver }}
 {{- $parameters := dict }}
 {{- if eq $driver "ebs.csi.aws.com" }}

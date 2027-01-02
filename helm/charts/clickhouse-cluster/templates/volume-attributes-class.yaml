@@ -1,4 +1,4 @@
-{{- if and .Values.clickhouse.storage.volumeAttributes (eq .Values.clickhouse.mode "cluster") }}
+{{- if and .Values.clickhouse.storage.volumeAttributes (not .Values.clickhouse.storage.storageClass) (eq .Values.clickhouse.mode "cluster") }}
 # What the data volumes are changed to after they bind, live. A class can't be edited, so its name carries its parameters and a re-size moves the servers to another.
 apiVersion: storage.k8s.io/v1
 kind: VolumeAttributesClass
@@ -9,6 +9,7 @@ metadata:
   annotations:
     # A live volume still names the class a re-size leaves behind.
     argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 driverName: {{ required "clickhouse.storage.volumeAttributes.driverName" .Values.clickhouse.storage.volumeAttributes.driverName }}
 {{- $parameters := dict }}
 {{- range $name, $value := .Values.clickhouse.storage.volumeAttributes.parameters }}

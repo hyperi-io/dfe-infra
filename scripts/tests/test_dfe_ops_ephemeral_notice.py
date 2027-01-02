@@ -92,8 +92,11 @@ def _deployment(
     )
     monkeypatch.setattr(dfeops, "_tf_output", lambda _cloud, _name: created_at)
 
-    sizing = tmp_path / "sizing" / "resolved.yaml"
-    monkeypatch.setattr(dfeops, "SIZING_RESOLVED", sizing)
+    # Where the wizard and bootstrap.sh keep them for an AWS deployment.
+    root = tmp_path / "terraform" / "environments" / "aws"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(dfeops.render_dial, "TOFU_ROOTS", root.parent)
+    sizing = root / "sizing" / "resolved.yaml"
     if resolved:
         sizing.parent.mkdir(parents=True, exist_ok=True)
         sizing.write_text(RESOLVED, encoding="utf-8")

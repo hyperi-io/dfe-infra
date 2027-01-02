@@ -101,9 +101,17 @@ Work in `terraform/environments/aws`, one group at a time, the stateful ones fir
 
        tofu apply -target="$address"
 
-   If the create fails, the old group still runs. Fix the cause the error names and run the apply again. A plan that then replaces the group is replacing the failed one, which holds no pods.
+   If the create fails, the old group still runs. Fix the cause the error names, then see whether any pod reached the new nodes before you run the apply again:
 
-4. Cordon every old node, so no pod moves from one to another. Then drain them one at a time, and wait for each pod to be Ready, and for no under-replicated partition or read-only ClickHouse replica, before the next.
+       kubectl get pods -A -o wide | grep -F -f <(kubectl get nodes -l eks.amazonaws.com/nodegroup=<new group> -o name | cut -d/ -f2)
+
+   If that lists only DaemonSet pods, the apply can replace the group. If it lists a broker or any other workload, the group works and replacing it stops those pods together. Run `tofu untaint "$address"` and plan again.
+
+4. Copy the dead letters out of any dfe-transform-elastic or dfe-transform-vrl pod on the old nodes, because a drain deletes the files. They're in `/var/spool/scalo/dlq` ([dead letters](kafka/dead-letter-topics.md#how-the-apps-reach-them)).
+
+       kubectl cp <namespace>/<pod>:/var/spool/scalo/dlq ./dlq-<pod>
+
+   Cordon every old node, so no pod moves from one to another. Then drain them one at a time, and wait for each pod to be Ready, and for no under-replicated partition or read-only ClickHouse replica, before the next.
 
        kubectl cordon -l eks.amazonaws.com/nodegroup="$old"
        kubectl drain <node> --ignore-daemonsets --delete-emptydir-data

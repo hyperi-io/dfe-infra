@@ -55,7 +55,7 @@ spec:
     {{- with (.Values.clickhouse.storage.storageClass | default .Values.storageClass) }}
     storageClassName: {{ . | quote }}
     {{- end }}
-    {{- if .Values.clickhouse.storage.volumeAttributes }}
+    {{- if and .Values.clickhouse.storage.volumeAttributes (not .Values.clickhouse.storage.storageClass) }}
     volumeAttributesClassName: {{ include "dfe-clickhouse.volumeAttributesClass" . }}
     {{- end }}
   {{- if eq (include "dfe-clickhouse.storageBulk" .) "block" }}

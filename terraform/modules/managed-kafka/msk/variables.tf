@@ -131,7 +131,7 @@ variable "broker_storage_gib" {
 }
 
 variable "broker_storage_throughput_mib_s" {
-  description = "Provisioned EBS throughput per Standard broker, in MiB/s. Auto-sized by scripts/resolve_sizing.py (resolved_shapes[shape_ref].data_volume.throughput_mib_s), else the dial's kafka.msk.broker_storage_throughput_mib_s, or null for the volume's baseline. MSK offers it on kafka.m7g.2xlarge and up."
+  description = "Provisioned EBS throughput per Standard broker, in MiB/s. Auto-sized by scripts/resolve_sizing.py (resolved_shapes[shape_ref].data_volume.throughput_mib_s), else the dial's kafka.msk.broker_storage_throughput_mib_s, or null for the volume's baseline."
   type        = number
   default     = null
 
@@ -139,6 +139,17 @@ variable "broker_storage_throughput_mib_s" {
     condition     = var.broker_storage_throughput_mib_s == null || (var.broker_type == "standard" && try(var.broker_storage_throughput_mib_s >= 250 && var.broker_storage_throughput_mib_s <= 1000, false))
     error_message = "broker_storage_throughput_mib_s is a standard broker setting, between 250 and 1000 MiB/s, or null."
   }
+
+  validation {
+    condition     = var.broker_type == "express" || var.broker_storage_throughput_mib_s == null || try(var.broker_storage_throughput_mib_s <= var.broker_storage_throughput_max_mib_s, false)
+    error_message = "broker_storage_throughput_mib_s is ${coalesce(var.broker_storage_throughput_mib_s, 0)} MiB/s and MSK provisions ${var.broker_storage_throughput_max_mib_s == null ? "none" : "up to ${var.broker_storage_throughput_max_mib_s}"} on ${try(var.resolved_shapes[var.broker_shape_ref].instance_types[0], "this broker size")}. Lower kafka.msk.broker_storage_throughput_mib_s or take a larger broker."
+  }
+}
+
+variable "broker_storage_throughput_max_mib_s" {
+  description = "The most MSK provisions on a broker of the resolved type, in MiB/s. The aws root reads it from sizing/sizing.yaml (kafka.msk-standard.provisioned_throughput_max_mib_s). Null where MSK provisions none on that size."
+  type        = number
+  default     = null
 }
 
 variable "kafka_version" {
@@ -389,7 +400,8 @@ variable "autoscaling" {
   }
 
   validation {
-    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.per_broker_capacity_mb_s <= var.resolved_shapes[var.broker_shape_ref].broker_ingress_mb_s, true)
+    // AWS publishes whole MB/s for the larger sizes, and the shape's figure is a rounded rate per vCPU.
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.per_broker_capacity_mb_s <= ceil(var.resolved_shapes[var.broker_shape_ref].broker_ingress_mb_s), true)
     error_message = "autoscaling.per_broker_capacity_mb_s is ${coalesce(var.autoscaling.per_broker_capacity_mb_s, 0)} MB/s, above the ${coalesce(try(var.resolved_shapes[var.broker_shape_ref].broker_ingress_mb_s, null), 0)} MB/s one broker of the resolved type takes in (resolved_shapes broker_ingress_mb_s). Lower it, or leave kafka.msk.autoscaling.per_broker_capacity_mb_s empty."
   }
 

@@ -99,6 +99,8 @@ import yaml_subset
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TERRAFORM = REPO_ROOT / "terraform"
+# The one file the AWS root reads outside terraform/.
+SIZING_FILE = Path("sizing") / "sizing.yaml"
 OVERLAY_NAME = "zz-dfe-run.auto.tfvars.json"
 SHAPES_FILE = REPO_ROOT / "shapes" / "compute-shapes.yaml"
 # Run facts the example dial leaves blank or that pick the render's shape: (tfvars path, dial path).
@@ -112,6 +114,7 @@ RUN_FACTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("storage_class",), ("k8s", "storage_class")),
     (("network", "az_count"), ("network", "az_count")),
     (("kafka", "provider"), ("kafka", "provider")),
+    (("kafka", "msk", "broker_type"), ("kafka", "msk", "broker_type")),
     (("clickhouse", "mode"), ("clickhouse", "mode")),
 )
 # Where the root names a resolved shape, and where an older record keeps the instance type it now carries.
@@ -413,6 +416,9 @@ def run_dial(tfvars: Mapping[str, object], cloud: str) -> dict[str, object]:
     _set_fact(dial, ("target", "provision", "cloud"), cloud)
     for source, target in RUN_FACTS:
         _set_fact(dial, target, yaml_subset.at(tfvars, source))
+    # The example dial's TLS policy is Standard's, and the module refuses one on Express.
+    if yaml_subset.at(tfvars, ("kafka", "msk", "broker_type")) == "express":
+        del dial["kafka"]["msk"]["tls_security_policy"]
     # An external server travels on endpoints.clickhouse_host, and the render refuses the mode without it.
     if yaml_subset.at(tfvars, ("clickhouse", "mode")) == "external":
         _set_fact(
@@ -527,7 +533,7 @@ def destroy_tfvars(record: Mapping[str, object]) -> dict[str, object]:
 
 
 def destroy_run(record: Mapping[str, object]) -> int:
-    """`tofu destroy` one run against its own state, from a private copy of terraform/."""
+    """`tofu destroy` one run against its own state, from a private copy of what its root reads."""
     tf_root = str(record["tf_root"])
     env = destroy_env(record)
     with tempfile.TemporaryDirectory(prefix="dfe-reaper-tf-") as scratch:
@@ -539,6 +545,8 @@ def destroy_run(record: Mapping[str, object]) -> int:
                 ".terraform", "*.tfstate", "*.tfstate.*", "*.tfvars", "*.tfvars.json"
             ),
         )
+        (Path(scratch) / SIZING_FILE).parent.mkdir()
+        shutil.copyfile(REPO_ROOT / SIZING_FILE, Path(scratch) / SIZING_FILE)
         root = Path(scratch) / tf_root
         if not root.is_dir():
             print(

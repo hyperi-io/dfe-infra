@@ -44,11 +44,11 @@ here with no external source to cite.
 - Brokers size for the peak, the daily average times `event.peak_factor`, in zstd batches as producers send them (`event.kafka_wire_compression`). A broker grows to its provider's `scale_out_above_vcpu` before three more are added. Broker storage sizes from the average, because a retention window of a day or more spans the whole diurnal curve.
 - Broker count also covers the disk. Where the retention doesn't fit on one volume (`volume_max_gib`), or the writes are more than a volume takes (`volume_max_mib_s`), brokers are added for that. MSK Standard keeps what `kafka.msk.log_retention_ms` says, three days by default, so it reaches that limit first.
 - Broker disk holds every event raw on `<source>_land`, plus the `sizing.transformed_share` of them enriched on `<source>_load`, which is why the formula multiplies by `1 + transformed_share x enrichment_growth_factor`.
-- Every ClickHouse replica does all the ingest and merging, and the replicas share the queries. So each needs average MB/s x (1 + `query_to_ingest_vcpu` x (1 + headroom) / replicas) / `ingest_mb_s_per_vcpu`. DFE runs one shard, so above `ceilings.clickhouse_shard_vcpu` the resolver rejects the dial and names ClickHouse Cloud. In-cluster ClickHouse also stops at `ceilings.clickhouse_in_cluster_gb_per_day`.
+- Every ClickHouse replica does all the ingest and merging, and the replicas share the queries. So each needs average MB/s x (1 + `queries_per_second` x `query_to_ingest_vcpu` x (1 + headroom) / replicas) / `ingest_mb_s_per_vcpu`, with the focus's own `queries_per_second`. Ingest takes the average because `ingest_mb_s_per_vcpu` is a sustained figure, our spot test wrote about 137 MB/s a vCPU before merges, and Kafka holds what a peak leaves behind. DFE runs one shard, so above `ceilings.clickhouse_shard_vcpu` the resolver rejects the dial and names ClickHouse Cloud. In-cluster ClickHouse also stops at `ceilings.clickhouse_in_cluster_gb_per_day`.
 - ClickHouse RAM sizes from the frequent-access band (`ram_to_compressed_frequent_access_*`) over `hunt_window_days` of retained data, because hunts read recent data. The long-retention band over the whole retention is printed beside it in the report.
 - Keeper IOPS are parts created a second (average ingest over `loader_flush_bytes`) times `raft_appends_per_part`, floored at `keeper_idle_iops` so a deployment with no estimate still gets a real volume. The spot test measured 14,782 Keeper packets received per GB at 1 MiB flushes against 1,061 at 16 MiB (13.9x fewer), and about 14.8 a part at either size. It is in `measurements/2026-09-13-clickhouse-spot-test.md`.
 - The root volume holds the OS, images and logs. `root_volume_demand_*` is what a quiet root disk asks of the instance. gp3's free minimum (3,000 IOPS / 125 MiB/s) is what it is provisioned at, never the demand.
-- `daemonset_*`, `node_memory_overhead_fraction` and `node_max_pods` set how much node memory is left for pods. The resolver reads no ENI limits, so it uses nodeadm's 110-pod fallback for the kubelet reserve.
+- `daemonset_*`, `node_memory_overhead_fraction` and `node_max_pods*` set how much node memory is left for pods. The resolver reads no ENI limits, so the kubelet reserve takes the most pods an arm64 type of that vCPU count holds, 118 under 16 vCPU and up to 1,514 from 96.
 - `wire_to_disk_*` is uncompressed bytes in over compressed bytes on disk, which is not the parts-to-compressed ratio ClickHouse reports. `wire_to_disk_synthetic_floor` comes from a high-entropy synthetic corpus, a lower bound that does not replace `wire_to_disk_default` or the vendor band.
 - `merge_cpu_fraction` is the elapsed-time share of merges in `system.part_log`, which has no per-event CPU column. `jsoneachrow_parse_factor` and the ZSTD figures are synthetic runs, recorded in the same file.
 - The Kafka partition floor is `ceil(peak_mb_s / per_partition_mb_s_cap)` where a provider caps per-partition throughput, so it rises with `peak_factor`.
@@ -83,7 +83,8 @@ instead of calling AWS; `capture` refreshes them and refuses to write an account
 id, an ARN or a private address.
 
 On AWS, `slim` and `single` take fixed machines from `floors.fixed_tiers`, and
-`single`'s broker volume from the rate ClickHouse carries there. The rest is for
+`single`'s broker volume from the rate ClickHouse carries there, or from the
+estimate with an external ClickHouse. The rest is for
 `scale`. No estimate means the tyre-kick floor, with the throughput it
 carries reported rather than targeted; above the generator cap it refuses with
 the professional-services message and exit status 2.

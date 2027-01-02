@@ -802,7 +802,7 @@ run "msk_standard_takes_the_resolvers_storage" {
         root_volume    = { type = "gp3", size_gib = 20 }
       }
       msk-broker = {
-        instance_types = ["kafka.m7g.large"]
+        instance_types = ["kafka.m7g.4xlarge"]
         arch           = "arm64"
         count          = 6
         num_partitions = 36
@@ -869,7 +869,7 @@ run "msk_standard_keeps_a_dial_speed_above_the_resolvers" {
         root_volume    = { type = "gp3", size_gib = 20 }
       }
       msk-broker = {
-        instance_types = ["kafka.m7g.large"]
+        instance_types = ["kafka.m7g.8xlarge"]
         arch           = "arm64"
         count          = 6
         num_partitions = 36
@@ -911,6 +911,68 @@ run "msk_standard_keeps_a_dial_speed_above_the_resolvers" {
 }
 
 // Private stays the default for every deployment that does not ask.
+run "msk_standard_takes_a_dial_speed_the_resolver_has_none_for" {
+  command = plan
+
+  variables {
+    resolved_shapes = {
+      eks-system = {
+        instance_types = ["m7g.large"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 40 }
+      }
+      toolbox = {
+        instance_types = ["t4g.small"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 20 }
+      }
+      msk-broker = {
+        instance_types = ["kafka.m7g.4xlarge"]
+        arch           = "arm64"
+        count          = 6
+        num_partitions = 36
+        data_volume    = { size_gib = 1000 }
+      }
+    }
+
+    kafka = {
+      provider = "msk"
+      msk = {
+        broker_type        = "standard"
+        broker_storage_gib = 50
+
+        broker_storage_throughput_mib_s = 500
+
+        shape_ref         = "msk-broker"
+        broker_version    = "4.2.x.kraft"
+        log_retention_ms  = 259200000
+        message_max_bytes = 16777216
+        scram_username    = "dfe-kafka-user"
+        bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+        autoscaling = {
+          headroom           = 0.8
+          period_seconds     = 300
+          evaluation_periods = 3
+        }
+      }
+    }
+
+    seeds = {
+      "ui/nextauth" = { secret = "" }
+    }
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_throughput_mib_s == 500
+    error_message = "a dial speed is provisioned where the resolver sized none"
+  }
+
+  assert {
+    condition     = local.msk_shapes["msk-broker"].replica_fetchers == 4
+    error_message = "a provisioned speed carries its broker size's fetcher count"
+  }
+}
+
 run "an_unstated_connectivity_stays_private" {
   command = plan
 

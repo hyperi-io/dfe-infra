@@ -72,9 +72,10 @@ does, so a component whose tag stays put while its digest moves still moves.
 
     apply      Runs preflight, then walks the plan stage by stage: bump
                `pins.yaml` (a surgical field edit, never a hand rewrite) and,
-               with --dial, re-run the resolver with --migrate and copy its
-               sizing/ output over <deploy>/sizing/, so the committed sizing
-               moves the same way a re-size would; commit the stage
+               with --dial, re-run the resolver, copy its sizing/ output over
+               <deploy>/sizing/ and give the cluster its node pools before the
+               push. A locked sizing change stops the run before the first
+               stage unless --migrate accepts it; commit the stage
                in the deploy repo (`chore(upgrade): <stack> stage <n> -- <keys>`);
                push only with --push; wait for Argo to report every
                Application Synced and Healthy and then for every Deployment
@@ -292,6 +293,7 @@ KAFKA_VERSION_KEY = "services.kafka-version"
 # The Argo cluster secret bootstrap writes (bootstrap/templates/cluster-secret.yaml.tpl).
 ARGO_CLUSTER = "dfe-cluster"
 TARGET_REVISION_ANNOTATION = "dfe.hyperi.io/target_revision"
+NODE_POOLS_ANNOTATION = "dfe.hyperi.io/node_pools"
 ARGO_REFRESH_ANNOTATION = "argocd.argoproj.io/refresh"
 # Argo stamps `<application>:<group>/<kind>:<namespace>/<name>` on what it applies.
 TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
@@ -2741,6 +2743,19 @@ def dial_clickhouse_mode(dial: str | None) -> str | None:
     return yaml_subset.value_at(text, ("clickhouse", "mode"))
 
 
+def managed_nodes_note(dial: str | None) -> str:
+    """What an AWS re-size needs from OpenTofu before the upgrade, or empty."""
+    if dial is None or not Path(dial).is_file():
+        return ""
+    text = Path(dial).read_text(encoding="utf-8")
+    if yaml_subset.value_at(text, ("k8s", "cloud")) != "aws":
+        return ""
+    return (
+        "[WARN] EKS managed node groups: this run doesn't resize them. Resolve the dial and run the "
+        "OpenTofu apply with its sizing.auto.tfvars.json first, or the larger pods have no node to fit"
+    )
+
+
 EXTERNAL_CLICKHOUSE_SKIP = (
     "skipped: external ClickHouse, so merges and the schema lock are the provider's"
 )
@@ -3281,6 +3296,45 @@ def write_target_revision(
         True,
         f"{TARGET_REVISION_ANNOTATION}={ref}, {STACK_VERSION_ANNOTATION}={stack}",
     )
+
+
+def resolved_node_pools(deploy: Path) -> str:
+    """The pools the deploy repo's last resolve wrote, as the cluster secret holds them, or empty."""
+    record = deploy / "sizing" / "resolved.yaml"
+    if not record.is_file():
+        return ""
+    resolved = yaml_subset.parse(record.read_text("utf-8"), source=str(record))
+    tier = yaml_subset.at(resolved, ("tier",))
+    pools = deploy / "sizing" / f"{tier}.pools.json"
+    return pools.read_text(encoding="utf-8").strip() if pools.is_file() else ""
+
+
+def write_node_pools(
+    kubeconfig: str | None, namespace: str, pools: str
+) -> tuple[bool, str]:
+    """Give the cluster secret the resolved pools, which layer2-platform renders.
+
+    Returns:
+        Whether the secret holds them, and what changed or why it did not.
+    """
+    try:
+        held = _cluster_secret_annotation(kubeconfig, namespace, NODE_POOLS_ANNOTATION)
+    except UpgradeError as err:
+        return False, str(err)
+    if held == pools:
+        return True, f"{NODE_POOLS_ANNOTATION} already matches"
+    result = _kubectl(
+        kubeconfig,
+        "-n",
+        namespace,
+        "annotate",
+        "--overwrite",
+        f"secret/{ARGO_CLUSTER}",
+        f"{NODE_POOLS_ANNOTATION}={pools}",
+    )
+    if result.returncode != 0:
+        return False, _last_line(result.stderr) or "kubectl annotate failed"
+    return True, f"{NODE_POOLS_ANNOTATION} written"
 
 
 def retarget_command(namespace: str, ref: str, stack: str) -> str:
@@ -4786,6 +4840,21 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
             )
             return EXIT_BLOCKED
 
+    if args.dial and not args.dry_run:
+        _ok, detail, locked = check_locked_sizing(
+            Path(args.dial),
+            deploy / "sizing" / "resolved.yaml",
+            fixtures=Path(args.fixtures) if args.fixtures else None,
+            live=args.live,
+            migrate=args.migrate,
+        )
+        if locked:
+            print(f"dfe-ops upgrade apply: REFUSED -- {detail}", file=sys.stderr)
+            return EXIT_BLOCKED
+
+    if note := managed_nodes_note(args.dial):
+        print(note, file=sys.stderr)
+
     emit(f"release {ARGO_MANAGER}'s ownership of spec.storageClassName on every PVC")
     if not args.dry_run:
         released, detail = release_storage_class_ownership(args.kubeconfig)
@@ -4858,27 +4927,29 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
         if not args.dry_run:
             bump_pin_file(deploy, to_name, channel=str(to_pins.get("maturity") or ""))
 
+        resized = False
         if args.dial:
             previous = deploy / "sizing" / "resolved.yaml"
+            resized = previous.is_file() and bool(args.fixtures or args.live)
             emit(
-                f"resolve_sizing.py resolve --dial {args.dial} --previous {previous} --migrate "
-                f"--out <tmp>, then copy <tmp>/sizing/ over {deploy / 'sizing'}"
+                f"resolve_sizing.py resolve --dial {args.dial} --previous {previous} "
+                f"{'--migrate ' if args.migrate else ''}--out <tmp>, then copy <tmp>/sizing/ over {deploy / 'sizing'}"
             )
             if not args.dry_run:
-                ok, detail, _blocked = check_locked_sizing(
+                ok, detail, blocked = check_locked_sizing(
                     Path(args.dial),
                     previous,
                     fixtures=Path(args.fixtures) if args.fixtures else None,
                     live=args.live,
-                    migrate=True,
+                    migrate=args.migrate,
                     refresh=deploy,
                 )
                 print(f"  sizing: {detail}", file=sys.stderr)
-                if not ok:
+                if not ok or blocked:
                     return _stage_failed(
                         from_name,
                         stage_index,
-                        "resolver did not accept the migration",
+                        "the resolver refused the sizing",
                         stage_moves,
                     )
 
@@ -4993,6 +5064,26 @@ def cmd_upgrade_apply(args: argparse.Namespace) -> int:
                         from_name,
                         stage_index,
                         f"git commit failed: {failure}",
+                        stage_moves,
+                    )
+
+        # The pushed charts ask for the new sizes, so the pools that fit them land first.
+        if resized and args.push:
+            emit(
+                f"kubectl -n {args.argocd_namespace} annotate --overwrite secret/{ARGO_CLUSTER} "
+                f"{NODE_POOLS_ANNOTATION}=<the resolve's pools>"
+            )
+            pools = "" if args.dry_run else resolved_node_pools(deploy)
+            if pools:
+                ok, detail = write_node_pools(
+                    args.kubeconfig, args.argocd_namespace, pools
+                )
+                print(f"  node pools: {detail}", file=sys.stderr)
+                if not ok:
+                    return _stage_failed(
+                        from_name,
+                        stage_index,
+                        "the cluster secret did not take the node pools",
                         stage_moves,
                     )
 
@@ -5787,6 +5878,11 @@ def add_upgrade_subparser(sub: argparse._SubParsersAction) -> None:
         metavar="<ns>",
         help=f"the DFE namespace whose Deployments and StatefulSets every wait waits on to finish rolling "
         f"out (default: the cluster secret's {DFE_NAMESPACE_ANNOTATION})",
+    )
+    apply_.add_argument(
+        "--migrate",
+        action="store_true",
+        help="with --dial, accept a locked sizing change, such as moving the KRaft controllers",
     )
     apply_.add_argument(
         "--dry-run", action="store_true", help="print every command without running it"

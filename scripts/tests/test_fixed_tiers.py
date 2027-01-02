@@ -26,7 +26,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import resolve_sizing  # noqa: E402
 
-from _weave import render_data  # noqa: E402
+from _weave import data_application, render_data  # noqa: E402
 
 FIXTURES = REPO_ROOT / "scripts" / "tests" / "fixtures" / "sizing"
 VALUES = REPO_ROOT / "argocd" / "values"
@@ -48,7 +48,16 @@ BROKER_20_GIB = (
     "  overrides: {}",
     "  overrides:\n    kafka-broker:\n      disk_gb: 20",
 )
-DAY_OF_LAG = ('  archiver_lag_hours: ""', "  archiver_lag_hours: 24")
+LAG = '  archiver_lag_hours: ""'
+DAY_OF_LAG = (LAG, "  archiver_lag_hours: 24")
+EXTERNAL = ("  mode: in_cluster", "  mode: external")
+ALL_TRANSFORMED = ('  transformed_share: ""', "  transformed_share: 1")
+
+
+def _machine(use_case: str, name: str) -> tuple[str, str]:
+    """The dial line that sets one machine's type by hand."""
+    fields = f"  overrides:\n    {use_case}:\n      instance_type: {name}"
+    return "  overrides: {}", fields
 
 
 def _resolve(
@@ -58,6 +67,7 @@ def _resolve(
     gb: str = "",
     msk: dict | None = None,
     line: tuple[str, str] | None = None,
+    more: tuple[tuple[str, str], ...] = (),
 ) -> Path:
     text = (REPO_ROOT / "deployment.example.yaml").read_text(encoding="utf-8")
     for key, value in (
@@ -79,9 +89,9 @@ def _resolve(
             rf"(?m)^    (?:# )?{key}: [^#\n]*", f"    {key}: {value} ", text
         )
         assert count == 1, key
-    if line:
-        assert text.count(line[0]) == 1
-        text = text.replace(*line)
+    for old, new in (*((line,) if line else ()), *more):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     dial = tmp_path / "deployment.yaml"
     dial.write_text(text, encoding="utf-8")
     out = tmp_path / "out"
@@ -155,6 +165,11 @@ def _rendered_requests(tier: str, tmp_path: Path) -> dict[str, tuple[float, floa
     """Each chart's requests on `tier`, from the values files the appsets layer."""
     stack = [VALUES / f"{name}.yaml" for name in ("common", "aws", f"profile-{tier}")]
     appset = (REPO_ROOT / "argocd/appsets/layer2-data.yaml").read_text(encoding="utf-8")
+    # The AWS root's outputs turn the provider's own logs on, under the default otel sink.
+    logs = {"flavour": "aws", "aws": {"region": "r", "eksAuditLogGroup": "g"}}
+    facts = tmp_path / "facts.yaml"
+    facts.write_text(json.dumps({"clusterTelemetry": {"providerLogs": logs}}))
+    stack.append(facts)
     charts = re.findall(r"^ +- app: ([a-z-]+)$", appset, re.MULTILINE)
     assert {"clickhouse-cluster", "kafka", "documentdb"} <= set(charts)
     found = {
@@ -173,7 +188,7 @@ def _rendered_requests(tier: str, tmp_path: Path) -> dict[str, tuple[float, floa
         "        {{- with .Values.extraContainers }}{{ toYaml . | nindent 8 }}{{ end }}\n"
         "      initContainers: {{ toJson .Values.initContainers }}\n"
     )
-    profile = yaml.safe_load(stack[-1].read_text(encoding="utf-8"))
+    profile = yaml.safe_load(stack[2].read_text(encoding="utf-8"))
     for app in profile["deployRepo"]["seedApps"]:
         own = VALUES / "apps" / app
         layers = [VALUES / "apps" / "_common.yaml", own / "values.yaml"]
@@ -197,6 +212,11 @@ def test_the_general_machine_holds_what_the_charts_request(
     pods = [sum(one[i] for one in found.values()) for i in (0, 1)]
     names = ("pods_cpu_millicores", "pods_memory_mib")
     assert pods == [_floor(tier, name) for name in names], found
+    figures = resolve_sizing.CHART_DEFAULTS
+    assert found["clickhouse-cluster"] == (
+        figures["clickhouse_request_cpu_m"][0],
+        figures["clickhouse_request_memory_mib"][0],
+    )
     if tier == "single":
         names = ("broker_cpu_millicores", "broker_memory_mib")
         assert list(broker) == [_floor(tier, name) for name in names]
@@ -215,7 +235,9 @@ def test_the_general_machine_holds_what_the_charts_request(
     core = resolve_sizing._fixed_core(sizing, dial)
     room = (
         resolve_sizing._pod_cpu_room_m(smallest["minVcpu"], core),
-        resolve_sizing._allocatable_memory_mib(smallest["minMemoryGib"], core),
+        resolve_sizing._allocatable_memory_mib(
+            smallest["minMemoryGib"], smallest["minVcpu"], core
+        ),
     )
     for i in (0, 1):
         assert pods[i] + broker[i] + sum(one[i] for one in asked) <= room[i]
@@ -244,6 +266,51 @@ def test_a_fixed_tier_resolves_every_machine_it_runs(
     assert body["limits"] == {"cpu": str(floor[0] * 2), "memory": f"{floor[1] * 2}Gi"}
     assert body["consolidation"]["policy"] == "WhenEmpty"
     assert body["expireAfter"] == "Never"
+    # Large's ClickHouse pool has the same three.
+    assert body["budgets"] == [
+        {"nodes": "0", "reasons": ["Underutilized"]},
+        {"nodes": "1", "reasons": ["Empty"]},
+        {"nodes": "1", "reasons": ["Drifted"]},
+    ]
+
+
+def test_a_general_type_set_by_hand_is_the_size_karpenter_launches(
+    tmp_path: Path,
+) -> None:
+    """The rate and the volume are worked out on that machine, so nothing smaller will do."""
+    line = _machine("general", "m9g.8xlarge")
+    out = _resolve(tmp_path, "single", "strimzi", line=line)
+    pool = json.loads((out / "sizing" / "single.pools.json").read_text())
+    body = pool["classes"]["general"]
+    assert (body["minVcpu"], body["minMemoryGib"]) == (32, 128)
+
+
+@pytest.mark.parametrize(
+    ("chart", "provider", "limit"),
+    [
+        ("clickhouse-cluster", "strimzi", "clickhouse_cpu_limit"),
+        ("kafka", "strimzi", "strimzi_cpu_limit"),
+        ("kafka", "redpanda", "redpanda_cpu_limit"),
+    ],
+)
+def test_the_cpu_limits_are_what_the_charts_render(
+    tmp_path: Path, chart: str, provider: str, limit: str
+) -> None:
+    """Redpanda's is its --smp, which is under its pod's own limit."""
+    values = tmp_path / "broker.yaml"
+    licence = {"acceptLicense": True}
+    kafka = {"provider": provider, "redpanda": licence}
+    values.write_text(json.dumps({"kafka": kafka}))
+    stack = [VALUES / f"{name}.yaml" for name in ("common", "aws", "profile-single")]
+    pods = [
+        doc["spec"]["template"]["spec"]["containers"][0]
+        for doc in _render(CHARTS / chart, *stack, values)
+        if doc["kind"] == "StatefulSet"
+    ]
+    assert len(pods) == 1
+    threads = re.search(r"--smp (\d+)", yaml.safe_dump(pods[0], width=9999))
+    found = threads.group(1) if threads else pods[0]["resources"]["limits"]["cpu"]
+    assert float(found) == resolve_sizing.CHART_DEFAULTS[limit][0]
 
 
 @pytest.mark.parametrize(
@@ -295,14 +362,50 @@ def _carried(out: Path, tier: str) -> tuple[int, str]:
 @pytest.mark.parametrize(
     ("tier", "provider", "dial", "disk", "rate", "bound"),
     [
-        ("slim", "strimzi", {}, None, 187, "ClickHouse"),
-        ("single", "strimzi", {}, 186, 598, "ClickHouse"),
-        ("single", "redpanda", {}, 186, 598, "ClickHouse"),
-        ("single", "strimzi", {"line": DAY_OF_LAG}, 372, 598, "ClickHouse"),
+        ("slim", "strimzi", {}, None, 169, "ClickHouse"),
+        ("single", "strimzi", {}, 180, 580, "ClickHouse"),
+        ("single", "redpanda", {}, 180, 580, "ClickHouse"),
+        ("single", "strimzi", {"line": DAY_OF_LAG}, 360, 580, "ClickHouse"),
+        # ClickHouse's pod stops at 4 CPUs, however many the machine has.
+        (
+            *("single", "strimzi", {"line": _machine("general", "m9g.8xlarge")}),
+            *(448, 1440, "ClickHouse"),
+        ),
+        # An event a transform rewrites is stored once, enriched.
+        ("single", "strimzi", {"line": ALL_TRANSFORMED}, 302, 392, "ClickHouse"),
+        # Each focus has its own query load.
+        (
+            *("single", "msk", {"line": ("  focus: economy", "  focus: performance")}),
+            *(243, 260, "ClickHouse"),
+        ),
+        # An external ClickHouse leaves the volume to the estimate, or the chart's 20 GiB.
+        (
+            *("single", "strimzi", {"line": EXTERNAL}),
+            *(20, 64, "the broker's volume"),
+        ),
+        (
+            *("single", "strimzi", {"line": EXTERNAL, "gb": "1000"}),
+            *(311, 1002, "the broker's volume"),
+        ),
+        (
+            *("single", "msk", {"line": EXTERNAL, "msk": {"broker_type": "express"}}),
+            *(None, 5784, "the broker"),
+        ),
+        # Twice the broker's vCPU carries twice the rate.
+        (
+            *("single", "msk"),
+            {
+                "line": EXTERNAL,
+                "msk": {"broker_type": "express"},
+                "more": (_machine("msk-broker", "express.m7g.xlarge"),),
+            },
+            *(None, 11568, "the broker"),
+        ),
         # 20 GiB at 75% full holds a day of batches compressed 4 to 1.
         ("single", "strimzi", {"line": BROKER_20_GIB}, 20, 64, "the broker's volume"),
         # Three brokers keep a copy each of the dial's three days.
-        ("single", "msk", {}, 725, 778, "ClickHouse"),
+        ("single", "msk", {}, 708, 760, "ClickHouse"),
+        ("single", "msk", {"msk": {"broker_count": 6}}, 354, 760, "ClickHouse"),
         (
             *("single", "msk", {"msk": {"broker_storage_gib": 200}}),
             *(200, 215, "the broker's volume"),
@@ -314,7 +417,7 @@ def _carried(out: Path, tier: str) -> tuple[int, str]:
         ),
         (
             *("single", "msk", {"msk": {"broker_type": "express"}}),
-            *(None, 778, "ClickHouse"),
+            *(None, 760, "ClickHouse"),
         ),
     ],
 )
@@ -341,7 +444,13 @@ def test_the_broker_volume_holds_what_clickhouse_carries(
 
 @pytest.mark.parametrize(
     ("line", "disk", "hours"),
-    [(None, "186Gi", 24), (DAY_OF_LAG, "372Gi", 48), (BROKER_20_GIB, "20Gi", 24)],
+    [
+        (None, "180Gi", 24),
+        (DAY_OF_LAG, "360Gi", 48),
+        (BROKER_20_GIB, "20Gi", 24),
+        # The chart takes whole hours.
+        ((LAG, "  archiver_lag_hours: 1.5"), "195Gi", 26),
+    ],
 )
 def test_the_resolved_volume_reaches_the_rendered_broker(
     tmp_path: Path, line: tuple[str, str] | None, disk: str, hours: int
@@ -357,6 +466,74 @@ def test_the_resolved_volume_reaches_the_rendered_broker(
     ]
     assert claims == [disk]
     assert f"log.retention.ms={hours * 3_600_000}" in yaml.safe_dump(docs, width=9999)
+
+
+@pytest.mark.parametrize("app", ["kafka", "clickhouse-cluster"])
+def test_argo_never_hides_a_changed_claim_template(app: str) -> None:
+    """Hidden, a broker takes a longer retention on a disk that hasn't grown."""
+    spec = data_application(app, "single", "aws")[0]["spec"]
+    assert "StatefulSet" not in {rule["kind"] for rule in spec["ignoreDifferences"]}
+
+
+@pytest.mark.parametrize("tier", ["slim", "single"])
+def test_external_services_leave_a_tier_no_rate_or_clickhouse_requests(
+    tmp_path: Path, tier: str
+) -> None:
+    """ClickHouse's 500m and 2,048 MiB come out of the sum."""
+    provider = {"slim": "strimzi", "single": "confluent-cloud"}[tier]
+    out = _resolve(tmp_path, tier, provider, line=EXTERNAL)
+    report = (out / "sizing" / f"{tier}.report.md").read_text(encoding="utf-8")
+    cpu, memory = _floor(tier, "pods_cpu_millicores"), _floor(tier, "pods_memory_mib")
+    assert f"request {cpu - 500:,}m CPU and {memory - 2048:,} MiB" in report
+    limit = {"slim": "what your external ClickHouse takes", "single": "about"}[tier]
+    assert f"carries {limit}" in report
+    assert ("set by confluent-cloud" in report) == (tier == "single")
+
+
+@pytest.mark.parametrize(
+    ("tier", "provider", "dial", "refusal"),
+    [
+        (
+            *("single", "strimzi"),
+            {"line": ("  storage_model: auto", "  storage_model: local")},
+            "sizing.storage_model local: Medium keeps",
+        ),
+        ("slim", "msk", {}, "kafka.provider msk: Small runs no Kafka"),
+        (
+            *("single", "strimzi"),
+            {"line": ("node_pools:\n  system:", "unread:\n  system:")},
+            "node_pools is empty",
+        ),
+        (
+            *("single", "strimzi", {"line": (LAG, "  archiver_lag_hours: 168.5")}),
+            "sizing.archiver_lag_hours goes up to 168, a week, got 168.5",
+        ),
+        (
+            *("single", "strimzi"),
+            {"line": (BROKER_20_GIB[0], BROKER_20_GIB[1].replace("20", "65537"))},
+            "65,537 GiB is above the 65,536 GiB a gp3 volume holds",
+        ),
+        (
+            *("single", "msk", {"msk": {"broker_storage_gib": 16385}}),
+            "16,385 GiB a broker is above the 16,384 GiB MSK holds",
+        ),
+    ],
+)
+def test_what_a_tier_cannot_build_is_refused_by_name(
+    tmp_path: Path, tier: str, provider: str, dial: dict, refusal: str, capsys
+) -> None:
+    """The plan, the chart or the cloud would refuse each of these later."""
+    with pytest.raises(AssertionError):
+        _resolve(tmp_path, tier, provider, **dial)
+    assert refusal in capsys.readouterr().err
+
+
+def test_the_spend_warning_counts_every_system_machine(tmp_path: Path, capsys) -> None:
+    """Three machines pass a figure that one is well under."""
+    three = ("    desired_size: 2", "    desired_size: 3")
+    warn = ('  spend_warn_usd_month: ""', "  spend_warn_usd_month: 160")
+    _resolve(tmp_path, "slim", "strimzi", more=(three, warn))
+    assert "A5 eks-system: 3 x " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -404,3 +581,23 @@ def test_an_estimate_above_the_rate_warns_and_names_the_next_tier(
     assert "RATE" not in capsys.readouterr().err
     _resolve(tmp_path, tier, provider, str(rate + 1), **dial)
     assert advice in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("gb", "advice"),
+    [
+        (
+            "50001",
+            "(profile: scale) with ClickHouse Cloud (clickhouse.mode: external)\n",
+        ),
+        ("100001", "DFE recommends a professional-services engagement"),
+    ],
+)
+def test_an_estimate_large_refuses_is_not_sent_to_large(
+    tmp_path: Path, gb: str, advice: str, capsys
+) -> None:
+    """Large stops at 50,000 GB/day in its own ClickHouse, and at 100,000 in any."""
+    _resolve(tmp_path, "single", "strimzi", gb)
+    said = capsys.readouterr().err
+    assert advice in said
+    assert ("Take Large" in said) == (gb == "50001")

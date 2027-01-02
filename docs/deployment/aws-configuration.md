@@ -128,11 +128,13 @@ Both run one of everything on a single machine, beside the two-node system pool.
 
 | Tier | The machine | Kafka | Broker volume | GB a day | Set by |
 |---|---|---|---|---|---|
-| Small (`slim`) | 4 vCPU, 16 GiB | none | none | 187 | ClickHouse's CPU |
-| Medium (`single`), `strimzi` or `redpanda` | 8 vCPU, 32 GiB | one broker on the same machine | 186 GiB | 598 | ClickHouse's CPU |
-| Medium (`single`), `msk` standard | 8 vCPU, 32 GiB | three MSK brokers | 725 GiB each | 778 | ClickHouse's CPU |
+| Small (`slim`) | 4 vCPU, 16 GiB | none | none | 169 | ClickHouse's CPU |
+| Medium (`single`), `strimzi` or `redpanda` | 8 vCPU, 32 GiB | one broker on the same machine | 180 GiB | 580 | ClickHouse's CPU |
+| Medium (`single`), `msk` standard | 8 vCPU, 32 GiB | three MSK brokers | 708 GiB each | 760 | ClickHouse's CPU |
 
-The resolver sizes the broker's volume to keep ClickHouse's rate for the whole retention, 24 hours in the cluster and 72 on MSK. To size it by hand, set `sizing.overrides.kafka-broker.disk_gb`, or `kafka.msk.broker_storage_gib` on MSK. One too small for that rate lowers what the tier carries, and the report says so.
+The resolver sizes the broker's volume to keep ClickHouse's rate for the whole retention, 24 hours in the cluster and 72 on MSK. To size it by hand, set `sizing.overrides.kafka-broker.disk_gb`, or `kafka.msk.broker_storage_gib` on MSK. One too small for that rate lowers what the tier carries, and the report says so. With an external ClickHouse the volume follows `sizing.ingest_gb_per_day` instead, and is 20 GiB where that's blank.
+
+MSK never shrinks a volume, and on these two tiers the resolver keeps no record of the last size. Before you resolve a live Medium again, set `kafka.msk.broker_storage_gib` to at least the size it runs on.
 
 Small's next step is Medium, and Medium's is Large (`scale`), which is sized from `sizing.ingest_gb_per_day`. An estimate above the tier's rate gets a warning that names the next one.
 

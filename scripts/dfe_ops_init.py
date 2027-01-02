@@ -45,16 +45,20 @@ When ``--fixtures`` or ``--live`` is given, this also runs
 ``scripts/resolve_sizing.py resolve`` against the written dial and prints its
 report path, warnings and, on ``scale``, the monthly compute line. On-prem,
 ``slim`` and ``single`` skip it, as there are no machines to choose. Without
-either flag, the resolve is the second of the printed next steps on AWS.
+either flag, the resolve is one of the printed next steps. A ``scale`` resolve
+into a folder that holds a resolved.yaml takes it as ``--previous``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -129,6 +133,9 @@ KAFKA_PROVIDER_CHOICES = (
     "confluent-cloud",
     "redpanda-cloud",
 )
+
+# What the three managed Kafka modules all take as a cluster name.
+DEPLOYMENT_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{1,56}[a-zA-Z0-9]")
 
 LIFECYCLE_CHOICES = render_dial.LIFECYCLE_VALUES  # ("ephemeral", "persistent")
 
@@ -338,7 +345,21 @@ class Answers:
 
 
 def step_target(io: WizardIO, a: Answers) -> None:
-    a.name = ask(io, "name", "Deployment name (metadata.name)", a.name)
+    def validate_name(raw: str) -> str:
+        if not DEPLOYMENT_NAME.fullmatch(raw):
+            raise ValueError(
+                "name must be 3 to 58 letters, digits and hyphens, starting and ending "
+                f"with a letter or digit, got {raw!r}"
+            )
+        return raw
+
+    a.name = ask(
+        io,
+        "name",
+        "Deployment name (metadata.name)",
+        a.name,
+        validate=validate_name,
+    )
 
     def validate_target(raw: str) -> str:
         if raw not in TARGET_CHOICES:
@@ -436,9 +457,14 @@ def step_kafka(io: WizardIO, a: Answers) -> None:
     default_provider = _default_kafka_provider(a.target, a.profile)
 
     def validate_provider(raw: str) -> str:
-        if raw not in resolve_sizing.KAFKA_PROVIDERS:
+        if raw not in KAFKA_PROVIDER_CHOICES:
             raise ValueError(
                 f"kafka provider must be one of {', '.join(KAFKA_PROVIDER_CHOICES)}, got {raw!r}"
+            )
+        if a.target != "aws" and raw in render_dial.MANAGED_KAFKA_PROVIDERS:
+            raise ValueError(
+                f"{raw} is a managed Kafka, and on-prem runs its own brokers: take strimzi or "
+                "redpanda"
             )
         return raw
 
@@ -450,14 +476,13 @@ def step_kafka(io: WizardIO, a: Answers) -> None:
         validate=validate_provider,
     )
 
-    if a.kafka_provider == "strimzi":
+    if a.kafka_provider == "strimzi" and a.profile == "scale":
         io.write(
             "KRaft metadata quorum: brokers can be added later only when the controllers "
             "have their own nodes, which is separate. combined runs them on the brokers. "
             "Moving it later on a live cluster re-forms the quorum."
         )
-        if a.profile == "scale":
-            a.controller_pool = "separate"
+        a.controller_pool = "separate"
         a.controller_pool = ask_choice(
             io,
             "controller_pool",
@@ -552,8 +577,8 @@ def step_clickhouse_storage(io: WizardIO, a: Answers) -> None:
         a.clickhouse_storage_model,
         validate=validate_storage_model,
     )
-    # On-prem sizing is node demand, so there is no instance type to override.
-    if a.target != "aws":
+    # Only Large on AWS builds a ClickHouse machine of its own.
+    if a.target != "aws" or a.profile != "scale":
         return
     a.clickhouse_instance_override = ask(
         io,
@@ -681,17 +706,25 @@ def step_lifecycle(io: WizardIO, a: Answers) -> None:
         io, "lifecycle", "Lifecycle", a.lifecycle, LIFECYCLE_CHOICES
     )
 
+    zones, taken_by = "2-6", "a VPC"
+    if a.kafka_provider == "msk":
+        express = a.msk_broker_type == "express"
+        zones = "3" if express else "2-3"
+        taken_by = "MSK Express" if express else "MSK Standard"
+
     def validate_az(raw: str) -> str:
         try:
-            render_dial._az_count(_wrap(("network", "az_count"), raw))
+            count = render_dial._az_count(_wrap(("network", "az_count"), raw))
         except render_dial.DialError as err:
             raise ValueError(str(err)) from err
+        if not int(zones[0]) <= count <= int(zones[-1]):
+            raise ValueError(f"{taken_by} takes {zones} zones, got {count}")
         return raw
 
     a.az_count = ask(
         io,
         "az_count",
-        "Availability zones, 2-6 (network.az_count)",
+        f"Availability zones, {zones} (network.az_count)",
         a.az_count,
         validate=validate_az,
     )
@@ -1146,6 +1179,53 @@ def _total_compute_line(report_text: str) -> str | None:
     return None
 
 
+def _check_dial(text: str) -> str | None:
+    """Read the dial as the resolver will, and return the rate it gives a fixed tier.
+
+    Raises:
+        resolve_sizing.ResolveError: The resolver refuses the dial.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        dial = Path(folder) / DEFAULT_DIAL_OUT.name
+        dial.write_text(text, encoding="utf-8")
+        resolve_sizing.read_dial(dial)
+        return resolve_sizing.fixed_tier_rate(dial)
+
+
+def _previous(folder: Path, tier: str) -> Path | None:
+    """The record of the last resolve into `folder`, where this tier's resolve reads one."""
+    record = folder / "sizing" / "resolved.yaml"
+    if tier in resolve_sizing.FIXED_TIERS or not record.is_file():
+        return None
+    return record
+
+
+def _sized_for(folder: Path, tier: str) -> str:
+    """Which deployment the sizing files in `folder` belong to."""
+    record = _previous(folder, tier)
+    if record:
+        return f"for deployment {resolve_sizing._load(record).get('name')!r}"
+    # Small and Medium write no resolved.yaml, so the dial rendered there is the best witness.
+    try:
+        tfvars = json.loads((folder / render_dial.TFVARS_NAME).read_text("utf-8"))
+    except OSError, ValueError:
+        return "and nothing beside it names its deployment"
+    return f"for deployment {tfvars.get('name')!r}"
+
+
+def _sizing_note(folder: Path, tier: str) -> str:
+    """What the deploy reads from `folder` if nobody runs the resolve."""
+    for name in ("sizing.auto.tfvars.json", f"sizing/{tier}.data-charts.values.yaml"):
+        if (folder / name).is_file():
+            return (
+                f"{_repo_relative(folder / name)} is already there, {_sized_for(folder, tier)}. "
+                "The deploy uses it until the resolve below replaces it."
+            )
+    return (
+        f"No sizing file in {_repo_relative(folder)} yet. The resolve below writes it."
+    )
+
+
 def run_resolve(
     dial_path: Path, *, fixtures: Path | None, live: bool, out_dir: Path
 ) -> int:
@@ -1183,14 +1263,24 @@ def run_resolve(
         )
         return 0
 
+    previous = _previous(out_dir, tier)
+    if previous:
+        cmd += ["--previous", str(previous)]
+        print(
+            f"dfe-ops init: sizing against {previous}, {_sized_for(out_dir, tier)}. "
+            "Delete it to size a new deployment.",
+            file=sys.stderr,
+        )
+
+    report_path = out_dir / "sizing" / f"{tier}.report.md"
+    before = report_path.stat().st_mtime_ns if report_path.is_file() else None
     result = _run(cmd, capture_output=True, text=True)
     sys.stderr.write(result.stderr or "")
 
     # A non-zero exit can still mean the report was written -- resolve_sizing.py
     # writes every artefact before it checks findings for a fatal one, so the
     # report is the more reliable signal than the exit code alone.
-    report_path = out_dir / "sizing" / f"{tier}.report.md"
-    if not report_path.is_file():
+    if not report_path.is_file() or report_path.stat().st_mtime_ns == before:
         print(
             f"dfe-ops init: resolve_sizing.py exited {result.returncode}, no report written",
             file=sys.stderr,
@@ -1220,36 +1310,77 @@ def _repo_relative(path: Path) -> Path:
     return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
 
-def _next_commands(dial_out: Path, a: Answers, *, resolved: bool) -> str:
+def _next_commands(
+    dial_out: Path, a: Answers, *, sizing_out: Path, resolved: bool
+) -> str:
     """The commands to run next, from the repo root, with the resolve unless it has run."""
     rel = shlex.quote(str(_repo_relative(dial_out)))
     stack = current_stack()
+    cloud = _cloud(a)
+    folder = shlex.quote(str(_repo_relative(sizing_out)))
+    moved = sizing_out.resolve() != render_dial.sizing_root(cloud).resolve()
+    sizing_env = f"DFE_SIZING_DIR={folder} " if moved else ""
+    resolve = []
+    if not resolved and resolve_sizing.resolves(a.profile, cloud):
+        source = ["--live"] if cloud == "aws" else []
+        previous = _previous(sizing_out, a.profile)
+        resolve.append(_resolve_command(dial_out, sizing_out, source, previous))
     if a.target == "aws":
         return "\n".join(
             (
                 f"  python3 scripts/render_dial.py --dial {rel} --tofu",
-                *([] if resolved else [_resolve_command(rel)]),
+                *resolve,
+                f"  python3 scripts/resolve_sizing.py images --dial {rel} --out {folder}",
+                *(
+                    [
+                        f"  cp {folder}/sizing.auto.tfvars.json {folder}/node-images.auto.tfvars.json"
+                        " terraform/environments/aws/"
+                    ]
+                    if moved
+                    else []
+                ),
                 "  tofu -chdir=terraform/environments/aws init",
                 "  tofu -chdir=terraform/environments/aws plan -out=deployment.tfplan",
                 "  tofu -chdir=terraform/environments/aws apply deployment.tfplan",
                 '  eval "$(tofu -chdir=terraform/environments/aws output -raw kubeconfig_command)"',
-                f"  python3 scripts/dfe-ops stack-deploy --stack {stack} --mode {a.profile} \\",
-                "      --from-terraform terraform/environments/aws --kubeconfig <path>",
+                f"  {sizing_env}python3 scripts/dfe-ops stack-deploy --stack {stack} --mode {a.profile} \\",
+                "      --from-terraform terraform/environments/aws",
             )
         )
     return "\n".join(
         (
             f"  python3 scripts/render_dial.py --dial {rel}",
-            f"  python3 scripts/dfe-ops stack-deploy --stack {stack} --mode {a.profile} --kubeconfig <path>",
+            *resolve,
+            f"  {sizing_env}python3 scripts/dfe-ops stack-deploy --stack {stack} --mode {a.profile} --env-file bootstrap/.env --kubeconfig <path>",
         )
     )
 
 
-def _resolve_command(dial: str) -> str:
-    """The resolve whose tfvars the printed plan reads."""
+def _resolve_command(
+    dial: Path, out: Path, source: list[str], previous: Path | None
+) -> str:
+    """The resolve to run by hand, from the repo root."""
+    words = ["python3", "scripts/resolve_sizing.py", "resolve"]
+    words += ["--dial", str(_repo_relative(dial)), *source]
+    words += ["--out", str(_repo_relative(out))]
+    if previous:
+        words += ["--previous", str(_repo_relative(previous))]
+    return f"  {shlex.join(words)}"
+
+
+def _cloud(a: Answers) -> str:
+    """The k8s.cloud the dial carries, which bootstrap.sh takes as DFE_CLOUD."""
+    return "aws" if a.target == "aws" else "local"
+
+
+def _licence_note(a: Answers) -> str | None:
+    """The chart setting an in-cluster Redpanda waits for, which the operator accepts."""
+    if a.kafka_provider != "redpanda":
+        return None
     return (
-        f"  python3 scripts/resolve_sizing.py resolve --dial {dial} --live "
-        "--out terraform/environments/aws"
+        "Redpanda needs kafka.redpanda.acceptLicense: true in your deploy repo's "
+        "infra/kafka.yaml once you have read its licence, or the kafka chart fails the "
+        "render (docs/deployment/kafka/redpanda-limitations.md)."
     )
 
 
@@ -1269,7 +1400,7 @@ def _estate_blanks_note(a: Answers) -> str | None:
     if a.target != "aws":
         return None
     return (
-        "Before tofu apply, fill these estate-specific fields by hand (left blank on "
+        "Before the steps below, fill these estate-specific fields by hand (left blank on "
         "purpose -- the wizard never invents estate context): "
         + ", ".join(_ESTATE_BLANKS_AWS)
     )
@@ -1293,9 +1424,13 @@ def cmd_init(args: argparse.Namespace) -> int:
     try:
         a = run_wizard(io)
         dial_text = build_dial_text(a)
+        rate = _check_dial(dial_text)
     except InitError as error:
         print(f"dfe-ops init: {error}", file=sys.stderr)
         return 2
+    except resolve_sizing.ResolveError as error:
+        print(f"dfe-ops init: {error}", file=sys.stderr)
+        return 1
     for key in io.ignored():
         print(
             f"dfe-ops init: --answers {key} ignored: no question asks it for this target and tier",
@@ -1318,36 +1453,49 @@ def cmd_init(args: argparse.Namespace) -> int:
     out_path.write_text(dial_text, encoding="utf-8")
     print(f"dfe-ops init: wrote {_repo_relative(out_path)}", file=sys.stderr)
 
+    cloud = _cloud(a)
+    sizing_out = (
+        Path(args.sizing_out) if args.sizing_out else render_dial.sizing_dir(cloud)
+    )
     resolved = bool(args.fixtures or args.live)
     if resolved:
-        root = render_dial.TOFU_ROOTS / a.target
-        default_out = root if root.is_dir() else REPO_ROOT
-        sizing_out = Path(args.sizing_out) if args.sizing_out else default_out
+        root = render_dial.TOFU_ROOTS / cloud
         rc = run_resolve(
             out_path,
             fixtures=Path(args.fixtures) if args.fixtures else None,
             live=args.live,
             out_dir=sizing_out,
         )
+        if rc == resolve_sizing.EXIT_LOCKED_CHANGE:
+            source = ["--live"] if args.live else ["--fixtures", args.fixtures]
+            previous = _previous(sizing_out, a.profile)
+            accept = _resolve_command(out_path, sizing_out, source, previous)
+            print(
+                "To accept it, from the repo root. --migrate also lets every size but "
+                f"disks and counts shrink:\n{accept} --migrate",
+                file=sys.stderr,
+            )
         if rc != 0:
-            return 1
+            return rc
         tfvars = sizing_out / "sizing.auto.tfvars.json"
         # The printed plan reads the tofu root alone.
         if root.is_dir() and tfvars.is_file():
             if sizing_out.resolve() != root.resolve():
                 shutil.copyfile(tfvars, root / tfvars.name)
 
-    note = _estate_blanks_note(a)
-    if note:
-        print(file=sys.stderr)
-        print(note, file=sys.stderr)
+    for note in (_estate_blanks_note(a), _licence_note(a)):
+        if note:
+            print(file=sys.stderr)
+            print(note, file=sys.stderr)
 
     print(file=sys.stderr)
-    rate = None if resolved else resolve_sizing.fixed_tier_rate(out_path)
-    if rate:
+    if rate and not resolved:
         print(f"{rate}.", file=sys.stderr)
+    if not resolved and resolve_sizing.resolves(a.profile, cloud):
+        print(_sizing_note(sizing_out, a.profile), file=sys.stderr)
     print("Next, from the repo root:", file=sys.stderr)
-    print(_next_commands(out_path, a, resolved=resolved), file=sys.stderr)
+    steps = _next_commands(out_path, a, sizing_out=sizing_out, resolved=resolved)
+    print(steps, file=sys.stderr)
     return 0
 
 
@@ -1391,6 +1539,6 @@ def add_init_subparser(sub: argparse._SubParsersAction) -> None:
         "--sizing-out",
         default=None,
         metavar="DIR",
-        help="where resolve_sizing.py writes its artefacts (default: the cloud's tofu root, or the repo root on-prem)",
+        help="where resolve_sizing.py writes its artefacts (default: DFE_SIZING_DIR, else the tofu root bootstrap.sh reads them from)",
     )
     init.set_defaults(func=cmd_init)

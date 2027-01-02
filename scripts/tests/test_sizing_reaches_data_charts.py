@@ -679,20 +679,28 @@ def _reserve_core() -> resolve_sizing.Core:
     core.daemonset_cpu_m = int(floor("daemonset_cpu_millicores"))
     core.daemonset_memory_mib = int(floor("daemonset_memory_mib"))
     core.node_memory_overhead = floor("node_memory_overhead_fraction")
-    core.node_max_pods = int(floor("node_max_pods"))
+    core.node_max_pods = resolve_sizing._max_pods(lambda _, name: floor(name))
     return core
 
 
 @pytest.mark.parametrize(
-    ("memory_gib", "allocatable_mib"),
-    [(4.0, 1711), (8.0, 5500), (16.0, 13078), (64.0, 58543)],
+    ("vcpu", "memory_gib", "allocatable_mib"),
+    [
+        # Karpenter's published figure for each type, less the DaemonSets' 512.
+        (4, 16.0, 13443 - 512),
+        (16, 64.0, 55872 - 512),
+        (32, 256.0, 236657 - 512),
+        (48, 384.0, 356820 - 512),
+        (64, 512.0, 473442 - 512),
+        (192, 1536.0, 1437831 - 512),
+    ],
 )
 def test_the_memory_a_node_leaves_a_pod(
-    memory_gib: float, allocatable_mib: int
+    vcpu: int, memory_gib: float, allocatable_mib: int
 ) -> None:
-    """7.5% to the kernel, nodeadm's 11 MiB a pod at 110 pods plus 255, 100 to eviction, 512 to DaemonSets."""
+    """7.5% to the kernel, 11 MiB for each pod the type holds plus 255, 100 to eviction, 512 to DaemonSets."""
     assert (
-        resolve_sizing._allocatable_memory_mib(memory_gib, _reserve_core())
+        resolve_sizing._allocatable_memory_mib(memory_gib, vcpu, _reserve_core())
         == allocatable_mib
     )
 
@@ -720,7 +728,7 @@ DIALS = {
     "economy-1000": {"estimate": 1000},
     "economy-10000": {"estimate": 10000},
     "economy-50000": {"estimate": 50000},
-    "performance-50000": {"focus": "performance", "estimate": 50000},
+    "performance-40000": {"focus": "performance", "estimate": 40000},
 }
 
 
@@ -746,7 +754,9 @@ def test_every_sized_request_fits_what_its_node_leaves(
             - resolve_sizing._kube_reserved_cpu_m(node.vcpu)
             - core.daemonset_cpu_m
         )
-        memory_room = resolve_sizing._allocatable_memory_mib(node.memory_gib, core)
+        memory_room = resolve_sizing._allocatable_memory_mib(
+            node.memory_gib, node.vcpu, core
+        )
         requests = block["requests"]
         assert _millicores(requests["cpu"]) <= cpu_room, (use_case, node.name, requests)
         assert _mebibytes(requests["memory"]) <= memory_room, (

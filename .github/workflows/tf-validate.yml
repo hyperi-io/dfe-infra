@@ -34,6 +34,7 @@ jobs:
         with:
           paths: |
             terraform/**
+            sizing/sizing.yaml
             .github/workflows/tf-validate.yml
             .github/actions/changes/action.yml
 

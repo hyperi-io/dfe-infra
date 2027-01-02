@@ -252,7 +252,7 @@ spec:
         volumeSize: "40Gi"
         volumeType: gp3
         iops: 3000
-        throughput: 215
+        throughput: 157
         encrypted: true
         # The deployment's own key, the same one EKS secrets and Kafka take.
         kmsKeyID: "arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000000"
@@ -586,8 +586,8 @@ metadata:
 spec:
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "560"
-    memory: 2240Gi
+    cpu: "120"
+    memory: 480Gi
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: "30m"
@@ -652,8 +652,8 @@ metadata:
 spec:
   # The ceiling the pool stops buying at.
   limits:
-    cpu: "192"
-    memory: 768Gi
+    cpu: "96"
+    memory: 384Gi
   disruption:
     consolidationPolicy: WhenEmpty
     consolidateAfter: "10m"
@@ -711,12 +711,12 @@ spec:
         - key: karpenter.k8s.aws/instance-cpu
           operator: Gt
           values:
-            - "15"
+            - "7"
         - key: karpenter.k8s.aws/instance-memory
           operator: Gt
           values:
             # instance-memory is in MiB and the pool states GiB, so 1024x - 1.
-            - "65535"
+            - "32767"
       taints:
         - effect: NoSchedule
           key: dfe.hyperi.io/workload

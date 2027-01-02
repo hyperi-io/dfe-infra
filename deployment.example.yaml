@@ -583,7 +583,7 @@ sizing:
   ## applies to. Empty takes one day.
   hunt_window_days: ""
   ## Extra hours of dfe-archiver lag carried on top of the consumer-downtime
-  ## assumption, which together set Kafka retention.
+  ## assumption, which together set Kafka retention. Up to 168, rounded up to the hour.
   archiver_lag_hours: ""
   ## Monthly on-demand spend above which the report warns. Empty never warns.
   spend_warn_usd_month: ""
@@ -675,7 +675,7 @@ kafka:
     tls_security_policy: MSK-TLSv1.3-Only-2026
     ## Standard only. EBS per broker, which on single wins over the resolver's
     ## size and on scale is used when it sizes none, and provisioned throughput
-    ## (250-1000 MiB/s, kafka.m7g.2xlarge and up).
+    ## (from 250 MiB/s to the type's own limit, kafka.m7g.2xlarge and larger).
     # broker_storage_gib: 100
     # broker_storage_throughput_mib_s: 250
     num_partitions: ""            # empty: scripts/resolve_sizing.py sets it, and its figure wins over one written here
