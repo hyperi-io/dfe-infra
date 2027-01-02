@@ -302,10 +302,11 @@ def test_every_case_in_the_matrix_produced_a_snapshot(
 
 
 @pytest.mark.parametrize("tier", ["slim", "single"])
-def test_the_fixed_tiers_are_refused(tmp_path: Path, tier: str, capsys) -> None:
-    """slim and single are one node of everything; nothing here applies to them."""
+def test_the_fixed_tiers_are_refused_on_prem(tmp_path: Path, tier: str, capsys) -> None:
+    """On-prem has no machines to choose, so slim and single have no answer there."""
     dial = _dial(tmp_path, tier=tier)
-    assert _run(dial, tmp_path) == 1
+    args = ["resolve", "--dial", str(dial), "--cloud", "onprem", "--out", str(tmp_path)]
+    assert resolve_sizing.main(args) == 1
     assert "scale tier only" in capsys.readouterr().err
 
 
@@ -839,11 +840,35 @@ def test_gp3_price_per_gib_month_reads_the_regions_own_value() -> None:
     assert resolve_sizing._gp3_price_per_gib_month(shapes, "aws", "us-west-2") == 0.08
 
 
-def test_a_regions_missing_storage_price_is_refused_by_name() -> None:
-    """The estimator refuses to borrow another region's gp3 rate silently."""
-    shapes = resolve_sizing._load(resolve_sizing.SHAPES_FILE)
-    with pytest.raises(resolve_sizing.ResolveError, match="ap-southeast-2"):
-        resolve_sizing._gp3_price_per_gib_month(shapes, "aws", "ap-southeast-2")
+@pytest.mark.parametrize("warns_at", [None, 1])
+@pytest.mark.parametrize("tier", ["scale", "single"])
+def test_a_region_with_no_storage_price_resolves_without_the_spend_line(
+    tmp_path: Path, tier: str, warns_at: int | None
+) -> None:
+    """Only the spend warning needs the price, and the report says when it's unchecked."""
+    region = "ap-southeast-2"
+    captured = CATALOGUE.read_text(encoding="utf-8").replace("us-west-2", region)
+    (tmp_path / f"aws-catalogue-{region}.json").write_text(captured, encoding="utf-8")
+    dial = _dial(tmp_path, tier=tier)
+    text = dial.read_text(encoding="utf-8").replace("us-west-2", region)
+    dial.write_text(
+        text.replace("month: 5000", f"month: {warns_at or ''}"), encoding="utf-8"
+    )
+    argv = ["--dial", str(dial), "--fixtures", str(tmp_path), "--out", str(tmp_path)]
+    assert resolve_sizing.main(argv) == 0
+    report = (tmp_path / "sizing" / f"{tier}.report.md").read_text(encoding="utf-8")
+    assert "A5" not in report
+    assert (f"storage_pricing.{region}" in report) is (warns_at is not None)
+
+
+@pytest.mark.parametrize("tier", ["scale", "single"])
+def test_a_spend_above_the_dials_figure_warns(tmp_path: Path, tier: str) -> None:
+    dial = _dial(tmp_path, tier=tier)
+    text = dial.read_text(encoding="utf-8").replace("month: 5000", "month: 1")
+    dial.write_text(text, encoding="utf-8")
+    assert _run(dial, tmp_path) == 0
+    report = (tmp_path / "sizing" / f"{tier}.report.md").read_text(encoding="utf-8")
+    assert "A5" in report
 
 
 def test_a7_catches_a_demand_above_what_the_volume_is_provisioned_for(
@@ -2072,6 +2097,17 @@ def test_the_msk_path_resolves_a_broker_shape(
     entry = doc["msk-broker"]
     assert entry["instance_types"][0].startswith(namespace)
     assert "price_usd_hour" not in entry
+
+
+@pytest.mark.parametrize(("provider", "stated"), [("strimzi", True), ("msk", False)])
+def test_the_report_states_byte_retention_only_where_the_broker_sets_it(
+    tmp_path: Path, provider: str, stated: bool
+) -> None:
+    """The MSK module sets time retention alone."""
+    _run(_dial(tmp_path, provider=provider, broker_type="standard"), tmp_path)
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert "log.retention.ms" in report
+    assert ("log.retention.bytes" in report) is stated
 
 
 @pytest.mark.parametrize("broker_type", ["", "serverless"])
@@ -4560,6 +4596,7 @@ def test_a_controller_pool_is_refused_for_redpanda(tmp_path: Path, capsys) -> No
         ("compression_ratio", "0", False),
         ("hunt_window_days", "-7", False),
         ("archiver_lag_hours", "soon", False),
+        ("archiver_lag_hours", "-72", False),
     ],
 )
 def test_a_dial_number_is_checked_by_name(

@@ -1741,8 +1741,8 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
     kafka.msk.message_max_bytes and kafka.msk.log_retention_ms, which the engine
     creates the topics with, and the keys _saas_kafka_settings reads. An empty
     broker_count, broker storage or num_partitions goes as null for the root to
-    fill from the resolve, or from sizing.yaml's floors on `single`, which is
-    never resolved.
+    fill from the resolve. On `single` each blank takes sizing.yaml's floor, and
+    the resolve's broker volume wins over it in the root.
     """
     provider = _required(dial, ("kafka", "provider"))
     if provider not in MANAGED_KAFKA_PROVIDERS:
@@ -1797,7 +1797,7 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
 
 
 def _fill_msk_floors(msk: dict[str, object], az_count: int) -> None:
-    """Fill the MSK blanks of a `single` dial, which no resolve ever sizes."""
+    """Fill the MSK blanks of a `single` dial from the floors."""
     # resolve_sizing imports this module, so it is imported where it is called.
     import resolve_sizing
 

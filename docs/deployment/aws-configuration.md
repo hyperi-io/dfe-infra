@@ -122,6 +122,20 @@ On AWS economy focus the floor is S, the smallest size the resolver accepts. Wit
 
 Set `sizing.ingest_gb_per_day` once you know it, and the resolver sizes for the workload instead of the minimum. Above 50,000 GB/day it rejects in-cluster ClickHouse, and `clickhouse.mode: external` (ClickHouse Cloud) takes more. Above 100,000 GB/day it rejects every dial and points you at a professional-services engagement. For Kafka brokers at a few rates, see [Broker count and size](kafka/aws-msk.md#broker-count-and-size).
 
+### What Small and Medium run on
+
+Both run one of everything on a single machine, beside the two-node system pool. At economy focus and the default retention they carry:
+
+| Tier | The machine | Kafka | Broker volume | GB a day | Set by |
+|---|---|---|---|---|---|
+| Small (`slim`) | 4 vCPU, 16 GiB | none | none | 187 | ClickHouse's CPU |
+| Medium (`single`), `strimzi` or `redpanda` | 8 vCPU, 32 GiB | one broker on the same machine | 186 GiB | 598 | ClickHouse's CPU |
+| Medium (`single`), `msk` standard | 8 vCPU, 32 GiB | three MSK brokers | 725 GiB each | 778 | ClickHouse's CPU |
+
+The resolver sizes the broker's volume to keep ClickHouse's rate for the whole retention, 24 hours in the cluster and 72 on MSK. To size it by hand, set `sizing.overrides.kafka-broker.disk_gb`, or `kafka.msk.broker_storage_gib` on MSK. One too small for that rate lowers what the tier carries, and the report says so.
+
+Small's next step is Medium, and Medium's is Large (`scale`), which is sized from `sizing.ingest_gb_per_day`. An estimate above the tier's rate gets a warning that names the next one.
+
 ## Resolving sizing artefacts
 
 The resolver and `render_dial.py` each write one tfvars file into the OpenTofu root, and the resolver writes the rest of its answer under `sizing/`. `resolve_sizing.py images` adds a third tfvars file and two more `sizing/` files.
@@ -164,7 +178,7 @@ flowchart LR
 
 *Figure 5. L4 Detail -- Sizing artefacts on AWS.* Up: [Deploying DFE with dfe-infra](README.md).
 
-Run `python3 scripts/resolve_sizing.py --dial deployment.yaml --live --out terraform/environments/aws`. Every artefact lands under `--out`, the repo root if you leave it out. To resolve with no AWS call, pass `--fixtures scripts/tests/fixtures/sizing --cloud aws`. For a region other than us-west-2, add its `storage_pricing` entry (`gp3_usd_per_gib_month`) to `shapes/compute-shapes.yaml`, then capture one with `resolve_sizing.py capture --region <region> --fixtures <dir>`.
+Run `python3 scripts/resolve_sizing.py --dial deployment.yaml --live --out terraform/environments/aws`. Every artefact lands under `--out`, the repo root if you leave it out. To resolve with no AWS call, pass `--fixtures scripts/tests/fixtures/sizing --cloud aws`. `sizing.spend_warn_usd_month` is checked only where `shapes/compute-shapes.yaml` has the region's `storage_pricing` entry. Capture another region with `resolve_sizing.py capture --region <region> --fixtures <dir>`.
 
 Each file the resolve writes:
 
@@ -179,6 +193,8 @@ Each file the resolve writes:
 - `sizing/node-images.json` and `sizing/node-pools.values.yaml`, also from `images`, record the resolved release and give Karpenter its AMI alias. Commit both with `resolved.yaml`.
 - `sizing/<tier>.clickhouse-storage.json` holds the ClickHouse storage decision. `bootstrap.sh` reads it.
 - `sizing/<tier>.nodes.json` holds node demand, on-prem resolves only. The `bootstrap.sh` preflight reads it.
+
+Small and Medium get the tfvars, the shape answer, the pools file and the report. Medium with its broker in the cluster gets the data-charts file as well, which holds the broker's volume and retention.
 
 The resolver is the ONE writer of `node_pools` and `resolved_shapes`. It starts from the dial's `node_pools.system` block, the always-on group you size by hand, and merges the pools it derives on top. `render_dial.py --tofu` emits neither key, so the two never collide.
 
@@ -278,7 +294,7 @@ The deployment has one Kafka password, generated in the root and not in the secr
 
 `redpanda-cloud` is seeded at `<project>/<env>/kafka/redpanda-cloud` from the same root password, and takes the ephemeral-lifecycle `allow_deletion` flag. The password is never regenerated, because brokers keep the one they were created with and a fresh one locks every DFE service out. Rotation is a separate operation.
 
-On the sized (`scale`) tier, topic retention in the cluster is a 24-hour assumed consumer downtime plus any `sizing.archiver_lag_hours`. `single` isn't sized and keeps the chart's 24-hour default (`kafka.retention.assumedConsumerDowntimeH`), and `slim` runs no broker. `msk`, `confluent-cloud` and `redpanda-cloud` keep `kafka.msk.log_retention_ms`, which `dfe-ops init` and `deployment.example.yaml` set to 72 hours, and add no archiver lag. DLQ topics hold 7 days (168 hours) whatever the tier.
+On `scale`, and on `single` on AWS, topic retention in the cluster is a 24-hour assumed consumer downtime plus any `sizing.archiver_lag_hours`. `single` on-prem isn't sized and keeps the chart's 24-hour default (`kafka.retention.assumedConsumerDowntimeH`), and `slim` runs no broker. `msk`, `confluent-cloud` and `redpanda-cloud` keep `kafka.msk.log_retention_ms`, which `dfe-ops init` and `deployment.example.yaml` set to 72 hours, and add no archiver lag. DLQ topics hold 7 days (168 hours) whatever the tier.
 
 MSK's broker-count scaler, its telemetry sink and its rebalancing behaviour are operational detail, in [Kafka telemetry and autoscaling](aws-operations.md#kafka-telemetry-and-autoscaling). Hand-written OpenTofu for the two cloud services is in [kafka/confluent-cloud.md](kafka/confluent-cloud.md) and [kafka/redpanda-cloud.md](kafka/redpanda-cloud.md), for a deployment that stands the service up some other way.
 

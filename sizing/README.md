@@ -82,7 +82,9 @@ target-agnostic core derived here, then concrete shapes from
 instead of calling AWS; `capture` refreshes them and refuses to write an account
 id, an ARN or a private address.
 
-Scale tier only. No estimate means the tyre-kick floor, with the throughput it
+On AWS, `slim` and `single` take fixed machines from `floors.fixed_tiers`, and
+`single`'s broker volume from the rate ClickHouse carries there. The rest is for
+`scale`. No estimate means the tyre-kick floor, with the throughput it
 carries reported rather than targeted; above the generator cap it refuses with
 the professional-services message and exit status 2.
 `scripts/tests/test_resolve_sizing.py` snapshots every deployment in the matrix,

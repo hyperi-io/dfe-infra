@@ -1,0 +1,48 @@
+{
+  "node_pools": {
+    "system": {
+      "shape_ref": "eks-system",
+      "capacity_type": "ON_DEMAND",
+      "min_size": 2,
+      "max_size": 3,
+      "desired_size": 2,
+      "disk_gb": 40,
+      "labels": {},
+      "taints": []
+    }
+  },
+  "resolved_shapes": {
+    "eks-system": {
+      "instance_types": [
+        "m9g.large",
+        "m8g.large"
+      ],
+      "arch": "arm64",
+      "root_volume": {
+        "type": "gp3",
+        "size_gib": 40
+      }
+    },
+    "general": {
+      "instance_types": [
+        "m9g.xlarge",
+        "m8g.xlarge"
+      ],
+      "arch": "arm64",
+      "root_volume": {
+        "type": "gp3",
+        "size_gib": 40
+      }
+    },
+    "toolbox": {
+      "instance_types": [
+        "t4g.small"
+      ],
+      "arch": "arm64",
+      "root_volume": {
+        "type": "gp3",
+        "size_gib": 20
+      }
+    }
+  }
+}

@@ -41,15 +41,17 @@ for tests and CI: an answer that fails validation refuses immediately rather
 than looping, since there is no one to re-ask. ``--dry-run`` prints the
 resulting dial to stdout and writes nothing.
 
-When ``--fixtures`` or ``--live`` is given AND the chosen profile is ``scale``
-(resolve_sizing.py sizes the scale tier only -- deployment.example.yaml's own
-comment says so), this also runs ``scripts/resolve_sizing.py resolve`` against
-the written dial and prints its report path plus the monthly compute line.
+When ``--fixtures`` or ``--live`` is given, this also runs
+``scripts/resolve_sizing.py resolve`` against the written dial and prints its
+report path, warnings and, on ``scale``, the monthly compute line. On-prem,
+``slim`` and ``single`` skip it, as there are no machines to choose. Without
+either flag, the resolve is the second of the printed next steps on AWS.
 """
 
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1149,13 +1151,14 @@ def run_resolve(
 ) -> int:
     """Run `resolve_sizing.py resolve` against the written dial, then print its
     report path and total-compute line, which carries a cost bucket and no
-    figure. scale tier only -- every other profile is skipped with a one-line
-    explanation, never a crash."""
-    tier = resolve_sizing.read_dial(dial_path).tier
-    if tier != resolve_sizing.SCALE_TIER:
+    figure. A profile with no machines to resolve is skipped with a one-line
+    explanation."""
+    dial = resolve_sizing.read_dial(dial_path)
+    tier = dial.tier
+    if not resolve_sizing.resolves(tier, dial.cloud):
         print(
-            f"dfe-ops init: resolve_sizing.py sizes the {resolve_sizing.SCALE_TIER} tier only "
-            f"-- skipping the sizing resolve for profile {tier!r}",
+            f"dfe-ops init: profile {tier!r} on {dial.cloud} has no machines to resolve "
+            "-- skipping the sizing resolve",
             file=sys.stderr,
         )
         return 0
@@ -1213,16 +1216,19 @@ def run_resolve(
 
 def _repo_relative(path: Path) -> Path:
     """`path` from the repo root when it sits inside it, so output names no machine path."""
+    path = path.resolve()
     return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
 
-def _next_commands(dial_out: Path, a: Answers) -> str:
-    rel = _repo_relative(dial_out)
+def _next_commands(dial_out: Path, a: Answers, *, resolved: bool) -> str:
+    """The commands to run next, from the repo root, with the resolve unless it has run."""
+    rel = shlex.quote(str(_repo_relative(dial_out)))
     stack = current_stack()
     if a.target == "aws":
         return "\n".join(
             (
                 f"  python3 scripts/render_dial.py --dial {rel} --tofu",
+                *([] if resolved else [_resolve_command(rel)]),
                 "  tofu -chdir=terraform/environments/aws init",
                 "  tofu -chdir=terraform/environments/aws plan -out=deployment.tfplan",
                 "  tofu -chdir=terraform/environments/aws apply deployment.tfplan",
@@ -1236,6 +1242,14 @@ def _next_commands(dial_out: Path, a: Answers) -> str:
             f"  python3 scripts/render_dial.py --dial {rel}",
             f"  python3 scripts/dfe-ops stack-deploy --stack {stack} --mode {a.profile} --kubeconfig <path>",
         )
+    )
+
+
+def _resolve_command(dial: str) -> str:
+    """The resolve whose tfvars the printed plan reads."""
+    return (
+        f"  python3 scripts/resolve_sizing.py resolve --dial {dial} --live "
+        "--out terraform/environments/aws"
     )
 
 
@@ -1304,7 +1318,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     out_path.write_text(dial_text, encoding="utf-8")
     print(f"dfe-ops init: wrote {_repo_relative(out_path)}", file=sys.stderr)
 
-    if args.fixtures or args.live:
+    resolved = bool(args.fixtures or args.live)
+    if resolved:
         root = render_dial.TOFU_ROOTS / a.target
         default_out = root if root.is_dir() else REPO_ROOT
         sizing_out = Path(args.sizing_out) if args.sizing_out else default_out
@@ -1318,7 +1333,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             return 1
         tfvars = sizing_out / "sizing.auto.tfvars.json"
         # The printed plan reads the tofu root alone.
-        if root.is_dir() and a.profile == resolve_sizing.SCALE_TIER:
+        if root.is_dir() and tfvars.is_file():
             if sizing_out.resolve() != root.resolve():
                 shutil.copyfile(tfvars, root / tfvars.name)
 
@@ -1328,8 +1343,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         print(note, file=sys.stderr)
 
     print(file=sys.stderr)
-    print("Next:", file=sys.stderr)
-    print(_next_commands(out_path, a), file=sys.stderr)
+    rate = None if resolved else resolve_sizing.fixed_tier_rate(out_path)
+    if rate:
+        print(f"{rate}.", file=sys.stderr)
+    print("Next, from the repo root:", file=sys.stderr)
+    print(_next_commands(out_path, a, resolved=resolved), file=sys.stderr)
     return 0
 
 
@@ -1364,7 +1382,7 @@ def add_init_subparser(sub: argparse._SubParsersAction) -> None:
         "--fixtures",
         default=None,
         metavar="DIR",
-        help="resolve sizing against captured fixtures once the dial is written (scale tier only)",
+        help="resolve sizing against captured fixtures once the dial is written",
     )
     init.add_argument(
         "--live", action="store_true", help="resolve sizing against the live cloud API"

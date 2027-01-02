@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -762,11 +763,11 @@ def test_no_stack_to_pin_refuses_and_writes_nothing(
 
 
 # ---------------------------------------------------------------------------
-# run_resolve -- scale tier only, and the report survives a fatal finding
+# run_resolve -- skipped on-prem for the fixed tiers, and the report survives a fatal finding
 # ---------------------------------------------------------------------------
 
 
-def test_run_resolve_skips_non_scale_tiers(
+def test_run_resolve_skips_a_fixed_tier_on_prem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dial = tmp_path / "deployment.yaml"
@@ -815,17 +816,75 @@ def test_run_resolve_prints_the_report_even_on_a_fatal_finding(
     assert "**M**" in err
 
 
+# Each AWS tier with its broker, and the rate the wizard states before a resolve.
+AWS_TIERS = [
+    ("slim", "strimzi", "Small carries about 187 GB/day, set by ClickHouse."),
+    ("single", "strimzi", "Medium carries about 598 GB/day, set by ClickHouse."),
+    ("single", "msk", "Medium carries about 778 GB/day, set by ClickHouse."),
+    ("scale", "msk", None),
+]
+
+
+@pytest.mark.parametrize("out", ["deployment.yaml", "a folder/deployment.yaml"])
+@pytest.mark.parametrize(("profile", "provider", "rate"), AWS_TIERS)
+def test_the_printed_resolve_runs_from_the_folder_the_wizard_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    profile: str,
+    provider: str,
+    rate: str | None,
+    out: str,
+) -> None:
+    """The dial is found from there whatever folder the wizard itself ran in."""
+    answers_file = tmp_path / "answers.env"
+    answers = {**AWS_MSK_ANSWERS, "profile": profile, "kafka_provider": provider}
+    answers_file.write_text(_answers_as_file(answers), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert wiz.cmd_init(_args(out=out, answers=str(answers_file))) == 0
+
+    before, _, steps = capsys.readouterr().err.partition("Next, from the repo root:\n")
+    lines = [line.strip() for line in steps.splitlines()]
+    (command,) = [line for line in lines if "resolve_sizing.py" in line]
+    python, script, *argv = shlex.split(command)
+    assert python == "python3"
+    assert (REPO_ROOT / script).is_file()
+    parsed = wiz.resolve_sizing.build_parser().parse_args(argv)
+    assert parsed.func is wiz.resolve_sizing.run_resolve
+    assert parsed.live
+    assert (REPO_ROOT / parsed.dial).read_text() == (tmp_path / out).read_text()
+    assert (REPO_ROOT / parsed.out).resolve() == wiz.render_dial.TOFU_ROOTS / "aws"
+    plan = next(i for i, line in enumerate(lines) if " plan " in line)
+    assert lines.index(command) < plan
+    if rate:
+        assert rate in before.splitlines()
+        sized = tmp_path / "sized"
+        dial = tmp_path / out
+        wiz.run_resolve(dial, fixtures=FIXTURES, live=False, out_dir=sized)
+        report = (sized / "sizing" / f"{profile}.report.md").read_text()
+        assert f"- {rate}\n" in report
+    else:
+        assert "GB/day" not in before
+
+
 @pytest.mark.parametrize("sizing_out", [None, "elsewhere"])
+@pytest.mark.parametrize(("profile", "provider", "rate"), AWS_TIERS)
 def test_cmd_init_writes_the_sizing_tfvars_where_the_printed_plan_reads_them(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sizing_out: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    profile: str,
+    provider: str,
+    rate: str | None,
+    sizing_out: str | None,
 ) -> None:
     root = tmp_path / "environments" / "aws"
     root.mkdir(parents=True)
     monkeypatch.setattr(wiz.render_dial, "TOFU_ROOTS", root.parent)
     answers_file = tmp_path / "answers.env"
-    answers_file.write_text(
-        _answers_as_file({**AWS_MSK_ANSWERS, "profile": "scale"}), encoding="utf-8"
-    )
+    answers = {**AWS_MSK_ANSWERS, "profile": profile, "kafka_provider": provider}
+    answers_file.write_text(_answers_as_file(answers), encoding="utf-8")
 
     rc = wiz.cmd_init(
         _args(
@@ -837,7 +896,9 @@ def test_cmd_init_writes_the_sizing_tfvars_where_the_printed_plan_reads_them(
     )
 
     assert rc == 0
-    assert (root / "sizing.auto.tfvars.json").is_file()
+    shapes = json.loads((root / "sizing.auto.tfvars.json").read_text())
+    assert ("msk-broker" in shapes["resolved_shapes"]) == (provider == "msk")
+    assert "resolve_sizing.py resolve" not in capsys.readouterr().err
 
 
 def test_a_rejected_clickhouse_host_is_never_printed_back(tmp_path: Path) -> None:

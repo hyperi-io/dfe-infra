@@ -1250,6 +1250,68 @@ floors:
     read: 2026-10-22
     confidence: rule-of-thumb
     spot_test: Read status.allocatable.memory off a kafka-broker and a clickhouse node against the resolver's figure.
+  ## slim and single run one of everything on one general machine. These are its pods' requests, held to the render by scripts/tests/test_fixed_tiers.py.
+  fixed_tiers:
+    ## The general pool's limit in machines, so a replacement starts before the old node goes.
+    pool_limit_machines:
+      value: 2
+      unit: nodes
+      applies_to: all-workloads
+      source: sizing/sizing.yaml
+      read: 2027-01-02
+      confidence: rule-of-thumb
+      spot_test: Drift the general node and confirm its replacement launches before it drains.
+    slim:
+      pods_cpu_millicores:
+        value: 3100
+        unit: millicores
+        applies_to: apps
+        source: argocd/values/profile-slim.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
+      pods_memory_mib:
+        value: 5376
+        unit: mib
+        applies_to: apps
+        source: argocd/values/profile-slim.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
+    single:
+      pods_cpu_millicores:
+        value: 5450
+        unit: millicores
+        applies_to: apps
+        source: argocd/values/profile-single.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
+      pods_memory_mib:
+        value: 10240
+        unit: mib
+        applies_to: apps
+        source: argocd/values/profile-single.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
+      ## The in-cluster broker. A managed one requests nothing here.
+      broker_cpu_millicores:
+        value: 500
+        unit: millicores
+        applies_to: kafka
+        source: helm/charts/kafka/values.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
+      broker_memory_mib:
+        value: 2048
+        unit: mib
+        applies_to: kafka
+        source: helm/charts/kafka/values.yaml
+        read: 2027-01-02
+        confidence: dfe-core-evidence
+        spot_test: Sum the pod requests kubectl describe node lists on a running deployment.
 
 ## Ceilings: the generator refuses above its cap and prints the professional-services message. Provider ceilings are documented MB/s at 86,400 seconds a day.
 ceilings:
