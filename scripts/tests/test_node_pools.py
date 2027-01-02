@@ -397,8 +397,10 @@ def test_a_test_run_holds_every_pool_to_the_run_sizes() -> None:
 
 def test_expected_fail_no_run_tags_bound_no_size() -> None:
     """Every deployment that is not a test run keeps the unbounded pool it had."""
-    keys = {r["key"] for r in requirements(render(BASE_POOL))}
-    expect("no instance-size requirement outside a run", SIZE_KEY not in keys, keys)
+    for tags in (None, {"InspectorEc2Exclusion": "true"}):
+        big = {**BASE_POOL, "minVcpu": 48, "minMemoryGib": 384}
+        keys = {r["key"] for r in requirements(render(big, tags=tags))}
+        expect("no instance-size requirement outside a run", SIZE_KEY not in keys, keys)
 
 
 def test_a_deployment_overrides_the_run_sizes_or_turns_them_off() -> None:
@@ -413,6 +415,33 @@ def test_a_deployment_overrides_the_run_sizes_or_turns_them_off() -> None:
     expect(
         "an empty list renders no instance-size requirement", SIZE_KEY not in keys, keys
     )
+
+
+def test_a_test_run_fails_when_its_sizes_hold_no_node_the_pod_fits() -> None:
+    cases = [
+        ("m9g", {"minVcpu": 4, "minMemoryGib": 16}, RUN_TAGS, None, True),
+        ("m9g", {"minVcpu": 16, "minMemoryGib": 64}, RUN_TAGS, None, False),
+        ("r9gd", {"minVcpu": 8, "minMemoryGib": 64}, RUN_TAGS, None, True),
+        ("c8gd", {"minVcpu": 8, "minMemoryGib": 32}, RUN_TAGS, None, False),
+        ("m9g", {"minMemoryGib": 64}, RUN_TAGS, None, False),
+        ("m9g", {"minVcpu": 16}, RUN_TAGS, ["large", "4xlarge"], True),
+        # A size the chart can't count, a run with no size bound, and no run at all.
+        ("m9g", {"minVcpu": 96}, RUN_TAGS, ["metal"], True),
+        ("m9g", {"minVcpu": 96}, RUN_TAGS, [], True),
+        ("m9g", {"minVcpu": 96}, None, None, True),
+    ]
+    for family, floor, tags, sizes, renders in cases:
+        aws = {"families": [family], "generationGt": "7"}
+        out = nodepool_run({**BASE_POOL, **floor, "aws": aws}, tags=tags, sizes=sizes)
+        case = f"{family} {floor} sizes={sizes} tagged={tags is not None}"
+        expect(
+            f"{case} renders={renders}", (out.returncode == 0) is renders, out.stderr
+        )
+        expect(
+            f"{case} names the setting",
+            renders or "pools.aws.runInstanceSizes" in out.stderr,
+            out.stderr,
+        )
 
 
 # spec.template.spec.terminationGracePeriod's pattern in the karpenter.sh_nodepools CRD
@@ -661,6 +690,14 @@ def test_expected_fail_any_karpenter_fact_without_classes_fails_the_render() -> 
     expect("on the prune guard", PRUNE_REFUSAL in out.stderr, out.stderr)
 
 
+def _root_volume(gib: int, iops: int, mib_s: int) -> tuple[str, str]:
+    root = "pools.aws.nodeClass.rootVolume"
+    return (
+        "--set",
+        f"{root}.sizeGi={gib},{root}.iops={iops},{root}.throughputMibS={mib_s}",
+    )
+
+
 # Each case is one values shape the chart must refuse rather than render around,
 # with the phrase its guard names it by. A misplaced field renders nothing silently.
 REFUSED_SHAPES = (
@@ -743,6 +780,11 @@ REFUSED_SHAPES = (
         ("--set", "karpenter.nodeClass.amiAlias=al2023@v20261003"),
         "karpenter is not a values root",
     ),
+    (_root_volume(40, 20001, 125), "gp3 takes 3000 to 20000 at 40 GiB"),
+    (_root_volume(200, 80001, 125), "gp3 takes 3000 to 80000 at 200 GiB"),
+    (_root_volume(200, 3000, 751), "gp3 takes 125 to 750 at 3000 IOPS"),
+    (_root_volume(200, 80000, 2001), "gp3 takes 125 to 2000 at 80000 IOPS"),
+    (_root_volume(65537, 3000, 125), "gp3 takes up to 65536"),
 )
 
 
@@ -753,6 +795,14 @@ def test_expected_fail_a_renderer_or_a_class_shape_the_chart_does_not_carry_fail
         out = nodepool_run(BASE_POOL, extra=extra)
         expect(f"{extra!r} is refused", out.returncode != 0, out.stdout)
         expect(f"and named for {extra!r}", said in out.stderr, out.stderr)
+
+
+def test_a_root_volume_goes_to_gp3s_own_limits() -> None:
+    for volume in ((4, 3000, 750), (200, 80000, 2000), (65536, 3000, 125)):
+        out = nodepool_run(BASE_POOL, extra=_root_volume(*volume))
+        expect(f"{volume} renders", out.returncode == 0, out.stderr)
+    out = nodepool_run(BASE_POOL, extra=_root_volume(65537, 3000, 125))
+    expect("a larger one names the limit", "up to 65536" in out.stderr, out.stderr)
 
 
 def test_expected_fail_an_unknown_renderer_fails_even_with_no_class() -> None:
@@ -792,12 +842,14 @@ def main() -> int:
         test_a_test_run_holds_every_pool_to_the_run_sizes()
         test_expected_fail_no_run_tags_bound_no_size()
         test_a_deployment_overrides_the_run_sizes_or_turns_them_off()
+        test_a_test_run_fails_when_its_sizes_hold_no_node_the_pod_fits()
         test_no_classes_render_nothing_whatever_the_renderer()
         test_expected_fail_a_karpenter_cluster_with_no_classes_fails_the_render()
         test_expected_fail_a_cluster_secret_without_the_pool_annotation_fails_the_sync()
         test_expected_fail_an_empty_pool_annotation_reaches_the_prune_guard()
         test_expected_fail_any_karpenter_fact_without_classes_fails_the_render()
         test_expected_fail_a_renderer_or_a_class_shape_the_chart_does_not_carry_fails_the_render()
+        test_a_root_volume_goes_to_gp3s_own_limits()
         test_expected_fail_an_unknown_renderer_fails_even_with_no_class()
         return summary()
 

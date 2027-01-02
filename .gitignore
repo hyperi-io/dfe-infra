@@ -53,6 +53,7 @@ bootstrap/local.env
 /sizing/*.nodes.json
 /sizing/*.pools.json
 /sizing.auto.tfvars.json
+/terraform/environments/local/sizing/
 
 # Scratch / temp
 .tmp/

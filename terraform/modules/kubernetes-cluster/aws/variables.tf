@@ -86,6 +86,11 @@ variable "node_pools" {
   }
 
   validation {
+    condition     = alltrue([for name in keys(var.node_pools) : length(name) <= 36])
+    error_message = "A node pool's name can be 36 characters at most, because its node group's name adds a hyphen and 26 more and EKS stops at 63."
+  }
+
+  validation {
     condition     = alltrue([for p in var.node_pools : contains(["ON_DEMAND", "SPOT"], p.capacity_type)])
     error_message = "capacity_type must be ON_DEMAND or SPOT -- the only two values the EKS API takes."
   }

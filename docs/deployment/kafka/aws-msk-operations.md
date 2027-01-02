@@ -78,9 +78,30 @@ handshake rather than at admission.
 The Job is a tracked Argo resource, not a sync hook, so it stays in the
 Application's resource tree and holds the app layer back until it completes.
 
+## Changing the configuration of a live cluster
+
+A new cluster takes the module's MSK configuration when it's created. After that OpenTofu ignores the cluster's `configuration_info`, so an apply that changes a setting, such as `num.replica.fetchers`, writes a new configuration revision and leaves the brokers on the old one. Move them to it by hand. MSK restarts the brokers one at a time.
+
+    tofu state show 'module.kafka[0].aws_msk_configuration.this' | grep -E 'arn|latest_revision'
+    aws kafka describe-cluster-v2 --cluster-arn <cluster arn> --query ClusterInfo.CurrentVersion --output text
+    aws kafka update-cluster-configuration --cluster-arn <cluster arn> --current-version <current version> --configuration-info 'Arn=<configuration arn>,Revision=<latest revision>'
+
 ## Broker-count autoscaling
 
-The scaler is Express only. A broker added to a Standard cluster takes no partition, because intelligent rebalancing is Express only, so `autoscaling.enabled` is off on `broker_type: standard` and refused if set. MSK Express has no scaling policy (`UpdateBrokerCount` is a manual API), so `managed-kafka/msk` runs a Lambda on an EventBridge schedule, every `autoscaling.period_seconds`, behind `var.autoscaling` (`enabled`, `max_brokers`, `step`, `per_broker_capacity_mb_s`, `headroom`, `period_seconds`, `evaluation_periods`, wired from the dial's `kafka.msk.autoscaling`). Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`, and never scales in or passes `max_brokers`.
+The scaler is Express only. A broker added to a Standard cluster takes no partition, because intelligent rebalancing is Express only, so `autoscaling.enabled` is off on `broker_type: standard` and refused if set. MSK Express has no scaling policy (`UpdateBrokerCount` is a manual API), so `managed-kafka/msk` runs a Lambda on an EventBridge schedule, every `autoscaling.period_seconds`, behind `var.autoscaling` (`enabled`, `max_brokers`, `step`, `per_broker_capacity_mb_s`, `headroom`, `period_seconds`, `evaluation_periods`, wired from the dial's `kafka.msk.autoscaling`). `scripts/resolve_sizing.py` sets `max_brokers` and `per_broker_capacity_mb_s`, and a figure in the dial wins over it. `headroom` is the fraction of that capacity a broker may reach, below 1. Each run reads the cluster's current broker count and the `BytesInPerSec` of exactly those brokers over the last `evaluation_periods`. It adds `step` brokers when every period's per-broker mean was over `per_broker_capacity_mb_s` x `headroom`, and never scales in or passes `max_brokers`.
+
+While the scaler is on, `tofu apply` asks for the larger of the sized broker count and the live one, so an apply keeps the brokers the scaler added. It finds the live cluster by its `Name` tag. With it off, an apply asks for the sized count alone, and intelligent rebalancing can empty the extra brokers and let MSK remove them.
+
+Before you turn the scaler off:
+
+1. Stop its schedule with `aws events disable-rule --name <name>-msk-broker-scaler`, and wait until the cluster is ACTIVE.
+2. Read the live count with `aws kafka list-nodes --cluster-arn <cluster arn> --query 'length(NodeInfoList[?BrokerNodeInfo])'`.
+3. On Large set `sizing.overrides.kafka-broker.replicas` to it and re-run the resolver with `--previous`, or it spreads the load over more brokers of a smaller type. On Medium set `kafka.msk.broker_count`, render the dial and resolve again.
+4. Check that the plan removes no broker, then apply it.
+
+The tag is `Name=<name>-msk`, where `<name>` is the dial's `metadata.name`. A cluster deleted minutes ago can still be listed and fail the next plan. Plan again once this prints nothing:
+
+    aws resourcegroupstaggingapi get-resources --region <region> --resource-type-filters kafka:cluster --tag-filters Key=Name,Values=<name>-msk --query 'ResourceTagMappingList[].ResourceARN' --output text
 
 A run acts only on an ACTIVE cluster a full window after its last operation ended, so an overlapping or repeated run never adds a step on load read before the last one landed. A schedule beats a CloudWatch alarm here, because an alarm names a fixed broker set and notifies once per transition, so it never sees an added broker and never fires a second step while load stays high.
 

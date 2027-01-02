@@ -75,8 +75,8 @@ SIZING_CASES = {
     name: dial for name, dial in _matrix_cases().items() if dial["cloud"] == "aws"
 }
 
-RUN_CASE = "aws-scale-economy-10000-test-run"
-RUN_DIAL = SIZING_CASES["aws-scale-economy-10000"]
+RUN_CASE = "aws-scale-economy-1000-test-run"
+RUN_DIAL = SIZING_CASES["aws-scale-economy-1000"]
 RUN_WINDOW = (
     '    maintenance_window:\n      schedule: "30 22 * * 6"\n      duration: "3h30m"\n'
 )

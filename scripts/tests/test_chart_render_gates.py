@@ -35,9 +35,11 @@ Needs `helm` on PATH. No test runner, matching the other checks here.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -64,9 +66,11 @@ TWO_PROVIDERS = [
 ]
 
 
-def render(chart: Path, *sets: str, values: Path | None = None) -> list[dict]:
+def render(
+    chart: Path, *sets: str, values: Path | None = None, string: bool = False
+) -> list[dict]:
     """Rendered docs. Raises with helm's own message when the chart refuses."""
-    out = _helm(chart, *sets, values=values)
+    out = _helm(chart, *sets, values=values, string=string)
     if out.returncode != 0:
         raise SystemExit(f"helm template failed for {chart.name} {sets}:\n{out.stderr}")
     return [d for d in yaml.safe_load_all(out.stdout) if d]
@@ -79,13 +83,14 @@ def render_error(chart: Path, *sets: str, values: Path | None = None) -> str:
 
 
 def _helm(
-    chart: Path, *sets: str, values: Path | None
+    chart: Path, *sets: str, values: Path | None, string: bool = False
 ) -> subprocess.CompletedProcess[str]:
     cmd = ["helm", "template", chart.name, str(chart)]
     if values is not None:
         cmd += ["-f", str(values)]
     for s in sets:
-        cmd += ["--set", s]
+        # An object's parameters are strings, which --set would read as numbers.
+        cmd += ["--set-string" if string and ".parameters." in s else "--set", s]
     return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
@@ -267,6 +272,240 @@ def test_the_redpanda_cluster_turns_off_both_enterprise_balancers() -> None:
             f"rebalancing={rebalancing}: core balancing is off",
             cluster["core_balancing_continuous"] is False,
             f"got {cluster.get('core_balancing_continuous')!r}",
+        )
+
+
+def test_a_sized_volume_speed_renders_a_class_the_volume_names() -> None:
+    """Redpanda's CR takes no VolumeAttributesClass, so its brokers get a StorageClass."""
+    kafka = ("kafka.mode=cluster", "appNamespace=dfe-local")
+    speed = {"iops": "6000", "throughput": "500"}
+    # chart, values prefix, sets, the class's kind, its extra parameters, the claim's field
+    cases = (
+        (
+            KAFKA,
+            "kafka",
+            kafka,
+            "VolumeAttributesClass",
+            {},
+            lambda d: d["KafkaNodePool"]["spec"]["storage"]["volumes"][0].get(
+                "volumeAttributesClass"
+            ),
+        ),
+        (
+            KAFKA,
+            "kafka",
+            REDPANDA_CLUSTER,
+            "StorageClass",
+            {"type": "gp3", "encrypted": "true"},
+            lambda d: d["Redpanda"]["spec"]["clusterSpec"]["storage"][
+                "persistentVolume"
+            ].get("storageClass"),
+        ),
+        (
+            CHARTS / "clickhouse-cluster",
+            "clickhouse",
+            ("clickhouse.mode=cluster",),
+            "VolumeAttributesClass",
+            {},
+            lambda d: d["ClickHouseCluster"]["spec"]["dataVolumeClaimSpec"].get(
+                "volumeAttributesClassName"
+            ),
+        ),
+    )
+    for chart, key, sets, kind, extra, claimed in cases:
+        plain = {d["kind"]: d for d in render(chart, *sets)}
+        expect(
+            f"{chart.name} {kind}: no speed, no class",
+            kind not in plain and not claimed(plain),
+            sorted(plain),
+        )
+        at = f"{key}.storage.volumeAttributes"
+        sized = {
+            d["kind"]: d
+            for d in render(
+                chart,
+                *sets,
+                f"{at}.driverName=ebs.csi.aws.com",
+                *(f"{at}.parameters.{k}={v}" for k, v in speed.items()),
+                string=True,
+            )
+        }
+        made = sized.get(kind, {})
+        expect(
+            f"{chart.name} {kind}: the volume names the class",
+            made.get("metadata", {}).get("name") == claimed(sized),
+            f"{made} against {claimed(sized)}",
+        )
+        expect(
+            f"{chart.name} {kind}: it carries the speed",
+            made.get("parameters") == speed | extra
+            and made.get("driverName", made.get("provisioner")) == "ebs.csi.aws.com",
+            made,
+        )
+        notes = made.get("metadata", {}).get("annotations", {})
+        expect(
+            f"{chart.name} {kind}: a class a re-size retires leaves the app Synced",
+            notes.get("argocd.argoproj.io/compare-options") == "IgnoreExtraneous"
+            and notes.get("argocd.argoproj.io/sync-options") == "Prune=false",
+            notes,
+        )
+
+
+def test_the_chart_takes_a_set_partition_count() -> None:
+    """The set count and the worked-out one render the same topic count and cap."""
+    sized = ("kafka.mode=cluster", "appNamespace=dfe-local", "kafka.replicas=3")
+
+    def config(*sets: str) -> tuple[int, int]:
+        cr = next(d for d in render(KAFKA, *sized, *sets) if d["kind"] == "Kafka")
+        got = cr["spec"]["kafka"]["config"]
+        return int(got["num.partitions"]), int(got["log.retention.bytes"])
+
+    worked_out = config("kafka.sizing.peakMbS=1170")
+    assert worked_out[0] == 78
+    # what is set, the count rendered
+    cases = (
+        (("kafka.topicPartitions=78",), 78),
+        (("kafka.topicPartitions=78", "kafka.sizing.peakMbS=10"), 78),
+        (("kafka.topicPartitions=90", "kafka.sizing.peakMbS=1170"), 90),
+        (("kafka.sizing.peakMbS=10",), 12),
+    )
+    for sets, want in cases:
+        got = config(*sets)
+        expect(f"{sets}: num.partitions", got[0] == want, got)
+        if want == worked_out[0]:
+            expect(f"{sets}: the retention cap divides by it", got == worked_out, got)
+
+
+def test_a_volume_class_is_named_for_all_it_carries() -> None:
+    """The name moves with any parameter, and the object is valid and never pruned."""
+    long = "arn:aws:kms:us-west-2:111122223333:key/0f0f0f0f-1111-2222-3333-"
+    speed = {"iops": "6000", "throughput": "500"}
+    # chart, values key, sets, the class's kind, the values that reach it
+    charts = (
+        (
+            KAFKA,
+            "kafka",
+            ("kafka.mode=cluster", "appNamespace=dfe-local"),
+            "VolumeAttributesClass",
+        ),
+        (KAFKA, "kafka", REDPANDA_CLUSTER, "StorageClass"),
+        (
+            CHARTS / "clickhouse-cluster",
+            "clickhouse",
+            ("clickhouse.mode=cluster",),
+            "VolumeAttributesClass",
+        ),
+    )
+    parameter_maps = (
+        speed,
+        speed | {"kmsKeyId": long + "aaaaaaaaaaaa"},
+        speed | {"kmsKeyId": long + "bbbbbbbbbbbb"},
+        speed | {"type": "io2", "encrypted": "false"},
+        {},
+    )
+    for chart, key, sets, kind in charts:
+        names = []
+        for parameters in parameter_maps:
+            sized = {"driverName": "ebs.csi.aws.com", "parameters": parameters}
+            with tempfile.TemporaryDirectory() as tmp:
+                values = Path(tmp) / "values.yaml"
+                values.write_text(
+                    json.dumps({key: {"storage": {"volumeAttributes": sized}}}),
+                    encoding="utf-8",
+                )
+                out = _helm(chart, *sets, values=values)
+            what = f"{chart.name} {kind} {sorted(parameters)}"
+            expect(f"{what}: renders", out.returncode == 0, out.stderr)
+            if out.returncode != 0:
+                continue
+            text = next(
+                (t for t in out.stdout.split("\n---") if f"\nkind: {kind}\n" in t), ""
+            )
+            made = yaml.safe_load(text) or {}
+            meta = made.get("metadata", {})
+            names.append(meta.get("name", ""))
+            got = made.get("parameters")
+            expect(
+                f"{what}: string parameters, as given",
+                isinstance(got, dict)
+                and parameters.items() <= got.items()
+                and all(isinstance(v, str) for v in got.values()),
+                got,
+            )
+            expect(
+                f"{what}: no key twice",
+                all(text.count(f"\n  {k}:") == 1 for k in (got or {})),
+                text,
+            )
+            expect(
+                f"{what}: a name Kubernetes takes",
+                len(names[-1]) <= 63
+                and names[-1][-1:].isalnum()
+                and ":" not in names[-1],
+                names[-1],
+            )
+            expect(
+                f"{what}: Argo leaves it behind",
+                meta.get("annotations", {}).get("argocd.argoproj.io/sync-options")
+                == "Prune=false",
+                meta,
+            )
+        expect(
+            f"{chart.name} {kind}: one name a parameter map",
+            len(set(names)) == len(parameter_maps),
+            names,
+        )
+
+
+def test_an_explicit_storage_class_beats_the_sized_one() -> None:
+    # chart, values prefix, sets, the claim, its class field
+    cases = (
+        (
+            KAFKA,
+            "kafka",
+            REDPANDA_CLUSTER,
+            lambda d: d["Redpanda"]["spec"]["clusterSpec"]["storage"][
+                "persistentVolume"
+            ],
+            "storageClass",
+        ),
+        (
+            KAFKA,
+            "kafka",
+            ("kafka.mode=cluster", "appNamespace=dfe-local"),
+            lambda d: d["KafkaNodePool"]["spec"]["storage"]["volumes"][0],
+            "class",
+        ),
+        (
+            CHARTS / "clickhouse-cluster",
+            "clickhouse",
+            ("clickhouse.mode=cluster",),
+            lambda d: d["ClickHouseCluster"]["spec"]["dataVolumeClaimSpec"],
+            "storageClassName",
+        ),
+    )
+    for chart, key, sets, claimed, field in cases:
+        at = f"{key}.storage.volumeAttributes"
+        docs = render(
+            chart,
+            *sets,
+            f"{key}.storage.storageClass=fast",
+            f"{at}.driverName=ebs.csi.aws.com",
+            f"{at}.parameters.iops=6000",
+            string=True,
+        )
+        made = {d["kind"]: d for d in docs}
+        claim = claimed(made)
+        expect(
+            f"{chart.name}: the volume takes the class it was given",
+            claim[field] == "fast"
+            and not [name for name in claim if name.startswith("volumeAttributes")],
+            claim,
+        )
+        expect(
+            f"{chart.name}: and no unused class is made",
+            not {"StorageClass", "VolumeAttributesClass"} & set(made),
+            sorted(made),
         )
 
 

@@ -158,6 +158,16 @@ def data_docs(
     return render_data(app, "scale", "aws", deploy, facts)
 
 
+def _deploy_with_base(out: Path, name: str) -> Path:
+    """A deploy repo holding only the sizing resolved into ``out``."""
+    deploy = out / f"deploy-{name}"
+    (deploy / "sizing").mkdir(parents=True)
+    (deploy / "sizing" / BASE).write_text(
+        _seed(out)[BASE], encoding="utf-8", newline="\n"
+    )
+    return deploy
+
+
 def _kind(docs: list[dict], kind: str) -> dict:
     return next(d for d in docs if d.get("kind") == kind)
 
@@ -226,7 +236,7 @@ def test_the_base_carries_the_sizing_and_none_of_the_first_sync_keys(
     fragment = yaml.safe_load(
         (resolved / "sizing" / "scale.values.yaml").read_text(encoding="utf-8")
     )
-    assert set(base) == {"kafka", "clickhouse"}
+    assert set(base) == {"kafka", "clickhouse", "keda"}
     assert {"objectStore", "storageModel"}.isdisjoint(base["clickhouse"])
     assert "messageMaxBytes" not in base["kafka"]
     for chart_key, excluded in resolve_sizing.DATA_CHART_EXCLUDED.items():
@@ -235,26 +245,42 @@ def test_the_base_carries_the_sizing_and_none_of_the_first_sync_keys(
         }
 
 
-def test_the_engine_and_the_broker_get_one_partition_count(tmp_path: Path) -> None:
+# The apps KEDA scales on a consumer group, which one consumer a partition bounds.
+CONSUMERS = ("dfe-loader", "dfe-archiver", "dfe-transform-vrl", "dfe-transform-elastic")
+
+
+def test_every_app_and_the_broker_get_one_partition_count(tmp_path: Path) -> None:
     """At the default throughput both read 12 so this resolves one that needs more."""
     assert _resolve(tmp_path, estimate=20_000) == 0
-    deploy = tmp_path / "deploy"
-    (deploy / "sizing").mkdir(parents=True)
+    deploy = _deploy_with_base(tmp_path, "apps")
     (deploy / "values").mkdir()
-    (deploy / "sizing" / BASE).write_text(
-        _seed(tmp_path)[BASE], encoding="utf-8", newline="\n"
-    )
-    (deploy / "values" / "dfe-engine-default-values.yaml").write_text(
-        "deploy: {service: dfe-engine, instance: default}\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    for app in ("dfe-engine", *CONSUMERS):
+        (deploy / "values" / f"{app}-default-values.yaml").write_text(
+            f"deploy: {{service: {app}, instance: default}}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
     broker = _kind(data_docs("kafka", deploy, _facts(tmp_path)), "Kafka")
     engine = render_app("dfe-engine", "scale", "aws", deploy_repo=deploy)
     got = effective_env(engine, "Deployment/dfe-engine")
     partitions = int(broker["spec"]["kafka"]["config"]["num.partitions"])
     assert partitions > 12
     assert got["DFE_ENGINE_KAFKA_TOPIC_PARTITIONS"] == str(partitions)
+    for app in CONSUMERS:
+        docs = render_app(app, "scale", "aws", deploy_repo=deploy)
+        assert _kind(docs, "ScaledObject")["spec"]["maxReplicaCount"] == partitions, app
+
+
+def test_the_sized_volume_speed_reaches_both_data_charts(tmp_path: Path) -> None:
+    """Each volume names a class that carries the resolver's iops and throughput."""
+    assert _resolve(tmp_path, estimate=20_000) == 0
+    base = _base(tmp_path)
+    for app, key in (("kafka", "kafka"), ("clickhouse-cluster", "clickhouse")):
+        docs = data_docs(app, _deploy_with_base(tmp_path, app), _facts(tmp_path))
+        made = _kind(docs, "VolumeAttributesClass")
+        sized = base[key]["storage"]["volumeAttributes"]
+        assert made["parameters"] == sized["parameters"]
+        assert made["driverName"] == sized["driverName"]
 
 
 # -------------------------------------------------- the bundled repo's first commit
@@ -653,20 +679,28 @@ def _reserve_core() -> resolve_sizing.Core:
     core.daemonset_cpu_m = int(floor("daemonset_cpu_millicores"))
     core.daemonset_memory_mib = int(floor("daemonset_memory_mib"))
     core.node_memory_overhead = floor("node_memory_overhead_fraction")
-    core.node_max_pods = int(floor("node_max_pods"))
+    core.node_max_pods = resolve_sizing._max_pods(lambda _, name: floor(name))
     return core
 
 
 @pytest.mark.parametrize(
-    ("memory_gib", "allocatable_mib"),
-    [(4.0, 1711), (8.0, 5500), (16.0, 13078), (64.0, 58543)],
+    ("vcpu", "memory_gib", "allocatable_mib"),
+    [
+        # Karpenter's published figure for each type, less the DaemonSets' 512.
+        (4, 16.0, 13443 - 512),
+        (16, 64.0, 55872 - 512),
+        (32, 256.0, 236657 - 512),
+        (48, 384.0, 356820 - 512),
+        (64, 512.0, 473442 - 512),
+        (192, 1536.0, 1437831 - 512),
+    ],
 )
 def test_the_memory_a_node_leaves_a_pod(
-    memory_gib: float, allocatable_mib: int
+    vcpu: int, memory_gib: float, allocatable_mib: int
 ) -> None:
-    """7.5% to the kernel, nodeadm's 11 MiB a pod at 110 pods plus 255, 100 to eviction, 512 to DaemonSets."""
+    """7.5% to the kernel, 11 MiB for each pod the type holds plus 255, 100 to eviction, 512 to DaemonSets."""
     assert (
-        resolve_sizing._allocatable_memory_mib(memory_gib, _reserve_core())
+        resolve_sizing._allocatable_memory_mib(memory_gib, vcpu, _reserve_core())
         == allocatable_mib
     )
 
@@ -693,8 +727,8 @@ DIALS = {
     "four-core-broker": {"sizing_extra": FOUR_CORE_BROKER},
     "economy-1000": {"estimate": 1000},
     "economy-10000": {"estimate": 10000},
-    "economy-100000": {"estimate": 100000},
-    "performance-100000": {"focus": "performance", "estimate": 100000},
+    "economy-50000": {"estimate": 50000},
+    "performance-40000": {"focus": "performance", "estimate": 40000},
 }
 
 
@@ -720,7 +754,9 @@ def test_every_sized_request_fits_what_its_node_leaves(
             - resolve_sizing._kube_reserved_cpu_m(node.vcpu)
             - core.daemonset_cpu_m
         )
-        memory_room = resolve_sizing._allocatable_memory_mib(node.memory_gib, core)
+        memory_room = resolve_sizing._allocatable_memory_mib(
+            node.memory_gib, node.vcpu, core
+        )
         requests = block["requests"]
         assert _millicores(requests["cpu"]) <= cpu_room, (use_case, node.name, requests)
         assert _mebibytes(requests["memory"]) <= memory_room, (
@@ -799,4 +835,9 @@ def test_a_two_core_broker_runs_without_the_thread_dials(
 ) -> None:
     out = tmp_path / "floor"
     shutil.copytree(resolved, out)
+    base = _base(out)
+    base["kafka"]["resources"]["limits"]["cpu"] = "2"
+    (out / "sizing" / BASE).write_text(
+        yaml.safe_dump(base), encoding="utf-8", newline="\n"
+    )
     assert "num.io.threads" not in _broker_config(out)

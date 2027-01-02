@@ -115,6 +115,20 @@ key and keeps the file's others, which is how ``dfe-ops bastion up`` refreshes
 the toolbox's AMI without moving the node groups' release or the forwarder's
 AMI. scripts/node_images.py carries the gates and the sources.
 
+``slim`` and ``single`` take no sizing from GB a day. On a cloud with shapes, a
+resolve writes the system pool, one Karpenter ``general`` pool whose smallest
+machine holds ``floors.fixed_tiers``' pod requests, the toolbox and, on MSK, the
+broker's type and volume. Out come ``sizing.auto.tfvars.json``, the shape answer,
+``sizing/<tier>.pools.json``, the report and, for an in-cluster broker,
+``sizing/single.data-charts.values.yaml`` with its volume and retention.
+
+At economy focus on AWS, ``slim`` (Small) carries 169 GB a day on 4 vCPU and
+16 GiB. ``single`` (Medium) has 8 vCPU and 32 GiB, and carries 580 with its broker
+on the same machine or 760 on MSK. ClickHouse's CPU is the limit on each, as the
+broker's volume is sized to keep that rate for its whole retention. A smaller one
+set in the dial lowers the rate. An estimate above it is a warning that names the
+next tier, Medium and then Large (``scale``).
+
 Exit status is 0 on a resolve, 1 on a bad dial or a failed assertion, 2 when
 the estimate is above the generator cap -- a refusal, not a failure, and it
 prints the professional-services message with the cap and the provider named
@@ -137,8 +151,10 @@ import json
 import math
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import node_images
@@ -162,12 +178,16 @@ SIZING_FILE = REPO_ROOT / "sizing" / "sizing.yaml"
 SHAPES_FILE = REPO_ROOT / "shapes" / "compute-shapes.yaml"
 VERSIONS_FILE = REPO_ROOT / "versions.yaml"
 
-# Only the scale tier is sized. single and slim are one node of everything with
-# fixed shapes, and nothing here touches them.
+# Only the scale tier is sized from a data rate.
 SCALE_TIER = "scale"
+# One node of everything, each with the tier to take above the rate it carries.
+FIXED_TIERS = {"slim": "single", "single": "scale"}
+TIER_NAMES = {"slim": "Small", "single": "Medium", "scale": "Large"}
+# What a fixed tier's report names when the broker's disk sets the rate.
+VOLUME_BOUND = "the broker's volume"
 TIER_REFUSAL = (
-    "sizing resolves the scale tier only -- {tier} is one node of everything with a fixed "
-    "shape, and nothing in sizing.yaml applies to it"
+    "sizing resolves the scale tier only on a cloud with no shapes -- {tier} is one node of "
+    "everything, and its machines come from the cloud's shape entries"
 )
 
 # An estimate above the generator cap is refused rather than extrapolated, and a
@@ -210,6 +230,11 @@ SAAS_KAFKA_PROVIDERS = ("confluent-cloud", "redpanda-cloud")
 # The two MSK broker types as sizing.yaml keys. Both take the msk-broker shape
 # and neither runs a broker pod or a controller pool of ours.
 MSK_PROVIDERS = ("msk-standard", "msk-express")
+MANAGED_PROVIDERS = (*MSK_PROVIDERS, *SAAS_KAFKA_PROVIDERS)
+
+# render_dial.py's own, for a dial that names no tier.
+CONFLUENT_DEFAULT_TIER = "freight"
+REDPANDA_DEFAULT_TIER = "serverless"
 
 # Values the charts declare and the resolver needs as INPUTS to a derivation.
 # They live in the chart because that is where they are consumed; each one is
@@ -227,6 +252,11 @@ CHART_DEFAULTS = {
     "consumer_ceiling": (
         10,
         "helm/charts/kafka/values.yaml#kafka.sizing.consumerCeiling",
+    ),
+    "clickhouse_cache_share": (
+        0.6,
+        "helm/charts/clickhouse-cluster/values.yaml#"
+        "clickhouse.objectStore.cache.maxSizeRatioToTotalSpace",
     ),
     # kafka.sizing.minPartitionsPerBroker -- 3 brokers give 12, which 3, 6 and
     # 12 brokers all divide evenly.
@@ -261,6 +291,25 @@ CHART_DEFAULTS = {
         50,
         "helm/charts/clickhouse-cluster/values.yaml#clickhouse.storage.size",
     ),
+    # The single-node ClickHouse pod, in millicores, MiB and whole CPUs.
+    "clickhouse_request_cpu_m": (
+        500,
+        "helm/charts/clickhouse-cluster/values.yaml#clickhouse.resources.requests.cpu",
+    ),
+    "clickhouse_request_memory_mib": (
+        2048,
+        "helm/charts/clickhouse-cluster/values.yaml#clickhouse.resources.requests.memory",
+    ),
+    "clickhouse_cpu_limit": (
+        4,
+        "helm/charts/clickhouse-cluster/values.yaml#clickhouse.resources.limits.cpu",
+    ),
+    "strimzi_cpu_limit": (
+        2,
+        "helm/charts/kafka/values.yaml#kafka.resources.limits.cpu",
+    ),
+    # The --smp it starts with.
+    "redpanda_cpu_limit": (1, "helm/charts/kafka/templates/kafka-single.yaml"),
     # The default app set the general pool carries -- deployments seeded,
     # replicas each, vCPU a replica requests -- held equal to the profile by
     # test_resolve_sizing.py.
@@ -274,6 +323,9 @@ CHART_DEFAULTS = {
         "argocd/values/profile-scale.yaml#resources.requests.cpu",
     ),
 }
+
+# A week, the longest sizing.archiver_lag_hours takes.
+ARCHIVER_LAG_MAX_H = 168
 
 # The kafka chart's own kafka.autoscaling.scaleIn.cooldownSeconds default.
 BROKER_SCALE_IN_COOLDOWN_S = 1800
@@ -406,6 +458,8 @@ def _kube_reserved_cpu_m(vcpu: int) -> int:
 KUBE_RESERVED_MEMORY_MIB_PER_POD = 11
 KUBE_RESERVED_MEMORY_BASE_MIB = 255
 EVICTION_HARD_MEMORY_MIB = 100
+# Karpenter's published allocatable memory sits this far under its own formula.
+NODE_MEMORY_MARGIN_MIB = 59
 
 
 # An instance type name: family letters, generation digits, the processor and
@@ -433,10 +487,17 @@ GRAVITON_PROCESSOR = re.compile(r"AWS Graviton(?P<generation>\d+)?")
 GP3_MAX_IOPS = 80000
 GP3_IOPS_PER_GIB = 500
 GP3_MAX_THROUGHPUT_MIB_S = 2000
+GP3_MAX_GIB = 65536
+# What an MSK Standard broker's volume does with nothing provisioned:
+# https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+MSK_DEFAULT_THROUGHPUT_MIB_S = 250
+# The smallest volume MSK provisions throughput on, in the table's own source.
+MSK_PROVISIONED_MIN_GIB = 10
 GP3_MIB_S_PER_IOPS = 0.25
 # The free baseline, and the lowest gp3 can be provisioned at -- so an instance
 # whose own baseline is under this cannot carry a gp3 volume at its rated speed.
 GP3_MIN_THROUGHPUT_MIB_S = 125
+GP3_MIN_IOPS = 3000
 GP3_SOURCE = "https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html"
 
 # On-demand monthly hours. The gp3 storage price is NOT here: it is per region
@@ -468,7 +529,10 @@ COMPUTE_VCPU_BUCKETS: tuple[tuple[int, str], ...] = (
 BYTES_PER_GIB = 1024**3
 BYTES_PER_GB = 10**9
 BYTES_PER_MB = 10**6
+BYTES_PER_MIB = 1024**2
+MS_PER_HOUR = 3_600_000
 SECONDS_PER_DAY = 86400
+SECONDS_PER_HOUR = 3600
 
 
 class ResolveError(ValueError):
@@ -558,7 +622,6 @@ class Dial:
     ingest_gb_per_day: float | None
     focus: str
     peak_factor: float | None
-    avg_event_bytes: float | None
     compression_ratio: float | None
     # The share of ingest a transform rewrites onto <source>_load, 0 to 1. None is
     # the default path, which has no transform and so no _load topic.
@@ -595,17 +658,43 @@ class Dial:
     disruption: Disruption = field(default_factory=Disruption)
     # kafka.broker_scale_in: the HPA scale-down window in seconds when on, None when off.
     broker_scale_in: int | None = None
+    # kafka.msk.log_retention_ms in hours on a managed Kafka, and None on one we run.
+    managed_retention_hours: float | None = None
+    # kafka.confluent_tier or kafka.redpanda_tier, which names the service's ceiling.
+    kafka_tier: str = ""
+    # clickhouse.mode external: somebody else runs ClickHouse, so no node is ours.
+    clickhouse_external: bool = False
+    message_max_bytes: int = 0
 
 
-def _dial_number(tree: object, *path: str) -> float | None:
-    """A numeric dial field, refusing anything that is not a number by name."""
+def _dial_number(
+    tree: object, *path: str, above_zero: bool = False, whole: bool = False
+) -> float | None:
+    """A numeric dial field, or None where it's blank.
+
+    Args:
+        tree: The parsed dial.
+        path: The field's path, which every error names.
+        above_zero: Refuse 0 as well, for a figure something is divided by.
+        whole: Refuse a fraction, for a count.
+
+    Raises:
+        ResolveError: The field isn't a finite number in the range it takes.
+    """
     raw = _scalar(tree, *path)
     if raw is None:
         return None
+    name = ".".join(path)
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError as err:
-        raise ResolveError(f"{'.'.join(path)} must be a number, got {raw!r}") from err
+        raise ResolveError(f"{name} must be a number, got {raw!r}") from err
+    if not math.isfinite(value) or value < 0 or (above_zero and value == 0):
+        wanted = "above 0" if above_zero else "0 or more"
+        raise ResolveError(f"{name} must be a number {wanted}, got {raw!r}")
+    if whole and not value.is_integer():
+        raise ResolveError(f"{name} must be a whole number, got {raw!r}")
+    return value
 
 
 def _broker_scale_in(tree: object, provider: str) -> int | None:
@@ -620,7 +709,7 @@ def _broker_scale_in(tree: object, provider: str) -> int | None:
         raise ResolveError(
             f"kafka.broker_scale_in.enabled must be true or false, got {enabled!r}"
         )
-    raw = _dial_number(tree, "kafka", "broker_scale_in", "cooldown_seconds")
+    raw = _dial_number(tree, "kafka", "broker_scale_in", "cooldown_seconds", whole=True)
     cooldown = int(raw) if raw is not None else BROKER_SCALE_IN_COOLDOWN_S
     if not 1 <= cooldown <= 3600:
         raise ResolveError(
@@ -634,6 +723,18 @@ def _broker_scale_in(tree: object, provider: str) -> int | None:
             f"kafka.broker_scale_in applies to strimzi only, not {provider}"
         )
     return cooldown
+
+
+def _archiver_lag_hours(tree: object) -> float | None:
+    """sizing.archiver_lag_hours rounded up, as the chart's retention takes whole hours."""
+    lag = _dial_number(tree, "sizing", "archiver_lag_hours")
+    if lag is None:
+        return None
+    if lag > ARCHIVER_LAG_MAX_H:
+        raise ResolveError(
+            f"sizing.archiver_lag_hours goes up to {ARCHIVER_LAG_MAX_H}, a week, got {lag:g}"
+        )
+    return float(math.ceil(lag))
 
 
 def _transformed_share(tree: object) -> float | None:
@@ -655,6 +756,19 @@ def _msk_provider(tree: object) -> str:
             f"got {broker_type or 'nothing'!r}"
         )
     return f"msk-{broker_type}"
+
+
+def _kafka_tier(tree: object, provider: str) -> str:
+    """The managed service's tier, render_dial.py's default where the dial names none."""
+    if provider == "confluent-cloud":
+        return (
+            _scalar(tree, "kafka", "confluent_tier") or CONFLUENT_DEFAULT_TIER
+        ).lower()
+    if provider == "redpanda-cloud":
+        return (
+            _scalar(tree, "kafka", "redpanda_tier") or REDPANDA_DEFAULT_TIER
+        ).lower()
+    return ""
 
 
 def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -> Dial:
@@ -696,6 +810,11 @@ def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -
     resolved_cloud = cloud or provision_cloud or "onprem"
     if resolved_cloud == "local":
         resolved_cloud = "onprem"
+    if resolved_cloud == "onprem" and kafka_provider in MANAGED_PROVIDERS:
+        raise ResolveError(
+            f"kafka.provider {provider} is a managed Kafka, and on-prem runs its own brokers. "
+            "Set it to strimzi or redpanda"
+        )
     # The target overlay defaults to the cloud's own key -- what we run on AWS
     # is the aws overlay -- EXCEPT when Kafka itself is a fully vendor-managed
     # SaaS body: confluent-cloud.yaml and redpanda-cloud.yaml carry the dials
@@ -704,18 +823,37 @@ def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -
     default_target = (
         kafka_provider if kafka_provider in SAAS_KAFKA_PROVIDERS else resolved_cloud
     )
-    az_count_raw = _dial_number(tree, "network", "az_count")
+    az_count_raw = _dial_number(tree, "network", "az_count", whole=True)
     az_count = int(az_count_raw) if az_count_raw is not None else 3
     if not 2 <= az_count <= 6:
         raise ResolveError(
             f"network.az_count must be between 2 and 6 -- below 2 there is no redundancy to speak "
             f"of, and no AWS region offers more than 6 -- got {az_count}"
         )
+    if kafka_provider in MSK_PROVIDERS and az_count > 3:
+        raise ResolveError(
+            f"network.az_count is {az_count}, and MSK spreads its brokers over 2 or 3 zones"
+        )
+    if kafka_provider == "msk-express" and az_count != 3:
+        raise ResolveError(
+            f"network.az_count is {az_count}, and MSK Express takes 3 zones. Set it to 3, or "
+            "kafka.msk.broker_type to standard"
+        )
+    if kafka_provider == "redpanda" and controller_pool == "separate":
+        raise ResolveError(
+            "kafka.controller_pool separate is Strimzi's. Redpanda runs its own quorum on its "
+            "brokers, so take the field out"
+        )
     try:
         disruption = read_disruption(tree)
     except DialError as err:
         raise ResolveError(str(err)) from err
     broker_scale_in = _broker_scale_in(tree, kafka_provider)
+    managed = kafka_provider in MANAGED_PROVIDERS
+    retention_ms = _dial_number(
+        tree, "kafka", "msk", "log_retention_ms", above_zero=True
+    )
+    clickhouse_mode = (_scalar(tree, "clickhouse", "mode") or "in_cluster").lower()
     return Dial(
         path=path,
         tier=_scalar(tree, "profile") or "single",
@@ -727,13 +865,14 @@ def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -
         kafka_provider=kafka_provider,
         ingest_gb_per_day=_dial_number(tree, "sizing", "ingest_gb_per_day"),
         focus=_scalar(tree, "sizing", "focus") or "economy",
-        peak_factor=_dial_number(tree, "sizing", "peak_factor"),
-        avg_event_bytes=_dial_number(tree, "sizing", "avg_event_bytes"),
-        compression_ratio=_dial_number(tree, "sizing", "compression_ratio"),
+        peak_factor=_dial_number(tree, "sizing", "peak_factor", above_zero=True),
+        compression_ratio=_dial_number(
+            tree, "sizing", "compression_ratio", above_zero=True
+        ),
         transformed_share=_transformed_share(tree),
         retention_ttl_days=_dial_number(tree, "retention", "default_ttl_days"),
         hunt_window_days=_dial_number(tree, "sizing", "hunt_window_days"),
-        archiver_lag_hours=_dial_number(tree, "sizing", "archiver_lag_hours"),
+        archiver_lag_hours=_archiver_lag_hours(tree),
         spend_warn_usd_month=_dial_number(tree, "sizing", "spend_warn_usd_month"),
         allow_undersized=allow == "true",
         storage_model=storage_model,
@@ -744,6 +883,12 @@ def read_dial(path: Path, cloud: str | None = None, target: str | None = None) -
         node_pools=_read_node_pools(tree),
         disruption=disruption,
         broker_scale_in=broker_scale_in,
+        managed_retention_hours=retention_ms / MS_PER_HOUR
+        if managed and retention_ms
+        else None,
+        kafka_tier=_kafka_tier(tree, kafka_provider),
+        message_max_bytes=_whole_or_zero(tree, "kafka", "msk", "message_max_bytes"),
+        clickhouse_external=clickhouse_mode == "external",
     )
 
 
@@ -855,6 +1000,8 @@ class Node:
     iops: int
     throughput_mib_s: int
     why: str
+    # Redpanda runs one thread for each whole core it requests.
+    whole_cores: bool = False
 
 
 @dataclass(slots=True)
@@ -873,6 +1020,16 @@ class Core:
     carried_mb_s: float
     nodes: dict[str, Node] = field(default_factory=dict)
     partitions: int = 0
+    # What one broker of the sized class takes in per vCPU, sustained.
+    broker_mb_s_per_vcpu: float = 0.0
+    # What one broker takes in at the sized peak.
+    broker_share_mb_s: float = 0.0
+    # How many times a byte taken in is written across the cluster.
+    broker_copies: float = 1.0
+    # The most brokers AWS gives one KRaft cluster before a quota increase.
+    broker_quota: int = 0
+    # GiB of volume a GiB of pod memory needs, 0 where the volume holds the parts.
+    clickhouse_volume_ram_multiple: float = 0.0
     retention_hours: float = 0.0
     # The two components retention_hours sums -- carried separately so
     # build_values can emit them the way the chart adds them itself, rather
@@ -896,7 +1053,7 @@ class Core:
     # floors.daemonset_memory_mib, node_memory_overhead_fraction and node_max_pods.
     daemonset_memory_mib: int = 0
     node_memory_overhead: float = 0.0
-    node_max_pods: int = 0
+    node_max_pods: dict[int, int] = field(default_factory=dict)
     keeper_parts_per_s: float = 0.0
     # What a quiet root volume asks of the instance -- not what gp3's own free
     # minimum provisions it at. See sizing.yaml's floors.root_volume_demand_*
@@ -909,6 +1066,7 @@ class Core:
     notes: list[str] = field(default_factory=list)
     used: list[Ratio] = field(default_factory=list)
     overridden: list[Override] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -926,12 +1084,102 @@ def _ceil_to_multiple(value: int, multiple: int) -> int:
     return max(multiple, math.ceil(value / multiple) * multiple)
 
 
-def size_core(sizing: dict[str, object], dial: Dial) -> Core:
+def _brokers_for(least: int, step: int, *shares: tuple[float, float]) -> int:
+    """The fewest brokers, in whole zones, with no broker past a CPU, write or disk limit.
+
+    Args:
+        least: The fewest brokers the cluster may have.
+        step: The zone count, which the answer is a multiple of.
+        shares: Each thing the brokers split, as (the cluster's total, the most
+            one broker carries).
+
+    Returns:
+        The broker count.
+    """
+    needed = [math.ceil(total / most) for total, most in shares]
+    return _ceil_to_multiple(max(least, *needed), step)
+
+
+def _partitions_for(wanted: int, brokers: int, step: int, quota: int) -> int:
+    """The partition count, a multiple of the brokers that never falls as brokers are added."""
+    for count in range(step, min(brokers, quota) + 1, step):
+        wanted = _ceil_to_multiple(wanted, count)
+    return _ceil_to_multiple(wanted, brokers)
+
+
+def _whole_or_zero(tree: object, *path: str) -> int:
+    """A whole number out of a previous resolve, 0 where it holds none."""
+    raw = _scalar(tree, *path)
+    return int(float(raw)) if raw else 0
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerLog:
+    """What a broker's volume is sized from.
+
+    Attributes:
+        hours: How long the topics keep a batch.
+        wire_share: Compressed MB on the volume per MB ingested, copies included.
+        replicas: How many brokers hold each batch.
+        disk_headroom: The share of the volume the log may fill.
+    """
+
+    hours: float
+    wire_share: float
+    replicas: float
+    disk_headroom: float
+
+    def held_gib(self, avg_mb_s: float) -> float:
+        """Return the GiB the cluster's volumes need for a daily average rate."""
+        return (
+            self.hours
+            * avg_mb_s
+            * self.wire_share
+            * SECONDS_PER_HOUR
+            * self.replicas
+            / self.disk_headroom
+            * BYTES_PER_MB
+            / BYTES_PER_GIB
+        )
+
+    def carried_mb_s(self, cluster_gib: float) -> float:
+        """Return the daily average rate the cluster's volumes hold."""
+        held_mb = cluster_gib * BYTES_PER_GIB * self.disk_headroom / BYTES_PER_MB
+        seconds = self.hours * SECONDS_PER_HOUR
+        return held_mb / self.replicas / self.wire_share / seconds
+
+
+def _msk_volume_finding(gib: int, max_gib: float, way_out: str) -> Finding:
+    """A9 for an MSK broker's volume."""
+    return Finding(
+        "A9",
+        "msk-broker",
+        f"{gib:,} GiB a broker is above the {max_gib:,.0f} GiB MSK holds, and {way_out}",
+        True,
+    )
+
+
+def _clickhouse_vcpu_per_mb_s(
+    take: Callable[..., float], focus: str, headroom: float, replicas: int
+) -> float:
+    """Return the vCPU a ClickHouse replica needs for each MB/s, its queries included."""
+    ingest = 1 / take("clickhouse", "ingest_mb_s_per_vcpu")
+    queries = take("focus", focus, "queries_per_second") * take(
+        "clickhouse", "query_to_ingest_vcpu"
+    )
+    return ingest + queries * ingest * (1 + headroom) / replicas
+
+
+def size_core(
+    sizing: dict[str, object], dial: Dial, previous: dict[str, object] | None = None
+) -> Core:
     """Derive every target-agnostic number from the ratios and the two dials.
 
     Args:
         sizing: The parsed sizing SSoT.
         dial: The deployment dial.
+        previous: The last resolve's resolved.yaml, whose sizes are floors because
+            a running cluster can't lose them.
 
     Returns:
         The core requirement, carrying the ratios it used so the report can cite
@@ -946,11 +1194,33 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         raise ResolveError(TIER_REFUSAL.format(tier=dial.tier))
 
     used: list[Ratio] = []
+    overridden: list[Override] = []
+
+    nodes: dict[str, Node] = {}
+    notes: list[str] = []
+    found: list[Finding] = []
 
     def take(*path: str) -> float:
         ratio = _ratio(sizing, *path)
         used.append(ratio)
         return ratio.number
+
+    def settle(use_case: str, what: str, derived: int, say: bool = True) -> int:
+        """The deployer's figure, else the derived one, and never under the live one."""
+        held = _live(previous, dial, use_case, what)
+        raw = dial.overrides.get(use_case, {}).get(what)
+        if raw is None:
+            return _hold(notes if say else [], use_case, what, derived, held)
+        applied = _whole(use_case, what, raw)
+        if (use_case, what) == ("clickhouse", "memory"):
+            # Its pod was given the whole node, which is more than the data needed.
+            held = max(held, _live(previous, dial, use_case, "pod_memory"))
+        _refuse_under_live(use_case, what, applied, held)
+        overridden.append(Override(use_case, what, str(derived), str(applied)))
+        return applied
+
+    if not _same_cluster(previous, dial, "cloud_token"):
+        previous = None
 
     focus = dial.focus
     if _at(sizing, "focus", focus) is None:
@@ -961,9 +1231,9 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
 
     provider = dial.kafka_provider
     cap = take("ceilings", "generator_cap")
-    provider_ceiling = None
-    if _at(sizing, "ceilings", provider) is not None:
-        provider_ceiling = take("ceilings", provider)
+    professional_services = str(
+        _at(sizing, "ceilings", "professional_services_message") or ""
+    )
 
     peak_factor = (
         dial.peak_factor
@@ -974,19 +1244,10 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
 
     if estimated:
         gb_per_day = float(dial.ingest_gb_per_day)
-        binding = min(cap, provider_ceiling) if provider_ceiling is not None else cap
-        if gb_per_day > binding:
-            message = str(
-                _at(sizing, "ceilings", "professional_services_message") or ""
-            )
-            named = (
-                provider
-                if provider_ceiling is not None and binding == provider_ceiling
-                else "the generator"
-            )
+        if gb_per_day > cap:
             raise AboveCapError(
-                f"{gb_per_day:,.0f} GB/day is above the {binding:,.0f} GB/day ceiling for {named}. "
-                f"{message}"
+                f"{gb_per_day:,.0f} GB/day is above the {cap:,.0f} GB/day the generator "
+                f"sizes. {professional_services}"
             )
     else:
         # No estimate means the tyre-kick floor, never a throughput band. What it
@@ -995,7 +1256,51 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
 
     avg_mb_s = gb_per_day * BYTES_PER_GB / SECONDS_PER_DAY / BYTES_PER_MB
     peak_mb_s = avg_mb_s * peak_factor
-    required_mb_s = peak_mb_s * (1 + headroom)
+
+    # A transform writes the share it rewrites a second time, enriched, onto <source>_load.
+    copies = 1.0
+    # The loader reads <source>_load alone where there is one, so ClickHouse stores one copy.
+    stored_share = 1.0
+    if dial.transformed_share:
+        growth = take("event", "enrichment_growth_factor")
+        copies += dial.transformed_share * growth
+        stored_share += dial.transformed_share * (growth - 1)
+    ch_gb_per_day = gb_per_day * stored_share
+    ch_avg_mb_s = avg_mb_s * stored_share
+    # Producers compress each batch and the broker stores it as it came, so brokers
+    # are sized on those bytes and never on the JSON inside them.
+    wire_share = copies / take("event", "kafka_wire_compression")
+    broker_peak_mb_s = peak_mb_s * wire_share
+    required_mb_s = broker_peak_mb_s * (1 + headroom)
+
+    if not math.isfinite(required_mb_s):
+        raise ResolveError("sizing.peak_factor is too large to size from")
+
+    in_cluster_gb_per_day = take("ceilings", "clickhouse_in_cluster_gb_per_day")
+    if gb_per_day > in_cluster_gb_per_day and not dial.clickhouse_external:
+        raise AboveCapError(
+            f"{gb_per_day:,.0f} GB/day is above the {in_cluster_gb_per_day:,.0f} GB/day one "
+            "in-cluster ClickHouse shard is sized for. Use ClickHouse Cloud (clickhouse.mode: "
+            "external)."
+        )
+
+    if provider in SAAS_KAFKA_PROVIDERS:
+        notes.append(
+            _buy_from_service(
+                sizing, used, dial, required_mb_s, gb_per_day, professional_services
+            )
+        )
+        if provider == "redpanda-cloud" and dial.kafka_tier != REDPANDA_DEFAULT_TIER:
+            found.append(
+                Finding(
+                    "A11",
+                    "kafka-broker",
+                    f"kafka.redpanda_tier is {dial.kafka_tier}, and this repo builds "
+                    f"{REDPANDA_DEFAULT_TIER} clusters alone: tofu refuses the rest at plan. "
+                    "Create the cluster in Redpanda's console and size it from this report",
+                    False,
+                )
+            )
 
     floor_brokers = int(take("floors", "kafka_brokers"))
     floor_broker_vcpu = int(take("floors", "kafka_broker_vcpu"))
@@ -1010,58 +1315,110 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
     # spanning 4-6 AZs gets a cluster that spreads one-per-zone, rather than
     # always rounding to a multiple of 3 whatever the dial's az_count says.
     broker_count_multiple = max(floor_brokers, dial.az_count)
+    least_brokers = broker_count_multiple
+    broker_quota = int(take("ceilings", "msk_brokers_per_cluster"))
+    if provider in MSK_PROVIDERS:
+        # MSK takes a multiple of its zones, so two zones start at 4 brokers.
+        broker_count_multiple = dial.az_count
+        least_brokers = _ceil_to_multiple(floor_brokers, dial.az_count)
 
-    nodes: dict[str, Node] = {}
-    notes: list[str] = []
+    # --- Kafka retention -----------------------------------------------------
+    # Two components, carried SEPARATELY into the values overlay, because the
+    # kafka chart adds them itself (assumedConsumerDowntimeH + archiverLagH).
+    consumer_downtime_hours = take("retention", "assumed_consumer_downtime_hours")
+    archiver_lag_hours = (
+        dial.archiver_lag_hours if dial.archiver_lag_hours is not None else 0.0
+    )
+    if dial.managed_retention_hours is not None:
+        # A managed Kafka's topics keep what the dial says, so its disk is sized for that.
+        consumer_downtime_hours = dial.managed_retention_hours
+        archiver_lag_hours = 0.0
+    retention_hours = consumer_downtime_hours + archiver_lag_hours
 
     # --- Kafka brokers -------------------------------------------------------
-    if provider in SAAS_KAFKA_PROVIDERS:
-        # Confluent Cloud and Redpanda Cloud sell eCKUs / throughput, not
-        # instances: broker count, memory and disk are the vendor's, so there
-        # is nothing to step up here -- only partitions and retention below
-        # are ours to derive.
-        mb_s_per_vcpu = 0.0
-        vcpu_cap = 0
-        brokers = broker_count_multiple
-        broker_vcpu = 0
-        notes.append(
-            f"{provider} manages broker count, memory and storage itself -- sizing.yaml carries "
-            "no shape for it, so only partitions and retention are ours to derive."
-        )
-    else:
-        if provider == "msk-express":
-            mb_s_per_vcpu = take("kafka", provider, "mb_s_per_vcpu")
-            vcpu_cap = 48  # the largest Express size AWS sells, express.m7g.12xlarge
-            notes.append(
-                "MSK Express manages broker memory and storage, so only the broker count and "
-                "size are ours to derive -- sizing.yaml records both formulas as provider-managed."
-            )
-        elif provider in ("strimzi", "msk-standard"):
-            mb_s_per_vcpu = take("kafka", provider, "mb_s_per_vcpu")
-            # Above this the EBS volume binds before the CPU does and the per-vCPU
-            # rate halves, so a bigger broker buys nothing: the cluster grows by
-            # BROKER, which is what cookie-cutter scale-out means.
-            vcpu_cap = int(take("kafka", provider, "disk_bound_above_vcpu"))
-        else:
-            mb_s_per_vcpu = take("kafka", provider, "mb_s_per_core")
-            vcpu_cap = 32
-
-        total_broker_vcpu = max(
-            broker_count_multiple * floor_broker_vcpu,
-            math.ceil(required_mb_s / mb_s_per_vcpu),
-        )
-        brokers = broker_count_multiple
-        while math.ceil(total_broker_vcpu / brokers) > vcpu_cap:
-            brokers += broker_count_multiple
-        brokers = _ceil_to_multiple(brokers, broker_count_multiple)
-        broker_vcpu = max(floor_broker_vcpu, math.ceil(total_broker_vcpu / brokers))
-
-    per_broker_peak_mb_s = peak_mb_s / brokers
     rf_disk = (
         3.0
         if provider in SAAS_KAFKA_PROVIDERS
         else take("kafka", provider, "replication_disk_factor")
     )
+    # A broker writes what it leads and what it follows, so RF3 is three writes a byte.
+    cluster_write_mib_s = (
+        broker_peak_mb_s * rf_disk * (1 + headroom) * BYTES_PER_MB / BYTES_PER_MIB
+    )
+    we_size_the_disk = provider not in ("msk-express", *SAAS_KAFKA_PROVIDERS)
+    cluster_disk_gib = 0.0
+    if we_size_the_disk:
+        broker_log = BrokerLog(
+            retention_hours,
+            wire_share,
+            rf_disk,
+            take("kafka", provider, "disk_headroom"),
+        )
+        # From the daily volume, not the peak: a retention window of a day or more
+        # spans the whole daily curve, so the peak would count the evening twice.
+        cluster_disk_gib = broker_log.held_gib(avg_mb_s)
+
+    if provider in SAAS_KAFKA_PROVIDERS:
+        # Confluent Cloud and Redpanda Cloud sell throughput, not instances, so
+        # only partitions and what to buy are ours to derive.
+        mb_s_per_vcpu = 0.0
+        vcpu_cap = 0
+        brokers = least_brokers
+        broker_vcpu = 0
+    else:
+        if provider == "msk-express":
+            notes.append(
+                "MSK Express manages broker memory and storage, so only the broker count and "
+                "size are ours to derive -- sizing.yaml records both formulas as provider-managed."
+            )
+        mb_s_per_vcpu = take("kafka", provider, "mb_s_per_vcpu")
+        # A broker grows to this size first, and only then does the cluster add brokers.
+        vcpu_cap = int(take("kafka", provider, "scale_out_above_vcpu"))
+        cpu_by_hand = dial.overrides.get("kafka-broker", {}).get("cpu")
+        if cpu_by_hand is not None:
+            vcpu_cap = _whole("kafka-broker", "cpu", cpu_by_hand)
+
+        total_broker_vcpu = max(
+            least_brokers * floor_broker_vcpu, math.ceil(required_mb_s / mb_s_per_vcpu)
+        )
+        shares = [(total_broker_vcpu, vcpu_cap)]
+        if we_size_the_disk:
+            volume_max_gib = take("kafka", provider, "volume_max_gib")
+            shares += [
+                (cluster_write_mib_s, take("kafka", provider, "volume_max_mib_s")),
+                (cluster_disk_gib, volume_max_gib),
+            ]
+        brokers = settle(
+            "kafka-broker",
+            "replicas",
+            _brokers_for(least_brokers, broker_count_multiple, *shares),
+        )
+        if brokers < floor_brokers:
+            raise ResolveError(
+                f"sizing.overrides.kafka-broker.replicas: {brokers} can't hold the "
+                f"{floor_brokers} copies the {SCALE_TIER} profile keeps of every topic"
+            )
+        if provider in MSK_PROVIDERS and brokers % dial.az_count:
+            raise ResolveError(
+                "sizing.overrides.kafka-broker.replicas: MSK takes a multiple of its "
+                f"{dial.az_count} zones, got {brokers}"
+            )
+        if provider in MSK_PROVIDERS and brokers > broker_quota:
+            found.append(
+                Finding(
+                    "A12",
+                    "msk-broker",
+                    f"{brokers} brokers is above the {broker_quota} AWS gives a KRaft cluster "
+                    "until you raise `Brokers per cluster` in Service Quotas",
+                    False,
+                )
+            )
+        broker_vcpu = settle(
+            "kafka-broker",
+            "cpu",
+            max(floor_broker_vcpu, math.ceil(total_broker_vcpu / brokers)),
+        )
+    broker_write_mb_s = broker_peak_mb_s * rf_disk / brokers
 
     # Partitions come BEFORE broker memory, because Redpanda's RAM formula counts
     # partition replicas and a JVM broker's does not.
@@ -1077,8 +1434,15 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
 
     terms = [consumer_ceiling, brokers * min_per_broker, default_partitions]
     if per_partition_cap:
+        # On the unpacked rate, because the consumer that owns the partition unpacks it.
         terms.append(math.ceil(peak_mb_s / per_partition_cap))
-    partitions = _ceil_to_multiple(max(terms), brokers)
+    partitions = _ceil_to_multiple(
+        max(
+            _partitions_for(max(terms), brokers, broker_count_multiple, broker_quota),
+            _whole_or_zero(previous, "locked", "partition_count"),
+        ),
+        brokers,
+    )
     partitions_per_broker = max(1, math.ceil(partitions * rf_disk / brokers))
 
     if provider == "strimzi":
@@ -1086,7 +1450,7 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         page_cache_s = take("kafka", provider, "page_cache_seconds")
         broker_ram = max(
             floor_broker_ram,
-            math.ceil(heap_gb + per_broker_peak_mb_s * page_cache_s / 1024),
+            math.ceil(heap_gb + broker_write_mb_s * page_cache_s / 1024),
         )
     elif provider == "redpanda":
         # Redpanda bypasses the page cache and carries per-replica state instead,
@@ -1102,57 +1466,67 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         )
     else:
         broker_ram = 0
+    if broker_ram:
+        broker_ram = settle("kafka-broker", "memory", broker_ram)
 
-    # ONE assumption, two components -- how long a consumer may be down, plus
-    # dfe-archiver's own lag on top -- carried SEPARATELY into the values
-    # overlay (see build_values). The chart ADDS them itself
-    # (kafka.retention.assumedConsumerDowntimeH + archiverLagH), so summing
-    # them here as well would double the archiver term the moment a
-    # deploy-repo overlay ever sets archiverLagH on its own.
-    consumer_downtime_hours = take("retention", "assumed_consumer_downtime_hours")
-    archiver_lag_hours = (
-        dial.archiver_lag_hours if dial.archiver_lag_hours is not None else 0.0
-    )
-    retention_hours = consumer_downtime_hours + archiver_lag_hours
-    if provider in ("msk-express", *SAAS_KAFKA_PROVIDERS):
-        broker_disk_gib = 0
-    else:
-        disk_headroom = take("kafka", provider, "disk_headroom")
-        # Kafka holds every event raw on <source>_land, and the share a transform
-        # rewrites a second time, enriched, on <source>_load.
-        retained_copies = 1.0
-        if dial.transformed_share:
-            retained_copies += dial.transformed_share * take(
-                "event", "enrichment_growth_factor"
-            )
-        # STORAGE IS SIZED FROM THE DAILY VOLUME, not the peak: a retention
-        # window of a day or more spans the whole diurnal curve, so peak times
-        # retention would count the evening twice. Ingest is what the peak sizes.
-        broker_disk_mb = (
-            retention_hours
-            * avg_mb_s
-            * retained_copies
-            * 3600
-            * rf_disk
-            / brokers
-            / disk_headroom
-        )
-        broker_disk_gib = max(
+    broker_disk_gib = 0
+    if we_size_the_disk:
+        needed_gib = max(
             CHART_DEFAULTS["kafka_broker_disk_gib"][0],
-            math.ceil(broker_disk_mb * BYTES_PER_MB / BYTES_PER_GIB),
+            math.ceil(cluster_disk_gib / brokers),
         )
+        wanted_gib, reason = needed_gib, ""
+        live_brokers = _live(previous, dial, "kafka-broker", "replicas")
+        live_partitions = _whole_or_zero(previous, "locked", "partition_count")
+        if provider == "msk-standard" and 0 < live_brokers < brokers:
+            wanted_gib = min(
+                int(volume_max_gib), math.ceil(cluster_disk_gib / live_brokers)
+            )
+            reason = (
+                f"the {live_brokers} live brokers hold every partition until you reassign "
+                "some to the new ones"
+            )
+        elif (
+            provider not in MANAGED_PROVIDERS
+            and live_brokers
+            and partitions > live_partitions
+        ):
+            live_share = max(1, math.ceil(live_partitions * rf_disk / live_brokers))
+            live_disk = _live(previous, dial, "kafka-broker", "disk_gb")
+            wanted_gib = math.ceil(live_disk * partitions_per_broker / live_share)
+            reason = "adding partitions doesn't lower the bytes each one keeps"
+        if wanted_gib > needed_gib and "disk_gb" not in dial.overrides.get(
+            "kafka-broker", {}
+        ):
+            notes.append(
+                f"kafka-broker disk_gb is {wanted_gib:,} where the data needs {needed_gib:,}, so "
+                f"{reason}."
+            )
+        broker_disk_gib = settle("kafka-broker", "disk_gb", max(needed_gib, wanted_gib))
+        if reason and broker_disk_gib < wanted_gib:
+            notes.append(
+                f"kafka-broker disk_gb is set to {broker_disk_gib:,}, and it takes "
+                f"{wanted_gib:,} to keep what each partition holds now, because {reason}."
+            )
+        if provider in MSK_PROVIDERS and broker_disk_gib > volume_max_gib:
+            fits = _brokers_for(
+                least_brokers,
+                broker_count_multiple,
+                (brokers * broker_disk_gib, volume_max_gib),
+            )
+            found.append(
+                _msk_volume_finding(
+                    broker_disk_gib,
+                    volume_max_gib,
+                    f"{fits} brokers would fit it: set "
+                    f"sizing.overrides.kafka-broker.replicas to {fits} and take out any disk_gb",
+                )
+            )
 
     # No EC2 (or equivalent) instance exists for a fully vendor-managed body,
     # so there is no broker Node to size -- run_resolve never asks a cloud's
     # shape entries for kafka-broker either, and build_tfvars emits no pool.
     if provider not in SAAS_KAFKA_PROVIDERS:
-        broker_throughput_mib_s = math.ceil(
-            per_broker_peak_mb_s
-            * (1 + headroom)
-            * take("kafka", provider, "replication_network_factor")
-            * BYTES_PER_MB
-            / (1024 * 1024)
-        )
         nodes["kafka-broker"] = Node(
             use_case="kafka-broker",
             count=brokers,
@@ -1160,11 +1534,12 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
             ram_gib=broker_ram,
             disk_gib=broker_disk_gib,
             iops=0,
-            throughput_mib_s=broker_throughput_mib_s,
+            throughput_mib_s=math.ceil(cluster_write_mib_s / brokers),
             why=(
-                f"{required_mb_s:,.0f} MB/s required at {peak_factor:g}x peak and {headroom:.0%} "
-                f"headroom, over {mb_s_per_vcpu:g} MB/s per vCPU, capped at {vcpu_cap} vCPU a broker"
+                f"{required_mb_s:,.0f} MB/s of compressed batches required at {peak_factor:g}x peak and {headroom:.0%} "
+                f"headroom, over {mb_s_per_vcpu:g} MB/s per vCPU, up to {vcpu_cap} vCPU a broker"
             ),
+            whole_cores=provider == "redpanda",
         )
 
     if provider == "msk-standard":
@@ -1182,6 +1557,8 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         notes.append(
             f"{provider} runs its own metadata quorum; no controller pool is ours to size."
         )
+    elif provider == "redpanda":
+        notes.append("Redpanda runs its own quorum on its brokers.")
     elif dial.controller_pool != "separate":
         # Combined mode runs the quorum on the brokers, so there are no
         # controller pods for a controller node to carry.
@@ -1190,12 +1567,33 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
             "controller node or pool is sized."
         )
     else:
+        live_controllers = _live(previous, dial, "kraft-controller", "replicas")
+        controllers = settle(
+            "kraft-controller",
+            "replicas",
+            int(take("floors", "kraft_controllers")),
+        )
+        if live_controllers and controllers != live_controllers:
+            raise ResolveError(
+                f"sizing.overrides.kraft-controller.replicas: {live_controllers} controllers run "
+                f"now, and Strimzi can't make them {controllers}"
+            )
         nodes["kraft-controller"] = Node(
             use_case="kraft-controller",
-            count=int(take("floors", "kraft_controllers")),
-            vcpu=int(take("kraft_controller", "vcpu_floor")),
-            ram_gib=int(take("kraft_controller", "ram_gib_floor")),
-            disk_gib=int(take("kraft_controller", "disk_gib_floor")),
+            count=controllers,
+            vcpu=settle(
+                "kraft-controller", "cpu", int(take("kraft_controller", "vcpu_floor"))
+            ),
+            ram_gib=settle(
+                "kraft-controller",
+                "memory",
+                int(take("kraft_controller", "ram_gib_floor")),
+            ),
+            disk_gib=settle(
+                "kraft-controller",
+                "disk_gb",
+                int(take("kraft_controller", "disk_gib_floor")),
+            ),
             iops=0,
             throughput_mib_s=0,
             why="sized by PARTITION COUNT, not throughput -- the floor holds until partitions grow",
@@ -1208,19 +1606,20 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         else take("compression", "wire_to_disk_default")
     )
     ttl_days = dial.retention_ttl_days if dial.retention_ttl_days is not None else 90.0
+    if ttl_days <= 0:
+        ttl_days = 365.0
+        notes.append(
+            "retention.default_ttl_days is 0, so nothing expires and the data grows for good. "
+            "ClickHouse is sized for its first year."
+        )
     hunt_days = (
         dial.hunt_window_days
         if dial.hunt_window_days is not None
         else take("clickhouse", "hunt_window_days")
     )
-    avg_event_bytes = (
-        dial.avg_event_bytes
-        if dial.avg_event_bytes is not None
-        else take("event", "p50_event_bytes")
-    )
-
-    compressed_gib = gb_per_day / compression * ttl_days * BYTES_PER_GB / BYTES_PER_GIB
-    frequent_gib = gb_per_day / compression * hunt_days * BYTES_PER_GB / BYTES_PER_GIB
+    gib_per_gb = BYTES_PER_GB / BYTES_PER_GIB
+    compressed_gib = ch_gb_per_day / compression * ttl_days * gib_per_gb
+    frequent_gib = ch_gb_per_day / compression * hunt_days * gib_per_gb
 
     # RAM sizes from the FREQUENT-ACCESS band over the hunt window, because DFE's
     # hunts run over recent data. The long-retention band over the whole dataset
@@ -1228,97 +1627,199 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
     frequent_ratio = take("clickhouse", "ram_to_compressed_frequent_access_max")
     long_ratio = take("clickhouse", "ram_to_compressed_long_retention_min")
     memory_usable = take("clickhouse", "server_memory_usage_to_ram_ratio")
-    ch_replicas = int(take("floors", "clickhouse_replicas"))
+    ch_replicas = settle(
+        "clickhouse",
+        "replicas",
+        int(take("floors", "clickhouse_replicas")),
+    )
     floor_ch_ram = int(take("floors", "clickhouse_ram_gib"))
     floor_ch_vcpu = int(take("floors", "clickhouse_vcpu"))
 
-    ch_ram = max(floor_ch_ram, math.ceil(frequent_gib / frequent_ratio / memory_usable))
     ram_long_band = compressed_gib / long_ratio
 
-    rows_per_s = (avg_mb_s * BYTES_PER_MB / avg_event_bytes) if avg_event_bytes else 0.0
-    rows_per_core = take("clickhouse", "ingest_rows_per_s_per_core_native")
-    parse_factor = take("clickhouse", "jsoneachrow_parse_factor")
-    ingest_cores = math.ceil(rows_per_s / rows_per_core) if rows_per_core else 0
-    ch_vcpu = max(
-        floor_ch_vcpu, math.ceil((ingest_cores * (1 + headroom)) / ch_replicas)
-    )
+    # Every replica writes or fetches and merges each part, so only queries divide
+    # between replicas.
+    vcpu_per_mb_s = 1 / take("clickhouse", "ingest_mb_s_per_vcpu")
+    queries_per_s = take("focus", focus, "queries_per_second")
     notes.append(
-        f"ClickHouse ingest is sized on the Native rate ({rows_per_core:,.0f} rows/s a core). A "
-        f"loader inserting JSONEachRow costs {parse_factor:g}x that, so ingest cores become "
-        f"{math.ceil(ingest_cores * parse_factor)} -- the single highest-value spot test."
+        f"ClickHouse is sized for {queries_per_s:g} queries a second. That load is our "
+        f"assumption for {focus} focus, not a measurement."
     )
+    # Ingest at the average, because Kafka holds what a peak leaves behind.
+    ch_vcpu_per_mb_s = _clickhouse_vcpu_per_mb_s(take, focus, headroom, ch_replicas)
+    ch_vcpu = settle(
+        "clickhouse",
+        "cpu",
+        max(floor_ch_vcpu, math.ceil(ch_avg_mb_s * ch_vcpu_per_mb_s)),
+    )
+    ch_ram = settle(
+        "clickhouse",
+        "memory",
+        max(
+            floor_ch_ram,
+            math.ceil(frequent_gib / frequent_ratio / memory_usable),
+            math.ceil(ch_vcpu * take("clickhouse", "ram_gib_per_vcpu_general")),
+        ),
+    )
+    shard_vcpu = int(take("ceilings", "clickhouse_shard_vcpu"))
+    if ch_vcpu > shard_vcpu and not dial.clickhouse_external:
+        raise AboveCapError(
+            f"{gb_per_day:,.0f} GB/day needs {ch_vcpu} vCPU in every ClickHouse replica, and the "
+            f"largest machine has {shard_vcpu}. DFE runs ClickHouse as one shard, so more "
+            "machines don't help. Use ClickHouse Cloud (clickhouse.mode: external). "
+            f"{professional_services}"
+        )
+    if ch_vcpu > int(take("ceilings", "clickhouse_shard_proven_vcpu")):
+        notes.append(
+            f"{ch_vcpu} vCPU a ClickHouse replica is past every published run we found. Load "
+            "test it before you depend on it."
+        )
 
     instance_store_cache_share = take("clickhouse", "instance_store_cache_share")
     daemonset_cpu_m = int(take("floors", "daemonset_cpu_millicores"))
     daemonset_memory_mib = int(take("floors", "daemonset_memory_mib"))
     node_memory_overhead = take("floors", "node_memory_overhead_fraction")
-    node_max_pods = int(take("floors", "node_max_pods"))
+    node_max_pods = _max_pods(take)
 
     ch_headroom = take("clickhouse", "disk_headroom")
-    ch_disk_gib = max(
-        CHART_DEFAULTS["clickhouse_disk_gib"][0],
-        math.ceil(compressed_gib / ch_headroom),
+    in_object_store = dial.storage_model == "cached-object" or (
+        dial.storage_model == "auto" and dial.cloud != "onprem"
     )
-    nodes["clickhouse"] = Node(
-        use_case="clickhouse",
-        count=ch_replicas,
-        vcpu=ch_vcpu,
-        ram_gib=ch_ram,
-        disk_gib=ch_disk_gib,
-        iops=0,
-        throughput_mib_s=0,
-        why=(
-            f"{compressed_gib:,.0f} GiB compressed over {ttl_days:g} days at {compression:g}:1, "
-            f"RAM from the frequent-access band over a {hunt_days:g}-day hunt window"
-        ),
+    ch_volume_ram_multiple = 0.0
+    if in_object_store:
+        # With the parts in the bucket, the volume holds their metadata and what a
+        # large query or merge spills.
+        ch_volume_ram_multiple = take("clickhouse", "object_store_volume_ram_multiple")
+        ch_held_gib = ch_ram * ch_volume_ram_multiple
+        if dial.cloud == "onprem":
+            # No instance store, so the cache takes the chart's share of the volume.
+            cache_share = CHART_DEFAULTS["clickhouse_cache_share"][0]
+            ch_held_gib = max(
+                frequent_gib / cache_share, ch_held_gib / (1 - cache_share)
+            )
+        ch_write_mib_s = 0
+    else:
+        ch_held_gib = compressed_gib / ch_headroom
+        ch_write_mib_s = math.ceil(
+            ch_avg_mb_s
+            / compression
+            * take("clickhouse", "merge_write_amplification")
+            * (1 + headroom)
+            * BYTES_PER_MB
+            / BYTES_PER_MIB
+        )
+    ch_disk_gib = settle(
+        "clickhouse",
+        "disk_gb",
+        max(CHART_DEFAULTS["clickhouse_disk_gib"][0], math.ceil(ch_held_gib)),
+        # On a cloud the chosen node settles it, in _fit_clickhouse_volume.
+        say=not in_object_store or dial.cloud == "onprem",
     )
-    if estimated:
+    if (
+        dial.cloud == "onprem"
+        and not in_object_store
+        and not dial.clickhouse_external
+        and ch_disk_gib > GP3_MAX_GIB
+    ):
+        found.append(
+            Finding(
+                "A13",
+                "clickhouse",
+                f"{ch_disk_gib:,} GiB a replica is more than most volumes hold. Set "
+                "sizing.storage_model to cached-object to keep the parts in a bucket",
+                False,
+            )
+        )
+    if dial.cloud == "onprem" and dial.storage_model == "auto":
         notes.append(
-            f"One shard, {ch_replicas} replicas: every replica carries the WHOLE dataset, so the "
-            f"{ch_disk_gib:,} GiB above is per replica on storageModel local. cached-object puts "
-            f"the parts in the object store and sizes the PVC for the cache instead. The "
-            f"long-retention RAM band over the whole dataset would want "
-            f"{ram_long_band:,.0f} GiB a replica."
+            "sizing.storage_model is auto, so each ClickHouse volume is sized to hold all the "
+            "data. With an object store, set it to cached-object for a cache-sized volume."
+        )
+    if dial.clickhouse_external:
+        notes.append(
+            _external_clickhouse_note(sizing, used, focus, ch_avg_mb_s, vcpu_per_mb_s)
+        )
+    else:
+        nodes["clickhouse"] = Node(
+            use_case="clickhouse",
+            count=ch_replicas,
+            vcpu=ch_vcpu,
+            ram_gib=ch_ram,
+            disk_gib=ch_disk_gib,
+            iops=0,
+            throughput_mib_s=ch_write_mib_s,
+            why=(
+                f"{ch_avg_mb_s:,.0f} MB/s on average written by every replica, queries shared by {ch_replicas}, "
+                f"RAM for a {hunt_days:g}-day hunt window"
+            ),
+        )
+    if estimated and not dial.clickhouse_external:
+        where = (
+            f"the bucket, which holds a copy a replica, {compressed_gib * ch_replicas:,.0f} GiB "
+            "in all"
+            if in_object_store
+            else "each replica's own volume"
+        )
+        notes.append(
+            f"One shard, {ch_replicas} replicas: {compressed_gib:,.0f} GiB compressed over "
+            f"{ttl_days:g} days at {compression:g}:1, in {where}. ClickHouse's own guide would "
+            f"give a replica that reads all of it often {ram_long_band:,.0f} GiB of RAM."
         )
 
     # --- Keeper --------------------------------------------------------------
     flush_bytes = take("keeper", "loader_flush_bytes")
     raft_appends_per_part = take("keeper", "raft_appends_per_part")
     keeper_idle_iops = int(take("floors", "keeper_idle_iops"))
-    parts_per_s = (avg_mb_s * BYTES_PER_MB / flush_bytes) if flush_bytes else 0.0
+    parts_per_s = (ch_avg_mb_s * BYTES_PER_MB / flush_bytes) if flush_bytes else 0.0
     # IOPS tracks the resolved ingest, not a flat target: parts a second times
     # the measured appends a part, floored at what an idle Keeper still asks
     # for (keeper_idle_iops) so a no-estimate deployment resolves to a real,
     # small demand rather than a formula-derived zero.
     keeper_iops = max(keeper_idle_iops, math.ceil(parts_per_s * raft_appends_per_part))
-    nodes["keeper"] = Node(
-        use_case="keeper",
-        count=int(take("floors", "keeper_replicas")),
-        vcpu=1,
-        ram_gib=int(take("floors", "keeper_ram_gib")),
-        disk_gib=max(20, math.ceil(keeper_iops / GP3_IOPS_PER_GIB)),
-        iops=keeper_iops,
-        throughput_mib_s=0,
-        # Keeper fsyncs every Raft append and appends track PARTS CREATED, so
-        # the loader's flush size and Keeper's storage profile are one decision.
-        why=(
-            f"{parts_per_s:,.1f} parts a second at a {flush_bytes / 1024 / 1024:g} MiB loader flush, "
-            f"{raft_appends_per_part:g} force_sync appends a part -- {keeper_iops:,} IOPS, floored at "
-            f"{keeper_idle_iops:,} idle; capacity is irrelevant and IOPS is everything"
-        ),
-    )
+    if not dial.clickhouse_external:
+        nodes["keeper"] = Node(
+            use_case="keeper",
+            count=settle(
+                "keeper",
+                "replicas",
+                int(take("floors", "keeper_replicas")),
+            ),
+            vcpu=1,
+            ram_gib=settle("keeper", "memory", int(take("floors", "keeper_ram_gib"))),
+            disk_gib=settle(
+                "keeper",
+                "disk_gb",
+                max(20, math.ceil(keeper_iops / GP3_IOPS_PER_GIB)),
+            ),
+            iops=keeper_iops,
+            throughput_mib_s=0,
+            # Keeper fsyncs every Raft append and appends track PARTS CREATED, so
+            # the loader's flush size and Keeper's storage profile are one decision.
+            why=(
+                f"{parts_per_s:,.1f} parts a second at a {flush_bytes / 1024 / 1024:g} MiB loader flush, "
+                f"{raft_appends_per_part:g} Keeper packets a part, each taken as one synced write -- {keeper_iops:,} IOPS, floored at "
+                f"{keeper_idle_iops:,} idle; capacity is irrelevant and IOPS is everything"
+            ),
+        )
 
     # --- The general pool ----------------------------------------------------
     # No Node carries it, so its demand is the default app set at its replica
-    # floor plus the focus's headroom, never its one floor-size node.
+    # floor plus what the data costs it, never its one floor-size node.
     app_deployments, apps_source = CHART_DEFAULTS["app_deployments"]
     app_replicas, replicas_source = CHART_DEFAULTS["app_replicas"]
     app_vcpu, vcpu_source = CHART_DEFAULTS["app_vcpu_request"]
-    general_vcpu = app_deployments * app_replicas * app_vcpu * (1 + headroom)
+    data_vcpu = peak_mb_s * (
+        take("apps", "vcpu_per_mb_s")
+        + (dial.transformed_share or 0.0) * take("apps", "transform_vcpu_per_mb_s")
+    )
+    general_vcpu = (app_deployments * app_replicas * app_vcpu + data_vcpu) * (
+        1 + headroom
+    )
     notes.append(
         f"The general pool carries {app_deployments} app deployments [{apps_source}] x "
-        f"{app_replicas} replicas [{replicas_source}] x {app_vcpu:g} vCPU [{vcpu_source}], "
-        f"plus {headroom:.0%} headroom: {general_vcpu:g} vCPU requested."
+        f"{app_replicas} replicas [{replicas_source}] x {app_vcpu:g} vCPU [{vcpu_source}], and "
+        f"{data_vcpu:,.0f} vCPU for the data at peak, plus {headroom:.0%} headroom: "
+        f"{general_vcpu:,.1f} vCPU."
     )
 
     # --- Retention -----------------------------------------------------------
@@ -1328,10 +1829,37 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         if broker_disk_gib
         else 0
     )
-    message_chain_bytes = int(take("event", "message_chain_bytes"))
+    message_chain_bytes = (
+        dial.message_max_bytes
+        if provider in MANAGED_PROVIDERS and dial.message_max_bytes
+        else int(take("event", "message_chain_bytes"))
+    )
 
     # What the floor happens to carry, reported and never targeted.
-    carried_mb_s = brokers * broker_vcpu * mb_s_per_vcpu / (1 + headroom) / peak_factor
+    carried: dict[str, float] = {}
+    if mb_s_per_vcpu:
+        broker_mb_s = brokers * broker_vcpu * mb_s_per_vcpu
+        carried["the brokers' CPU"] = (
+            broker_mb_s / (1 + headroom) / peak_factor / wire_share
+        )
+    if broker_disk_gib:
+        carried["the brokers' volumes"] = broker_log.carried_mb_s(
+            brokers * broker_disk_gib
+        )
+    if not dial.clickhouse_external:
+        mb_s_per_gib = (
+            compression / gib_per_gb * BYTES_PER_GB / BYTES_PER_MB / SECONDS_PER_DAY
+        ) / stored_share
+        carried["ClickHouse's CPU"] = ch_vcpu / ch_vcpu_per_mb_s / stored_share
+        if hunt_days:
+            hunt_gib = ch_ram * memory_usable * frequent_ratio
+            carried["ClickHouse's memory"] = hunt_gib * mb_s_per_gib / hunt_days
+        if not in_object_store:
+            carried["ClickHouse's volumes"] = (
+                ch_disk_gib * ch_headroom * mb_s_per_gib / ttl_days
+            )
+    carried_by = min(carried, key=carried.__getitem__, default="")
+    carried_mb_s = carried.get(carried_by, 0.0)
 
     core = Core(
         tier=dial.tier,
@@ -1365,18 +1893,30 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
         root_volume_demand_mib_s=root_volume_demand_mib_s,
         root_volume_demand_iops=root_volume_demand_iops,
         pool_vcpu={"general": general_vcpu},
+        broker_mb_s_per_vcpu=mb_s_per_vcpu,
+        broker_share_mb_s=broker_peak_mb_s / brokers,
+        broker_copies=rf_disk,
+        broker_quota=broker_quota,
+        clickhouse_volume_ram_multiple=ch_volume_ram_multiple,
+        findings=found,
         notes=notes,
         used=used,
+        overridden=overridden,
     )
     if not estimated:
         core.notes.insert(
             0,
             "NO ESTIMATE: the tyre-kick floor applies -- 3 brokers, 3 ClickHouse replicas plus "
-            f"Keeper at economy. It carries about {carried_mb_s:,.0f} MB/s "
-            f"({carried_mb_s * SECONDS_PER_DAY * BYTES_PER_MB / BYTES_PER_GB:,.0f} GB/day), which "
-            "is REPORTED, not targeted.",
+            "Keeper at economy. "
+            + (
+                f"It carries about {carried_mb_s:,.1f} MB/s "
+                f"({carried_mb_s * SECONDS_PER_DAY * BYTES_PER_MB / BYTES_PER_GB:,.0f} GB/day), "
+                f"as much as {carried_by} can take. That is REPORTED, not targeted."
+                if carried
+                else "Managed services hold the brokers and ClickHouse, so theirs is the limit."
+            ),
         )
-    _apply_node_overrides(core, dial.overrides)
+    _refuse_stray_overrides(core, dial)
     core.notes.append(
         f"Partitions {partitions} = max(consumer ceiling {consumer_ceiling} [{consumer_source}], "
         f"{brokers} brokers x {min_per_broker} [{per_broker_source}], default {default_partitions}"
@@ -1391,58 +1931,228 @@ def size_core(sizing: dict[str, object], dial: Dial) -> Core:
     return core
 
 
+def _external_clickhouse_note(
+    sizing: dict[str, object],
+    used: list[Ratio],
+    focus: str,
+    avg_mb_s: float,
+    vcpu_per_mb_s: float,
+) -> str:
+    """What to buy from ClickHouse Cloud, which splits ingest between replicas that share storage."""
+    queries = _ratio(sizing, "focus", focus, "queries_per_second")
+    per_query = _ratio(sizing, "clickhouse", "query_to_ingest_vcpu")
+    largest = _ratio(sizing, "clickhouse", "cloud_replica_vcpu_max")
+    used.append(largest)
+    total = avg_mb_s * vcpu_per_mb_s * (1 + queries.number * per_query.number)
+    replicas = max(3, math.ceil(total / largest.number))
+    each = min(int(largest.number), max(2, 2 * math.ceil(total / replicas / 2)))
+    return (
+        "clickhouse.mode is external, so no ClickHouse or Keeper node is sized. On ClickHouse "
+        f"Cloud start at {replicas} replicas of {each} vCPU and {each * 4} GiB, and let it scale."
+    )
+
+
+def _same_cluster(previous: dict[str, object] | None, dial: Dial, *fields: str) -> bool:
+    """Whether the last resolve sized the cluster this dial names, going by these locks."""
+    now = {
+        "cloud_token": dial.cloud,
+        "kafka_provider": dial.kafka_provider,
+        "controller_mode": dial.controller_pool,
+    }
+    return previous is not None and all(
+        _scalar(previous, "locked", name) in (None, now[name]) for name in fields
+    )
+
+
+# How build_resolved names each workload and figure under ``sized``.
+_LIVE_WORKLOADS = {
+    "kafka-broker": "broker",
+    "msk-broker": "broker",
+    "kraft-controller": "controller",
+    "clickhouse": "clickhouse",
+    "keeper": "keeper",
+}
+_LIVE_FIGURES = {
+    "replicas": "replicas",
+    "disk_gb": "disk_gib",
+    "cpu": "vcpu",
+    "memory": "memory_gib",
+    "pod_memory": "pod_memory_gib",
+    "iops": "volume_iops",
+    "throughput_mibs": "volume_mib_s",
+    "machine_vcpu": "machine_vcpu",
+    "machine_gib": "machine_gib",
+}
+# --migrate lifts every floor but these two.
+_NEVER_LIFTED = ("replicas", "disk_gb")
+
+
+def _live(
+    previous: dict[str, object] | None, dial: Dial, use_case: str, what: str
+) -> int:
+    """What the last resolve gave this workload, 0 where that was another cluster."""
+    workload = _LIVE_WORKLOADS[use_case]
+    locks = ["cloud_token"]
+    if workload in ("broker", "controller"):
+        locks.append("kafka_provider")
+    if workload == "controller":
+        locks.append("controller_mode")
+    if not _same_cluster(previous, dial, *locks):
+        return 0
+    return _whole_or_zero(previous, "sized", f"{workload}_{_LIVE_FIGURES[what]}")
+
+
+def _lift_floors(
+    previous: dict[str, object] | None, dial: Dial
+) -> dict[str, object] | None:
+    """The last resolve with only the floors --migrate leaves standing."""
+    sized = _at(previous, "sized")
+    if not isinstance(sized, dict):
+        return previous
+    kept = tuple(f"_{_LIVE_FIGURES[what]}" for what in _NEVER_LIFTED)
+    if dial.kafka_provider == "redpanda":
+        # A live claim can't change StorageClass.
+        kept += ("broker_volume_iops", "broker_volume_mib_s")
+    return {**previous, "sized": {k: v for k, v in sized.items() if k.endswith(kept)}}
+
+
+def _way_down(what: str) -> str:
+    """Why a live figure holds, and what lets it go where anything does."""
+    if what in _NEVER_LIFTED:
+        return "a running cluster can't give it back"
+    return "only --migrate makes a running cluster smaller"
+
+
+def _hold(notes: list[str], use_case: str, what: str, derived: int, held: int) -> int:
+    """The larger of what the data needs and what the cluster has, noted if it's the latter."""
+    if held > derived:
+        notes.append(
+            f"{use_case} {what} stays at {held:,}. The data needs {derived:,}, and "
+            f"{_way_down(what)}."
+        )
+    return max(derived, held)
+
+
+def _refuse_under_live(use_case: str, what: str, applied: int, held: int) -> None:
+    """Refuse an override below what the running cluster has."""
+    if applied < held:
+        raise ResolveError(
+            f"sizing.overrides.{use_case}.{what}: {applied:,} is under the {held:,} the running "
+            f"cluster was sized at, and {_way_down(what)}"
+        )
+
+
+def _service_ceiling(sizing: dict[str, object], provider: str, tier: str) -> float:
+    """The MB/s in one tier of a managed Kafka takes."""
+    path = ("kafka", provider, tier)
+    if provider == "confluent-cloud":
+        per_unit = _ratio(sizing, *path, "ingress_mb_s_per_ecku").number
+        return per_unit * _ratio(sizing, *path, "ecku_max").number
+    return _ratio(sizing, *path, "ingress_max_mb_s").number
+
+
+def _buy_from_service(
+    sizing: dict[str, object],
+    used: list[Ratio],
+    dial: Dial,
+    required_mb_s: float,
+    gb_per_day: float,
+    professional_services: str,
+) -> str:
+    """What to buy from Confluent Cloud or Redpanda Cloud.
+
+    Raises:
+        AboveCapError: The tier doesn't take the sized rate, headroom included.
+        ResolveError: sizing.yaml has no such tier.
+    """
+    provider, tier = dial.kafka_provider, dial.kafka_tier
+    vendor = provider.removesuffix("-cloud")
+    tiers = _at(sizing, "kafka", provider)
+    if not isinstance(tiers, dict) or tier not in tiers:
+        raise ResolveError(f"kafka.{vendor}_tier {tier!r} isn't a tier sizing.yaml has")
+    used.extend(_ratio(sizing, "kafka", provider, tier, name) for name in tiers[tier])
+    ceiling = _service_ceiling(sizing, provider, tier)
+    if required_mb_s > ceiling:
+        larger = [
+            name
+            for name in tiers
+            if _service_ceiling(sizing, provider, name) >= required_mb_s
+        ]
+        way_out = (
+            f"Set kafka.{vendor}_tier to {' or '.join(larger)}"
+            if larger
+            else "Use another Kafka"
+        )
+        raise AboveCapError(
+            f"{gb_per_day:,.0f} GB/day needs {math.ceil(required_mb_s):,} MB/s of compressed batches, "
+            f"headroom included, and {vendor}-{tier} takes {ceiling:,.0f}. {way_out}. "
+            f"{professional_services}"
+        )
+    units = ""
+    if provider == "confluent-cloud":
+        per_unit = _ratio(sizing, "kafka", provider, tier, "ingress_mb_s_per_ecku")
+        floor = _ratio(sizing, "kafka", provider, tier, "ecku_floor")
+        ecku = max(int(floor.number), math.ceil(required_mb_s / per_unit.number))
+        units = (
+            f" Confluent sells that as eCKUs: let the cluster grow to at least {ecku}."
+        )
+    return (
+        f"{provider} runs its own brokers, so nothing of ours holds them. It has to take "
+        f"{required_mb_s:,.0f} MB/s of compressed batches in, at peak and with headroom.{units}"
+    )
+
+
 def _whole(use_case: str, what: str, raw: str) -> int:
-    """A whole-number override, refusing anything else by name."""
+    """A whole-number override above 0, refusing anything else by name."""
     try:
-        return int(float(raw))
+        value = float(raw)
     except ValueError as err:
         raise ResolveError(
             f"sizing.overrides.{use_case}.{what}: {raw!r} is not a number"
         ) from err
+    if not value.is_integer() or value < 1:
+        raise ResolveError(
+            f"sizing.overrides.{use_case}.{what}: {raw!r} is not a whole number above 0"
+        )
+    return int(value)
 
 
-def _apply_node_overrides(core: Core, overrides: dict[str, dict[str, str]]) -> None:
-    """Replace the derived per-node requirement with whatever the deployer set.
+_KEEPER_FIXED = "the chart fixes Keeper's CPU, and its volume takes gp3's free speed"
+_CONTROLLER_FIXED = "a controller's volume takes gp3's free speed"
+# Overrides nothing in a chart or in tofu can carry.
+UNDELIVERED_OVERRIDES = {
+    ("keeper", "cpu"): _KEEPER_FIXED,
+    ("keeper", "iops"): _KEEPER_FIXED,
+    ("keeper", "throughput_mibs"): _KEEPER_FIXED,
+    ("kraft-controller", "iops"): _CONTROLLER_FIXED,
+    ("kraft-controller", "throughput_mibs"): _CONTROLLER_FIXED,
+    ("msk-broker", "iops"): "MSK takes a volume's throughput and sets its IOPS itself",
+}
 
-    The shape selection runs afterwards, so an overridden cpu or memory is what
-    the instance has to meet. Nothing here skips an assertion: an override that
-    breaks a ceiling fails exactly like a derived value would.
 
-    size_core derives a Node for only four of the nine use cases
-    (kafka-broker, kraft-controller, clickhouse, keeper) -- eks-system,
-    general, ci-burst, msk-broker and toolbox never get one. A cpu/memory/
-    disk_gb/replicas override for one of those five has nothing to replace, so
-    it is refused BY NAME rather than accepted and silently dropped -- the
-    shape-level fields (instance_type, iops, throughput_mibs) still apply to
-    all nine through _apply_shape_overrides, which needs no Node.
-    kraft-controller is the one whose Node depends on the dial: a combined
-    quorum sizes no controller node, so an override on it is refused there too.
-    """
-    for use_case, fields in overrides.items():
-        node = core.nodes.get(use_case)
+def _refuse_stray_overrides(core: Core, dial: Dial) -> None:
+    """Refuse by name an override nothing acts on, as cpu is with no derived node."""
+    for use_case, fields in dial.overrides.items():
+        for what in fields:
+            reason = UNDELIVERED_OVERRIDES.get((use_case, what))
+            if reason:
+                raise ResolveError(f"sizing.overrides.{use_case}.{what}: {reason}")
         node_fields = sorted(name for name in fields if name in NODE_OVERRIDES)
-        if node is None:
-            if node_fields:
-                raise ResolveError(
-                    f"sizing.overrides.{use_case}: {', '.join(node_fields)} -- this use case has no "
-                    "derived node to override (only kafka-broker, clickhouse, keeper and, on a "
-                    "separate kafka.controller_pool, kraft-controller do); instance_type, iops and "
-                    "throughput_mibs still apply here"
-                )
-            continue
-        for what, raw in fields.items():
-            if what not in NODE_OVERRIDES:
-                continue
-            attribute = {
-                "cpu": "vcpu",
-                "memory": "ram_gib",
-                "disk_gb": "disk_gib",
-                "replicas": "count",
-            }[what]
-            derived = getattr(node, attribute)
-            applied = _whole(use_case, what, raw)
-            setattr(node, attribute, applied)
-            core.overridden.append(Override(use_case, what, str(derived), str(applied)))
+        node = core.nodes.get(use_case)
+        if node is None and node_fields:
+            raise ResolveError(
+                f"sizing.overrides.{use_case}: {', '.join(node_fields)} -- this use case has no "
+                "derived node to override (only kafka-broker, clickhouse, keeper and, on a "
+                "separate kafka.controller_pool, kraft-controller do); instance_type, iops and "
+                "throughput_mibs still apply here"
+            )
+        if use_case == "kafka-broker" and node is not None:
+            for what, sized in (("memory", node.ram_gib), ("disk_gb", node.disk_gib)):
+                if what in fields and not sized:
+                    raise ResolveError(
+                        f"sizing.overrides.kafka-broker.{what}: {dial.kafka_provider} sets that "
+                        "itself"
+                    )
 
 
 # ---------------------------------------------------------------------------
@@ -1524,6 +2234,11 @@ def _parse_name(name: str) -> tuple[str, int, str, str] | None:
     return match["family"], int(match["generation"]), modifiers, match["size"]
 
 
+def _mib_s(mb_s: object) -> float:
+    """AWS's decimal MB/s in MiB/s, to two places so no fraction reads as an account id."""
+    return round(float(str(mb_s or 0)) * BYTES_PER_MB / BYTES_PER_MIB, 2)
+
+
 def _instance_from_api(body: dict[str, object]) -> InstanceType | None:
     """Build one InstanceType from a describe-instance-types entry."""
     name = str(body.get("InstanceType", ""))
@@ -1543,21 +2258,21 @@ def _instance_from_api(body: dict[str, object]) -> InstanceType | None:
         vcpu=int(body.get("VCpuInfo", {}).get("DefaultVCpus", 0)),
         memory_gib=float(body.get("MemoryInfo", {}).get("SizeInMiB", 0)) / 1024,
         baseline_iops=int(ebs.get("BaselineIops", 0) or 0),
-        baseline_throughput_mib_s=float(ebs.get("BaselineThroughputInMBps", 0) or 0),
+        baseline_throughput_mib_s=_mib_s(ebs.get("BaselineThroughputInMBps")),
         maximum_iops=int(ebs.get("MaximumIops", 0) or 0),
-        maximum_throughput_mib_s=float(ebs.get("MaximumThroughputInMBps", 0) or 0),
+        maximum_throughput_mib_s=_mib_s(ebs.get("MaximumThroughputInMBps")),
         instance_store_gb=int(store.get("TotalSizeInGB", 0) or 0)
         if isinstance(store, dict)
         else 0,
     )
 
 
-def fetch_live(region: str, az_count: int) -> Catalogue:
+def fetch_live(region: str, az_count: int | None) -> Catalogue:
     """Read the EC2, offerings and Pricing answers straight from AWS.
 
     Args:
         region: The AWS region to read.
-        az_count: How many zones to keep, in the API's own order -- the VPC
+        az_count: How many zones to keep, None for all, in the API's own order -- the VPC
             takes `slice(data.aws_availability_zones.available.names, 0,
             var.network.az_count)` (terraform/modules/kubernetes-cluster/aws/
             vpc.tf:15), so the resolver asserts the chosen type is offered in
@@ -1576,7 +2291,7 @@ def fetch_live(region: str, az_count: int) -> Catalogue:
         ]
     )
     all_azs = tuple(str(z) for z in zones)
-    if len(all_azs) < az_count:
+    if az_count and len(all_azs) < az_count:
         raise ResolveError(
             f"{region} offers only {len(all_azs)} availability zones, fewer than the "
             f"{az_count} network.az_count asks for"
@@ -1872,6 +2587,8 @@ class Choice:
     maximum_throughput_mib_s: float
     volumes: dict[str, dict[str, object]]
     count: int
+    # vCPU and GiB of the smallest size in the family that holds the pool's pod.
+    pod_floor: tuple[int, int] | None = None
 
 
 def _focus_policies(sizing: dict[str, object], focus: str) -> tuple[str, str]:
@@ -1883,16 +2600,35 @@ def _focus_policies(sizing: dict[str, object], focus: str) -> tuple[str, str]:
     return generation, storage
 
 
-def _allocatable_memory_mib(memory_gib: float, core: Core) -> int:
+def _max_pods(take: Callable[..., float]) -> dict[int, int]:
+    """The pods a node holds, by the vCPU the count starts at."""
+    return {
+        0: int(take("floors", "node_max_pods")),
+        16: int(take("floors", "node_max_pods_from_16_vcpu")),
+        32: int(take("floors", "node_max_pods_from_32_vcpu")),
+        48: int(take("floors", "node_max_pods_from_48_vcpu")),
+        64: int(take("floors", "node_max_pods_from_64_vcpu")),
+        96: int(take("floors", "node_max_pods_from_96_vcpu")),
+    }
+
+
+def _allocatable_memory_mib(memory_gib: float, vcpu: int, core: Core) -> int:
     """The MiB a node of ``memory_gib`` leaves its pods: less the kernel's share,
     the kubelet's reserve, the hard eviction threshold and the DaemonSets."""
     capacity = math.floor(memory_gib * 1024 * (1 - core.node_memory_overhead))
     kube_reserved = (
-        KUBE_RESERVED_MEMORY_MIB_PER_POD * core.node_max_pods
+        KUBE_RESERVED_MEMORY_MIB_PER_POD
+        * max(
+            (p for least, p in core.node_max_pods.items() if vcpu >= least), default=0
+        )
         + KUBE_RESERVED_MEMORY_BASE_MIB
     )
     return (
-        capacity - kube_reserved - EVICTION_HARD_MEMORY_MIB - core.daemonset_memory_mib
+        capacity
+        - kube_reserved
+        - EVICTION_HARD_MEMORY_MIB
+        - NODE_MEMORY_MARGIN_MIB
+        - core.daemonset_memory_mib
     )
 
 
@@ -1907,6 +2643,7 @@ def select_shape(
     root_volume_demand_iops: int,
     *,
     core: Core | None = None,
+    least: tuple[int, int] = (0, 0),
 ) -> Choice:
     """Pick the concrete type for one use case, from the YAML plus the live API.
 
@@ -1958,15 +2695,19 @@ def select_shape(
     floor_vcpu = min((t.vcpu for t in floor), default=0)
     floor_memory = min((t.memory_gib for t in floor), default=0.0)
 
-    want_vcpu = max(demand.vcpu, floor_vcpu)
-    want_memory = max(float(demand.ram_gib), floor_memory)
+    want_vcpu = max(demand.vcpu, floor_vcpu, least[0])
+    want_memory = max(float(demand.ram_gib), floor_memory, float(least[1]))
 
     # The memory request equals the limit, so it schedules only where the node
     # leaves that much after the kernel, the kubelet and the DaemonSets.
     def leaves_room(t: InstanceType) -> bool:
         if core is None or not demand.ram_gib:
             return True
-        return _allocatable_memory_mib(t.memory_gib, core) >= demand.ram_gib * 1024
+        if demand.whole_cores and _pod_cpu_room_m(t.vcpu, core) < demand.vcpu * 1000:
+            return False
+        return (
+            _allocatable_memory_mib(t.memory_gib, t.vcpu, core) >= demand.ram_gib * 1024
+        )
 
     sized = [
         t
@@ -2063,7 +2804,7 @@ def select_shape(
         tight = max(passed_over, key=lambda t: (t.vcpu, t.memory_gib, t.name))
         notes.append(
             f"{use_case}: {demand.ram_gib} GiB is more than {tight.name} leaves a pod "
-            f"({_allocatable_memory_mib(tight.memory_gib, core):,} MiB after the kernel, the "
+            f"({_allocatable_memory_mib(tight.memory_gib, tight.vcpu, core):,} MiB after the kernel, the "
             f"kubelet and the DaemonSets), so it takes {chosen.name}"
         )
 
@@ -2140,6 +2881,69 @@ def _msk_ladders(
     return {generation: sorted(ladder) for generation, ladder in ladders.items()}
 
 
+def _msk_speed_limit(sizing: dict[str, object] | None, name: str) -> float:
+    """The MiB/s MSK provisions on a broker of this type, 0 where it provisions none."""
+    path = ("kafka", "msk-standard", "provisioned_throughput_max_mib_s", name)
+    if sizing is None or _at(sizing, *path) is None:
+        return 0.0
+    return _ratio(sizing, *path).number
+
+
+def _msk_fetchers(sizing: dict[str, object] | None, size: str) -> int:
+    """num.replica.fetchers for a broker size, which provisioned throughput needs raised."""
+    return int(
+        _ratio(sizing or {}, "kafka", "msk-standard", "replica_fetchers", size).number
+    )
+
+
+def _msk_volume_speed(
+    dial: Dial, demand: Node, core: Core, previous: dict[str, object] | None
+) -> int:
+    """The throughput to provision on a Standard broker's volume, 0 for MSK's default.
+
+    Raises:
+        ResolveError: The deployer's figure is one MSK, the live cluster or the
+            data rules out.
+    """
+    if dial.kafka_provider != "msk-standard":
+        if "throughput_mibs" in dial.overrides.get("msk-broker", {}):
+            raise ResolveError(
+                "sizing.overrides.msk-broker.throughput_mibs: an MSK Express broker has no "
+                "volume to set"
+            )
+        return 0
+    held = _live(previous, dial, "msk-broker", "throughput_mibs")
+    derived = _round_up_25(demand.throughput_mib_s)
+    raw = dial.overrides.get("msk-broker", {}).get("throughput_mibs")
+    speed = _hold(
+        core.notes if raw is None else [],
+        "msk-broker",
+        "throughput_mibs",
+        derived,
+        held,
+    )
+    if raw is not None:
+        where = "sizing.overrides.msk-broker.throughput_mibs"
+        speed = _whole("msk-broker", "throughput_mibs", raw)
+        _refuse_under_live("msk-broker", "throughput_mibs", speed, held)
+        least = max(MSK_DEFAULT_THROUGHPUT_MIB_S, demand.throughput_mib_s)
+        if speed < least:
+            raise ResolveError(
+                f"{where}: {speed:,} is under the {least:,} MiB/s a broker needs"
+            )
+        core.overridden.append(
+            Override("msk-broker", "throughput_mibs", str(derived), str(speed))
+        )
+    if speed <= MSK_DEFAULT_THROUGHPUT_MIB_S:
+        return 0
+    if demand.disk_gib < MSK_PROVISIONED_MIN_GIB:
+        raise ResolveError(
+            f"sizing.overrides.kafka-broker.disk_gb: MSK provisions {speed:,} MiB/s on a volume "
+            f"of {MSK_PROVISIONED_MIN_GIB} GiB or more, got {demand.disk_gib}"
+        )
+    return speed
+
+
 def select_msk_shape(
     use_case: str,
     entry: dict[str, object],
@@ -2148,6 +2952,9 @@ def select_msk_shape(
     root_volume_demand_mib_s: float,
     root_volume_demand_iops: int,
     standard: bool = False,
+    speed_mib_s: int = 0,
+    sizing: dict[str, object] | None = None,
+    least: tuple[int, int] = (0, 0),
 ) -> Choice:
     """Pick the MSK broker type, which lives in MSK's own compute-family namespace.
 
@@ -2163,7 +2970,9 @@ def select_msk_shape(
 
     `standard` picks a kafka.* Standard type instead of express.*, and gives it
     a data volume of the broker disk the core sized, which tofu reads as the
-    EBS size per broker.
+    EBS size per broker. `speed_mib_s` is that volume's provisioned throughput,
+    0 for MSK's own default, and a type sizing.yaml doesn't show carrying it is
+    passed over for a larger one.
     """
     family = str(entry.get("family", "m"))
     policy = str(entry.get("generation_policy", "pinned"))
@@ -2194,13 +3003,23 @@ def select_msk_shape(
         floor_vcpu = next(
             (vcpu for vcpu, size, _ in ladder if size == floor_size), ladder[0][0]
         )
-        want = max(demand.vcpu, floor_vcpu)
-        fit = [rung for rung in ladder if rung[0] >= want]
+        want = max(demand.vcpu, floor_vcpu, least[0])
+        fit = [
+            rung
+            for rung in ladder
+            if rung[0] >= want
+            and speed_mib_s
+            <= _msk_speed_limit(sizing, f"{family}{generation}g.{rung[1]}")
+        ]
         if fit:
             chosen = generation
             break
     else:
-        fit = ladders[chosen][-1:]
+        raise ResolveError(
+            f"{use_case}: no {wanted}* broker has {demand.vcpu} vCPU"
+            + (f" and writes {speed_mib_s:,} MiB/s" if speed_mib_s else "")
+            + " -- set sizing.overrides.kafka-broker.replicas to spread it over more brokers"
+        )
     prefix = f"{namespace}{family}{chosen}g."
     vcpu, size, price = fit[0]
     reference = catalogue.types[f"{family}{chosen}g.{size}"]
@@ -2213,6 +3032,8 @@ def select_msk_shape(
             "size_gib": demand.disk_gib,
             "source": "sizing.kafka.msk-standard.disk_formula",
         }
+        if speed_mib_s:
+            volumes["data"]["throughput_mib_s"] = speed_mib_s
     return Choice(
         use_case=use_case,
         instance_type=f"{prefix}{size}",
@@ -2237,51 +3058,96 @@ def select_msk_shape(
     )
 
 
+def _replacement_type(
+    choice: Choice, name: str, catalogue: Catalogue
+) -> tuple[InstanceType, float]:
+    """The type an override names and its price.
+
+    Raises:
+        ResolveError: The region or a zone doesn't offer it, or it's an EC2 name
+            where MSK's own is wanted.
+    """
+    where = f"sizing.overrides.{choice.use_case}.instance_type"
+    if choice.use_case == "msk-broker":
+        kind = f"{choice.instance_type.split('.', 1)[0]}."
+        # The Pricing API spells a Standard type without its kafka. prefix.
+        priced = name.removeprefix("kafka.")
+        replacement = catalogue.types.get(name.removeprefix(kind))
+        if (
+            not name.startswith(kind)
+            or replacement is None
+            or priced not in catalogue.msk_prices
+        ):
+            raise ResolveError(
+                f"{where}: {name!r} isn't an MSK type this cluster takes in "
+                f"{catalogue.region}, which are named like {choice.instance_type}"
+            )
+        return replacement, catalogue.msk_prices[priced]
+    replacement = catalogue.types.get(name)
+    if replacement is None:
+        raise ResolveError(f"{where}: {name!r} is not offered in {catalogue.region}")
+    if not catalogue.offered_everywhere(name):
+        raise ResolveError(
+            f"{where}: {name!r} is missing from at least one of {', '.join(catalogue.azs)}, "
+            "so a node pool cannot place"
+        )
+    return replacement, float(replacement.price_usd_hour or 0.0)
+
+
 def _apply_shape_overrides(
     choice: Choice,
     overrides: dict[str, dict[str, str]],
     core: Core,
     catalogue: Catalogue,
+    entry: dict[str, object] | None = None,
+    demand: Node | None = None,
 ) -> None:
     """Replace the resolved type, IOPS or throughput with the deployer's answer.
 
     An overridden instance type takes that type's real vCPU, memory, price and
     ceilings from the API, so the assertions still run against what AWS will
     actually give -- an override is a different answer, never an exemption.
+    `entry` and `demand` are what the volumes are worked out from again, because
+    a root volume and an NVMe cache both follow the type.
     """
     fields = overrides.get(choice.use_case)
     if not fields:
         return
-    for what, raw in fields.items():
+    # The type first, because the other two change a volume the type rebuilds.
+    for what in sorted(fields, key=lambda name: name != "instance_type"):
+        raw = fields[what]
         if what not in SHAPE_OVERRIDES:
             continue
         if what == "instance_type":
-            replacement = catalogue.types.get(raw)
-            if replacement is None:
-                raise ResolveError(
-                    f"sizing.overrides.{choice.use_case}.instance_type: {raw!r} is not offered in "
-                    f"{catalogue.region}"
-                )
-            if not catalogue.offered_everywhere(raw):
-                raise ResolveError(
-                    f"sizing.overrides.{choice.use_case}.instance_type: {raw!r} is missing from at "
-                    f"least one of {', '.join(catalogue.azs)}, so a node pool cannot place"
-                )
+            replacement, price = _replacement_type(choice, raw, catalogue)
             core.overridden.append(
                 Override(choice.use_case, "instance_type", choice.instance_type, raw)
             )
-            choice.instance_type = replacement.name
+            choice.instance_type = raw
             choice.fallbacks = []
             choice.vcpu = replacement.vcpu
             choice.memory_gib = replacement.memory_gib
             choice.generation = replacement.generation
-            choice.price_usd_hour = float(replacement.price_usd_hour or 0.0)
+            choice.price_usd_hour = price
             choice.physical_processor = replacement.physical_processor
-            choice.instance_store_gb = replacement.instance_store_gb
-            choice.baseline_iops = replacement.baseline_iops
-            choice.baseline_throughput_mib_s = replacement.baseline_throughput_mib_s
-            choice.maximum_iops = replacement.maximum_iops
-            choice.maximum_throughput_mib_s = replacement.maximum_throughput_mib_s
+            if choice.use_case != "msk-broker":
+                choice.instance_store_gb = replacement.instance_store_gb
+                choice.baseline_iops = replacement.baseline_iops
+                choice.baseline_throughput_mib_s = replacement.baseline_throughput_mib_s
+                choice.maximum_iops = replacement.maximum_iops
+                choice.maximum_throughput_mib_s = replacement.maximum_throughput_mib_s
+            if entry is not None and demand is not None:
+                choice.volumes = _resolve_volumes(
+                    entry,
+                    demand,
+                    replacement,
+                    core.root_volume_demand_mib_s,
+                    core.root_volume_demand_iops,
+                ) | {
+                    name: volume
+                    for name, volume in choice.volumes.items()
+                    if volume.get("type") == "msk-ebs"
+                }
             continue
         key = "iops" if what == "iops" else "throughput_mib_s"
         demand_key = "demand_iops" if what == "iops" else "demand_throughput_mib_s"
@@ -2300,6 +3166,104 @@ def _apply_shape_overrides(
             volume[demand_key] = max(
                 float(volume.get(demand_key, 0) or 0), float(applied)
             )
+
+
+def _hold_live_machine(
+    pick: Callable[..., Choice],
+    use_case: str,
+    dial: Dial,
+    previous: dict[str, object] | None,
+    notes: list[str],
+) -> Choice:
+    """The machine the data needs, or one no smaller than the live cluster's."""
+    mark = len(notes)
+    choice = pick()
+    by_hand = "instance_type" in dial.overrides.get(use_case, {})
+    if by_hand or use_case not in _LIVE_WORKLOADS:
+        return choice
+    # Only ClickHouse is given all of its node's memory.
+    held = (
+        _live(previous, dial, use_case, "machine_vcpu"),
+        _live(previous, dial, use_case, "machine_gib")
+        if use_case == "clickhouse"
+        else 0,
+    )
+    if choice.vcpu >= held[0] and choice.memory_gib >= held[1]:
+        return choice
+    del notes[mark:]
+    kept = pick(least=held)
+    notes.append(
+        f"{use_case} stays on {kept.instance_type}. The data needs {choice.instance_type}, and "
+        f"{_way_down('machine_vcpu')}."
+    )
+    return kept
+
+
+def _hold_live_shape(
+    choice: Choice, dial: Dial, core: Core, previous: dict[str, object] | None
+) -> None:
+    """Never slow a live volume, change Redpanda's, or take a smaller machine by hand.
+
+    Raises:
+        ResolveError: An override asks for less, or for any change on Redpanda.
+    """
+    if choice.use_case not in _LIVE_WORKLOADS:
+        return
+    overrides = dial.overrides.get(choice.use_case, {})
+    if "instance_type" in overrides:
+        held = _live(previous, dial, choice.use_case, "machine_vcpu")
+        _refuse_under_live(choice.use_case, "instance_type", choice.vcpu, held)
+    volume = choice.volumes.get("data", {})
+    if volume.get("type") != "gp3":
+        return
+    fixed = choice.use_case == "kafka-broker" and dial.kafka_provider == "redpanda"
+    for what, key in (("iops", "iops"), ("throughput_mibs", "throughput_mib_s")):
+        held = _live(previous, dial, choice.use_case, what)
+        wanted = int(float(str(volume.get(key) or 0)))
+        if not held or wanted == held:
+            continue
+        if fixed and what in overrides:
+            raise ResolveError(
+                f"sizing.overrides.{choice.use_case}.{what}: Redpanda's volume class can't "
+                f"change on a live cluster, which runs at {held:,}. Change the volumes by hand"
+            )
+        if what in overrides:
+            _refuse_under_live(choice.use_case, what, wanted, held)
+        if fixed:
+            core.notes.append(
+                f"Redpanda's volumes stay at {held:,} {what}, because a live claim can't change "
+                f"class. This sizing wants {wanted:,}: change each volume by hand."
+            )
+            volume["held"] = True
+            volume[key] = held
+        else:
+            volume[key] = _hold(core.notes, choice.use_case, what, wanted, held)
+
+
+def _clickhouse_memory_gib(core: Core, choice: Choice | None) -> int:
+    """What the ClickHouse pod is given: its dedicated node's memory, unless set by hand."""
+    sized = core.nodes["clickhouse"].ram_gib
+    by_hand = any(
+        o.use_case == "clickhouse" and o.what == "memory" for o in core.overridden
+    )
+    if choice is None or by_hand:
+        return sized
+    return max(
+        sized, _allocatable_memory_mib(choice.memory_gib, choice.vcpu, core) // 1024
+    )
+
+
+def _fit_clickhouse_volume(choice: Choice, core: Core) -> None:
+    """Size the object-store volume for the memory the pod really gets, unless set by hand."""
+    if not core.clickhouse_volume_ram_multiple or any(
+        o.use_case == "clickhouse" and o.what == "disk_gb" for o in core.overridden
+    ):
+        return
+    node = core.nodes["clickhouse"]
+    wanted = _clickhouse_memory_gib(core, choice) * core.clickhouse_volume_ram_multiple
+    node.disk_gib = max(node.disk_gib, math.ceil(wanted))
+    if "data" in choice.volumes:
+        choice.volumes["data"]["size_gib"] = node.disk_gib
 
 
 def _size_up_to_carry_the_volumes(
@@ -2403,6 +3367,11 @@ def _cross_check_generation(
         )
 
 
+def _round_up_25(mib_s: float) -> int:
+    """A volume speed in steps of 25, so a small change in data moves no volume."""
+    return math.ceil(mib_s / 25) * 25
+
+
 def _resolve_volumes(
     entry: dict[str, object],
     demand: Node,
@@ -2416,9 +3385,9 @@ def _resolve_volumes(
 
     `iops` / `throughput_mib_s` is what gets PROVISIONED -- the CreateVolume
     numbers a StorageClass actually sets, and the ceiling A1/A2 check the
-    volume against. It is the shape's own literal (or the deployer's own
-    override, see _apply_shape_overrides) -- a generous, fixed ceiling the
-    workload is free to leave unused, never bumped up here to chase demand.
+    volume against. It is the shape's own literal, the deployer's override
+    (_apply_shape_overrides), or the demand itself where the profile's
+    throughput_policy is `demand`.
 
     `demand_iops` / `demand_throughput_mib_s` is what the WORKLOAD actually
     asks of the volume -- what A3 sums against the instance's sustained
@@ -2471,8 +3440,20 @@ def _resolve_volumes(
             size_gib = demand.disk_gib
         else:
             size_gib = int(float(size)) if size else 0
-        iops = int(float(str(profile.get("iops", "") or 0)))
-        throughput = float(str(profile.get("throughput_mib_s", "") or 0))
+        iops = int(float(str(profile.get("iops", "") or GP3_MIN_IOPS)))
+        throughput = float(
+            str(profile.get("throughput_mib_s", "") or GP3_MIN_THROUGHPUT_MIB_S)
+        )
+        if str(profile.get("throughput_policy", "")) == "demand":
+            # Provisioned for the workload's writes up to gp3's limit, past which A7
+            # fires.
+            throughput = float(
+                min(
+                    GP3_MAX_THROUGHPUT_MIB_S,
+                    max(throughput, _round_up_25(demand.throughput_mib_s)),
+                )
+            )
+            iops = max(iops, math.ceil(throughput / GP3_MIB_S_PER_IOPS))
         out[name] = {
             "type": disk_type,
             "size_gib": size_gib,
@@ -2541,7 +3522,7 @@ def _derive_baseline_throughput(
 
 
 # ---------------------------------------------------------------------------
-# The silent-cap assertions, A1-A8
+# The findings that refuse or warn on a sizing
 # ---------------------------------------------------------------------------
 
 
@@ -2557,22 +3538,20 @@ class Finding:
 
 def _gp3_price_per_gib_month(
     shapes: dict[str, object], cloud: str, region: str
-) -> float:
-    """The gp3 USD/GiB-month for one region, from compute-shapes.yaml.
+) -> float | None:
+    """The gp3 USD/GiB-month for one region, None where compute-shapes.yaml names none.
 
-    There is no describe-price API for EBS the way there is for EC2 and MSK, so
-    this is a doc-sourced constant per region rather than a live read -- and it
-    refuses a region the file does not name rather than silently costing the
-    deployment at another region's rate.
+    AWS has no describe-price API for EBS, so the file carries a documented figure
+    per region, and another region's figure is never borrowed.
+
+    Raises:
+        ResolveError: The region's entry isn't a number.
     """
     price = _at(
         shapes, "clouds", cloud, "storage_pricing", region, "gp3_usd_per_gib_month"
     )
     if price is None:
-        raise ResolveError(
-            f"compute-shapes.yaml has no clouds.{cloud}.storage_pricing.{region} -- add "
-            f"gp3_usd_per_gib_month, source and read for {region} before resolving there"
-        )
+        return None
     try:
         return float(str(price))
     except ValueError as err:
@@ -2581,14 +3560,28 @@ def _gp3_price_per_gib_month(
         ) from err
 
 
+def _spend_check(
+    shapes: dict[str, object], dial: Dial, region: str, notes: list[str]
+) -> tuple[float, float | None]:
+    """Return the spend to warn at and the gp3 price, noting a region that has none."""
+    if not dial.spend_warn_usd_month:
+        return 0.0, None
+    price = _gp3_price_per_gib_month(shapes, dial.cloud, region)
+    if price is None:
+        notes.append(
+            f"`sizing.spend_warn_usd_month` isn't checked, as compute-shapes.yaml has no "
+            f"clouds.{dial.cloud}.storage_pricing.{region}"
+        )
+    return dial.spend_warn_usd_month, price
+
+
 def assert_caps(
     choice: Choice,
     entry: dict[str, object],
     catalogue: Catalogue,
     spend_warn_usd_month: float,
-    focus: str = "economy",
     *,
-    gp3_usd_per_gib_month: float,
+    gp3_usd_per_gib_month: float | None,
 ) -> list[Finding]:
     """Assert the volume profile against every cap the cloud will not mention.
 
@@ -2606,13 +3599,15 @@ def assert_caps(
     demand comes from -- sizing.yaml's small root-volume floor for a volume
     nothing here ever asks a workload about, the real Node figure for "data".
 
-    A4 is FATAL only at focus performance, which promises the sustained
-    maximum; below it A3 already holds the DEMAND to the instance's baseline,
-    so a burstable size is a warning that names the smallest sustained one.
+    A4 only warns, and names the smallest size that sustains its maximum: A3
+    already holds the DEMAND to the instance's baseline, whatever the focus.
     """
     findings: list[Finding] = []
     total_demand_iops = 0
     total_demand_throughput = 0.0
+    provisioned_iops = 0
+    provisioned_throughput = 0.0
+    above_minimum = False
 
     for name, volume in choice.volumes.items():
         if volume.get("type") != "gp3":
@@ -2624,8 +3619,40 @@ def assert_caps(
         demand_throughput = float(volume.get("demand_throughput_mib_s", 0) or 0)
         total_demand_iops += demand_iops
         total_demand_throughput += demand_throughput
+        provisioned_iops += iops
+        provisioned_throughput += throughput
+        above_minimum |= iops > GP3_MIN_IOPS or throughput > GP3_MIN_THROUGHPUT_MIB_S
 
-        size_ceiling = min(GP3_MAX_IOPS, GP3_IOPS_PER_GIB * size_gib)
+        if size_gib > GP3_MAX_GIB:
+            findings.append(
+                Finding(
+                    "A9",
+                    choice.use_case,
+                    f"{name}: {size_gib:,} GiB is above the {GP3_MAX_GIB:,} GiB a gp3 volume "
+                    f"holds ({GP3_SOURCE})"
+                    + (
+                        " -- set sizing.storage_model to cached-object"
+                        if choice.use_case == "clickhouse"
+                        else ""
+                    ),
+                    True,
+                )
+            )
+        for rule, given, least, unit in (
+            ("A1", iops, GP3_MIN_IOPS, "IOPS"),
+            ("A2", throughput, GP3_MIN_THROUGHPUT_MIB_S, "MiB/s"),
+        ):
+            if 0 < given < least:
+                findings.append(
+                    Finding(
+                        rule,
+                        choice.use_case,
+                        f"{name}: {given:,.0f} {unit} is under the {least:,.0f} every gp3 volume "
+                        f"has ({GP3_SOURCE}) -- CreateVolume rejects it",
+                        True,
+                    )
+                )
+        size_ceiling = max(GP3_MIN_IOPS, min(GP3_MAX_IOPS, GP3_IOPS_PER_GIB * size_gib))
         if iops > size_ceiling:
             findings.append(
                 Finding(
@@ -2663,7 +3690,7 @@ def assert_caps(
                     True,
                 )
             )
-        if demand_throughput > throughput:
+        if demand_throughput > throughput and not volume.get("held"):
             findings.append(
                 Finding(
                     "A7",
@@ -2705,18 +3732,23 @@ def assert_caps(
     is_sustained = (
         declared == "true" if declared else choice.use_case in SUSTAINED_USE_CASES
     )
-    if is_sustained and choice.maximum_iops > choice.baseline_iops > 0:
+    bursts = choice.maximum_iops > choice.baseline_iops > 0
+    over_baseline = above_minimum and (
+        provisioned_iops > choice.baseline_iops
+        or provisioned_throughput > choice.baseline_throughput_mib_s
+    )
+    if is_sustained and bursts and over_baseline:
         smallest = _smallest_sustained(catalogue, choice)
         findings.append(
             Finding(
                 "A4",
                 choice.use_case,
-                f"{choice.instance_type} bursts to {choice.maximum_iops:,} IOPS / "
-                f"{choice.maximum_throughput_mib_s:,.0f} MiB/s for 30 minutes once every 24 hours "
-                f"and sustains {choice.baseline_iops:,} / {choice.baseline_throughput_mib_s:,.0f}. "
-                f"{choice.use_case} writes continuously, so the burst is not capacity. The smallest "
+                f"the volumes have {provisioned_iops:,} IOPS / {provisioned_throughput:,.0f} MiB/s "
+                f"and {choice.instance_type} sustains {choice.baseline_iops:,} / "
+                f"{choice.baseline_throughput_mib_s:,.0f}, more only for 30 minutes a day. "
+                f"{choice.use_case} writes continuously, so the rest is never used. The smallest "
                 f"size that sustains its maximum is {smallest or 'none in this family'}",
-                focus == "performance",
+                False,
             )
         )
 
@@ -2725,19 +3757,19 @@ def assert_caps(
         for v in choice.volumes.values()
         if v.get("type") == "gp3"
     )
-    monthly = (
-        choice.price_usd_hour * HOURS_PER_MONTH + storage_gib * gp3_usd_per_gib_month
-    ) * choice.count
-    if spend_warn_usd_month and monthly > spend_warn_usd_month:
-        findings.append(
-            Finding(
-                "A5",
-                choice.use_case,
-                f"{choice.count} x {choice.instance_type} plus {storage_gib:,} GiB of gp3 each is "
-                "over the monthly on-demand spend `sizing.spend_warn_usd_month` warns at",
-                False,
+    if spend_warn_usd_month and gp3_usd_per_gib_month is not None:
+        compute = choice.price_usd_hour * HOURS_PER_MONTH
+        monthly = (compute + storage_gib * gp3_usd_per_gib_month) * choice.count
+        if monthly > spend_warn_usd_month:
+            findings.append(
+                Finding(
+                    "A5",
+                    choice.use_case,
+                    f"{choice.count} x {choice.instance_type} plus {storage_gib:,} GiB of gp3 each "
+                    "is over the monthly on-demand spend `sizing.spend_warn_usd_month` warns at",
+                    False,
+                )
             )
-        )
 
     for name, volume in choice.volumes.items():
         if volume.get("type") != "gp3":
@@ -2775,29 +3807,75 @@ def assert_caps(
     return findings
 
 
-def assert_schedulable(
-    choice: Choice, demand: Node | None, core: Core
+def assert_quorum_grows(
+    dial: Dial, core: Core, previous: dict[str, object] | None
 ) -> list[Finding]:
-    """A8: the sized memory fits what the chosen node leaves a pod.
+    """A10: Strimzi can't scale controllers, so a combined cluster keeps its broker count.
+
+    https://strimzi.io/docs/operators/0.51.0/deploying
+    """
+    broker = core.nodes.get("kafka-broker")
+    if broker is None or dial.kafka_provider != "strimzi":
+        return []
+    if dial.controller_pool == "separate":
+        return []
+    started_at = 0
+    if _same_cluster(
+        previous, dial, "cloud_token", "kafka_provider", "controller_mode"
+    ):
+        started_at = _whole_or_zero(previous, "sized", "controller_replicas")
+    grows = bool(started_at) and broker.count != started_at
+    return [
+        Finding(
+            "A10",
+            "kafka-broker",
+            (
+                f"{started_at} brokers become {broker.count}, and they also run the controllers, "
+                "which Strimzi can't add to a running cluster. "
+                if grows
+                else f"{broker.count} brokers also run the controllers, so none can be added "
+                "later. "
+            )
+            + "Set kafka.controller_pool to separate before the first deploy",
+            grows,
+        )
+    ]
+
+
+def assert_schedulable(
+    choice: Choice, demand: Node | None, core: Core, needs_cache: bool = False
+) -> list[Finding]:
+    """A8: the sized CPU, memory and NVMe cache fit the chosen node.
 
     select_shape already sizes past a node too small, so this fires on a
     deployer's instance_type override, which takes the type it names.
     """
-    if demand is None or not demand.ram_gib:
+    if demand is None:
         return []
-    room = _allocatable_memory_mib(choice.memory_gib, core)
-    if demand.ram_gib * 1024 <= room:
-        return []
-    return [
-        Finding(
-            "A8",
-            choice.use_case,
+    short: list[str] = []
+    if demand.vcpu > choice.vcpu:
+        short.append(
+            f"{demand.vcpu} vCPU is needed and {choice.instance_type} has {choice.vcpu}"
+        )
+    elif demand.whole_cores and _pod_cpu_room_m(choice.vcpu, core) < demand.vcpu * 1000:
+        short.append(
+            f"Redpanda needs {demand.vcpu} whole cores, and {choice.instance_type} leaves a pod "
+            "less than that after the kubelet and the DaemonSets"
+        )
+    room = _allocatable_memory_mib(choice.memory_gib, choice.vcpu, core)
+    # MSK sets a broker's own memory, so nothing here has a pod to fit.
+    if choice.use_case != "msk-broker" and demand.ram_gib * 1024 > room:
+        short.append(
             f"{demand.ram_gib} GiB is requested and {choice.instance_type} leaves a pod "
             f"{room:,} MiB after the kernel, the kubelet and the DaemonSets, so the pod never "
-            "schedules",
-            True,
+            "schedules"
         )
-    ]
+    if needs_cache and not choice.instance_store_gb:
+        short.append(
+            f"{choice.instance_type} has no NVMe for the object-store cache. Take one with a d "
+            "in its family, or set sizing.storage_model to local"
+        )
+    return [Finding("A8", choice.use_case, message, True) for message in short]
 
 
 def _smallest_sustained(catalogue: Catalogue, choice: Choice) -> str | None:
@@ -2816,7 +3894,7 @@ def _smallest_sustained(catalogue: Catalogue, choice: Choice) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Emitting the five artefacts
+# Emitting the artefacts
 # ---------------------------------------------------------------------------
 
 
@@ -3001,23 +4079,67 @@ def build_tfvars(
         size_gib = data.get("size_gib")
         if data.get("type") == "msk-ebs" and isinstance(size_gib, int):
             shape["data_volume"] = {"size_gib": size_gib}
+            if "throughput_mib_s" in data:
+                shape["data_volume"]["throughput_mib_s"] = data["throughput_mib_s"]
+                shape["replica_fetchers"] = data.get("replica_fetchers")
+        if use_case == "msk-broker":
+            shape["num_partitions"] = core.partitions
+            shape["broker_ingress_mb_s"] = round(
+                choice.vcpu * core.broker_mb_s_per_vcpu, 1
+            )
+            shape["max_brokers"] = _scaler_ceiling(choice.count, core.broker_quota)
         resolved_shapes[use_case] = shape
     return {"node_pools": pools, "resolved_shapes": resolved_shapes}
 
 
-def build_node_requirements(core: Core) -> dict[str, dict[str, int]]:
+def _scaler_ceiling(brokers: int, quota: int) -> int:
+    """Twice the brokers, which keeps a multiple of the zones, within the quota."""
+    return min(brokers * 2, max(quota, brokers))
+
+
+def msk_floors(broker_type: str, az_count: int, brokers: int | None) -> dict:
+    """The MSK figures a profile the resolver doesn't size takes from the floors."""
+    sizing = _load(SIZING_FILE)
+
+    def value(*path: str) -> float:
+        return _ratio(sizing, *path).number
+
+    least = _ceil_to_multiple(int(value("floors", "kafka_brokers")), az_count)
+    count = brokers or least
+    floors: dict[str, int | float] = {
+        "broker_count": least,
+        "num_partitions": _ceil_to_multiple(
+            int(value("partitions", "default_count")), count
+        ),
+    }
+    if broker_type == "standard":
+        floors["broker_storage_gib"] = CHART_DEFAULTS["kafka_broker_disk_gib"][0]
+        return floors
+    floors["max_brokers"] = _scaler_ceiling(
+        count, int(value("ceilings", "msk_brokers_per_cluster"))
+    )
+    floors["per_broker_capacity_mb_s"] = round(
+        value("floors", "kafka_broker_vcpu")
+        * value("kafka", "msk-express", "mb_s_per_vcpu"),
+        1,
+    )
+    return floors
+
+
+def build_node_requirements(core: Core, provider: str) -> dict[str, dict[str, int]]:
     """The on-prem node demand, machine-readable -- the same numbers the
     report's "On-prem node requirements" table prints, for a preflight to read
     without scraping markdown.
 
     Returns:
         `{use_case: {count, cpu, memory_gib, disk_gb}}`, one entry per node
-        class this deployment sizes. On-prem nodes are never created by this
+        class this deployment sizes, and `general` for the apps, which are
+        sized by CPU alone. On-prem nodes are never created by this
         resolver, so this is a DEMAND: something else (bootstrap.sh via
         scripts/check_node_capacity.py) refuses to converge when the
         cluster's real nodes fall short of it.
     """
-    return {
+    nodes = {
         node.use_case: {
             "count": node.count,
             "cpu": node.vcpu,
@@ -3025,7 +4147,17 @@ def build_node_requirements(core: Core) -> dict[str, dict[str, int]]:
             "disk_gb": node.disk_gib,
         }
         for node in core.nodes.values()
+        # A managed Kafka's brokers run on none of these nodes.
+        if node.use_case != "kafka-broker" or provider not in MANAGED_PROVIDERS
     }
+    replicas = CHART_DEFAULTS["app_replicas"][0]
+    nodes["general"] = {
+        "count": replicas,
+        "cpu": math.ceil(core.pool_vcpu.get("general", 0.0) / replicas),
+        "memory_gib": 0,
+        "disk_gb": 0,
+    }
+    return nodes
 
 
 def _yaml_block(tree: dict[str, object], indent: int = 0) -> list[str]:
@@ -3244,6 +4376,13 @@ def _karpenter_node_class(
     return node_class
 
 
+def _pod_floor(choice: Choice, core: Core) -> tuple[int, int] | None:
+    """The size a sized pod's pool starts at, because a smaller node sustains less volume speed."""
+    if choice.use_case not in core.nodes:
+        return None
+    return choice.vcpu, math.floor(choice.memory_gib)
+
+
 def build_pool_classes(
     choices: dict[str, Choice],
     cloud_entry: dict[str, object],
@@ -3333,6 +4472,8 @@ def build_pool_classes(
         taints = _workload_taints(use_case, "NoSchedule")
         if taints:
             pool["taints"] = taints
+        if choice.pod_floor:
+            pool["minVcpu"], pool["minMemoryGib"] = choice.pod_floor
         aws: dict[str, object] = {"families": families}
         if policy == "pinned" and pin:
             # The admitted families' own generations, as an instance_type override can sit off the pin.
@@ -3419,7 +4560,8 @@ def data_chart_values(values: dict[str, object]) -> dict[str, object]:
         values: What build_values returned.
 
     Returns:
-        The ``kafka`` and ``clickhouse`` keys, without DATA_CHART_EXCLUDED.
+        The ``kafka`` and ``clickhouse`` keys, without DATA_CHART_EXCLUDED, and
+        ``keda``, which the apps read.
     """
     out: dict[str, object] = {}
     for chart_key, excluded in DATA_CHART_EXCLUDED.items():
@@ -3427,9 +4569,37 @@ def data_chart_values(values: dict[str, object]) -> dict[str, object]:
         if not isinstance(block, dict):
             continue
         kept = {key: value for key, value in block.items() if key not in excluded}
+        if "pools" not in values and block.get("storageModel") == "cached-object":
+            # On-prem may have no bucket yet, and only the chart's own check says so.
+            kept["storageModel"] = "cached-object"
         if kept:
             out[chart_key] = kept
+    if "keda" in values:
+        out["keda"] = values["keda"]
     return out
+
+
+def _volume_attributes(choice: Choice | None) -> dict[str, object] | None:
+    """A bound data volume's VolumeAttributesClass figures, as its claim can't change class."""
+    data = choice.volumes.get("data", {}) if choice else {}
+    if data.get("type") != "gp3":
+        return None
+    return {
+        "driverName": "ebs.csi.aws.com",
+        "parameters": {
+            "iops": str(int(float(str(data.get("iops") or 3000)))),
+            "throughput": str(
+                int(
+                    float(str(data.get("throughput_mib_s") or GP3_MIN_THROUGHPUT_MIB_S))
+                )
+            ),
+        },
+    }
+
+
+def _pod_cpu(sized: int, choice: Choice | None) -> str:
+    """The CPU limit of a pod that has its node to itself: every core the node has."""
+    return str(max(sized, choice.vcpu) if choice else sized)
 
 
 def build_values(
@@ -3470,13 +4640,11 @@ def build_values(
     clickhouse = core.nodes.get("clickhouse")
     keeper = core.nodes.get("keeper")
 
-    kafka: dict[str, object] = {}
+    # The engine creates every topic, whoever runs the brokers.
+    kafka: dict[str, object] = {"topicPartitions": core.partitions}
     if broker and provider not in MSK_PROVIDERS:
         kafka["replicas"] = broker.count
         kafka["messageMaxBytes"] = core.message_chain_bytes
-        kafka["sizing"] = {"peakMbS": round(core.peak_mb_s, 1)}
-        # The apps read this one. The kafka chart derives the same count from sizing.
-        kafka["topicPartitions"] = core.partitions
         kafka["retention"] = {
             # Two SEPARATE fields, matching the chart's own
             # (assumedConsumerDowntimeH + archiverLagH) x 3600000 formula --
@@ -3495,9 +4663,15 @@ def build_values(
                 "cpu": _schedulable_cpu_request(broker.vcpu, broker_choice, core),
                 "memory": f"{broker.ram_gib}Gi",
             },
-            "limits": {"cpu": str(broker.vcpu), "memory": f"{broker.ram_gib}Gi"},
+            "limits": {
+                "cpu": _pod_cpu(broker.vcpu, broker_choice),
+                "memory": f"{broker.ram_gib}Gi",
+            },
         }
         kafka["storage"] = {"size": f"{broker.disk_gib}Gi"}
+        attributes = _volume_attributes(broker_choice)
+        if attributes:
+            kafka["storage"]["volumeAttributes"] = attributes
         kafka["broker"] = {"networkMbS": CHART_DEFAULTS["broker_network_mb_s"][0]}
         # validate.yaml refuses a KEDA ceiling below kafka.replicas outright --
         # the chart's own static default (6) is right at the floor and wrong
@@ -3509,6 +4683,21 @@ def build_values(
         autoscaling: dict[str, object] = {
             "maxBrokers": min(core.partitions, broker.count * 2)
         }
+        if core.broker_mb_s_per_vcpu:
+            # Never under the sized peak's own share, which would add a broker at the
+            # load the cluster was sized for.
+            given_vcpu = max(broker.vcpu, broker_choice.vcpu if broker_choice else 0)
+            carries = max(
+                given_vcpu * core.broker_mb_s_per_vcpu / (1 + core.headroom),
+                core.broker_share_mb_s,
+            )
+            data = broker_choice.volumes.get("data", {}) if broker_choice else {}
+            volume_mib_s = float(str(data.get("throughput_mib_s") or 0))
+            if volume_mib_s:
+                written = volume_mib_s * BYTES_PER_MIB / BYTES_PER_MB
+                volume_carries = written / core.broker_copies / (1 + core.headroom)
+                carries = min(carries, math.floor(volume_carries))
+            autoscaling["bytesInPerBrokerThresholdMBs"] = math.ceil(carries)
         if broker_scale_in is not None:
             autoscaling["scaleIn"] = {
                 "enabled": True,
@@ -3542,18 +4731,22 @@ def build_values(
     ch: dict[str, object] = {}
     if clickhouse:
         ch_choice = choices.get("clickhouse") if choices else None
+        ch_memory_gib = _clickhouse_memory_gib(core, ch_choice)
         ch["replicas"] = clickhouse.count
         ch["resources"] = {
             "requests": {
                 "cpu": _schedulable_cpu_request(clickhouse.vcpu, ch_choice, core),
-                "memory": f"{clickhouse.ram_gib}Gi",
+                "memory": f"{ch_memory_gib}Gi",
             },
             "limits": {
-                "cpu": str(clickhouse.vcpu),
-                "memory": f"{clickhouse.ram_gib}Gi",
+                "cpu": _pod_cpu(clickhouse.vcpu, ch_choice),
+                "memory": f"{ch_memory_gib}Gi",
             },
         }
         ch["storage"] = {"size": f"{clickhouse.disk_gib}Gi"}
+        ch_attributes = _volume_attributes(ch_choice)
+        if ch_attributes:
+            ch["storage"]["volumeAttributes"] = ch_attributes
         # The same ratio the RAM above was sized with, so the server's own limit
         # and the container's cannot drift apart.
         ch["serverProfile"] = {
@@ -3619,6 +4812,8 @@ def build_values(
         out["kafka"] = kafka
     if ch:
         out["clickhouse"] = ch
+    # One consumer a partition, so an app gains nothing past this.
+    out["keda"] = {"maxReplicaCount": core.partitions}
     if choices and cloud_entry is not None:
         classes = build_pool_classes(choices, cloud_entry, core.pool_vcpu, disruption)
         if classes:
@@ -3677,10 +4872,12 @@ def build_resolved(
         "kafka_provider": dial.kafka_provider,
         "storage_model": dial.storage_model,
         "controller_mode": dial.controller_pool,
+        "clickhouse_mode": "external" if dial.clickhouse_external else "in_cluster",
     }
     if catalogue is not None:
         locked["az_count"] = len(catalogue.azs)
     doc: dict[str, object] = {
+        "name": dial.name,
         "tier": core.tier,
         "focus": core.focus,
         "cloud": dial.cloud,
@@ -3692,6 +4889,36 @@ def build_resolved(
     if choices:
         doc["compute_bucket"] = compute_bucket(choices)
     doc["locked"] = locked
+    # Floors for the next resolve, because a running cluster can't give these back.
+    sized: dict[str, object] = {}
+    for use_case, node in core.nodes.items():
+        choice = (choices or {}).get(use_case)
+        if use_case == "kafka-broker":
+            choice = (choices or {}).get("msk-broker", choice)
+        data = choice.volumes.get("data", {}) if choice else {}
+        figures = {
+            "replicas": node.count,
+            "disk_gb": node.disk_gib,
+            "cpu": node.vcpu,
+            "memory": node.ram_gib,
+            "pod_memory": _clickhouse_memory_gib(core, choice)
+            if use_case == "clickhouse"
+            else 0,
+            "iops": data.get("iops"),
+            "throughput_mibs": data.get("throughput_mib_s"),
+            "machine_vcpu": choice.vcpu if choice else 0,
+            "machine_gib": choice.memory_gib if choice else 0,
+        }
+        for what, value in figures.items():
+            if value:
+                name = f"{_LIVE_WORKLOADS[use_case]}_{_LIVE_FIGURES[what]}"
+                sized[name] = int(float(str(value)))
+    broker = core.nodes.get("kafka-broker")
+    combined = dial.controller_pool != "separate"
+    if broker is not None and dial.kafka_provider == "strimzi" and combined:
+        # The quorum runs on the brokers.
+        sized["controller_replicas"] = broker.count
+    doc["sized"] = sized
     return doc
 
 
@@ -3725,6 +4952,9 @@ def find_locked_changes(
     changes: list[LockedChange] = []
     for name, reason in locked.items():
         if name not in previous_locked or name not in resolved_locked:
+            continue
+        if name == "partition_count":
+            # Growth is allowed, and size_core never goes under the previous count.
             continue
         old_value = str(previous_locked[name])
         new_value = str(resolved_locked[name])
@@ -3816,19 +5046,22 @@ def build_report(
         lines += [
             f"- Estimate: **{core.ingest_gb_per_day:,.0f} GB/day** (`sizing.ingest_gb_per_day`), "
             f"which is {core.avg_mb_s:,.1f} MB/s on average.",
-            f"- Peak factor **{core.peak_factor:g}x** -- log volume is diurnal, so ingest is sized "
-            f"for {core.peak_mb_s:,.1f} MB/s and storage from the daily volume.",
+            f"- Peak factor **{core.peak_factor:g}x** -- log volume is diurnal, so the "
+            f"brokers are sized for {core.peak_mb_s:,.1f} MB/s, and ClickHouse and storage for the average.",
             f"- Focus **{core.focus}**: {core.headroom:.0%} headroom over the sized peak, so the "
-            f"brokers are built for {core.required_mb_s:,.1f} MB/s.",
+            f"brokers are built for {core.required_mb_s:,.1f} MB/s of compressed batches.",
         ]
     else:
         lines += [
             "- **No estimate.** The tyre-kick floor applies: the smallest shape that runs the "
             "canonical profile without an OOM.",
-            f"- It carries about **{core.carried_mb_s:,.1f} MB/s** "
-            f"({core.carried_mb_s * SECONDS_PER_DAY * BYTES_PER_MB / BYTES_PER_GB:,.0f} GB/day). "
-            "That is REPORTED, not targeted -- it is what the floor happens to do.",
         ]
+        if core.carried_mb_s:
+            lines.append(
+                f"- It carries about **{core.carried_mb_s:,.1f} MB/s** "
+                f"({core.carried_mb_s * SECONDS_PER_DAY * BYTES_PER_MB / BYTES_PER_GB:,.0f} GB/day). "
+                "That is REPORTED, not targeted -- it is what the floor happens to do."
+            )
     lines += [
         "",
         "The estimate sizes INGEST. It cannot size query capacity: hunts and engine queries are "
@@ -3887,12 +5120,13 @@ def build_report(
         "## Partitions and retention",
         "",
         f"- Partitions: **{core.partitions}**, a multiple of the broker count so 3, 6 and 12 "
-        "brokers all divide it evenly. Increase-only: a keyed topic cannot be repartitioned.",
+        "brokers all divide it evenly. It only ever grows.",
         f"- Retention: **{core.retention_hours:g} hours** "
         f"(`log.retention.ms = {core.retention_ms:,}`), from how long a consumer may be down plus "
         "dfe-archiver's lag. Kafka is the buffer; the archive is object storage.",
     ]
-    if core.retention_bytes:
+    # The managed-Kafka modules set time retention alone.
+    if core.retention_bytes and dial.kafka_provider not in MANAGED_PROVIDERS:
         lines.append(
             f"- `log.retention.bytes = {core.retention_bytes:,}` per partition, so time retention "
             "cannot overrun the PVC."
@@ -3910,11 +5144,23 @@ def build_report(
         f"- The generator is capped at **{float(cap.value):,.0f} GB/day**. Above it the resolver "
         "REFUSES and prints the professional-services message; it never extrapolates."
     )
-    provider_ceiling = _at(sizing, "ceilings", dial.kafka_provider)
-    if isinstance(provider_ceiling, dict):
+    if dial.kafka_tier:
+        service = f"{dial.kafka_provider.removesuffix('-cloud')}-{dial.kafka_tier}"
+        limits = [
+            ratio
+            for ratio in core.used
+            if ratio.path.startswith(f"kafka.{dial.kafka_provider}.")
+        ]
+        ceiling = _service_ceiling(sizing, dial.kafka_provider, dial.kafka_tier)
         lines.append(
-            f"- `{dial.kafka_provider}` is documented to {float(provider_ceiling['value']):,.0f} "
-            f"GB/day ({provider_ceiling.get('source')})."
+            f"- `{service}` takes {ceiling:,.0f} MB/s of compressed batches in "
+            f"({limits[0].source})."
+        )
+    if "clickhouse" in core.nodes:
+        shard = _ratio(sizing, "ceilings", "clickhouse_shard_vcpu")
+        lines.append(
+            f"- ClickHouse is one shard, so its largest machine ({shard.number:,.0f} vCPU) is the "
+            "top. ClickHouse Cloud goes past it."
         )
     lines.append(f"- {_at(sizing, 'ceilings', 'professional_services_message')}")
 
@@ -3936,10 +5182,12 @@ def build_report(
             "| Node class | How many | vCPU each | RAM GiB each | Disk GiB each |",
             "|---|---|---|---|---|",
         ]
-        for node in core.nodes.values():
+        for use_case, node in build_node_requirements(
+            core, dial.kafka_provider
+        ).items():
             lines.append(
-                f"| {node.use_case} | {node.count} | {node.vcpu} | {node.ram_gib or '--'} | "
-                f"{node.disk_gib or '--'} |"
+                f"| {use_case} | {node['count']} | {node['cpu']} | "
+                f"{node['memory_gib'] or '--'} | {node['disk_gb'] or '--'} |"
             )
         lines += [
             "",
@@ -4060,18 +5308,520 @@ def _resolve_standalone(
     return resolved
 
 
+def _data_charts(out: Path, tier: str, values: dict[str, object]) -> tuple[Path, str]:
+    """Return the path and text of the sizing layer2-data reads under infra/."""
+    lines = [
+        "## Written by scripts/resolve_sizing.py -- do not edit by hand.",
+        "## layer2-data reads this under the deploy repo's infra/ overlays, which win over it.",
+        "",
+        *_yaml_block(values),
+    ]
+    path = out / "sizing" / f"{tier}.data-charts.values.yaml"
+    return path, "\n".join(lines) + "\n"
+
+
+def resolves(tier: str, cloud: str) -> bool:
+    """Return True when `resolve` has an answer for this tier on this cloud."""
+    if tier == SCALE_TIER:
+        return True
+    status = _scalar(_load(SHAPES_FILE), "clouds", cloud, "status")
+    return tier in FIXED_TIERS and status == "populated"
+
+
+def _runs_broker(dial: Dial) -> bool:
+    """Return True when a fixed tier puts a broker pod on the general machine."""
+    return dial.tier != "slim" and dial.kafka_provider in ("strimzi", "redpanda")
+
+
+def _refuse_fixed(dial: Dial) -> None:
+    """Refuse a dial the tier's charts or the AWS root can't build.
+
+    Raises:
+        ResolveError: The field, and what to set instead.
+    """
+    name = TIER_NAMES[dial.tier]
+    if dial.storage_model == "local":
+        raise ResolveError(
+            f"sizing.storage_model local: {name} keeps ClickHouse's data in object storage on "
+            f"{dial.cloud}. Set it to auto, or take {TIER_NAMES[SCALE_TIER]} "
+            f"(profile: {SCALE_TIER})"
+        )
+    if dial.tier == "slim" and dial.kafka_provider in MSK_PROVIDERS:
+        raise ResolveError(
+            f"kafka.provider msk: {name} runs no Kafka. Set it to strimzi, which builds nothing "
+            f"here, or take {TIER_NAMES['single']} (profile: single)"
+        )
+    if not dial.node_pools:
+        raise ResolveError(
+            "node_pools is empty, and the cluster starts on a managed pool. Copy "
+            "node_pools.system from deployment.example.yaml"
+        )
+
+
+def _fixed_requests(sizing: dict[str, object], dial: Dial) -> tuple[int, int]:
+    """Return the CPU in millicores and memory in MiB a fixed tier's pods request."""
+    floors = ("floors", "fixed_tiers", dial.tier)
+    cpu_m = _ratio(sizing, *floors, "pods_cpu_millicores").number
+    memory_mib = _ratio(sizing, *floors, "pods_memory_mib").number
+    if dial.clickhouse_external:
+        cpu_m -= CHART_DEFAULTS["clickhouse_request_cpu_m"][0]
+        memory_mib -= CHART_DEFAULTS["clickhouse_request_memory_mib"][0]
+    if _runs_broker(dial):
+        cpu_m += _ratio(sizing, *floors, "broker_cpu_millicores").number
+        memory_mib += _ratio(sizing, *floors, "broker_memory_mib").number
+    return int(cpu_m), int(memory_mib)
+
+
+def _pod_cpu_room_m(vcpu: int, core: Core) -> int:
+    """Return the millicores a node leaves for pods after the kubelet and DaemonSets."""
+    return vcpu * 1000 - _kube_reserved_cpu_m(vcpu) - core.daemonset_cpu_m
+
+
+def _fixed_core(sizing: dict[str, object], dial: Dial) -> Core:
+    """Build a fixed tier's requirement: one general node for its pods, and any MSK broker."""
+
+    def take(*path: str) -> float:
+        return _ratio(sizing, *path).number
+
+    gb_per_day = dial.ingest_gb_per_day or 0.0
+    avg_mb_s = gb_per_day * BYTES_PER_GB / SECONDS_PER_DAY / BYTES_PER_MB
+    peak_factor = dial.peak_factor or take("event", "peak_factor")
+    headroom = take("focus", dial.focus, "headroom")
+    downtime_hours = take("retention", "assumed_consumer_downtime_hours")
+    lag_hours = dial.archiver_lag_hours or 0.0
+    if dial.managed_retention_hours is not None:
+        downtime_hours, lag_hours = dial.managed_retention_hours, 0.0
+    core = Core(
+        tier=dial.tier,
+        focus=dial.focus,
+        retention_hours=downtime_hours + lag_hours,
+        consumer_downtime_hours=downtime_hours,
+        archiver_lag_hours=lag_hours,
+        headroom=headroom,
+        estimated=dial.ingest_gb_per_day is not None,
+        ingest_gb_per_day=gb_per_day,
+        avg_mb_s=avg_mb_s,
+        peak_mb_s=avg_mb_s * peak_factor,
+        peak_factor=peak_factor,
+        required_mb_s=avg_mb_s * peak_factor * (1 + headroom),
+        carried_mb_s=0.0,
+        daemonset_cpu_m=int(take("floors", "daemonset_cpu_millicores")),
+        daemonset_memory_mib=int(take("floors", "daemonset_memory_mib")),
+        node_memory_overhead=take("floors", "node_memory_overhead_fraction"),
+        node_max_pods=_max_pods(take),
+        root_volume_demand_mib_s=take("floors", "root_volume_demand_mib_s"),
+        root_volume_demand_iops=int(take("floors", "root_volume_demand_iops")),
+    )
+    cpu_m, memory_mib = _fixed_requests(sizing, dial)
+    vcpu = next(n for n in itertools.count(1) if _pod_cpu_room_m(n, core) >= cpu_m)
+    core.nodes["general"] = Node(
+        "general", 1, vcpu, math.ceil(memory_mib / 1024), 0, 0, 0, "one of everything"
+    )
+    if dial.kafka_provider in MSK_PROVIDERS:
+        least = _ceil_to_multiple(int(take("floors", "kafka_brokers")), dial.az_count)
+        core.nodes["kafka-broker"] = Node(
+            "kafka-broker",
+            _whole_or_zero(_load(dial.path), "kafka", "msk", "broker_count") or least,
+            int(take("floors", "kafka_broker_vcpu")),
+            int(take("floors", "kafka_broker_ram_gib")),
+            0,
+            0,
+            0,
+            "MSK's floor, with a broker in each zone",
+        )
+    return core
+
+
+def _hand_set_disk(dial: Dial) -> tuple[str, int | None]:
+    """Return the field that sets a fixed tier's broker volume, and its GiB if set."""
+    if dial.kafka_provider in MSK_PROVIDERS:
+        path = ("kafka", "msk", "broker_storage_gib")
+        gib = _dial_number(_load(dial.path), *path, above_zero=True, whole=True)
+        return ".".join(path), None if gib is None else int(gib)
+    raw = dial.overrides.get("kafka-broker", {}).get("disk_gb")
+    field = "sizing.overrides.kafka-broker.disk_gb"
+    return field, None if raw is None else _whole("kafka-broker", "disk_gb", raw)
+
+
+def _fixed_rates(
+    sizing: dict[str, object], dial: Dial, core: Core, vcpus: dict[str, int]
+) -> tuple[dict[str, float], int]:
+    """Return the average MB/s each part of a fixed tier carries, and each broker's GiB.
+
+    ClickHouse and an in-cluster broker are each rated on the CPU the general
+    machine has left after every request, up to the pod's limit, an MSK broker on
+    its own machines, and a bought Kafka by its tier's limit. The broker's volume
+    holds ClickHouse's rate for the whole retention, or the estimate's where
+    ClickHouse is external, unless the dial sets it, and is 0 where there is none
+    to size. `vcpus` is by use case.
+    """
+    room_m = _pod_cpu_room_m(vcpus["general"], core) - _fixed_requests(sizing, dial)[0]
+    spare = max(room_m, 0) / 1000
+    carried: dict[str, float] = {}
+    growth = _ratio(sizing, "event", "enrichment_growth_factor").number
+    share = dial.transformed_share or 0.0
+    if not dial.clickhouse_external:
+        vcpu = min(spare, CHART_DEFAULTS["clickhouse_cpu_limit"][0])
+        vcpu_per_mb_s = _clickhouse_vcpu_per_mb_s(
+            lambda *path: _ratio(sizing, *path).number, core.focus, core.headroom, 1
+        )
+        # It stores an event once, enriched where a transform rewrote it.
+        carried["ClickHouse"] = vcpu / vcpu_per_mb_s / (1 + share * (growth - 1))
+    broker = core.nodes.get("kafka-broker")
+    copies = 1 + share * growth
+    wire_share = copies / _ratio(sizing, "event", "kafka_wire_compression").number
+    peak = core.peak_factor * (1 + core.headroom)
+    if not broker and not _runs_broker(dial):
+        if dial.tier == "single" and dial.kafka_provider.endswith("-cloud"):
+            ceiling = _service_ceiling(sizing, dial.kafka_provider, dial.kafka_tier)
+            carried[dial.kafka_provider] = ceiling / peak / wire_share
+        return carried, 0
+
+    def rate(name: str) -> float:
+        return _ratio(sizing, "kafka", dial.kafka_provider, name).number
+
+    if broker:
+        vcpu = broker.count * vcpus.get("msk-broker", broker.vcpu)
+    else:
+        vcpu = min(spare, CHART_DEFAULTS[f"{dial.kafka_provider}_cpu_limit"][0])
+    carried["the broker"] = vcpu * rate("mb_s_per_vcpu") / peak / wire_share
+    if dial.kafka_provider == "msk-express":
+        return carried, 0
+    brokers = broker.count if broker else 1
+    log = BrokerLog(
+        core.retention_hours,
+        wire_share,
+        # One in-cluster broker keeps one copy.
+        rate("replication_disk_factor") if broker else 1,
+        rate("disk_headroom"),
+    )
+    disk_gib = _hand_set_disk(dial)[1]
+    if disk_gib is None:
+        held = carried.get("ClickHouse", min(core.avg_mb_s, carried["the broker"]))
+        disk_gib = max(
+            CHART_DEFAULTS["kafka_broker_disk_gib"][0],
+            math.ceil(log.held_gib(held) / brokers),
+        )
+        if broker:
+            disk_gib = min(disk_gib, int(rate("volume_max_gib")))
+    carried[VOLUME_BOUND] = log.carried_mb_s(brokers * disk_gib)
+    return carried, disk_gib
+
+
+def _slowest(tier: str, rates: dict[str, float]) -> tuple[str, float, str]:
+    """Return the part that sets a fixed tier's rate, its GB a day, and the sentence."""
+    name = TIER_NAMES[tier]
+    if not rates:
+        return "", math.inf, f"{name} carries what your external ClickHouse takes"
+    slowest = min(rates, key=lambda part: rates[part])
+    gb_per_day = rates[slowest] * SECONDS_PER_DAY * BYTES_PER_MB / BYTES_PER_GB
+    return (
+        slowest,
+        gb_per_day,
+        f"{name} carries about {gb_per_day:,.0f} GB/day, set by {slowest}",
+    )
+
+
+def fixed_tier_rate(dial_path: Path) -> str | None:
+    """Return the sentence a fixed tier's report will state its rate in, before a resolve.
+
+    None for Large, for a cloud with no shapes, and where the dial names the machine.
+
+    Raises:
+        ResolveError: The resolve would refuse the dial.
+    """
+    dial = read_dial(dial_path)
+    if dial.tier not in FIXED_TIERS or not resolves(dial.tier, dial.cloud):
+        return None
+    _refuse_fixed(dial)
+    if {"general", "msk-broker"} & set(dial.overrides):
+        return None
+    sizing = _load(SIZING_FILE)
+    core = _fixed_core(sizing, dial)
+    # A general-purpose machine's vCPU is a power of two.
+    vcpu = 2 ** math.ceil(math.log2(core.nodes["general"].vcpu))
+    return _slowest(dial.tier, _fixed_rates(sizing, dial, core, {"general": vcpu})[0])[
+        2
+    ]
+
+
+def _above_the_rate(
+    sizing: dict[str, object], dial: Dial, raise_field: str | None
+) -> str:
+    """Return what to take where the estimate is above a fixed tier's rate."""
+    gb_per_day = dial.ingest_gb_per_day or 0.0
+    if gb_per_day > _ratio(sizing, "ceilings", "generator_cap").number:
+        return str(_scalar(sizing, "ceilings", "professional_services_message"))
+    larger = FIXED_TIERS[dial.tier]
+    advice = f"Take {TIER_NAMES[larger]} (profile: {larger})"
+    shard = _ratio(sizing, "ceilings", "clickhouse_in_cluster_gb_per_day").number
+    if gb_per_day > shard and not dial.clickhouse_external:
+        advice += " with ClickHouse Cloud (clickhouse.mode: external)"
+    return advice + (f", or raise {raise_field}" if raise_field else "")
+
+
+def _with_broker_volume(
+    sizing: dict[str, object], dial: Dial, general: Choice, disk_gib: int
+) -> tuple[Choice, list[Finding]]:
+    """Return the general machine with its broker's claim, and A9 for an MSK volume."""
+    if disk_gib and _runs_broker(dial):
+        claim = {
+            "type": "gp3",
+            "size_gib": disk_gib,
+            "iops": GP3_MIN_IOPS,
+            "throughput_mib_s": GP3_MIN_THROUGHPUT_MIB_S,
+        }
+        return replace(general, volumes=general.volumes | {"kafka-broker": claim}), []
+    if disk_gib:
+        max_gib = _ratio(sizing, "kafka", dial.kafka_provider, "volume_max_gib").number
+        if disk_gib > max_gib:
+            way_out = "kafka.msk.broker_count is what adds more"
+            return general, [_msk_volume_finding(disk_gib, max_gib, way_out)]
+    return general, []
+
+
+def _fixed_pools(
+    sizing: dict[str, object],
+    general: Choice,
+    cloud_entry: dict[str, object],
+    disruption: Disruption,
+) -> dict[str, object]:
+    """Build a fixed tier's one Karpenter pool, disrupted the way a stateful pool is."""
+    machines = _ratio(sizing, "floors", "fixed_tiers", "pool_limit_machines").number
+    classes = build_pool_classes({"general": general}, cloud_entry, None, disruption)
+    # The pool holds the only ClickHouse and broker, so it follows their pools' rule.
+    classes["general"] = {
+        **dict(classes["general"]),  # type: ignore[call-overload]
+        "consolidation": dict(_STATEFUL_CONSOLIDATION),
+        "budgets": _disruption_budgets("clickhouse", disruption),
+        "expireAfter": "Never",
+        "limits": {
+            "cpu": str(int(general.vcpu * machines)),
+            "memory": f"{round(general.memory_gib * machines)}Gi",
+        },
+    }
+    return {"renderer": POOL_RENDERER, "classes": classes}
+
+
+def _fixed_report(
+    dial: Dial,
+    machines: dict[str, Choice],
+    requests: tuple[int, int],
+    carried: str,
+    lines: list[str],
+) -> str:
+    """Build a fixed tier's report: its machines, its pods' requests and its rate."""
+    rows = [
+        f"| {name} | {c.instance_type} | {c.vcpu} | {c.memory_gib:g} |"
+        for name, c in machines.items()
+    ]
+    return "\n".join(
+        [
+            f"# {TIER_NAMES[dial.tier]} ({dial.tier}) on {dial.cloud}",
+            "",
+            "| Machine | Type | vCPU | GiB |",
+            "|---|---|---|---|",
+            *rows,
+            "",
+            f"- The general machine's pods request {requests[0]:,}m CPU and {requests[1]:,} MiB.",
+            f"- {carried}.",
+            *(f"- {line}" for line in lines),
+            "",
+        ]
+    )
+
+
+def _run_fixed(
+    args: argparse.Namespace,
+    sizing: dict[str, object],
+    shapes: dict[str, object],
+    dial: Dial,
+) -> int:
+    """Resolve slim or single: fixed pools through scale's own selection and writer."""
+    cloud_entry = _at(shapes, "clouds", dial.cloud)
+    if not isinstance(cloud_entry, dict) or cloud_entry.get("status") != "populated":
+        raise ResolveError(TIER_REFUSAL.format(tier=dial.tier))
+    _refuse_fixed(dial)
+    for use_case, fields in dial.overrides.items():
+        own_disk = use_case == "kafka-broker" and _runs_broker(dial)
+        taken = "disk_gb" if own_disk else "instance_type"
+        for name in set(fields) - {taken}:
+            raise ResolveError(
+                f"sizing.overrides.{use_case}.{name}: {dial.tier} takes {taken} alone"
+            )
+    region = args.region or dial.region or "us-west-2"
+    if args.live:
+        catalogue = fetch_live(region, dial.az_count)
+    elif args.fixtures:
+        catalogue = fetch_fixtures(args.fixtures, region, dial.az_count)
+    else:
+        raise ResolveError(
+            f"{dial.cloud} is a populated cloud, so the resolve needs an API: pass --live or "
+            f"--fixtures <dir>"
+        )
+    core = _fixed_core(sizing, dial)
+    spend_warn, gp3_price = _spend_check(shapes, dial, catalogue.region, core.notes)
+    generation, _storage = _focus_policies(sizing, core.focus)
+    root_demand = (core.root_volume_demand_mib_s, core.root_volume_demand_iops)
+    choices: dict[str, Choice] = {}
+    findings: list[Finding] = []
+    wanted = ["eks-system", "general"]
+    if dial.kafka_provider in MSK_PROVIDERS:
+        wanted.append("msk-broker")
+    for use_case in wanted:
+        entry = _at(cloud_entry, "use_cases", use_case)
+        if not isinstance(entry, dict):
+            raise ResolveError(f"{dial.cloud} has no {use_case} shape entry")
+        node = core.nodes.get(BROKER_DEMAND.get(use_case, use_case))
+        # The dial's own managed groups, which run the system machines.
+        groups = [p for p in dial.node_pools.values() if p["shape_ref"] == use_case]
+        count = sum(int(str(group["desired_size"])) for group in groups) or 1
+        demand = node or Node(use_case, count, 0, 0, 0, 0, 0, "cluster overhead")
+        if use_case == "msk-broker":
+            choice = select_msk_shape(
+                use_case,
+                entry,
+                demand,
+                catalogue,
+                *root_demand,
+                standard=dial.kafka_provider == "msk-standard",
+                sizing=sizing,
+            )
+        else:
+            choice = select_shape(
+                use_case,
+                entry,
+                demand,
+                catalogue,
+                generation,
+                core.notes,
+                *root_demand,
+                core=core,
+            )
+        _apply_shape_overrides(choice, dial.overrides, core, catalogue, entry, demand)
+        choice.pod_floor = _pod_floor(choice, core)
+        choices[use_case] = choice
+        findings += assert_schedulable(choice, node, core)
+    standalone = _resolve_standalone(
+        cloud_entry, dial, core, catalogue, generation, core.notes
+    )
+    machines = {**choices, **standalone}
+    sized = {*machines, "kafka-broker"} if _runs_broker(dial) else set(machines)
+    for use_case in set(dial.overrides) - sized:
+        raise ResolveError(
+            f"sizing.overrides.{use_case}: {dial.tier} builds no {use_case} machine"
+        )
+
+    vcpus = {use_case: choice.vcpu for use_case, choice in choices.items()}
+    rates, disk_gib = _fixed_rates(sizing, dial, core, vcpus)
+    if disk_gib and dial.clickhouse_external and not core.estimated:
+        core.notes.append(
+            "With an external ClickHouse the broker's volume follows "
+            "`sizing.ingest_gb_per_day`, which is blank"
+        )
+    general, over = _with_broker_volume(sizing, dial, choices["general"], disk_gib)
+    findings += over
+    for use_case, choice in (choices | {"general": general}).items():
+        findings += assert_caps(
+            choice,
+            _at(cloud_entry, "use_cases", use_case),
+            catalogue,
+            spend_warn,
+            gp3_usd_per_gib_month=gp3_price,
+        )
+    slowest, carried_gb, carried = _slowest(dial.tier, rates)
+    if core.ingest_gb_per_day > carried_gb:
+        field, set_gib = _hand_set_disk(dial)
+        grows = slowest == VOLUME_BOUND and set_gib is not None
+        findings.append(
+            Finding(
+                "RATE",
+                dial.tier,
+                f"{carried}, and the estimate is {core.ingest_gb_per_day:,.0f}. "
+                + _above_the_rate(sizing, dial, field if grows else None),
+                False,
+            )
+        )
+
+    out = args.out
+    artefacts: dict[Path, str] = {}
+    fatal = any(f.fatal for f in findings)
+    if not fatal:
+        tfvars = build_tfvars(core, choices, dial, standalone, cloud_entry)
+        shaped = tfvars["resolved_shapes"]
+        if isinstance(shaped, dict) and "msk-broker" in shaped:
+            # The dial, filled by msk_floors, carries the count and partitions.
+            shaped["msk-broker"] = _resolved_shape(choices["msk-broker"])
+            if disk_gib:
+                shaped["msk-broker"]["data_volume"] = {"size_gib": disk_gib}
+        answer = out / "shapes" / "resolved" / f"{dial.cloud}-{catalogue.region}.json"
+        merged = merge_resolved(answer, machines, catalogue, dial.cloud)
+        artefacts[answer] = json.dumps(merged, indent=2) + "\n"
+        artefacts[out / "sizing.auto.tfvars.json"] = json.dumps(tfvars, indent=2) + "\n"
+        pools = _fixed_pools(sizing, choices["general"], cloud_entry, dial.disruption)
+        artefacts[out / "sizing" / f"{dial.tier}.pools.json"] = (
+            json.dumps(pools, sort_keys=True, separators=(",", ":")) + "\n"
+        )
+        if _runs_broker(dial):
+            kafka = {
+                "storage": {"size": f"{disk_gib}Gi"},
+                "retention": {
+                    "assumedConsumerDowntimeH": int(core.consumer_downtime_hours),
+                    "archiverLagH": int(core.archiver_lag_hours),
+                },
+            }
+            path, text = _data_charts(out, dial.tier, {"kafka": kafka})
+            artefacts[path] = text
+    volume = f"Each broker's volume is {disk_gib:,} GiB and keeps {core.retention_hours:g} hours."
+    artefacts[out / "sizing" / f"{dial.tier}.report.md"] = _fixed_report(
+        dial,
+        machines,
+        _fixed_requests(sizing, dial),
+        carried,
+        [
+            *([volume] if disk_gib else []),
+            *(f"{f.rule} {f.use_case}: {f.message}" for f in findings),
+            *core.notes,
+        ],
+    )
+    for path, body in artefacts.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        print(f"resolve_sizing: wrote {path}", file=sys.stderr)
+    for finding in findings:
+        print(
+            f"resolve_sizing: {finding.rule} {finding.use_case}: {finding.message}",
+            file=sys.stderr,
+        )
+    return 1 if fatal else 0
+
+
 # ---------------------------------------------------------------------------
 # The two subcommands
 # ---------------------------------------------------------------------------
 
 
 def run_resolve(args: argparse.Namespace) -> int:
-    """Resolve one dial into the five artefacts, or refuse an unmigrated locked change."""
+    """Resolve one dial into the artefacts, or refuse an unmigrated locked change."""
     sizing = _load(args.sizing)
     shapes = _load(args.shapes)
     dial = read_dial(args.dial, cloud=args.cloud, target=args.target)
+    if dial.tier in FIXED_TIERS:
+        return _run_fixed(args, sizing, shapes, dial)
 
-    core = size_core(sizing, dial)
+    previous_doc = _load(args.previous) if args.previous is not None else None
+    if previous_doc is not None and "sized" not in previous_doc:
+        raise ResolveError(
+            f"{args.previous} has no sized section, so it can't say what the running cluster "
+            "has. Resolve without --previous to write a file that does"
+        )
+    live_name = _scalar(previous_doc, "name")
+    if live_name not in (None, dial.name):
+        raise ResolveError(
+            f"{args.previous} sizes deployment {live_name!r}, and this dial is for {dial.name!r}"
+        )
+    floors = _lift_floors(previous_doc, dial) if args.migrate else previous_doc
+    core = size_core(sizing, dial, floors)
 
     cloud_entry = _at(shapes, "clouds", dial.cloud)
     if not isinstance(cloud_entry, dict):
@@ -4081,7 +5831,7 @@ def run_resolve(args: argparse.Namespace) -> int:
     catalogue: Catalogue | None = None
     choices: dict[str, Choice] = {}
     standalone: dict[str, Choice] = {}
-    findings: list[Finding] = []
+    findings = [*core.findings, *assert_quorum_grows(dial, core, previous_doc)]
     notes: list[str] = []
 
     if populated:
@@ -4098,7 +5848,7 @@ def run_resolve(args: argparse.Namespace) -> int:
                 f"{dial.cloud} is a populated cloud, so the resolve needs an API: pass --live or "
                 f"--fixtures <dir>"
             )
-        gp3_price = _gp3_price_per_gib_month(shapes, dial.cloud, catalogue.region)
+        spend_warn, gp3_price = _spend_check(shapes, dial, catalogue.region, notes)
         focus_generation, _storage_profile = _focus_policies(sizing, core.focus)
         wanted = list(CORE_USE_CASES)
         if dial.kafka_provider in MSK_PROVIDERS:
@@ -4117,6 +5867,8 @@ def run_resolve(args: argparse.Namespace) -> int:
             # A combined quorum runs on the brokers, so a controller pool would
             # be a node group and a Karpenter pool no pod can land on.
             wanted = [u for u in wanted if u != "kraft-controller"]
+        if dial.clickhouse_external:
+            wanted = [u for u in wanted if u not in ("clickhouse", "keeper")]
         # ci-burst is not a core requirement -- size_core derives no node for it,
         # so it always resolves off the shape's own floor size -- but every
         # populated cloud carries retryable build/test work, so it always joins
@@ -4134,7 +5886,8 @@ def run_resolve(args: argparse.Namespace) -> int:
             )
             source = str(entry.get("source", ""))
             if source == "msk-computefamily":
-                choice = select_msk_shape(
+                pick = partial(
+                    select_msk_shape,
                     use_case,
                     entry,
                     demand,
@@ -4142,9 +5895,12 @@ def run_resolve(args: argparse.Namespace) -> int:
                     core.root_volume_demand_mib_s,
                     core.root_volume_demand_iops,
                     standard=dial.kafka_provider == "msk-standard",
+                    speed_mib_s=_msk_volume_speed(dial, demand, core, floors),
+                    sizing=sizing,
                 )
             elif source == "ec2":
-                choice = select_shape(
+                pick = partial(
+                    select_shape,
                     use_case,
                     entry,
                     demand,
@@ -4161,34 +5917,69 @@ def run_resolve(args: argparse.Namespace) -> int:
                     f"unit is the vendor's own and the target overlay carries it"
                 )
                 continue
-            _apply_shape_overrides(choice, dial.overrides, core, catalogue)
+            choice = _hold_live_machine(pick, use_case, dial, floors, notes)
+            _apply_shape_overrides(
+                choice, dial.overrides, core, catalogue, entry, demand
+            )
+            _hold_live_shape(choice, dial, core, floors)
+            if use_case == "clickhouse":
+                _fit_clickhouse_volume(choice, core)
+            choice.pod_floor = _pod_floor(choice, core)
             choices[use_case] = choice
-            if source == "ec2":
-                findings.extend(
-                    assert_schedulable(choice, core.nodes.get(use_case), core)
+            findings.extend(
+                assert_schedulable(
+                    choice,
+                    core.nodes.get(BROKER_DEMAND.get(use_case, use_case)),
+                    core,
+                    needs_cache=use_case == "clickhouse"
+                    and dial.storage_model != "local",
                 )
+            )
+            speed = choice.volumes.get("data", {}).get("throughput_mib_s", 0)
+            if use_case == "msk-broker" and speed:
+                limit = _msk_speed_limit(
+                    sizing, choice.instance_type.removeprefix("kafka.")
+                )
+                if float(str(speed)) > limit:
+                    findings.append(
+                        Finding(
+                            "A7",
+                            use_case,
+                            f"each broker's volume needs {speed:,} MiB/s and MSK provisions "
+                            f"{limit:,.0f} on {choice.instance_type}. Take a larger "
+                            "sizing.overrides.msk-broker.instance_type",
+                            True,
+                        )
+                    )
+                else:
+                    choice.volumes["data"]["replica_fetchers"] = _msk_fetchers(
+                        sizing, choice.instance_type.rsplit(".", 1)[-1]
+                    )
             findings.extend(
                 assert_caps(
                     choice,
                     entry,
                     catalogue,
-                    dial.spend_warn_usd_month
-                    if dial.spend_warn_usd_month is not None
-                    else 0.0,
-                    core.focus,
+                    spend_warn,
                     gp3_usd_per_gib_month=gp3_price,
                 )
             )
         standalone = _resolve_standalone(
             cloud_entry, dial, core, catalogue, focus_generation, notes
         )
+    for use_case, fields in dial.overrides.items():
+        unused = sorted(set(fields) & set(SHAPE_OVERRIDES))
+        if unused and use_case not in choices and use_case not in standalone:
+            raise ResolveError(
+                f"sizing.overrides.{use_case}.{unused[0]}: this deployment builds no "
+                f"{use_case} machine to set it on"
+            )
 
     core.notes.extend(notes)
 
     resolved_doc = build_resolved(core, dial, catalogue, choices if populated else None)
     locked_changes: list[LockedChange] = []
-    if args.previous is not None:
-        previous_doc = _load(args.previous)
+    if previous_doc is not None:
         locked_changes = find_locked_changes(sizing, previous_doc, resolved_doc)
 
     if locked_changes and not args.migrate:
@@ -4212,18 +6003,18 @@ def run_resolve(args: argparse.Namespace) -> int:
             )
 
     out = args.out
-    (out / "sizing").mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
+    # Built whole before any is written, so a refused sizing leaves nothing to deploy.
+    artefacts: dict[Path, str] = {}
+    stale: list[Path] = []
 
     if catalogue is not None:
-        resolved_dir = out / "shapes" / "resolved"
-        resolved_dir.mkdir(parents=True, exist_ok=True)
-        resolved_path = resolved_dir / f"{dial.cloud}-{catalogue.region}.json"
+        resolved_path = (
+            out / "shapes" / "resolved" / f"{dial.cloud}-{catalogue.region}.json"
+        )
         merged = merge_resolved(
             resolved_path, {**choices, **standalone}, catalogue, dial.cloud
         )
-        resolved_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-        written.append(resolved_path)
+        artefacts[resolved_path] = json.dumps(merged, indent=2) + "\n"
 
         # At the ROOT of --out, beside render_dial.py --tofu's own
         # dial.auto.tfvars.json -- OpenTofu auto-loads *.auto.tfvars* only
@@ -4233,15 +6024,12 @@ def run_resolve(args: argparse.Namespace) -> int:
         # derives). Named sizing.auto.tfvars.json, never <tier>.auto.tfvars
         # .json, so tofu's own alphabetical load order is stable regardless
         # of which tier was resolved.
-        tfvars_path = out / "sizing.auto.tfvars.json"
-        tfvars_path.write_text(
+        artefacts[out / "sizing.auto.tfvars.json"] = (
             json.dumps(
                 build_tfvars(core, choices, dial, standalone, cloud_entry), indent=2
             )
-            + "\n",
-            encoding="utf-8",
+            + "\n"
         )
-        written.append(tfvars_path)
 
     values_path = out / "sizing" / f"{core.tier}.values.yaml"
     values = build_values(
@@ -4265,10 +6053,7 @@ def run_resolve(args: argparse.Namespace) -> int:
         "## Every key here exists in the chart it names; the resolver emits no key it invented.",
         "",
     ]
-    values_path.write_text(
-        "\n".join([*header, *_yaml_block(values)]) + "\n", encoding="utf-8"
-    )
-    written.append(values_path)
+    artefacts[values_path] = "\n".join([*header, *_yaml_block(values)]) + "\n"
 
     pools = values.get("pools")
     if isinstance(pools, dict) and pools.get("classes"):
@@ -4278,43 +6063,24 @@ def run_resolve(args: argparse.Namespace) -> int:
         # One line, because it lands verbatim in a cluster-secret annotation
         # the appset inlines as YAML flow (JSON is a subset of it).
         pools_path = out / "sizing" / f"{core.tier}.pools.json"
-        pools_path.write_text(
-            json.dumps(pools, sort_keys=True, separators=(",", ":")) + "\n",
-            encoding="utf-8",
+        artefacts[pools_path] = (
+            json.dumps(pools, sort_keys=True, separators=(",", ":")) + "\n"
         )
-        written.append(pools_path)
 
     # The storage half, on one line for the same reason: a fresh deploy repo has
     # no overlay for it to arrive in, and it is fixed at the first sync.
     storage_path = out / "sizing" / f"{core.tier}.clickhouse-storage.json"
     storage = clickhouse_storage(values)
     if storage:
-        storage_path.write_text(
-            json.dumps(storage, sort_keys=True, separators=(",", ":")) + "\n",
-            encoding="utf-8",
+        artefacts[storage_path] = (
+            json.dumps(storage, sort_keys=True, separators=(",", ":")) + "\n"
         )
-        written.append(storage_path)
     else:
         # A stale copy from an earlier resolve would reach the next bootstrap.
-        storage_path.unlink(missing_ok=True)
+        stale.append(storage_path)
 
-    # The deploy repo's sizing/ copy of this is what layer2-data layers under
-    # infra/, and bootstrap.sh seeds it into a bundled deploy repo.
-    base_path = out / "sizing" / f"{core.tier}.data-charts.values.yaml"
-    base_lines = [
-        "## Written by scripts/resolve_sizing.py -- do not edit by hand.",
-        "## layer2-data reads this under the deploy repo's infra/ overlays, which win over it.",
-        "",
-        *_yaml_block(data_chart_values(values)),
-    ]
-    base_path.write_text("\n".join(base_lines) + "\n", encoding="utf-8")
-    written.append(base_path)
-
-    report_path = out / "sizing" / f"{core.tier}.report.md"
-    report_path.write_text(
-        build_report(core, dial, choices, findings, sizing, catalogue), encoding="utf-8"
-    )
-    written.append(report_path)
+    base_path, base = _data_charts(out, core.tier, data_chart_values(values))
+    artefacts[base_path] = base
 
     resolved_yaml_path = out / "sizing" / "resolved.yaml"
     resolved_yaml_header = [
@@ -4322,11 +6088,9 @@ def run_resolve(args: argparse.Namespace) -> int:
         "## The machine-comparable state a re-resolve diffs with --previous.",
         "",
     ]
-    resolved_yaml_path.write_text(
-        "\n".join([*resolved_yaml_header, *_yaml_block(resolved_doc)]) + "\n",
-        encoding="utf-8",
+    artefacts[resolved_yaml_path] = (
+        "\n".join([*resolved_yaml_header, *_yaml_block(resolved_doc)]) + "\n"
     )
-    written.append(resolved_yaml_path)
 
     if dial.cloud == "onprem":
         # We do not create these nodes, so this is a DEMAND --
@@ -4335,13 +6099,29 @@ def run_resolve(args: argparse.Namespace) -> int:
         # cluster falls short (sizing.allow_undersized overrides the refusal,
         # same as the report's own on-prem section).
         nodes_path = out / "sizing" / f"{core.tier}.nodes.json"
-        nodes_path.write_text(
-            json.dumps(build_node_requirements(core), indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
+        artefacts[nodes_path] = (
+            json.dumps(
+                build_node_requirements(core, dial.kafka_provider),
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
         )
-        written.append(nodes_path)
 
-    for path in written:
+    fatal = any(f.fatal for f in findings)
+    if fatal:
+        artefacts, stale = {}, []
+    # The report deploys nothing, and it's where a refusal is explained.
+    artefacts[out / "sizing" / f"{core.tier}.report.md"] = build_report(
+        core, dial, choices, findings, sizing, catalogue
+    )
+    for path, body in artefacts.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    for path in stale:
+        path.unlink(missing_ok=True)
+
+    for path in artefacts:
         print(f"resolve_sizing: wrote {path}", file=sys.stderr)
     for finding in findings:
         print(
@@ -4352,18 +6132,14 @@ def run_resolve(args: argparse.Namespace) -> int:
     # normal finding if it also happens to be fatal) accepts the LOCKED DIFF,
     # never the caps: a fatal A1/A2/A3 (a volume profile the cloud will
     # reject or silently clamp) still exits 1 on a migration run exactly as
-    # it would on any other, so the artefacts having been written is never
-    # read as "the assertions passed".
-    return 1 if any(f.fatal for f in findings) else 0
+    # it would on any other.
+    return 1 if fatal else 0
 
 
 def run_capture(args: argparse.Namespace) -> int:
     """Fetch the live AWS answers once, scrub them and write the fixture."""
-    # The broadest az_count the tofu root accepts (network.az_count's own 2-6
-    # range), so a fixture captured once serves any dial's az_count without
-    # needing a re-capture -- fetch_fixtures slices down to what a resolve
-    # actually asks for.
-    catalogue = fetch_live(args.region, az_count=6)
+    # Every zone, because fetch_fixtures takes only the ones a dial asks for.
+    catalogue = fetch_live(args.region, az_count=None)
     path = write_fixture(catalogue, args.fixtures)
     print(
         f"resolve_sizing: captured {len(catalogue.types)} instance types "
@@ -4517,7 +6293,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command")
 
-    resolve = sub.add_parser("resolve", help="resolve a dial into the five artefacts")
+    resolve = sub.add_parser("resolve", help="resolve a dial into the artefacts")
     resolve.add_argument("--dial", type=Path, required=True, help="the deployment dial")
     resolve.add_argument(
         "--sizing", type=Path, default=SIZING_FILE, help="sizing.yaml to read"

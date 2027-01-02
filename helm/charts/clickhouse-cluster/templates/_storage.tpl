@@ -281,3 +281,14 @@ dfe-clickhouse.objectStoreEnv -- the object-store credential env vars, for the o
       name: {{ .Values.clickhouse.objectStore.secretName }}
       key: secret_access_key
 {{- end }}
+
+{{/* The servers' VolumeAttributesClass, named by its parameters because the API lets none of them change. */}}
+{{- define "dfe-clickhouse.volumeAttributesClass" -}}
+{{- $given := .Values.clickhouse.storage.volumeAttributes -}}
+{{- $values := list .Values.clickhouse.name -}}
+{{- range $name, $value := $given.parameters -}}
+{{- $values = append $values (printf "%s-%v" $name $value) -}}
+{{- end -}}
+{{- $front := regexReplaceAll "[^a-z0-9.-]+" (join "-" $values | lower) "-" | trunc 54 | trimAll "-." -}}
+{{- printf "%s-%s" $front (printf "%v %s" $given.driverName (toJson $given.parameters) | sha256sum | trunc 8) -}}
+{{- end }}

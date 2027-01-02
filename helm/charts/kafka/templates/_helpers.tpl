@@ -50,10 +50,12 @@
 {{- with $selector }}{{ toYaml . }}{{ end -}}
 {{- end }}
 
-{{/* The one partition count, for num.partitions and every landing topic. Formula: docs/deployment/kafka/README.md, "Sizing dials". At mode=external it is kafka.external.numPartitions when set, because kafka.replicas is not the managed cluster's broker count. */}}
+{{/* The one partition count, for num.partitions and every landing topic: kafka.external.numPartitions at mode=external, else kafka.topicPartitions (what the engine creates topics at), else the formula in docs/deployment/kafka/README.md, "Sizing dials". */}}
 {{- define "dfe-kafka.partitions" -}}
 {{- if and (eq .Values.kafka.mode "external") .Values.kafka.external.numPartitions -}}
 {{- .Values.kafka.external.numPartitions -}}
+{{- else if .Values.kafka.topicPartitions -}}
+{{- int .Values.kafka.topicPartitions -}}
 {{- else -}}
 {{- $brokers := int (include "dfe-kafka.brokerCount" .) -}}
 {{- $s := .Values.kafka.sizing -}}
@@ -100,8 +102,7 @@
 {{/* "true" when kafka-autoscaler.yaml renders its ScaledObject. The broker pool's dfe.hyperi.io/replicas-owner label keys on it, which is how layer2-data leaves spec.replicas to KEDA. */}}
 {{- define "dfe-kafka.autoscalerRendered" -}}
 {{- $a := .Values.kafka.autoscaling -}}
-{{- $hasPrometheusTrigger := and $a.metrics.usePrometheus $a.metrics.prometheusUrl -}}
-{{- if and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") $a.enabled (or .Values.kafka.landingTopics.sources $hasPrometheusTrigger) -}}
+{{- if and (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") $a.enabled $a.metrics.usePrometheus $a.metrics.prometheusUrl -}}
 true
 {{- end -}}
 {{- end }}
@@ -151,6 +152,9 @@ jvmOptions:
 {{- if lt (int $a.maxBrokers) $brokers -}}
 {{- fail (printf "kafka.autoscaling.maxBrokers (%d) is below the resolved broker count (%d) -- KEDA's maxReplicaCount can never be lower than kafka.replicas" (int $a.maxBrokers) $brokers) -}}
 {{- end -}}
+{{- if and (include "dfe-kafka.autoscalerRendered" .) (not .Values.kafka.controllerPool.enabled) -}}
+{{- fail "the broker autoscaler needs kafka.controllerPool.enabled=true: Strimzi can't scale a node pool that holds controllers. Set it on a new deployment, or turn kafka.autoscaling.enabled off" -}}
+{{- end -}}
 {{- if $a.scaleIn.enabled -}}
 {{- if le (int $a.scaleIn.cooldownSeconds) 0 -}}
 {{- fail (printf "kafka.autoscaling.scaleIn.enabled=true needs kafka.autoscaling.scaleIn.cooldownSeconds > 0, got %d" (int $a.scaleIn.cooldownSeconds)) -}}
@@ -184,4 +188,15 @@ jvmOptions:
 {{- if not (has .Values.kafka.provider (list "strimzi" "redpanda")) -}}
 {{- fail (printf "kafka.provider is %q, but it names only the broker DFE deploys: strimzi or redpanda. Name a managed broker (msk, confluent-cloud, redpanda-cloud) in kafka.external.provider with kafka.mode=external." .Values.kafka.provider) -}}
 {{- end -}}
+{{- end }}
+
+{{/* The brokers' VolumeAttributesClass, or Redpanda's StorageClass, named by its parameters because the API lets none of them change. */}}
+{{- define "dfe-kafka.volumeAttributesClass" -}}
+{{- $given := .Values.kafka.storage.volumeAttributes -}}
+{{- $values := list .Values.kafka.name -}}
+{{- range $name, $value := $given.parameters -}}
+{{- $values = append $values (printf "%s-%v" $name $value) -}}
+{{- end -}}
+{{- $front := regexReplaceAll "[^a-z0-9.-]+" (join "-" $values | lower) "-" | trunc 54 | trimAll "-." -}}
+{{- printf "%s-%s" $front (printf "%v %s" $given.driverName (toJson $given.parameters) | sha256sum | trunc 8) -}}
 {{- end }}

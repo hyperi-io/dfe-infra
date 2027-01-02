@@ -49,6 +49,9 @@
 ## 125 on a size whose instance baseline is 95 is a volume the instance cannot
 ## carry, and the cloud says nothing about it.
 ##
+## `throughput_policy: demand` means the resolver provisions what the workload
+## writes, floored at the figure beside it, with the IOPS that speed needs.
+##
 ## THE SILENT CAPS ARE EMPTY ON PURPOSE. A small volume carries IOPS and
 ## bandwidth maxima of its own, and the instance behind it caps every volume
 ## again -- an r9g.2xlarge tops out at 375 MB/s and 12,000 IOPS whatever the gp3
@@ -202,16 +205,15 @@ clouds:
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""
-          ## Kafka buys THROUGHPUT, not IOPS: 500 MB/s wants 2,000 provisioned
-          ## IOPS, which is inside the free 3,000. The size comes from
-          ## sizing.yaml's kafka disk formula -- the chart's fixed 20Gi holds
-          ## under three minutes at the target rate.
+          ## Kafka buys THROUGHPUT, not IOPS, so the resolver provisions what the
+          ## broker writes and the IOPS that speed needs.
           data:
             type: gp3
             size_gib: ""
             size_formula: sizing.kafka.<provider>.disk_formula
             iops: 3000
-            throughput_mib_s: 500
+            throughput_mib_s: 125
+            throughput_policy: demand
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""
@@ -246,8 +248,6 @@ clouds:
             type: gp3
             size_gib: 20
             size_formula: sizing.kraft_controller.disk_gib_floor
-            iops: 3000
-            throughput_mib_s: 125
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""
@@ -292,7 +292,8 @@ clouds:
             size_gib: ""
             size_formula: sizing.clickhouse.disk_formula
             iops: 3000
-            throughput_mib_s: 500
+            throughput_mib_s: 125
+            throughput_policy: demand
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""
@@ -345,8 +346,6 @@ clouds:
             type: gp3
             size_gib: ""
             size_formula: max(20, max(sizing.floors.keeper_idle_iops, parts_created_per_second * sizing.keeper.raft_appends_per_part) / 500)
-            iops: 6000
-            throughput_mib_s: 125
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""

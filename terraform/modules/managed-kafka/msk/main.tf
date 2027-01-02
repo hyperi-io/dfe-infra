@@ -83,14 +83,20 @@ resource "aws_msk_configuration" "this" {
   // auto.create.topics.enable stays false: dfe-engine creates the landing topics, and dfe-loader treats a missing one as fatal.
   // A null tls_security_policy drops its line and keeps MSK's TLS 1.2 default.
   server_properties = join("", [
-    for line in [
+    for line in concat(var.broker_type == "express" ? [] : [
+      // Express fixes these three itself. Standard elects an unclean leader unless told not to.
+      "default.replication.factor=3",
+      "min.insync.replicas=2",
+      "unclean.leader.election.enable=false",
+      ], [
       "num.partitions=${var.num_partitions}",
       "log.retention.ms=${var.log_retention_ms}",
       "auto.create.topics.enable=false",
       "message.max.bytes=${var.message_max_bytes}",
       "replica.fetch.max.bytes=${var.message_max_bytes}",
+      try("num.replica.fetchers=${var.resolved_shapes[var.broker_shape_ref].replica_fetchers}", null),
       var.tls_security_policy == null ? null : "tls.security.policy=${var.tls_security_policy}",
-    ] : "${line}\n" if line != null
+    ]) : "${line}\n" if line != null
   ])
 }
 
@@ -159,7 +165,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "broker_logs" {
 resource "aws_msk_cluster" "this" {
   cluster_name           = var.name
   kafka_version          = var.kafka_version
-  number_of_broker_nodes = var.broker_count
+  number_of_broker_nodes = local.cluster_broker_count
+
+  // The live-count lookup in autoscaler.tf finds the cluster by this tag.
+  tags = { Name = "${var.name}-msk" }
 
   broker_node_group_info {
     instance_type = local.broker_instance_type
@@ -265,5 +274,10 @@ resource "aws_msk_cluster" "this" {
       configuration_info,
       client_authentication,
     ]
+
+    precondition {
+      condition     = var.broker_storage_throughput_mib_s == null || var.broker_storage_gib >= 10
+      error_message = "broker_storage_throughput_mib_s needs a broker_storage_gib of 10 or more, the smallest volume MSK provisions throughput on."
+    }
   }
 }

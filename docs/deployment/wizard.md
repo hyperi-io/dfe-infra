@@ -217,7 +217,6 @@ sizing:
   ingest_gb_per_day: "50"
   focus: economy
   peak_factor: ""
-  avg_event_bytes: ""
   compression_ratio: ""
   hunt_window_days: ""
   archiver_lag_hours: ""
@@ -290,28 +289,33 @@ endpoints:
 
 `scripts/tests/test_wizard_worked_example.py` runs the answers file above through `dfe-ops init` and fails if the dial here no longer matches. The screenshot regenerates from `images/wizard/onprem-small.tape` with [VHS](https://github.com/charmbracelet/vhs).
 
-## The nine questions: target, tier and Kafka
+## The ten questions: target, tier and Kafka
 
 1. Target. `on-prem` (an existing cluster) or a cloud. `aws` is the one cloud with a tofu root, so `gcp` and `azure` are named and rejected. A cloud target asks the AWS account, region and VPC CIDR.
-2. Profile/tier, ingest, focus. The three Kubernetes tiers are labelled Small/Medium/Large for the prompt. The real dial value is `slim`/`single`/`scale` (see `scripts/profiles.py`). Estimated ingest is in GB/day, and blank means "no estimate" (the tyre-kick floor `resolve_sizing.py` reports rather than targets). Focus is `economy` (default, 40% headroom), `balanced` (60%) or `performance` (100%, high-IOPS storage), straight from `sizing/sizing.yaml`'s `focus:` table.
-3. Kafka provider and quorum. Small runs no broker, so it skips this question and the dial keeps `strimzi`, which builds nothing. Otherwise it's one of `strimzi`, `redpanda`, `msk`, `confluent-cloud`, `redpanda-cloud`, pre-selected by tier: `msk` on AWS Medium, `confluent-cloud` at Large, `strimzi` on-prem. `msk` asks the broker count. An in-cluster broker asks `kafka.controller_pool` as well. `combined` (the default, and the chart's) keeps the KRaft metadata quorum on the brokers, and `separate` gives it a sized pool. Moving it on a live cluster re-forms the quorum, so `sizing.yaml` locks it as `controller_mode`.
+2. Profile/tier, ingest, focus. The three Kubernetes tiers are labelled Small/Medium/Large for the prompt. The real dial value is `slim`/`single`/`scale` (see `scripts/profiles.py`). Estimated ingest is in GB/day, and blank means "no estimate" (the tyre-kick floor `resolve_sizing.py` reports rather than targets). Focus is `economy` (default, 40% headroom), `balanced` (60%) or `performance` (100%, high-IOPS storage), straight from `sizing/sizing.yaml`'s `focus:` table. Only Large sizes the ClickHouse and in-cluster Kafka volumes from the estimate, and the wizard says so on the other two. Medium's broker volume follows it too when ClickHouse is external.
+3. Kafka provider and quorum. Small runs no broker, so it skips this question and the dial keeps `strimzi`, which builds nothing. Otherwise it's one of `strimzi`, `redpanda`, `msk`, `confluent-cloud`, `redpanda-cloud`, pre-selected by tier: `msk` on AWS Medium, `confluent-cloud` at Large, `strimzi` on-prem. `msk` asks the broker type, `standard` or `express`. At Large the resolver sets the broker count. At Medium it sets the broker's type and volume, and `render_dial.py` gives each blank count the floor from `sizing/sizing.yaml`: 3 brokers (4 across two zones), 12 partitions, and for `express` the smallest type's rate. `strimzi` asks `kafka.controller_pool` as well. `combined` (the chart's default) keeps the KRaft metadata quorum on the brokers, which fixes the broker count for good. `separate` gives the quorum a sized pool, and is the default at Large. Moving it on a live cluster re-forms the quorum, so `sizing.yaml` locks it as `controller_mode`.
 
 ## Storage, exposure and the rest
 
-4. ClickHouse storage model. `sizing.storage_model` defaults to `auto`, where the chart derives it from whether an object-store endpoint exists. `cached-object` forces the object store and fails the render without one. `local` forces local storage even with one configured. Switching later is a data migration, not a values edit ([storage.md](storage.md)). On AWS the wizard offers the one other lever on ClickHouse sizing: an instance-type override.
-5. Public UIs, OIDC, CIDR, DNS. `dfe-ui` is public by default and every admin UI is opt-in, one at a time. The moment any UI is public, the wizard asks you to confirm OIDC will be wired up for it ([gateway-oidc.md](gateway-oidc.md)). Answering no keeps every UI private. An answers file with a public UI and no `oidc_confirmed=y` fails instead.
+4. ClickHouse. AWS alone. `in_cluster` (the default) or `external`, a server you buy such as ClickHouse Cloud. `external` asks its host name, builds no ClickHouse or Keeper nodes, and at Large the sizing report says what to buy. The password is `TF_VAR_clickhouse_external_password`, never a dial field.
+5. ClickHouse storage model, skipped for an external ClickHouse. `sizing.storage_model` defaults to `auto`, where the chart derives it from whether an object-store endpoint exists. `cached-object` forces the object store and fails the render without one. `local` forces local storage even with one configured. Switching later is a data migration, not a values edit ([storage.md](storage.md)). On AWS the wizard offers the one other lever on ClickHouse sizing: an instance-type override.
+6. Public UIs, OIDC, CIDR, DNS. `dfe-ui` is public by default and every admin UI is opt-in, one at a time. The moment any UI is public, the wizard asks you to confirm OIDC will be wired up for it ([gateway-oidc.md](gateway-oidc.md)). Answering no keeps every UI private. An answers file with a public UI and no `oidc_confirmed=y` fails instead.
 
    The dial's `edge.admin_uis.oidc` holds the switch and no providers, which go in the deploy repo's overlay, so this is a wizard-side gate, not a renderer validation. Then comes an optional CIDR allow-list, any CDN's ranges (asked only when an allow-list is given), and the public DNS zone name. On AWS a public zone also asks for the Route 53 parent zone ID. The answers land in the dial's `edge:` block: `dfe-ui` under `edge.product.public` and the admin UIs under `edge.admin_uis.public.*`. That one block replaced the old top-level `ui:` and `ingest:`.
-6. Telemetry sink. AWS alone. `otel` is the default (DFE's policy). `cloudwatch` is opt-in and asks for a one-line reason, which lands as a comment beside the field.
-7. Lifecycle and AZ count. AWS alone. `ephemeral` or `persistent`, and `network.az_count` (2-6, default 3).
-8. Toolbox. The in-cluster pod (any target) and, on AWS, the on-demand SSM-managed instance. Both are opt-in, and the instance asks for the operator IAM role ARN once enabled. See [toolbox.md](toolbox.md).
-9. Sizing overrides. "Override any sizing?" When you say yes it walks the documented workload names and their fields (cpu, memory, disk_gb, replicas, instance_type, iops, throughput_mibs), checked by the exact function a hand-edited dial is checked against.
+7. Telemetry sink. AWS alone. `otel` is the default (DFE's policy). `cloudwatch` is opt-in and asks for a one-line reason, which lands as a comment beside the field.
+8. Lifecycle and AZ count. AWS alone. `ephemeral` or `persistent`, and `network.az_count` (2-6, default 3).
+9. Toolbox. The in-cluster pod (any target) and, on AWS, the on-demand SSM-managed instance. Both are opt-in, and the instance asks for the operator IAM role ARN once enabled. See [toolbox.md](toolbox.md).
+10. Sizing overrides. "Override any sizing?" When you say yes it walks the documented workload names and their fields (cpu, memory, disk_gb, replicas, instance_type, iops, throughput_mibs), checked by the exact function a hand-edited dial is checked against.
 
 ## What it writes, and how it sizes
 
 The template ships some estate-specific fields blank on purpose: `k8s.repo_url`, `state.bucket`, `state.region`, `tags.owner`, `tags.cost-center`. They stay blank. The operator's tooling injects them from the deployment's secrets backend at deploy time, or an operator fills them by hand. `dfe-ops init` names them in its final output on an AWS target, followed by the commands to run next with the stack and tier filled in.
 
-Pass `--fixtures <dir>` (captured API answers, `scripts/resolve_sizing.py capture`) or `--live` and, once the dial is written, `dfe-ops init` runs `scripts/resolve_sizing.py resolve` against it. It prints the report path plus the total-compute line, a cost bucket and no figure. That happens for the `scale` tier alone, because `resolve_sizing.py` sizes the scale tier alone. Every other profile is skipped with a one-line note rather than a crash.
+Pass `--fixtures <dir>` (captured API answers, `scripts/resolve_sizing.py capture`) or `--live` and, once the dial is written, `dfe-ops init` runs `scripts/resolve_sizing.py resolve` against it. It prints the report path and, at Large, the total-compute line, a cost bucket and no figure. Every AWS tier resolves. On-prem, Small and Medium have no machines to choose, so they're skipped with a one-line note.
+
+The sizing files go into the folder bootstrap reads: `terraform/environments/aws`, or `terraform/environments/local` on-prem. `DFE_SIZING_DIR` or `--sizing-out` names another, and the printed `stack-deploy` then carries it. At Large, a second run into the same folder passes its `sizing/resolved.yaml` to the resolver as `--previous`, so the sizes in it hold and a locked change exits 3. Delete that file to size a new deployment.
+
+With neither flag, an AWS run or an on-prem Large one prints that resolve as one of its next steps, to run from the repo root. It also names the sizing file already in the folder, and the deployment the folder was last rendered for. On Small and Medium it also says the GB a day the tier carries: 169 for Small, 580 for Medium with its broker in the cluster and 760 with MSK. ClickHouse's CPU sets all three, and [the tier above](aws-configuration.md#what-small-and-medium-run-on) is the way past it, up to Large.
 
 Non-interactive mode: `--answers PATH` reads a flat `key=value` file (`envfile.py`, the same reader `bootstrap/.env` uses, so no YAML lists) and drives the identical flow with no prompts. An answer that fails validation stops the run at once, since there's nobody to re-ask. CI and `scripts/tests/test_dfe_ops_init.py` use it to exercise the wizard without a terminal. `--dry-run` prints the resulting dial and writes nothing, so you can preview an answers file before it lands.
 
@@ -320,5 +324,5 @@ Related:
 - [../../deployment.example.yaml](../../deployment.example.yaml) -- the schema this wizard walks, where every field and default traces back
 - [../../scripts/render_dial.py](../../scripts/render_dial.py) -- the validators the wizard calls, and what reads the written dial
 - [README.md](README.md) -- the three layers and the values cascade
-- [toolbox.md](toolbox.md) -- the two troubleshooting surfaces question 8 asks about
-- [gateway-oidc.md](gateway-oidc.md) -- what question 5's OIDC gate is asking you to configure
+- [toolbox.md](toolbox.md) -- the two troubleshooting surfaces question 9 asks about
+- [gateway-oidc.md](gateway-oidc.md) -- what question 6's OIDC gate is asking you to configure

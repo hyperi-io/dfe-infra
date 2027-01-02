@@ -8,7 +8,7 @@ See [clickhouse.md](clickhouse.md) for the target matrix and [kafka/README.md](k
 
 ## Locked at first deploy
 
-Two mechanisms hold it. The ClickHouse operator takes no new disk on an existing `ClickHouseCluster`, so a model that adds a volume claim can't be reached later. And `volumeClaimTemplates` are immutable, so a size or class change needs every PVC patched and the StatefulSet recreated. `local-path` can't resize at all.
+Two mechanisms hold it. The ClickHouse operator takes no new disk on an existing `ClickHouseCluster`, so a model that adds a volume claim can't be reached later. And `volumeClaimTemplates` are immutable, so a size or class change needs the StatefulSet recreated ([the steps for a size](#growing-a-single-node-volume)). `local-path` can't resize at all.
 
 dfe-engine enforces it. It seeds a `storage-layout` policy holding `clickhouse.mode`, `clickhouse.storageModel`, `clickhouse.objectStore.*`, `clickhouse.tieredBlock.*`, `clickhouse.storage.size`, `clickhouse.storage.storageClass` and the six matching `kafka.*` patterns (`kafka.tieredObject.*` in place of `tieredBlock.*`) as protected vars. The API rejects a post-deploy edit and names the pattern that blocked it. A holder of `helmvars:override` can still make a deliberate exception, and a direct git commit still gets through. The policy governs API writes alone.
 
@@ -23,6 +23,30 @@ Some names in the rendered output aren't labels. They're what the running server
 | Mount path `/var/lib/clickhouse/disks/<name>` | Changing it strands the metadata the disk points at |
 | Credential paths `<project>/<env>/clickhouse/s3` and `<project>/<env>/kafka/tiered` | A deployment that seeded there and never set `remoteKey` would lose its credential |
 | Secret names `dfe-clickhouse-s3`, `dfe-kafka-tiered` | Moving them orphans the materialised Secret and rolls every pod that reads it |
+
+### Growing a single-node volume
+
+A new `kafka.storage.size` or `clickhouse.storage.size` stops that Application's sync until the StatefulSet is recreated, and the running pod isn't touched. Grow the claim first, because the broker works out how much it may keep from the new size:
+
+1. Patch the claim. ClickHouse's is `data-dfe-clickhouse-0` in the `clickhouse` namespace.
+
+   ```bash
+   kubectl patch pvc data-dfe-kafka-0 -n strimzi -p '{"spec":{"resources":{"requests":{"storage":"360Gi"}}}}'
+   ```
+
+2. Wait until this prints the new size:
+
+   ```bash
+   kubectl get pvc data-dfe-kafka-0 -n strimzi -o jsonpath='{.status.capacity.storage}'
+   ```
+
+3. Commit the new size to the deploy repo. Then delete the StatefulSet, keeping its pod, and sync the Application again:
+
+   ```bash
+   kubectl delete statefulset dfe-kafka -n strimzi --cascade=orphan
+   ```
+
+The StorageClass needs `allowVolumeExpansion: true`, and a claim can't shrink. A Redpanda broker reads its retention from a new volume alone, so set `log_retention_ms` and `retention_bytes` with `rpk cluster config set` as well.
 
 ## The four dimensions
 
@@ -81,7 +105,7 @@ The key is `clickhouse.storageModel` in `helm/charts/clickhouse-cluster`. The ce
 
 How a deployment resolves the model, through the `sizing.storage_model` dial, is in [clickhouse-object-store.md](clickhouse-object-store.md#how-a-deployment-gets-the-model).
 
-**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, short of `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. To stay on `local` on AWS, say so before that deploy. Set `sizing.storage_model: local` in the deployment dial (the wizard asks for it). For a deployment resolve_sizing.py never sizes, set `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay (dfe-deploy `infra/README.md` describes it).
+**Every AWS deploy derives `cached-object`.** The AWS bucket is unconditional, although the table records `cached-object` as `opt-in` and `render-verified`, short of `live-proven`. The model is locked at first deploy, so the first AWS apply is what live-proves it. Until then AWS is the one target where `opt-in` reads as derived. To stay on `local` on AWS, say so before that deploy, on Large alone, because the resolver rejects it on Small and Medium. Set `sizing.storage_model: local` in the deployment dial (the wizard asks for it). For a deployment resolve_sizing.py never sizes, set `clickhouse.storageModel: local` in the deploy repo's `infra/clickhouse-cluster.yaml` overlay (dfe-deploy `infra/README.md` describes it).
 
 The two refusals share one guard in `dfe-clickhouse.validateStorageModel`:
 
@@ -103,6 +127,10 @@ The key is `kafka.storageModel` in `helm/charts/kafka`. `tiered-object` is KIP-4
 | `external` | `opt-in` | `refused`: needs mode=cluster |
 
 The opt-in cell has two more guards. `kafka.tieredObject.className` is required, because Strimzi supports `type: custom` alone and ships no RemoteStorageManager, so the broker image must have a plugin. And the chart rejects a `kafka.operatorVersion` older than the Strimzi release that added `spec.kafka.tieredStorage` (the check is in `helm/charts/kafka/templates/_storage.tpl`). Strimzi drops unknown CR fields silently, so an older operator would deploy a broker that looks configured and tiers nothing.
+
+A change to a volume's sized speed renders a new VolumeAttributesClass, or a StorageClass for Redpanda, and Argo CD leaves the old one in place. Delete the old class once no volume names it. A `storageClass` you set on the Kafka or ClickHouse volume wins, and no class is made for it.
+
+A live Redpanda cluster takes no new volume size or class from a sync, because both sit in its StatefulSet's claim template. Set `kafka.storage.storageClass` to the class its volumes have. For a larger size follow [Redpanda's own steps](https://docs.redpanda.com/streaming/current/manage/kubernetes/storage/k-resize-persistentvolumes/) before you sync it, and change a volume's speed in EBS.
 
 ## Dimension 4: cache, object store and requests
 

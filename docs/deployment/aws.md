@@ -38,7 +38,7 @@ You need:
    python3 scripts/dfe-ops init
    ```
 
-   `dfe-ops init` asks nine questions and writes `deployment.yaml` ([wizard.md](wizard.md)). Answer `aws` for the target, `scale` for the tier, and `msk`, `confluent-cloud` or `redpanda-cloud` for Kafka.
+   `dfe-ops init` asks ten questions and writes `deployment.yaml` ([wizard.md](wizard.md)). Answer `aws` for the target, `scale` for the tier, and `msk`, `confluent-cloud` or `redpanda-cloud` for Kafka.
 
 2. Size it, and resolve the node image.
 

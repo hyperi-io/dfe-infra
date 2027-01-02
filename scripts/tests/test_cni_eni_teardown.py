@@ -94,3 +94,8 @@ def test_the_other_addons_still_wait_for_the_nodes_and_exclude_vpc_cni() -> None
     assert re.search(
         r'for_each\s*=\s*setsubtract\(local\.addons,\s*\["vpc-cni"\]\)', block
     ), block
+
+
+def test_no_node_group_passes_create_before_destroy_on() -> None:
+    """OpenTofu hands it to all a group depends on, the cluster and sweep included."""
+    assert "create_before_destroy =" not in EKS_TF.read_text(encoding="utf-8")

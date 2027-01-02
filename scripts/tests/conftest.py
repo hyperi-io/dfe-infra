@@ -25,6 +25,9 @@ from _forge import FakeForge
 # Peak RSS of one worker on this suite, with headroom.
 WORKER_MEM_MB = 1024
 
+# A deployer's own folder, which a test's resolve would write into.
+os.environ.pop("DFE_SIZING_DIR", None)
+
 
 def on_ci() -> bool:
     return os.environ.get("CI", "").lower() not in ("", "0", "false")

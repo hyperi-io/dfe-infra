@@ -2029,6 +2029,36 @@ run "aws_node_groups_launch_the_cascaded_image" {
     condition     = alltrue([for g in aws_eks_node_group.this : g.release_version == var.node_image.version])
     error_message = "every node group must pin the dated release node_image carries, so its image moves only on a resolve and an apply"
   }
+
+  assert {
+    condition     = alltrue([for name, g in aws_eks_node_group.this : g.node_group_name_prefix == "${name}-"])
+    error_message = "every node group is named by prefix, so its replacement can exist beside it"
+  }
+}
+
+run "aws_rejects_a_pool_name_too_long_for_its_node_group" {
+  command = plan
+
+  module {
+    source = "./aws"
+  }
+
+  variables {
+    node_pools = {
+      a-node-pool-name-of-thirty-seven-char = {
+        shape_ref     = "eks-system"
+        min_size      = 1
+        max_size      = 1
+        desired_size  = 1
+        capacity_type = "ON_DEMAND"
+        disk_gb       = 40
+        labels        = {}
+        taints        = []
+      }
+    }
+  }
+
+  expect_failures = [var.node_pools]
 }
 
 // The shapes are arm64, so an x86 image family is a resolver or tfvars fault.

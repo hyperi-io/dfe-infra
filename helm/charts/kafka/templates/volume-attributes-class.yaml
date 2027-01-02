@@ -1,0 +1,45 @@
+{{- if and .Values.kafka.storage.volumeAttributes (not .Values.kafka.storage.storageClass) (eq .Values.kafka.provider "strimzi") (eq .Values.kafka.mode "cluster") }}
+# What the broker volumes are changed to after they bind, live. A class can't be edited, so its name carries its parameters and a re-size moves the brokers to another.
+apiVersion: storage.k8s.io/v1
+kind: VolumeAttributesClass
+metadata:
+  name: {{ include "dfe-kafka.volumeAttributesClass" . }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # A live volume still names the class a re-size leaves behind.
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+driverName: {{ required "kafka.storage.volumeAttributes.driverName" .Values.kafka.storage.volumeAttributes.driverName }}
+{{- $parameters := dict }}
+{{- range $name, $value := .Values.kafka.storage.volumeAttributes.parameters }}
+{{- $_ := set $parameters $name (ternary $value (toJson $value) (kindIs "string" $value)) }}
+{{- end }}
+parameters: {{- if $parameters }}{{ toYaml $parameters | nindent 2 }}{{ else }} {}{{ end }}
+{{- end }}
+{{- if and .Values.kafka.storage.volumeAttributes (not .Values.kafka.storage.storageClass) (eq .Values.kafka.provider "redpanda") (eq .Values.kafka.mode "cluster") }}
+{{- $driver := required "kafka.storage.volumeAttributes.driverName" .Values.kafka.storage.volumeAttributes.driverName }}
+# Redpanda's own class, because its CR takes only a storageClass.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ include "dfe-kafka.volumeAttributesClass" . }}
+  labels:
+    {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+provisioner: {{ $driver }}
+{{- $parameters := dict }}
+{{- if eq $driver "ebs.csi.aws.com" }}
+{{- /* As bootstrap/templates/storageclass-aws.yaml.tpl. */}}
+{{- $parameters = dict "type" "gp3" "encrypted" "true" }}
+{{- end }}
+{{- range $name, $value := .Values.kafka.storage.volumeAttributes.parameters }}
+{{- $_ := set $parameters $name (ternary $value (toJson $value) (kindIs "string" $value)) }}
+{{- end }}
+parameters: {{- if $parameters }}{{ toYaml $parameters | nindent 2 }}{{ else }} {}{{ end }}
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+{{- end }}

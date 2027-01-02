@@ -354,6 +354,7 @@ import dfe_ops_pod_logs as pod_logs  # noqa: E402
 import envfile  # noqa: E402
 import private_file  # noqa: E402
 import profiles  # noqa: E402
+import render_dial  # noqa: E402
 import s3_empty  # noqa: E402
 import yaml_subset  # noqa: E402
 from dfe_ops_bastion import add_bastion_subparser  # noqa: E402
@@ -7653,7 +7654,6 @@ def build_parser() -> argparse.ArgumentParser:
 # provision pays for the reading, and neither reading failing fails a command.
 
 DIAL = REPO_ROOT / "deployment.yaml"
-SIZING_RESOLVED = REPO_ROOT / "sizing" / "resolved.yaml"
 TF_ENVIRONMENTS = REPO_ROOT / "terraform" / "environments"
 
 
@@ -7754,10 +7754,10 @@ def _ephemeral_notice() -> str | None:
     )
     # A bucket, never a rate: this banner is deployer-facing and states no cost figure.
     bucket = None
+    record = render_dial.sizing_dir(str(cloud)) / "sizing" / "resolved.yaml"
     try:
         resolved = yaml_subset.parse(
-            SIZING_RESOLVED.read_text(encoding="utf-8", errors="replace"),
-            source=str(SIZING_RESOLVED),
+            record.read_text(encoding="utf-8", errors="replace"), source=str(record)
         )
         bucket = yaml_subset.at(resolved, ("compute_bucket",))
     except (OSError, yaml_subset.YamlSubsetError):

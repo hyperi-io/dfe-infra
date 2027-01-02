@@ -252,9 +252,10 @@ resource "aws_launch_template" "nodes" {
 resource "aws_eks_node_group" "this" {
   for_each = var.node_pools
 
-  cluster_name    = aws_eks_cluster.this.name
-  node_group_name = each.key
-  node_role_arn   = aws_iam_role.nodes.arn
+  cluster_name = aws_eks_cluster.this.name
+  // The provider adds a 26-character suffix, so a replacement group can exist beside the one it replaces.
+  node_group_name_prefix = "${each.key}-"
+  node_role_arn          = aws_iam_role.nodes.arn
 
   subnet_ids = [for s in aws_subnet.private : s.id]
 

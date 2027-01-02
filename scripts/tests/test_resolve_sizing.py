@@ -60,7 +60,7 @@ WRITE_GOLDEN = os.environ.get("RESOLVE_SIZING_GOLDEN") == "write"
 # cloud x tier x focus x estimate band. slim and single carry fixed shapes and
 # must be REFUSED; 150,000 GB/day is above the generator cap and must be refused
 # too, with the professional-services message rather than an extrapolation.
-BANDS = (None, 1000, 10000, 100000)
+BANDS = (None, 1000, 10000, 50000)
 FOCUSES = ("economy", "balanced", "performance")
 CLOUDS = ("aws", "onprem")
 
@@ -88,6 +88,8 @@ def _dial(
     controller_pool: str | None = None,
     broker_type: str = "express",
     extra: str = "",
+    kafka: dict[str, str] | None = None,
+    clickhouse_external: bool = False,
 ) -> Path:
     """Write one deployment dial and answer its path.
 
@@ -113,6 +115,9 @@ def _dial(
         lines.append(f"  controller_pool: {controller_pool}")
     if provider == "msk":
         lines += ["  msk:", f"    broker_type: {broker_type}"]
+    lines += [f"  {key}: {value}" for key, value in (kafka or {}).items()]
+    if clickhouse_external:
+        lines += ["clickhouse:", "  mode: external"]
     lines += [
         "sizing:",
         f"  focus: {focus}",
@@ -129,6 +134,11 @@ def _dial(
         "  env: test",
         f"  cloud: {cloud}",
     ]
+    if tier in resolve_sizing.FIXED_TIERS:
+        # Small and Medium are refused without the managed pool.
+        sizes = {"min_size": 2, "max_size": 3, "desired_size": 2, "disk_gb": 40}
+        lines += ["node_pools:", "  system:", "    shape_ref: eks-system"]
+        lines += [f"    {name}: {value}" for name, value in sizes.items()]
     path = tmp_path / "deployment.yaml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -169,7 +179,7 @@ def _summary(out: Path, status: int, tier: str = "scale") -> dict[str, object]:
         "assertions": sorted(
             f"{rule} {use_case}"
             for rule, use_case in re.findall(
-                r"^\| (A\d)(?: \(warn\))? \| ([\w-]+) \|", report, re.M
+                r"^\| (A\d+)(?: \(warn\))? \| ([\w-]+) \|", report, re.M
             )
         ),
     }
@@ -191,6 +201,8 @@ def _summary(out: Path, status: int, tier: str = "scale") -> dict[str, object]:
 OVERRIDE_CASE = "aws-scale-economy-10000-overridden"
 # Every event through a transform, so Kafka holds the _load copy beside _land.
 TRANSFORMED_CASE = "aws-scale-economy-10000-transformed"
+# More data than three brokers carry, so the scale-out is the resolver's own.
+SCALED_OUT_CASE = "aws-scale-economy-50000-scaled-out"
 OVERRIDE_BLOCK = """  overrides:
     kafka-broker:
       cpu: 32
@@ -242,6 +254,12 @@ def _matrix_cases() -> dict[str, dict[str, object]]:
         "estimate": 10000,
         "extra": "  transformed_share: 1",
     }
+    cases[SCALED_OUT_CASE] = {
+        "cloud": "aws",
+        "estimate": 50000,
+        "controller_pool": "separate",
+        "extra": "  overrides:\n    kafka-broker:\n      replicas: 6",
+    }
     for name, provider in PROVIDER_AXIS_CASES.items():
         cases[name] = {
             "cloud": "aws",
@@ -282,16 +300,18 @@ def test_every_case_in_the_matrix_produced_a_snapshot(
             *(_case_name(*case) for case in _cases()),
             OVERRIDE_CASE,
             TRANSFORMED_CASE,
+            SCALED_OUT_CASE,
             *PROVIDER_AXIS_CASES,
         ]
     )
 
 
 @pytest.mark.parametrize("tier", ["slim", "single"])
-def test_the_fixed_tiers_are_refused(tmp_path: Path, tier: str, capsys) -> None:
-    """slim and single are one node of everything; nothing here applies to them."""
+def test_the_fixed_tiers_are_refused_on_prem(tmp_path: Path, tier: str, capsys) -> None:
+    """On-prem has no machines to choose, so slim and single have no answer there."""
     dial = _dial(tmp_path, tier=tier)
-    assert _run(dial, tmp_path) == 1
+    args = ["resolve", "--dial", str(dial), "--cloud", "onprem", "--out", str(tmp_path)]
+    assert resolve_sizing.main(args) == 1
     assert "scale tier only" in capsys.readouterr().err
 
 
@@ -305,15 +325,81 @@ def test_above_the_cap_the_resolver_refuses_rather_than_extrapolating(
     assert "100,000 GB/day" in err
 
 
-def test_the_refusal_names_the_provider_whose_ceiling_binds(
-    tmp_path: Path, capsys
+@pytest.mark.parametrize(
+    ("provider", "kafka", "estimate", "way_out"),
+    [
+        ("redpanda-cloud", None, 12000, None),
+        ("redpanda-cloud", None, 13000, "dedicated or byoc"),
+        ("redpanda-cloud", {"redpanda_tier": "dedicated"}, 49000, None),
+        ("redpanda-cloud", {"redpanda_tier": "dedicated"}, 50000, "byoc"),
+        ("redpanda-cloud", {"redpanda_tier": "byoc"}, 100000, None),
+        ("confluent-cloud", {"confluent_tier": "basic"}, 30000, None),
+        (
+            "confluent-cloud",
+            {"confluent_tier": "basic"},
+            31000,
+            "enterprise or freight",
+        ),
+        ("confluent-cloud", {"confluent_tier": "enterprise"}, 74000, None),
+        ("confluent-cloud", {"confluent_tier": "enterprise"}, 75000, "freight"),
+        ("confluent-cloud", {"confluent_tier": "freight"}, 100000, None),
+    ],
+)
+def test_a_managed_kafka_refuses_above_what_its_tier_takes(
+    tmp_path: Path,
+    capsys,
+    provider: str,
+    kafka: dict[str, str] | None,
+    estimate: int,
+    way_out: str | None,
 ) -> None:
-    """MSK Express caps at 95,040 GB/day, below the generator, so its name prints."""
-    dial = _dial(tmp_path, estimate=96000, provider="msk")
-    assert _run(dial, tmp_path) == resolve_sizing.EXIT_REFUSED
+    """A tier's limit is in compressed MB/s and the sized rate carries headroom."""
+    dial = _dial(
+        tmp_path,
+        estimate=estimate,
+        provider=provider,
+        kafka=kafka,
+        clickhouse_external=True,
+    )
+    status = _run(dial, tmp_path)
     err = capsys.readouterr().err
-    assert "msk-express" in err
-    assert "95,040 GB/day" in err
+    assert status == (resolve_sizing.EXIT_REFUSED if way_out else 0), err
+    if way_out:
+        vendor = provider.removesuffix("-cloud")
+        assert f"Set kafka.{vendor}_tier to {way_out}." in err
+
+
+@pytest.mark.parametrize(
+    ("focus", "estimate", "share", "fits"),
+    [
+        ("economy", 50000, 0, True),
+        ("economy", 50001, 0, False),
+        ("performance", 50000, 0, True),
+        ("economy", 50000, 1, True),
+        ("balanced", 50000, 1, True),
+        ("performance", 37000, 1, True),
+        ("performance", 38000, 1, False),
+    ],
+)
+def test_one_clickhouse_shard_stops_at_its_sized_volume(
+    tmp_path: Path, capsys, focus: str, estimate: int, share: int, fits: bool
+) -> None:
+    extra = f"  transformed_share: {share}"
+    status = _run(
+        _dial(tmp_path, estimate=estimate, focus=focus, extra=extra), tmp_path
+    )
+    err = capsys.readouterr().err
+    assert (status != resolve_sizing.EXIT_REFUSED) is fits, err
+    assert ("clickhouse.mode: external" in err) is not fits
+
+
+def test_an_external_clickhouse_builds_no_clickhouse_nodes(tmp_path: Path) -> None:
+    """ClickHouse Cloud runs the datastore, so only Kafka is left to size."""
+    _run(_dial(tmp_path, estimate=100000, clickhouse_external=True), tmp_path)
+    doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
+    assert not {"clickhouse", "keeper"} & set(doc["node_pools"])
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert "4 replicas of 58 vCPU and 232 GiB" in report
 
 
 def test_no_estimate_reports_the_carried_throughput_rather_than_targeting_it(
@@ -334,21 +420,66 @@ def test_the_floor_holds_the_broker_count_at_three(tmp_path: Path) -> None:
 
 
 def test_the_broker_count_grows_with_the_estimate(tmp_path: Path) -> None:
-    """Cookie-cutter scale-out: past the per-broker vCPU cap the cluster grows by broker."""
-    counts = []
-    for band in (1000, 100000):
-        out = tmp_path / str(band)
+    """Brokers grow to 16 vCPU before another three are added."""
+    sized = []
+    for band, share in ((1000, 0), (50000, 0), (50000, 1)):
+        out = tmp_path / f"{band}-{share}"
         out.mkdir()
-        _run(_dial(out, estimate=band), out)
+        extra = f"  transformed_share: {share}"
+        dial = _dial(out, estimate=band, extra=extra, clickhouse_external=share == 1)
+        _run(dial, out)
         doc = json.loads((out / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
-        counts.append(doc["node_pools"]["kafka-broker"]["desired_size"])
-    assert counts[1] > counts[0]
-    assert all(count % 3 == 0 for count in counts)
+        sized.append(
+            (
+                doc["node_pools"]["kafka-broker"]["desired_size"],
+                doc["resolved_shapes"]["kafka-broker"]["instance_types"][0],
+            )
+        )
+    assert sized == [(3, "m9g.xlarge"), (3, "m9g.4xlarge"), (6, "m9g.4xlarge")]
+
+
+@pytest.mark.parametrize("focus", ["economy", "balanced", "performance"])
+@pytest.mark.parametrize(
+    ("provider", "broker_type"),
+    [
+        ("strimzi", "express"),
+        ("redpanda", "express"),
+        ("msk", "standard"),
+        ("msk", "express"),
+    ],
+)
+def test_nothing_shrinks_as_the_data_grows(
+    tmp_path: Path, provider: str, broker_type: str, focus: str
+) -> None:
+    sizing = resolve_sizing._load(resolve_sizing.SIZING_FILE)
+    before: dict[str, float] = {}
+    # Transformed, 37,000 GB a day is the most performance focus fits on one machine.
+    for estimate in (1, 300, *range(1000, 37001, 1000)):
+        dial = resolve_sizing.read_dial(
+            _dial(
+                tmp_path,
+                estimate=estimate,
+                provider=provider,
+                broker_type=broker_type,
+                focus=focus,
+                extra="  transformed_share: 1",
+            )
+        )
+        core = resolve_sizing.size_core(sizing, dial)
+        now: dict[str, float] = {"partitions": core.partitions}
+        for name, node in core.nodes.items():
+            now[f"{name} count"] = node.count
+            now[f"{name} vcpu"] = node.count * node.vcpu
+            now[f"{name} ram"] = node.count * node.ram_gib
+            now[f"{name} disk"] = node.count * node.disk_gib
+        shrunk = {k: (before[k], v) for k, v in now.items() if v < before.get(k, 0)}
+        assert not shrunk, estimate
+        before = now
 
 
 def test_partitions_divide_evenly_by_the_broker_count(tmp_path: Path) -> None:
-    """3, 6 and 12 brokers must all divide the count, or a scale-out skews leadership."""
-    for band in (None, 1000, 10000, 100000):
+    """Every broker count must divide the partitions, or leadership is uneven."""
+    for band in BANDS:
         out = tmp_path / str(band)
         out.mkdir()
         _run(_dial(out, estimate=band), out)
@@ -559,12 +690,16 @@ def test_a3_ignores_a_provisioned_ceiling_the_workload_never_demands(catalogue) 
 
 
 @pytest.mark.parametrize(
-    ("focus", "fatal"), [("economy", False), ("balanced", False), ("performance", True)]
+    ("throughput", "warns"),
+    [
+        pytest.param(125, False, id="the-gp3-minimum"),
+        pytest.param(750, False, id="what-the-instance-sustains"),
+        pytest.param(1000, True, id="more-than-the-instance-sustains"),
+    ],
 )
-def test_a4_is_fatal_only_where_the_focus_promises_the_sustained_maximum(
-    catalogue, focus: str, fatal: bool
+def test_a4_warns_when_the_volumes_outrun_the_instance(
+    catalogue, throughput: int, warns: bool
 ) -> None:
-    """Below performance, A3 already holds the profile to the instance baseline."""
     choice = _choice(
         instance_type="m9g.4xlarge",
         baseline_iops=24000,
@@ -572,24 +707,25 @@ def test_a4_is_fatal_only_where_the_focus_promises_the_sustained_maximum(
         maximum_iops=48000,
         maximum_throughput_mib_s=1500.0,
         volumes={
-            "root": {
+            "data": {
                 "type": "gp3",
-                "size_gib": 40,
-                "iops": 3000,
-                "throughput_mib_s": 125,
+                "size_gib": 400,
+                "iops": 6000,
+                "throughput_mib_s": throughput,
             }
         },
     )
     findings = [
         f
         for f in resolve_sizing.assert_caps(
-            choice, {}, catalogue, 0, focus, gp3_usd_per_gib_month=0.08
+            choice, {}, catalogue, 0, gp3_usd_per_gib_month=0.08
         )
         if f.rule == "A4"
     ]
-    assert findings
-    assert "m9g.8xlarge" in findings[0].message
-    assert findings[0].fatal is fatal
+    assert bool(findings) is warns
+    for finding in findings:
+        assert "m9g.8xlarge" in finding.message
+        assert not finding.fatal
 
 
 def test_a4_leaves_a_burstable_size_alone_when_the_workload_is_not_sustained(
@@ -599,13 +735,14 @@ def test_a4_leaves_a_burstable_size_alone_when_the_workload_is_not_sustained(
         use_case="ci-burst",
         instance_type="c9g.4xlarge",
         baseline_iops=24000,
+        baseline_throughput_mib_s=750.0,
         maximum_iops=48000,
         volumes={
             "root": {
                 "type": "gp3",
                 "size_gib": 40,
                 "iops": 3000,
-                "throughput_mib_s": 125,
+                "throughput_mib_s": 1000,
             }
         },
     )
@@ -624,13 +761,14 @@ def test_a4_honours_a_sustained_field_on_the_shape_entry(catalogue) -> None:
         use_case="ci-burst",
         instance_type="c9g.4xlarge",
         baseline_iops=24000,
+        baseline_throughput_mib_s=750.0,
         maximum_iops=48000,
         volumes={
             "root": {
                 "type": "gp3",
                 "size_gib": 40,
                 "iops": 3000,
-                "throughput_mib_s": 125,
+                "throughput_mib_s": 1000,
             }
         },
     )
@@ -716,11 +854,35 @@ def test_gp3_price_per_gib_month_reads_the_regions_own_value() -> None:
     assert resolve_sizing._gp3_price_per_gib_month(shapes, "aws", "us-west-2") == 0.08
 
 
-def test_a_regions_missing_storage_price_is_refused_by_name() -> None:
-    """The estimator refuses to borrow another region's gp3 rate silently."""
-    shapes = resolve_sizing._load(resolve_sizing.SHAPES_FILE)
-    with pytest.raises(resolve_sizing.ResolveError, match="ap-southeast-2"):
-        resolve_sizing._gp3_price_per_gib_month(shapes, "aws", "ap-southeast-2")
+@pytest.mark.parametrize("warns_at", [None, 1])
+@pytest.mark.parametrize("tier", ["scale", "single"])
+def test_a_region_with_no_storage_price_resolves_without_the_spend_line(
+    tmp_path: Path, tier: str, warns_at: int | None
+) -> None:
+    """Only the spend warning needs the price, and the report says when it's unchecked."""
+    region = "ap-southeast-2"
+    captured = CATALOGUE.read_text(encoding="utf-8").replace("us-west-2", region)
+    (tmp_path / f"aws-catalogue-{region}.json").write_text(captured, encoding="utf-8")
+    dial = _dial(tmp_path, tier=tier)
+    text = dial.read_text(encoding="utf-8").replace("us-west-2", region)
+    dial.write_text(
+        text.replace("month: 5000", f"month: {warns_at or ''}"), encoding="utf-8"
+    )
+    argv = ["--dial", str(dial), "--fixtures", str(tmp_path), "--out", str(tmp_path)]
+    assert resolve_sizing.main(argv) == 0
+    report = (tmp_path / "sizing" / f"{tier}.report.md").read_text(encoding="utf-8")
+    assert "A5" not in report
+    assert (f"storage_pricing.{region}" in report) is (warns_at is not None)
+
+
+@pytest.mark.parametrize("tier", ["scale", "single"])
+def test_a_spend_above_the_dials_figure_warns(tmp_path: Path, tier: str) -> None:
+    dial = _dial(tmp_path, tier=tier)
+    text = dial.read_text(encoding="utf-8").replace("month: 5000", "month: 1")
+    dial.write_text(text, encoding="utf-8")
+    assert _run(dial, tmp_path) == 0
+    report = (tmp_path / "sizing" / f"{tier}.report.md").read_text(encoding="utf-8")
+    assert "A5" in report
 
 
 def test_a7_catches_a_demand_above_what_the_volume_is_provisioned_for(
@@ -1577,10 +1739,16 @@ def test_expected_fail_a_toolbox_override_absent_from_the_region_is_refused(
 # kafka's and clickhouse-cluster's own defaults do. Checked against this fixed
 # contract instead, which mirrors the render guards in
 # helm/charts/node-pools/templates/_pools.tpl and templates/karpenter/_karpenter.tpl.
+# The keys of a VolumeAttributesClass, which the charts default to an empty map.
+VOLUME_ATTRIBUTE_FIELDS = {"driverName", "parameters", "iops", "throughput"}
+# The ApplicationSet passes these to every app that KEDA scales.
+APP_SCALING_FIELDS = {"keda", "maxReplicaCount"}
 POOL_VALUES_FIELDS = {
     "pools",
     "renderer",
     "classes",
+    "minVcpu",
+    "minMemoryGib",
     # The karpenter-aws renderer's own block in each class, and what it holds.
     "aws",
     "families",
@@ -1642,6 +1810,8 @@ def test_the_values_overlay_names_only_keys_the_charts_declare(tmp_path: Path) -
         if not stripped or stripped == "-" or stripped.startswith(("##", "- ")):
             continue
         key = line.split(":", 1)[0].strip()
+        if key in VOLUME_ATTRIBUTE_FIELDS | APP_SCALING_FIELDS:
+            continue
         # Under pools.classes, the key IS the use case (eks-system,
         # kafka-broker, ...) -- a map keyed by name, not a chart-declared field.
         assert (
@@ -1744,6 +1914,32 @@ def test_every_dedicated_karpenter_pool_carries_the_same_taint(tmp_path: Path) -
             assert "taints" not in body, use_case
 
 
+@pytest.mark.parametrize(
+    ("estimate", "extra", "floors"),
+    [
+        (1000, "", {"kafka-broker": (4, 16), "clickhouse": (2, 16)}),
+        (10000, "", {"kafka-broker": (4, 16), "clickhouse": (32, 256)}),
+        # A smaller node than the one asked for sustains less volume speed.
+        (
+            1000,
+            "  overrides:\n    kafka-broker:\n      instance_type: m9g.4xlarge",
+            {"kafka-broker": (16, 64), "clickhouse": (2, 16)},
+        ),
+    ],
+)
+def test_each_pool_holds_its_nodes_to_a_size_its_pod_fits(
+    tmp_path: Path, estimate: int, extra: str, floors: dict[str, tuple[int, int]]
+) -> None:
+    dial = _dial(tmp_path, estimate=estimate, controller_pool="separate", extra=extra)
+    assert _run(dial, tmp_path) == 0
+    held = {
+        name: (body["minVcpu"], body["minMemoryGib"])
+        for name, body in _pools(tmp_path).items()
+        if "minVcpu" in body
+    }
+    assert held == floors | {"keeper": (2, 8), "kraft-controller": (2, 8)}
+
+
 def test_the_pool_classes_are_written_where_bootstrap_can_read_them(
     tmp_path: Path,
 ) -> None:
@@ -1767,7 +1963,7 @@ def test_the_data_chart_sizing_covers_both_data_charts(tmp_path: Path) -> None:
     _run(_dial(tmp_path), tmp_path)
     path = tmp_path / "sizing" / "scale.data-charts.values.yaml"
     sized = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert set(sized) == {"clickhouse", "kafka"}
+    assert set(sized) == {"clickhouse", "kafka", "keda"}
 
 
 def test_the_report_cites_a_source_and_a_confidence_for_every_ratio(
@@ -1789,7 +1985,9 @@ def test_the_report_cites_a_source_and_a_confidence_for_every_ratio(
             "measured",
             "measure-only",
         ), path
-        assert source.startswith(("http", "sizing/", "helm/", "docs/", "dfe-")), (
+        assert source.startswith(
+            ("http", "sizing/", "shapes/", "helm/", "docs/", "dfe-")
+        ), (
             path,
             source,
         )
@@ -1847,11 +2045,11 @@ def test_an_override_replaces_the_derived_value_and_says_so(tmp_path: Path) -> N
 
 def test_an_override_still_runs_through_the_assertions(tmp_path: Path) -> None:
     """An override is a different answer, never an exemption from a ceiling."""
-    extra = "  overrides:\n    keeper:\n      iops: 60000"
+    extra = "  overrides:\n    kafka-broker:\n      iops: 90000"
     _run(_dial(tmp_path, extra=extra), tmp_path)
     report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
     assert "| A1" in report
-    assert "60,000 IOPS" in report
+    assert "90,000 IOPS" in report
 
 
 def test_an_override_naming_a_type_a_zone_does_not_offer_is_refused(
@@ -1913,6 +2111,17 @@ def test_the_msk_path_resolves_a_broker_shape(
     entry = doc["msk-broker"]
     assert entry["instance_types"][0].startswith(namespace)
     assert "price_usd_hour" not in entry
+
+
+@pytest.mark.parametrize(("provider", "stated"), [("strimzi", True), ("msk", False)])
+def test_the_report_states_byte_retention_only_where_the_broker_sets_it(
+    tmp_path: Path, provider: str, stated: bool
+) -> None:
+    """The MSK module sets time retention alone."""
+    _run(_dial(tmp_path, provider=provider, broker_type="standard"), tmp_path)
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert "log.retention.ms" in report
+    assert ("log.retention.bytes" in report) is stated
 
 
 @pytest.mark.parametrize("broker_type", ["", "serverless"])
@@ -2099,7 +2308,7 @@ def test_the_msk_broker_reads_the_same_demand_the_self_hosted_broker_would(
     tmp_path: Path,
 ) -> None:
     """A managed broker is the same requirement, asked of a vendor."""
-    for band, smallest in ((1000, "express.m7g.large"), (10000, "express.m7g.4xlarge")):
+    for band, smallest in ((1000, "express.m7g.large"), (10000, "express.m7g.xlarge")):
         out = tmp_path / str(band)
         out.mkdir()
         _run(_dial(out, provider="msk", estimate=band), out)
@@ -2122,10 +2331,10 @@ def test_a_managed_broker_is_never_a_kubernetes_node_pool(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("share", "size"),
     [
-        pytest.param(None, "12418Gi", id="no-transform-keeps-the-land-copy-alone"),
-        pytest.param("0", "12418Gi", id="a-stated-zero-is-the-same"),
-        pytest.param("0.5", "21607Gi", id="half-transformed"),
-        pytest.param("1", "30796Gi", id="all-transformed-holds-both-copies"),
+        pytest.param(None, "3105Gi", id="no-transform-keeps-the-land-copy-alone"),
+        pytest.param("0", "3105Gi", id="a-stated-zero-is-the-same"),
+        pytest.param("0.5", "5402Gi", id="half-transformed"),
+        pytest.param("1", "7699Gi", id="all-transformed-holds-both-copies"),
     ],
 )
 def test_the_broker_disk_holds_a_load_copy_only_for_what_a_transform_rewrites(
@@ -2133,8 +2342,8 @@ def test_the_broker_disk_holds_a_load_copy_only_for_what_a_transform_rewrites(
 ) -> None:
     """A transformed event sits in Kafka twice for the retention window: raw on
     <source>_land and, 1.48 times larger, on <source>_load. The default path has no
-    transform and no _load topic. 10,000 GB/day over 24h on three brokers at RF3 and
-    0.75 headroom is 12418 GiB for the land copy alone."""
+    transform and no _load topic. 10,000 GB/day, compressed 4 times, over 24h on three
+    brokers at RF3 and 0.75 headroom is 3105 GiB for the land copy alone."""
     extra = f"  transformed_share: {share}" if share is not None else ""
     _run(_dial(tmp_path, estimate=10000, extra=extra), tmp_path)
     values = yaml.safe_load(
@@ -2158,7 +2367,7 @@ def test_expected_fail_a_transformed_share_outside_0_and_1_is_refused(
     assert "sizing.transformed_share" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("estimate", "brokers"), [(1000, 3), (90000, 9)])
+@pytest.mark.parametrize(("estimate", "brokers"), [(1000, 3), (50000, 3)])
 def test_the_msk_broker_count_reaches_tofu_with_its_shape(
     tmp_path: Path, estimate: int, brokers: int
 ) -> None:
@@ -2174,18 +2383,37 @@ def test_the_msk_broker_count_reaches_tofu_with_its_shape(
     )
 
 
-@pytest.mark.parametrize(("estimate", "size_gib"), [(1000, 1242), (10000, 12418)])
+@pytest.mark.parametrize(
+    ("estimate", "retention_h", "brokers", "volume"),
+    [
+        (1000, None, 3, {"size_gib": 311}),
+        (10000, None, 3, {"size_gib": 3105}),
+        (10000, 72, 3, {"size_gib": 9314}),
+        (50000, None, 3, {"size_gib": 15523, "throughput_mib_s": 400}),
+        (50000, 72, 9, {"size_gib": 15523}),
+    ],
+)
 def test_a_standard_broker_volume_reaches_tofu_with_its_shape(
-    tmp_path: Path, estimate: int, size_gib: int
+    tmp_path: Path,
+    estimate: int,
+    retention_h: int | None,
+    brokers: int,
+    volume: dict[str, int],
 ) -> None:
-    """Standard sizes its EBS volume with strimzi's formula: 10,000 GB/day over 24h on
-    three brokers at RF3 and 0.75 headroom is the 12418 GiB the strimzi PVC gets."""
-    _run(
-        _dial(tmp_path, provider="msk", broker_type="standard", estimate=estimate),
-        tmp_path,
-    )
+    """The disk holds the topics' retention, and a broker's volume stops at 16,384 GiB."""
+    dial = _dial(tmp_path, provider="msk", broker_type="standard", estimate=estimate)
+    if retention_h:
+        text = dial.read_text(encoding="utf-8").replace(
+            "    broker_type: standard\n",
+            "    broker_type: standard\n"
+            f"    log_retention_ms: {retention_h * 3_600_000}\n",
+        )
+        dial.write_text(text, encoding="utf-8")
+    _run(dial, tmp_path)
     doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
-    assert doc["resolved_shapes"]["msk-broker"]["data_volume"] == {"size_gib": size_gib}
+    broker = doc["resolved_shapes"]["msk-broker"]
+    assert broker["count"] == brokers
+    assert broker["data_volume"] == volume
 
 
 def test_an_express_to_standard_change_is_locked(tmp_path: Path, capsys) -> None:
@@ -2346,6 +2574,19 @@ def test_a_root_volume_takes_what_the_instance_has_left_to_give(tmp_path: Path) 
 def test_the_captured_fixture_carries_nothing_account_specific() -> None:
     """dfe-infra goes public at GA, so a committed fixture holds no account detail."""
     assert not resolve_sizing._scrub_findings(CATALOGUE.read_text(encoding="utf-8"))
+
+
+def test_a_live_answer_is_read_in_the_fixtures_unit(catalogue) -> None:
+    """AWS answers c6g.large with 630 Mbit/s as 78.75 MB/s."""
+    live = resolve_sizing._instance_from_api(
+        {
+            "InstanceType": "c6g.large",
+            "EbsInfo": {"EbsOptimizedInfo": {"BaselineThroughputInMBps": 78.75}},
+        }
+    )
+    assert live is not None
+    held = catalogue.types["c6g.large"].baseline_throughput_mib_s
+    assert live.baseline_throughput_mib_s == held == 75.1
 
 
 def test_the_fixture_parsed_every_type_name_it_was_given() -> None:
@@ -2549,7 +2790,9 @@ def test_an_old_resolved_carrying_msk_broker_type_does_not_trip_the_renamed_lock
     resolved.yaml written before the msk_broker_type -> kafka_provider rename
     (carrying the old key) must not refuse even though the provider moved."""
     previous = tmp_path / "old-resolved.yaml"
-    previous.write_text("locked:\n  msk_broker_type: strimzi\n", encoding="utf-8")
+    previous.write_text(
+        "locked:\n  msk_broker_type: strimzi\nsized:\n", encoding="utf-8"
+    )
 
     second = tmp_path / "second"
     second.mkdir()
@@ -3073,7 +3316,8 @@ def test_onprem_writes_the_nodes_json_artefact(tmp_path: Path) -> None:
     doc = json.loads(
         (tmp_path / "sizing" / "scale.nodes.json").read_text(encoding="utf-8")
     )
-    assert set(doc) >= {"kafka-broker", "clickhouse", "keeper"}
+    assert set(doc) == {"kafka-broker", "clickhouse", "keeper", "general"}
+    assert doc.pop("general")["cpu"] > 0
     for use_case, body in doc.items():
         assert set(body) == {"count", "cpu", "memory_gib", "disk_gb"}, use_case
         assert body["count"] >= 3, use_case
@@ -3173,7 +3417,7 @@ def _helm_template(
 
 @pytest.mark.parametrize("chart", CHART_RENDER_CHARTS)
 @pytest.mark.parametrize(
-    "case", [_case_name("aws", focus, band) for focus in FOCUSES for band in BANDS]
+    "case", [_case_name(*case) for case in _cases() if case[0] == "aws"]
 )
 def test_the_resolved_fragment_renders_against_its_chart(
     aws_golden_outputs: dict[str, Path], chart: str, case: str
@@ -3874,14 +4118,14 @@ def test_migrate_still_fails_on_a_fatal_assertion(tmp_path: Path, capsys) -> Non
 
     second = tmp_path / "second"
     second.mkdir()
-    extra = "  overrides:\n    keeper:\n      iops: 60000"
+    extra = "  overrides:\n    clickhouse:\n      iops: 60000"
     dial = _dial(second, provider="msk", estimate=1000, extra=extra)
     status = _run(dial, second, previous=previous, migrate=True)
 
     assert status == 1
     err = capsys.readouterr().err
     assert "MIGRATING kafka_provider" in err
-    assert "A1 keeper" in err
+    assert "A1 clickhouse" in err
 
 
 # ---------------------------------------------------------------------------
@@ -3925,3 +4169,886 @@ def test_k8s_cloud_local_resolves_as_onprem(tmp_path: Path) -> None:
     dial = _dial(tmp_path, cloud="local")
     dial_obj = resolve_sizing.read_dial(dial)
     assert dial_obj.cloud == "onprem"
+
+
+# ---------------------------------------------------------------------------
+# A live cluster, whose last resolve is a floor
+# ---------------------------------------------------------------------------
+
+
+def _overrides(**use_cases: dict[str, object]) -> str:
+    """A sizing.overrides block, use_case -> its fields, `_` standing for `-`."""
+    lines = ["  overrides:"]
+    for use_case, fields in use_cases.items():
+        lines.append(f"    {use_case.replace('_', '-')}:")
+        lines += [f"      {name}: {value}" for name, value in fields.items()]
+    return "\n".join(lines)
+
+
+def _step(
+    tmp_path: Path, name: str, previous: Path | None = None, **dial: object
+) -> tuple[int, Path]:
+    """Resolve one dial in its own directory, answering its status and resolved.yaml."""
+    out = tmp_path / name
+    out.mkdir()
+    cloud = dial.get("cloud")
+    status = _run(_dial(out, **dial), out, cloud=cloud, previous=previous)
+    return status, out / "sizing" / "resolved.yaml"
+
+
+LIVE_CLUSTERS = {
+    "strimzi": {"controller_pool": "separate"},
+    "strimzi-onprem": {"controller_pool": "separate", "cloud": "onprem"},
+    "redpanda": {"provider": "redpanda"},
+    "msk-standard": {"provider": "msk", "broker_type": "standard"},
+    "msk-express": {"provider": "msk"},
+}
+
+
+@pytest.mark.parametrize("focus", FOCUSES)
+@pytest.mark.parametrize("cluster", LIVE_CLUSTERS)
+def test_a_live_cluster_gives_nothing_back(
+    tmp_path: Path, cluster: str, focus: str
+) -> None:
+    """Every recorded figure holds as the estimate goes up and comes down again."""
+    before: dict[str, int] = {}
+    previous = None
+    for number, estimate in enumerate((1000, 20000, 28000, 10000, 1000)):
+        _, previous = _step(
+            tmp_path,
+            f"step-{number}",
+            previous,
+            estimate=estimate,
+            focus=focus,
+            extra="  transformed_share: 1",
+            **LIVE_CLUSTERS[cluster],
+        )
+        doc = resolve_sizing._load(previous)
+        now = {name: int(value) for name, value in doc["sized"].items()}
+        now["partition_count"] = int(doc["locked"]["partition_count"])
+        assert set(before) <= set(now)
+        shrunk = {k: (v, now[k]) for k, v in before.items() if now[k] < v}
+        assert not shrunk, estimate
+        before = now
+
+
+LIVE_BIG = {
+    "estimate": 50000,
+    "controller_pool": "separate",
+    "extra": _overrides(
+        kafka_broker={
+            "replicas": 6,
+            "cpu": 16,
+            "memory": 32,
+            "iops": 4000,
+            "throughput_mibs": 600,
+        },
+        kraft_controller={"disk_gb": 50},
+        clickhouse={"replicas": 5},
+        keeper={"replicas": 5, "disk_gb": 50},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("use_case", "field", "value"),
+    [
+        ("kafka-broker", "replicas", 3),
+        ("kafka-broker", "cpu", 12),
+        ("kafka-broker", "memory", 8),
+        ("kafka-broker", "disk_gb", 1000),
+        ("kafka-broker", "iops", 3000),
+        ("kafka-broker", "throughput_mibs", 500),
+        ("kraft-controller", "replicas", 5),
+        ("kraft-controller", "disk_gb", 20),
+        ("clickhouse", "replicas", 3),
+        ("clickhouse", "disk_gb", 50),
+        # Above the 572 GiB the data needs, under what its whole node gave the pod.
+        ("clickhouse", "memory", 600),
+        ("keeper", "replicas", 3),
+        ("keeper", "disk_gb", 20),
+    ],
+)
+def test_an_override_a_live_cluster_cannot_take_is_refused(
+    tmp_path: Path, capsys, use_case: str, field: str, value: int
+) -> None:
+    status, previous = _step(tmp_path, "live", **LIVE_BIG)
+    assert status == 0
+    capsys.readouterr()
+    extra = _overrides(**{use_case.replace("-", "_"): {field: value}})
+    status, _ = _step(
+        tmp_path,
+        "next",
+        previous,
+        estimate=10000,
+        controller_pool="separate",
+        extra=extra,
+    )
+    err = capsys.readouterr().err
+    assert status == 1
+    assert f"sizing.overrides.{use_case}.{field}" in err
+    assert "run" in err
+    assert not (tmp_path / "next" / "sizing").exists()
+
+
+def test_an_msk_volume_speed_below_the_live_one_is_refused(
+    tmp_path: Path, capsys
+) -> None:
+    standard = {"provider": "msk", "broker_type": "standard"}
+    status, previous = _step(
+        tmp_path,
+        "live",
+        extra=_overrides(msk_broker={"throughput_mibs": 400}),
+        **standard,
+    )
+    assert status == 0
+    status, _ = _step(
+        tmp_path,
+        "next",
+        previous,
+        extra=_overrides(msk_broker={"throughput_mibs": 300}),
+        **standard,
+    )
+    assert status == 1
+    assert "msk-broker.throughput_mibs: 300 is under the 400" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("live", "vcpu"), [(False, 9), (True, 16)])
+def test_only_a_live_broker_keeps_its_size_when_the_count_steps_up(
+    tmp_path: Path, live: bool, vcpu: int
+) -> None:
+    dial = {"controller_pool": "separate", "extra": "  transformed_share: 1"}
+    previous = None
+    if live:
+        _, previous = _step(tmp_path, "three", estimate=30000, **dial)
+        sized = resolve_sizing._load(previous)["sized"]
+        assert (int(sized["broker_replicas"]), int(sized["broker_vcpu"])) == (3, 16)
+    _, resolved = _step(tmp_path, "six", previous, estimate=32000, **dial)
+    sized = resolve_sizing._load(resolved)["sized"]
+    assert (int(sized["broker_replicas"]), int(sized["broker_vcpu"])) == (6, vcpu)
+
+
+def test_a_combined_quorum_warns_then_refuses_another_broker(
+    tmp_path: Path, capsys
+) -> None:
+    status, previous = _step(tmp_path, "live", estimate=1000)
+    assert status == 0
+    assert "none can be added later" in capsys.readouterr().err
+    status, _ = _step(
+        tmp_path, "next", previous, extra=_overrides(kafka_broker={"replicas": 6})
+    )
+    assert status == 1
+    assert "3 brokers become 6" in capsys.readouterr().err
+    written = [p.name for p in (tmp_path / "next").rglob("*") if p.is_file()]
+    assert sorted(written) == ["deployment.yaml", "scale.report.md"]
+
+
+def test_a_live_redpanda_keeps_its_volume_class(tmp_path: Path, capsys) -> None:
+    """A claim can't change StorageClass, so the speed holds and the report says so."""
+    redpanda = {"provider": "redpanda"}
+    _, previous = _step(tmp_path, "live", estimate=1000, **redpanda)
+    status, resolved = _step(tmp_path, "next", previous, estimate=20000, **redpanda)
+    sized = resolve_sizing._load(resolved)["sized"]
+    assert (status, int(sized["broker_volume_mib_s"])) == (0, 125)
+    report = (tmp_path / "next" / "sizing" / "scale.report.md").read_text()
+    assert "Redpanda's volumes stay at 125 throughput_mibs" in report
+    capsys.readouterr()
+    status, _ = _step(
+        tmp_path,
+        "by-hand",
+        previous,
+        estimate=1000,
+        extra=_overrides(kafka_broker={"throughput_mibs": 500}),
+        **redpanda,
+    )
+    assert status == 1
+    assert "can't change on a live cluster" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("migrate", [False, True])
+def test_going_to_an_external_clickhouse_needs_migrate(
+    tmp_path: Path, capsys, migrate: bool
+) -> None:
+    _, previous = _step(tmp_path, "live", estimate=1000)
+    capsys.readouterr()
+    dial = _dial(tmp_path, estimate=1000, clickhouse_external=True)
+    status = _run(dial, tmp_path, previous=previous, migrate=migrate)
+    assert status == (0 if migrate else resolve_sizing.EXIT_LOCKED_CHANGE)
+    assert "clickhouse_mode: in_cluster -> external" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("migrate", [False, True])
+@pytest.mark.parametrize(
+    ("dial", "overrides"),
+    [
+        pytest.param(
+            {"controller_pool": "separate", "estimate": 50000}, {}, id="estimate"
+        ),
+        pytest.param(
+            {"controller_pool": "separate"},
+            {
+                "kafka_broker": {
+                    "instance_type": "m9g.4xlarge",
+                    "iops": 6000,
+                    "throughput_mibs": 600,
+                    "memory": 24,
+                },
+                "kraft_controller": {"cpu": 4, "memory": 12},
+                "clickhouse": {
+                    "instance_type": "r9gd.8xlarge",
+                    "iops": 6000,
+                    "throughput_mibs": 600,
+                },
+                "keeper": {"memory": 12},
+            },
+            id="overrides",
+        ),
+        pytest.param(
+            {"provider": "msk", "broker_type": "standard"},
+            {
+                "msk_broker": {
+                    "instance_type": "kafka.m7g.4xlarge",
+                    "throughput_mibs": 400,
+                }
+            },
+            id="msk-standard",
+        ),
+        pytest.param({"cloud": "onprem", "estimate": 50000}, {}, id="onprem"),
+    ],
+)
+def test_only_migrate_makes_a_running_workload_smaller(
+    tmp_path: Path, dial: dict, overrides: dict, migrate: bool
+) -> None:
+    """Disks and counts hold either way, and the report names each figure it holds."""
+    extra = _overrides(**overrides) if overrides else ""
+    status, previous = _step(tmp_path, "live", **dial, extra=extra)
+    assert status == 0
+    out = tmp_path / "next"
+    out.mkdir()
+    lower = _dial(out, **{**dial, "estimate": 1000})
+    assert (
+        _run(lower, out, cloud=dial.get("cloud"), previous=previous, migrate=migrate)
+        == 0
+    )
+    before, after = (
+        {k: int(v) for k, v in resolve_sizing._load(path)["sized"].items()}
+        for path in (previous, out / "sizing" / "resolved.yaml")
+    )
+    shrunk = {name for name, value in before.items() if after.get(name, 0) < value}
+    assert not {name for name in shrunk if name.endswith(("replicas", "disk_gib"))}
+    assert bool(shrunk) is migrate, shrunk
+    report = (out / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert ("only --migrate makes a running cluster smaller" in report) is not migrate
+
+
+def test_a_smaller_machine_by_hand_needs_migrate(tmp_path: Path, capsys) -> None:
+    big = _overrides(kafka_broker={"instance_type": "m9g.4xlarge"})
+    _, previous = _step(tmp_path, "live", extra=big)
+    small = _overrides(kafka_broker={"instance_type": "m9g.xlarge"})
+    assert _step(tmp_path, "next", previous, extra=small)[0] == 1
+    assert "instance_type: 4 is under the 16" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ("locked:\n  cloud_token: aws\n", "has no sized section"),
+        (
+            "name: dfe-other\nsized:\n  broker_replicas: 3\n",
+            "sizes deployment 'dfe-other', and this dial is for 'dfe-test'",
+        ),
+    ],
+)
+def test_a_previous_file_that_cannot_say_what_runs_is_refused(
+    tmp_path: Path, capsys, body: str, said: str
+) -> None:
+    previous = tmp_path / "old.yaml"
+    previous.write_text(body, encoding="utf-8")
+    assert _step(tmp_path, "next", previous)[0] == 1
+    assert said in capsys.readouterr().err
+
+
+def test_a_deployment_with_nothing_of_ours_to_size_resolves_again(
+    tmp_path: Path,
+) -> None:
+    bought = {"provider": "confluent-cloud", "clickhouse_external": True}
+    _, previous = _step(tmp_path, "live", **bought)
+    assert _step(tmp_path, "next", previous, **bought)[0] == 0
+
+
+@pytest.mark.parametrize("focus", FOCUSES)
+@pytest.mark.parametrize("estimate", [10000, 40000])
+def test_the_clickhouse_pod_fits_every_node_its_pool_launches(
+    tmp_path: Path, estimate: int, focus: str
+) -> None:
+    """A type's ENIs set its pod count, and the kubelet keeps 11 MiB back for each."""
+    _run(_dial(tmp_path, estimate=estimate, focus=focus), tmp_path)
+    values = yaml.safe_load((tmp_path / "sizing" / "scale.values.yaml").read_text())
+    asks = values["clickhouse"]["resources"]["requests"]["memory"]
+    pool = values["pools"]["classes"]["clickhouse"]
+    family = pool["aws"]["families"][0]
+    types = resolve_sizing.fetch_fixtures(FIXTURES, "us-west-2").types.values()
+    launches = [
+        t
+        for t in types
+        if t.name.startswith(f"{family}.")
+        and t.vcpu >= pool["minVcpu"]
+        and t.memory_gib >= pool["minMemoryGib"]
+    ]
+    assert launches
+    for t in launches:
+        pods = 737 if t.vcpu >= 64 else 234 if t.vcpu >= 16 else 110
+        room = int(t.memory_gib * 1024 * 0.925) - 11 * pods - 255 - 100 - 512
+        assert int(asks.removesuffix("Gi")) * 1024 <= room, t.name
+
+
+@pytest.mark.parametrize("provider", ["strimzi", "redpanda"])
+@pytest.mark.parametrize("estimate", [1000, 30000, 50000])
+def test_the_scale_out_threshold_is_one_the_volume_can_reach(
+    tmp_path: Path, provider: str, estimate: int
+) -> None:
+    _run(_dial(tmp_path, provider=provider, estimate=estimate), tmp_path)
+    kafka = yaml.safe_load((tmp_path / "sizing" / "scale.values.yaml").read_text())[
+        "kafka"
+    ]
+    speed = int(kafka["storage"]["volumeAttributes"]["parameters"]["throughput"])
+    threshold = kafka["autoscaling"]["bytesInPerBrokerThresholdMBs"]
+    assert threshold * 3 <= speed * 1.048576
+
+
+def test_a_floor_with_nothing_of_ours_claims_no_rate(tmp_path: Path) -> None:
+    dial = _dial(
+        tmp_path, estimate=None, provider="confluent-cloud", clickhouse_external=True
+    )
+    assert _run(dial, tmp_path) == 0
+    report = (tmp_path / "sizing" / "scale.report.md").read_text()
+    assert "It carries about" not in report
+    assert "theirs is the limit" in report
+
+
+@pytest.mark.parametrize("provider", ["msk", "confluent-cloud", "redpanda-cloud"])
+def test_onprem_refuses_a_managed_kafka(tmp_path: Path, capsys, provider: str) -> None:
+    assert _run(_dial(tmp_path, cloud="onprem", provider=provider), tmp_path) == 1
+    assert f"kafka.provider {provider} is a managed Kafka" in capsys.readouterr().err
+
+
+def test_a_managed_kafka_reports_the_dials_message_size(tmp_path: Path) -> None:
+    dial = _dial(
+        tmp_path,
+        provider="confluent-cloud",
+        kafka={"confluent_tier": "basic", "msk": "\n    message_max_bytes: 8388608"},
+    )
+    _run(dial, tmp_path)
+    assert "8,388,608 bytes" in (tmp_path / "sizing" / "scale.report.md").read_text()
+
+
+def test_a_capture_takes_every_zone_a_region_has(monkeypatch) -> None:
+    def answer(args: list[str]) -> object:
+        if "describe-availability-zones" in args:
+            return ["a", "b", "c"]
+        return {"InstanceTypes": []} if "describe-instance-types" in args else []
+
+    monkeypatch.setattr(resolve_sizing, "_aws", answer)
+    monkeypatch.setattr(resolve_sizing, "_fetch_ec2_prices", lambda _: ({}, {}))
+    monkeypatch.setattr(resolve_sizing, "_fetch_msk_prices", lambda _: ((), {}))
+    assert resolve_sizing.fetch_live("r", None).azs == ("a", "b", "c")
+    with pytest.raises(resolve_sizing.ResolveError, match="only 3"):
+        resolve_sizing.fetch_live("r", 4)
+
+
+# ---------------------------------------------------------------------------
+# An override, worked through every sum it changes
+# ---------------------------------------------------------------------------
+
+
+REFUSED_OVERRIDES = {
+    "a fraction": ({}, "kafka-broker", {"replicas": 3.8}, "not a whole number"),
+    "a zero": ({}, "clickhouse", {"replicas": 0}, "not a whole number"),
+    "two brokers": ({}, "kafka-broker", {"replicas": 2}, "can't hold the 3 copies"),
+    "slow iops": ({}, "kafka-broker", {"iops": 2000}, "under the 3,000"),
+    "slow volume": ({}, "kafka-broker", {"throughput_mibs": 100}, "under the 125"),
+    "keeper cpu": ({}, "keeper", {"cpu": 4}, "keeper.cpu: the chart fixes"),
+    "keeper iops": ({}, "keeper", {"iops": 6000}, "keeper.iops: the chart fixes"),
+    "controller speed": (
+        {"controller_pool": "separate"},
+        "kraft-controller",
+        {"throughput_mibs": 250},
+        "kraft-controller.throughput_mibs: a controller's volume",
+    ),
+    "a small clickhouse": (
+        {},
+        "clickhouse",
+        {"instance_type": "r8gd.large"},
+        "r8gd.large has 2",
+    ),
+    "a clickhouse with no cache": (
+        {},
+        "clickhouse",
+        {"instance_type": "r8g.8xlarge"},
+        "no NVMe for the object-store cache",
+    ),
+    "msk disk": (
+        {"provider": "msk", "broker_type": "standard"},
+        "kafka-broker",
+        {"disk_gb": 20000},
+        "6 brokers would fit it",
+    ),
+    "msk type too small": (
+        {"provider": "msk", "broker_type": "standard"},
+        "msk-broker",
+        {"throughput_mibs": 300, "instance_type": "kafka.m7g.xlarge"},
+        "on kafka.m7g.xlarge",
+    ),
+    "msk iops": (
+        {"provider": "msk", "broker_type": "standard"},
+        "msk-broker",
+        {"iops": 6000},
+        "sets its IOPS itself",
+    ),
+    "express volume": (
+        {"provider": "msk"},
+        "msk-broker",
+        {"throughput_mibs": 300},
+        "msk-broker.throughput_mibs: an MSK Express broker has no volume",
+    ),
+    "an ec2 name on msk": (
+        {"provider": "msk"},
+        "msk-broker",
+        {"instance_type": "m7g.xlarge"},
+        "isn't an MSK type",
+    ),
+    "a standard type on express": (
+        {"provider": "msk"},
+        "msk-broker",
+        {"instance_type": "kafka.m7g.xlarge"},
+        "isn't an MSK type",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", REFUSED_OVERRIDES)
+def test_an_override_nothing_can_deliver_is_refused(
+    tmp_path: Path, capsys, case: str
+) -> None:
+    """The refusal names the reason, and no deployable file is written."""
+    dial, use_case, fields, reason = REFUSED_OVERRIDES[case]
+    extra = _overrides(**{use_case.replace("-", "_"): fields})
+    status, _ = _step(tmp_path, "out", extra=extra, **dial)
+    assert status == 1
+    assert reason in capsys.readouterr().err
+    written = {p.name for p in (tmp_path / "out").rglob("*") if p.is_file()}
+    assert written <= {"deployment.yaml", "scale.report.md"}
+
+
+def _shapes_of(tmp_path: Path, **dial: object) -> dict[str, dict[str, object]]:
+    status = _run(_dial(tmp_path, **dial), tmp_path)
+    assert status == 0
+    text = (tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8")
+    return json.loads(text)["resolved_shapes"]
+
+
+def test_more_clickhouse_replicas_each_take_less_of_the_query_load(
+    tmp_path: Path,
+) -> None:
+    cpus = []
+    for replicas in (3, 6):
+        extra = _overrides(clickhouse={"replicas": replicas})
+        dial = _dial(tmp_path, estimate=20000, extra=extra)
+        core = resolve_sizing.size_core(_SIZING, resolve_sizing.read_dial(dial))
+        cpus.append((core.nodes["clickhouse"].count, core.nodes["clickhouse"].vcpu))
+    assert cpus == [(3, 34), (6, 29)]
+
+
+def test_an_override_equal_to_the_derived_figure_is_still_the_operators(
+    tmp_path: Path,
+) -> None:
+    dial = _dial(tmp_path, extra=_overrides(clickhouse={"memory": 68}))
+    core = resolve_sizing.size_core(_SIZING, resolve_sizing.read_dial(dial))
+    assert [(o.derived, o.applied) for o in core.overridden] == [("68", "68")]
+    assert resolve_sizing._clickhouse_memory_gib(core, _choice(memory_gib=512.0)) == 68
+
+
+def test_a_replaced_clickhouse_type_brings_its_own_memory_and_cache(
+    tmp_path: Path, catalogue
+) -> None:
+    """The node's memory sizes the data volume, and its NVMe is the cache."""
+    disks = []
+    for name in ("r8gd.8xlarge", "r8gd.16xlarge"):
+        out = tmp_path / name
+        out.mkdir()
+        extra = _overrides(clickhouse={"instance_type": name})
+        assert _run(_dial(out, extra=extra), out) == 0
+        resolved = out / "shapes" / "resolved" / "aws-us-west-2.json"
+        shapes = json.loads(resolved.read_text(encoding="utf-8"))
+        volumes = shapes["clickhouse"]["volumes"]
+        store = catalogue.types[name].instance_store_gb
+        assert volumes["cache"]["size_gib"] == store * 10**9 // 1024**3
+        sized = resolve_sizing._load(out / "sizing" / "resolved.yaml")["sized"]
+        disks.append(int(sized["clickhouse_disk_gib"]))
+    assert disks[0] < disks[1]
+
+
+def test_partitions_never_fall_as_brokers_are_added() -> None:
+    """97 rounds to 102 on 6 brokers, so 9 brokers can't take it back to 99."""
+    for wanted in (12, 97, 241, 1000):
+        counts = [
+            resolve_sizing._partitions_for(wanted, brokers, 3, 60)
+            for brokers in range(3, 61, 3)
+        ]
+        assert counts == sorted(counts), wanted
+
+
+# ---------------------------------------------------------------------------
+# What a supplier takes, and the figures that reach it
+# ---------------------------------------------------------------------------
+
+
+def test_an_msk_broker_steps_up_to_a_type_that_carries_its_volume(
+    tmp_path: Path,
+) -> None:
+    """MSK provisions throughput from 2xlarge, and the faster volume needs more fetchers."""
+    terraform = REPO_ROOT / "terraform"
+    module = terraform / "modules" / "managed-kafka" / "msk"
+    read = re.search(
+        r"num\.replica\.fetchers=\$\{var\.resolved_shapes\[var\.broker_shape_ref\]\.(\w+)\}",
+        (module / "main.tf").read_text(encoding="utf-8"),
+    )
+    assert read is not None
+    key = read[1]
+    # OpenTofu drops an attribute the variable's object type does not declare.
+    for folder in (module, terraform / "environments" / "aws"):
+        declared = (folder / "variables.tf").read_text(encoding="utf-8")
+        assert re.search(rf"\b{key}\s*=\s*optional\(number\)", declared), folder
+    standard = {"provider": "msk", "broker_type": "standard"}
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    shape = _shapes_of(plain, **standard)["msk-broker"]
+    assert shape["instance_types"][0] == "kafka.m7g.xlarge"
+    assert key not in shape
+    fast = tmp_path / "fast"
+    fast.mkdir()
+    extra = _overrides(msk_broker={"throughput_mibs": 300})
+    shape = _shapes_of(fast, extra=extra, **standard)["msk-broker"]
+    assert shape["instance_types"][0] == "kafka.m7g.2xlarge"
+    assert shape["data_volume"]["throughput_mib_s"] == 300
+    assert shape[key] == 4
+
+
+@pytest.mark.parametrize(
+    ("broker_type", "zones", "brokers"),
+    [
+        ("standard", 2, 4),
+        ("standard", 3, 3),
+        ("standard", 4, None),
+        ("express", 2, None),
+    ],
+)
+def test_msk_brokers_are_a_multiple_of_the_zones(
+    tmp_path: Path, capsys, broker_type: str, zones: int, brokers: int | None
+) -> None:
+    dial = _dial(tmp_path, provider="msk", broker_type=broker_type, estimate=1000)
+    with dial.open("a", encoding="utf-8") as handle:
+        handle.write(f"network:\n  az_count: {zones}\n")
+    status = _run(dial, tmp_path)
+    if brokers is None:
+        assert status == 1
+        assert "network.az_count" in capsys.readouterr().err
+        return
+    doc = json.loads((tmp_path / "sizing.auto.tfvars.json").read_text(encoding="utf-8"))
+    assert doc["resolved_shapes"]["msk-broker"]["count"] == brokers
+
+
+@pytest.mark.parametrize(
+    ("provider", "tier", "warned"),
+    [
+        ("redpanda-cloud", "serverless", False),
+        ("redpanda-cloud", "dedicated", True),
+        ("redpanda-cloud", "byoc", True),
+        ("confluent-cloud", "basic", False),
+        ("confluent-cloud", "enterprise", False),
+        ("confluent-cloud", "freight", False),
+    ],
+)
+def test_every_managed_tier_resolves_and_says_what_this_repo_builds(
+    tmp_path: Path, capsys, provider: str, tier: str, warned: bool
+) -> None:
+    field = f"{provider.removesuffix('-cloud')}_tier"
+    status = _run(_dial(tmp_path, provider=provider, kafka={field: tier}), tmp_path)
+    err = capsys.readouterr().err
+    assert status == 0, err
+    assert ("Redpanda's console" in err) is warned
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert f"{provider.removesuffix('-cloud')}-{tier}` takes" in report
+
+
+def test_a_controller_pool_is_refused_for_redpanda(tmp_path: Path, capsys) -> None:
+    dial = _dial(tmp_path, provider="redpanda", controller_pool="separate")
+    assert _run(dial, tmp_path) == 1
+    assert "kafka.controller_pool separate is Strimzi's" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "fits"),
+    [
+        ("ingest_gb_per_day", "nan", False),
+        ("ingest_gb_per_day", "inf", False),
+        ("ingest_gb_per_day", "-1", False),
+        ("ingest_gb_per_day", "", True),
+        ("peak_factor", "0", False),
+        ("compression_ratio", "0", False),
+        ("hunt_window_days", "-7", False),
+        ("archiver_lag_hours", "soon", False),
+        ("archiver_lag_hours", "-72", False),
+    ],
+)
+def test_a_dial_number_is_checked_by_name(
+    tmp_path: Path, capsys, field: str, value: str, fits: bool
+) -> None:
+    dial = _dial(tmp_path, estimate=None, extra=f"  {field}: {value}")
+    assert (_run(dial, tmp_path) == 0) is fits
+    assert (f"sizing.{field} must be" in capsys.readouterr().err) is not fits
+
+
+def test_a_broker_count_past_the_msk_quota_warns(tmp_path: Path, capsys) -> None:
+    """A huge peak is arithmetic, not a loop, and the scaler never asks for more."""
+    shape = _shapes_of(
+        tmp_path,
+        provider="msk",
+        broker_type="standard",
+        estimate=100000,
+        clickhouse_external=True,
+        extra="  transformed_share: 1\n  peak_factor: 30",
+    )["msk-broker"]
+    assert shape["count"] > 60
+    assert shape["max_brokers"] == shape["count"]
+    assert "`Brokers per cluster`" in capsys.readouterr().err
+    assert resolve_sizing._brokers_for(3, 3, (1e15, 16)) == 62500000000002
+
+
+# Each estimate sits where the same figure read in MiB would take a vCPU off a broker.
+@pytest.mark.parametrize(
+    ("provider", "estimate", "figure", "vcpu"),
+    [("redpanda", 14000, 12.3, 4), ("strimzi", 15000, 13, 4)],
+)
+def test_a_broker_takes_the_vcpu_its_benchmarked_rate_needs(
+    tmp_path: Path, provider: str, estimate: int, figure: float, vcpu: int
+) -> None:
+    dial = _dial(tmp_path, provider=provider, estimate=estimate)
+    core = resolve_sizing.size_core(_SIZING, resolve_sizing.read_dial(dial))
+    broker = core.nodes["kafka-broker"]
+    assert core.broker_mb_s_per_vcpu == figure
+    assert (broker.count, broker.vcpu) == (3, vcpu)
+
+
+@pytest.mark.parametrize("focus", FOCUSES)
+def test_the_scaler_waits_for_more_than_the_sized_peak(
+    tmp_path: Path, focus: str
+) -> None:
+    small = _overrides(kafka_broker={"replicas": 3, "cpu": 2})
+    for cloud, extra in (("aws", ""), ("aws", small), ("onprem", small)):
+        out = tmp_path / f"{cloud}-{bool(extra)}"
+        out.mkdir()
+        dial = _dial(out, estimate=40000, focus=focus, extra=extra, cloud=cloud)
+        _run(dial, out)
+        core = resolve_sizing.size_core(_SIZING, resolve_sizing.read_dial(dial))
+        text = (out / "sizing" / "scale.values.yaml").read_text(encoding="utf-8")
+        threshold = re.search(r"bytesInPerBrokerThresholdMBs: (\d+)", text)
+        assert threshold is not None
+        assert int(threshold[1]) >= core.broker_share_mb_s
+
+
+def test_onprem_clickhouse_gets_memory_for_its_cpu_and_a_volume_warning(
+    tmp_path: Path, capsys
+) -> None:
+    _run(_dial(tmp_path, cloud="onprem", estimate=50000), tmp_path, cloud="onprem")
+    assert "Set sizing.storage_model to cached-object" in capsys.readouterr().err
+    nodes = json.loads((tmp_path / "sizing" / "scale.nodes.json").read_text())
+    assert nodes["clickhouse"]["memory_gib"] >= 4 * nodes["clickhouse"]["cpu"]
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    general = nodes["general"]
+    assert f"| general | {general['count']} | {general['cpu']} | -- | -- |" in report
+
+
+def test_an_onprem_cached_object_store_reaches_the_chart_with_no_endpoint(
+    tmp_path: Path,
+) -> None:
+    """The chart's own check stops a missing endpoint, so it has to see the model."""
+    dial = _dial(tmp_path, cloud="onprem", extra="  storage_model: cached-object")
+    _run(dial, tmp_path, cloud="onprem")
+    text = (tmp_path / "sizing" / "scale.data-charts.values.yaml").read_text()
+    assert yaml.safe_load(text)["clickhouse"]["storageModel"] == "cached-object"
+
+
+@pytest.mark.parametrize(("focus", "queries"), [("economy", 1), ("performance", 3)])
+@pytest.mark.parametrize("external", [False, True])
+def test_the_report_names_the_query_load_it_assumed(
+    tmp_path: Path, focus: str, queries: int, external: bool
+) -> None:
+    dial = _dial(tmp_path, focus=focus, clickhouse_external=external)
+    _run(dial, tmp_path)
+    report = (tmp_path / "sizing" / "scale.report.md").read_text(encoding="utf-8")
+    assert f"ClickHouse is sized for {queries} queries a second" in report
+    assert "our assumption" in report
+
+
+def test_the_templates_override_example_resolves_as_written(tmp_path: Path) -> None:
+    """An operator takes the example by uncommenting it."""
+    example: list[str] = []
+    for line in (REPO_ROOT / "deployment.example.yaml").read_text().splitlines():
+        if line == "  # overrides:" or (example and line.startswith("  #   ")):
+            example.append(line.replace("# ", "", 1))
+        elif example:
+            break
+
+    status, previous = _step(
+        tmp_path, "example", estimate=10000, extra="\n".join(example)
+    )
+
+    assert len(example) > 1
+    assert status == 0, (previous.parent / "scale.report.md").read_text()
+
+
+def _core(
+    tmp_path: Path, previous: dict[str, object] | None = None, **dial: object
+) -> resolve_sizing.Core:
+    """The sized core of one dial, over a last resolve where one is given."""
+    read = resolve_sizing.read_dial(_dial(tmp_path, **dial))
+    return resolve_sizing.size_core(_SIZING, read, previous)
+
+
+@pytest.mark.parametrize("estimate", [1000, 50000])
+def test_an_onprem_cache_holds_the_hunt_window_in_its_share(
+    tmp_path: Path, estimate: int
+) -> None:
+    extra = "  storage_model: cached-object"
+    core = _core(tmp_path, cloud="onprem", estimate=estimate, extra=extra)
+    node = core.nodes["clickhouse"]
+    share = resolve_sizing.CHART_DEFAULTS["clickhouse_cache_share"][0]
+    assert node.disk_gib * share >= core.clickhouse_frequent_gib
+    assert (
+        node.disk_gib * (1 - share)
+        >= node.ram_gib * core.clickhouse_volume_ram_multiple
+    )
+
+
+def test_clickhouse_is_sized_for_the_transformed_event_alone(tmp_path: Path) -> None:
+    share = "  storage_model: local\n  transformed_share: 1"
+    transformed = _core(tmp_path, estimate=1000, extra=share)
+    same_bytes = _core(tmp_path, estimate=1480, extra="  storage_model: local")
+    ours, theirs = (core.nodes["clickhouse"] for core in (transformed, same_bytes))
+    assert (ours.vcpu, ours.ram_gib, ours.disk_gib, ours.throughput_mib_s) == (
+        theirs.vcpu,
+        theirs.ram_gib,
+        theirs.disk_gib,
+        theirs.throughput_mib_s,
+    )
+
+
+@pytest.mark.parametrize("focus", FOCUSES)
+@pytest.mark.parametrize("estimate", [None, 40000])
+def test_clickhouse_cpu_follows_the_average_and_never_the_peak(
+    tmp_path: Path, focus: str, estimate: int | None
+) -> None:
+    flat, peaky = (
+        _core(
+            tmp_path,
+            estimate=estimate,
+            focus=focus,
+            provider="confluent-cloud",
+            extra=f"  peak_factor: {peak}",
+        )
+        for peak in (1, 2)
+    )
+    assert flat.nodes["clickhouse"].vcpu == peaky.nodes["clickhouse"].vcpu
+    assert flat.carried_mb_s == peaky.carried_mb_s
+
+
+@pytest.mark.parametrize(
+    ("dial", "limit"),
+    [
+        ({"cloud": "onprem"}, "ClickHouse's volumes"),
+        ({"provider": "msk"}, "ClickHouse's CPU"),
+        ({"provider": "confluent-cloud"}, "ClickHouse's CPU"),
+        ({"clickhouse_external": True}, "the brokers' volumes"),
+    ],
+)
+def test_the_floor_reports_the_rate_of_its_slowest_part(
+    tmp_path: Path, dial: dict[str, object], limit: str
+) -> None:
+    core = _core(tmp_path, estimate=None, **dial)
+    assert f"as much as {limit} can take" in core.notes[0]
+    assert 0 < core.carried_mb_s < 20
+
+
+@pytest.mark.parametrize("vcpu", [2, 4])
+def test_a_redpanda_broker_gets_every_core_it_is_sized_for(
+    tmp_path: Path, capsys, vcpu: int
+) -> None:
+    extra = _overrides(kafka_broker={"cpu": vcpu})
+    assert _run(_dial(tmp_path, provider="redpanda", extra=extra), tmp_path) == 0
+    values = yaml.safe_load((tmp_path / "sizing" / "scale.values.yaml").read_text())
+    assert values["kafka"]["resources"]["requests"]["cpu"] == str(vcpu)
+    extra = _overrides(kafka_broker={"cpu": 2, "instance_type": "r9g.large"})
+    assert _run(_dial(tmp_path, provider="redpanda", extra=extra), tmp_path) == 1
+    assert "Redpanda needs 2 whole cores" in capsys.readouterr().err
+
+
+def test_a_standard_cluster_that_grows_sizes_its_disks_for_the_live_brokers(
+    tmp_path: Path,
+) -> None:
+    live = {
+        "locked": {"kafka_provider": "msk-standard", "partition_count": "12"},
+        "sized": {"broker_replicas": "3", "broker_disk_gib": "1553"},
+    }
+    dial = {"provider": "msk", "broker_type": "standard"}
+    dial["extra"] = _overrides(kafka_broker={"replicas": 6})
+    fresh = _core(tmp_path, **dial).nodes["kafka-broker"].disk_gib
+    grown = _core(tmp_path, live, **dial).nodes["kafka-broker"].disk_gib
+    assert (fresh, grown) == (1553, 3105)
+
+
+def test_more_partitions_never_lower_the_bytes_each_one_keeps(tmp_path: Path) -> None:
+    status, previous = _step(tmp_path, "live", estimate=7776)
+    assert status == 0
+    before = resolve_sizing._load(previous)
+    live = _core(tmp_path, estimate=7776)
+    grown = _core(tmp_path, before, estimate=7777)
+    assert grown.partitions > live.partitions
+    assert grown.retention_bytes >= live.retention_bytes
+    disk_gb = live.nodes["kafka-broker"].disk_gib
+    by_hand = _overrides(kafka_broker={"disk_gb": disk_gb})
+    held = _core(tmp_path, before, estimate=7777, extra=by_hand)
+    assert any(f"disk_gb is set to {disk_gb:,}" in note for note in held.notes)
+
+
+def test_provisioned_msk_speed_needs_a_volume_msk_takes(tmp_path: Path, capsys) -> None:
+    extra = _overrides(kafka_broker={"disk_gb": 5}, msk_broker={"throughput_mibs": 300})
+    dial = _dial(
+        tmp_path, estimate=1, provider="msk", broker_type="standard", extra=extra
+    )
+    assert _run(dial, tmp_path) == 1
+    assert "on a volume of 10 GiB or more, got 5" in capsys.readouterr().err
+
+
+def test_an_express_broker_is_never_sized_on_a_volume_speed(tmp_path: Path) -> None:
+    core = _core(tmp_path, provider="msk")
+    demand = core.nodes["kafka-broker"]
+    demand.throughput_mib_s = 2000
+    dial = resolve_sizing.read_dial(tmp_path / "deployment.yaml")
+    assert resolve_sizing._msk_volume_speed(dial, demand, core, None) == 0
+
+
+def test_an_msk_override_takes_its_own_sizes_fetchers(tmp_path: Path) -> None:
+    extra = _overrides(
+        msk_broker={"throughput_mibs": 300, "instance_type": "kafka.m7g.8xlarge"}
+    )
+    shape = _shapes_of(tmp_path, provider="msk", broker_type="standard", extra=extra)[
+        "msk-broker"
+    ]
+    fetchers = _SIZING["kafka"]["msk-standard"]["replica_fetchers"]["8xlarge"]["value"]
+    assert shape["replica_fetchers"] == int(fetchers)
+
+
+def test_a_small_volume_takes_gp3s_free_iops(tmp_path: Path) -> None:
+    extra = _overrides(keeper={"disk_gb": 5})
+    assert _run(_dial(tmp_path, extra=extra), tmp_path) == 0

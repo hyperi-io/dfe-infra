@@ -66,25 +66,69 @@ That commit moves the one `base.dfe-infra` pin, so every stage reverses at once.
 
 ## Config vs data -- rolling back a sizing move
 
-A sizing move that touched a LOCKED field needed `--migrate` to go forward. sizing.yaml's `locked:` section names six fields, each with a reason: `partition_count`, `storage_model`, `kafka_provider`, `controller_mode`, `cloud_token`, `az_count`.
+A sizing move that touched a LOCKED field needed `--migrate` to go forward, unless the field was `partition_count`. `sizing.yaml` gives a reason for each field under `locked:`.
 
 In the deployment repo, `governance/policies/sizing-locks.yaml` protects the chart keys behind three of them (`kafka.sizing.*`, `kafka.controllerPool.enabled`, `cloud`). `storage-layout.yaml` protects `storage_model`'s (`clickhouse.storageModel`, `kafka.storageModel`). `kafka_provider` and `az_count` are OpenTofu inputs with no chart key.
 
 Reversing one is the same operation run backward. Re-resolve with the previous dial against the committed `sizing/resolved.yaml` as `--previous`, and `resolve_sizing.py` <!-- doc-paths: ignore -->
-reports the field moving the other way as a new locked change, refused with exit 3 unless `--migrate` is passed again.
+reports the field moving the other way as a new locked change, and exits 3 unless you pass `--migrate` again. `partition_count` is the exception: a re-resolve with `--previous` never lowers it, so there's no exit 3 to clear.
 
 That command rewrites config alone: `sizing/resolved.yaml`, the chart <!-- doc-paths: ignore -->
 values overlay, the tofu tfvars. It writes no infrastructure and moves no data. Whether the underlying resource can follow the config back down depends on the field:
 
-- `partition_count` can't go back down at all. sizing.yaml's reason is that a keyed topic hashes on partition count, so the count "only ever grows."
+- `clickhouse_mode` moved to `external` takes away the nodes and volumes the in-cluster ClickHouse keeps its data on.
 - `storage_model`, `kafka_provider`, `controller_mode` and `cloud_token` each need the migration sizing.yaml's reason names: a data migration, a cluster replacement, a quorum re-formation, a new deployment. You carry it out by hand before the config reversal means anything.
 - `az_count` needs every replica and volume re-homed.
+
+## Replacing the EKS node groups
+
+OpenTofu can't change some things on a running node group, so it replaces the group: a new instance type, capacity type, disk size, AMI family or set of subnets, a launch template added or removed, and the first apply onto groups whose names have no generated suffix. Run `tofu plan` before an apply. Every group it marks `must be replaced` needs these steps. Left to the apply, OpenTofu deletes the old group before it creates the new one, even with `-target`. EKS doesn't honour disruption budgets when it deletes a group, so all its pods stop together. Take each old group out of the state first, and drain it by hand.
+
+Work in `terraform/environments/aws`, one group at a time, the stateful ones first: `kafka-broker`, `kraft-controller`, `clickhouse`, `keeper`, then any other the plan marks. Every step is safe to run again.
+
+1. Before anything else, write the old group names to a file. The first line does nothing once the file has names in it.
+
+       [ -s old-node-groups.txt ] || tofu show -json | jq -r '.values.root_module.child_modules[] | select(.address == "module.cluster") | .resources[] | select(.type == "aws_eks_node_group") | "\(.index) \(.values.node_group_name)"' > old-node-groups.txt
+
+2. Set the group you're on, and drop it from the state if the state still holds the old one. It keeps running.
+
+       group=kafka-broker
+       old=$(grep -- "^$group " old-node-groups.txt | cut -d' ' -f2)
+       address="module.cluster.aws_eks_node_group.this[\"$group\"]"
+       tofu show -json | jq -e --arg a "$address" --arg old "$old" '.values.root_module.child_modules[].resources[]? | select(.address == $a and .values.node_group_name == $old)' > /dev/null && tofu state rm "$address"
+
+3. Create the new group beside it. The plan must show nothing to destroy.
+
+       tofu apply -target="$address"
+
+   If the create fails, the old group still runs. Fix the cause the error names, then see whether any pod reached the new nodes before you run the apply again:
+
+       kubectl get pods -A -o wide | grep -F -f <(kubectl get nodes -l eks.amazonaws.com/nodegroup=<new group> -o name | cut -d/ -f2)
+
+   If that lists only DaemonSet pods, the apply can replace the group. If it lists a broker or any other workload, the group works and replacing it stops those pods together. Run `tofu untaint "$address"` and plan again.
+
+4. Copy the dead letters out of any dfe-transform-elastic or dfe-transform-vrl pod on the old nodes, because a drain deletes the files. They're in `/var/spool/scalo/dlq` ([dead letters](kafka/dead-letter-topics.md#how-the-apps-reach-them)).
+
+       kubectl cp <namespace>/<pod>:/var/spool/scalo/dlq ./dlq-<pod>
+
+   Cordon every old node, so no pod moves from one to another. Then drain them one at a time, and wait for each pod to be Ready, and for no under-replicated partition or read-only ClickHouse replica, before the next.
+
+       kubectl cordon -l eks.amazonaws.com/nodegroup="$old"
+       kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+
+5. Delete the old group, which OpenTofu no longer manages, if EKS still lists it.
+
+       aws eks list-nodegroups --cluster-name <cluster> --query nodegroups --output text | tr '\t' '\n' | grep -qxF "$old" && aws eks delete-nodegroup --cluster-name <cluster> --nodegroup-name "$old"
+
+   If the delete fails, or the group ends in `DELETE_FAILED`, `aws eks describe-nodegroup --cluster-name <cluster> --nodegroup-name "$old" --query nodegroup.health` names the cause. Clear it and run the delete again.
+
+After the last group, run `tofu apply` for the rest, then remove `old-node-groups.txt`.
 
 ## Soak before finalise
 
 Between the Kafka broker roll (the `services.kafka-version` pin move) and its `finalise` (the `metadata.version` bump), run the cluster at the new version under normal ingest for 24 hours by default. Watch:
 
-- consumer lag against `kafka.autoscaling.lagThreshold` (default 10) on every `<source>_land` topic
+- consumer lag on every `<source>_land` topic, which should fall back after each broker restarts
 - under-replicated partitions
 - ClickHouse's merge backlog, using the same `system.merges` query `dfe-ops upgrade preflight`'s ClickHouse check runs (`elapsed > 300s` by default)
 - insert errors: `FailedInsertQuery` against `InsertedRows` in the otel-collector's ClickHouse metrics

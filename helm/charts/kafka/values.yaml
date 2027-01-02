@@ -28,12 +28,6 @@ kafka:
     enabled: true
     maxSkew: 1
     topologyKey: kubernetes.io/hostname
-  # Sources this deployment carries, for the KEDA triggers only: the autoscaler needs the topic name to read a consumer group's lag.
-  # dfe-engine creates the topics from dfe-schemas, and this chart creates none. Each entry has a name, an optional partitions (that source's trigger ceiling, dfe-infra#148)
-  # and an optional transform, which overrides kafka.autoscaling.transformKind. Example: [{name: okta}, {name: m365, partitions: 24}, {name: some_filebeat_source, transform: elastic}]
-  landingTopics:
-    sources: []
-    suffix: _land
   # Redpanda provider options, behind the BSL gate. Deployed through the Redpanda operator, as Strimzi is.
   redpanda:
     acceptLicense: false
@@ -126,6 +120,10 @@ kafka:
     type: persistent-claim
     size: 20Gi
     storageClass: ""
+    # The broker volumes' speed in cluster mode, as driverName and string parameters. Strimzi gets a VolumeAttributesClass, which needs Kubernetes 1.34 and a CSI driver that modifies volumes.
+    # Redpanda's resource has no field for one, so it gets a StorageClass, and a running volume keeps its speed until it's changed by hand. A storageClass set above wins, and no class is made.
+    # scripts/resolve_sizing.py writes it on AWS, where the cluster's own class gives every volume 125 MiB/s. Empty leaves the volumes as their StorageClass made them.
+    volumeAttributes: {}
   resources:
     requests:
       cpu: 500m
@@ -139,6 +137,8 @@ kafka:
   broker:
     # Broker NIC in MB/s, full duplex, for Cruise Control's network goals. 1250 is 10 GbE. Set the real NIC: a figure above it makes the goals non-binding.
     networkMbS: 1250
+  # Set, it is num.partitions and every landing topic's count, and the derivation below is skipped.
+  topicPartitions: ""
   # Partition derivation: one number for num.partitions and every landing topic. Formula and rationale: docs/deployment/kafka/README.md, "Sizing dials". Increase-only, so the resolver never lowers it.
   sizing:
     # Consumer-group parallelism ceiling: a group has at most one consumer per partition.
@@ -270,17 +270,13 @@ kafka:
     criticalPercent: 85
     # How long the volume stays over a level before it fires.
     for: 10m
-  # Broker-count autoscaling by KEDA (kafka-autoscaler.yaml) on the broker KafkaNodePool. Scale-out is automatic and scale-in is off below. Renders at strimzi cluster mode only. docs/deployment/kafka/autoscaling.md.
+  # Broker-count autoscaling by KEDA (kafka-autoscaler.yaml) on the broker KafkaNodePool. Scale-out is automatic and scale-in is off below. Renders at strimzi cluster mode with metrics.usePrometheus on, and needs controllerPool.enabled. docs/deployment/kafka/autoscaling.md.
   autoscaling:
     enabled: true
     # KEDA maxReplicaCount. There is no floor dial: minReplicaCount is kafka.replicas. Keep it under the sizing-derived partition count (dfe-kafka.partitions) so an added broker gets partitions.
     maxBrokers: 6
-    # KEDA pollingInterval in seconds, for both triggers.
+    # KEDA pollingInterval in seconds.
     pollingInterval: 30
-    # Lag on one source's landing topic, in its transform's consumer group, before KEDA asks for another broker. Shared by every per-source trigger.
-    lagThreshold: 10
-    # The transform kind a source's consumer group is named for (dfe-transform-{kind}-{source}), unless kafka.landingTopics.sources[].transform overrides it. vrl is the generic app, elastic the filebeat catalogue.
-    transformKind: vrl
     # Per-broker capacity in MB/s for the PromQL trigger, which divides total bytes-in by it. Read only when metrics.usePrometheus is true.
     bytesInPerBrokerThresholdMBs: 80
     metrics:
@@ -288,6 +284,8 @@ kafka:
       # The render fails when this is true with no URL.
       usePrometheus: false
       prometheusUrl: ""
+      # Label matchers that pick this cluster's series out of a shared Prometheus, templated. Change the label name where the scrape writes another.
+      selector: 'namespace="{{ .Release.Namespace }}"'
     # The OFF switch. Once KEDA scales brokers out they stay out until kafka.replicas is raised or this is on, because scale-in evacuates partitions first (the remove-brokers template).
     scaleIn:
       enabled: false

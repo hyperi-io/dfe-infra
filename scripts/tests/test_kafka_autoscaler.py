@@ -2,31 +2,25 @@
 #  Project:      dfe-infra
 #  File:         test_kafka_autoscaler.py
 #  Purpose:      Prove the KEDA broker-count autoscaler never renders with an
-#                empty trigger list, and that a landing source turns into a
-#                real trigger.
+#                empty trigger list, nor over brokers that hold the controllers.
 #  Language:     Python
 #
 #  License:      BUSL-1.1
 #  Copyright:    (c) 2026 HYPERI PTY LIMITED
-"""At the shipped scale-profile defaults kafka.autoscaling.enabled is true but
-kafka.landingTopics.sources is empty and the Prometheus trigger is off. KEDA's
-CRD marks `triggers` required, so a ScaledObject with none is rejected and the
-kafka Application goes SyncFailed.
-
-So the chart gates the WHOLE autoscaler (ConfigMap, TriggerAuthentication and
-ScaledObject) on there being at least one trigger, and prints why on NOTES.txt
-so "armed but nothing rendered" reads as the intended state, not a bug.
+"""At the shipped scale-profile defaults kafka.autoscaling.enabled is true and the
+Prometheus trigger is off. KEDA's CRD marks `triggers` required, so the chart renders
+the ScaledObject only with its trigger, and NOTES.txt says why nothing rendered.
 
     python3 scripts/tests/test_kafka_autoscaler.py
 
 Needs `helm` on PATH. No test runner, matching the other checks here.
 """
 
-from __future__ import annotations
-
+import contextlib
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -81,32 +75,31 @@ def scaled_objects(docs: list[dict]) -> list[dict]:
     return [d for d in docs if d.get("kind") == "ScaledObject"]
 
 
-def trigger_auths(docs: list[dict]) -> list[dict]:
-    return [d for d in docs if d.get("kind") == "TriggerAuthentication"]
+PROMETHEUS = """\
+  autoscaling:
+    metrics:
+      usePrometheus: true
+      prometheusUrl: http://prometheus.monitoring:9090
+"""
+SPLIT = "  controllerPool:\n    enabled: true\n"
+
+
+@contextlib.contextmanager
+def kafka_overlay(body: str) -> Iterator[Path]:
+    """A values file holding body under kafka."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "overlay.yaml"
+        path.write_text(f"kafka:\n{body}", encoding="utf-8", newline="\n")
+        yield path
 
 
 def test_scale_defaults_render_no_autoscaler_and_say_why() -> None:
-    """The shipped scale profile declares no landing source and no Prometheus
-    endpoint -- exactly the shape that used to ship a broken ScaledObject."""
+    """The shipped scale profile names no Prometheus endpoint."""
     docs = render()
     expect(
         "no ScaledObject at the shipped defaults",
         not scaled_objects(docs),
         scaled_objects(docs),
-    )
-    expect(
-        "no TriggerAuthentication either -- nothing left to authenticate for",
-        not trigger_auths(docs),
-        trigger_auths(docs),
-    )
-    expect(
-        "no broker-scaler username ConfigMap either",
-        not [
-            d
-            for d in docs
-            if d.get("kind") == "ConfigMap"
-            and d["metadata"]["name"].endswith("-broker-scaler-username")
-        ],
     )
     notes = render_notes()
     expect(
@@ -116,87 +109,60 @@ def test_scale_defaults_render_no_autoscaler_and_say_why() -> None:
     )
 
 
-def test_one_landing_source_renders_one_trigger() -> None:
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        fh.write("kafka:\n  landingTopics:\n    sources:\n      - name: okta\n")
-        overlay = Path(fh.name)
-    docs = render(overlay)
-    overlay.unlink()
-    scaled = scaled_objects(docs)
-    expect("exactly one ScaledObject renders", len(scaled) == 1, scaled)
-    triggers = scaled[0]["spec"]["triggers"]
+def test_the_prometheus_trigger_scales_on_each_brokers_share() -> None:
+    """The query sums the cluster, so only AverageValue compares it with one broker's share."""
+    with kafka_overlay(PROMETHEUS + SPLIT) as overlay:
+        scaled = scaled_objects(render(overlay))
+        notes = render_notes(overlay)
+    expect("one ScaledObject renders", len(scaled) == 1, scaled)
+    triggers = [(t["type"], t["metricType"]) for t in scaled[0]["spec"]["triggers"]]
     expect(
-        "exactly one trigger, for the one landing source", len(triggers) == 1, triggers
-    )
-    expect(
-        "the trigger watches that source's landing topic",
-        triggers[0]["metadata"]["topic"] == "okta_land",
-        triggers[0],
-    )
-    expect(
-        "a TriggerAuthentication renders to back it",
-        len(trigger_auths(docs)) == 1,
-        trigger_auths(docs),
-    )
-
-
-def test_two_landing_sources_render_two_triggers() -> None:
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        fh.write(
-            "kafka:\n  landingTopics:\n    sources:\n"
-            "      - name: okta\n"
-            "      - name: m365\n"
-        )
-        overlay = Path(fh.name)
-    docs = render(overlay)
-    scaled = scaled_objects(docs)
-    expect("exactly one ScaledObject renders", len(scaled) == 1, scaled)
-    triggers = scaled[0]["spec"]["triggers"]
-    expect("exactly two triggers, one per landing source", len(triggers) == 2, triggers)
-    topics = {t["metadata"]["topic"] for t in triggers}
-    expect(
-        "one trigger per source's landing topic",
-        topics == {"okta_land", "m365_land"},
-        topics,
-    )
-    notes = render_notes(overlay)
-    overlay.unlink()
-    expect(
-        "no idle-autoscaler NOTES line once triggers exist",
-        "no KEDA ScaledObject was rendered" not in notes,
-        notes,
-    )
-
-
-def test_the_prometheus_trigger_alone_is_enough_to_render() -> None:
-    """No landing source, but a Prometheus endpoint wired up -- the OTHER way
-    to have at least one trigger, so the autoscaler still renders."""
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        fh.write(
-            "kafka:\n  autoscaling:\n    metrics:\n"
-            "      usePrometheus: true\n"
-            "      prometheusUrl: http://prometheus.monitoring:9090\n"
-        )
-        overlay = Path(fh.name)
-    docs = render(overlay)
-    scaled = scaled_objects(docs)
-    expect(
-        "the ScaledObject renders on the Prometheus trigger alone",
-        len(scaled) == 1,
-        scaled,
-    )
-    triggers = scaled[0]["spec"]["triggers"]
-    expect(
-        "exactly one trigger, the prometheus one",
-        len(triggers) == 1 and triggers[0]["type"] == "prometheus",
+        "its one trigger is the cluster's total, averaged",
+        triggers == [("prometheus", "AverageValue")],
         triggers,
     )
-    notes = render_notes(overlay)
-    overlay.unlink()
     expect(
-        "NOTES.txt stays quiet -- the autoscaler is not idle",
+        "NOTES.txt stays quiet",
         "no KEDA ScaledObject was rendered" not in notes,
         notes,
+    )
+
+
+def test_the_query_reads_one_cluster_at_one_level_of_series() -> None:
+    """An unfiltered sum adds the all-topics series to the per-topic ones."""
+    # the selector set, the matchers the query carries
+    cases = (
+        ("", 'topic!="",namespace="default"'),
+        ("      selector: 'kube_ns=\"x\"'\n", 'topic!="",kube_ns="x"'),
+        ('      selector: ""\n', 'topic!=""'),
+    )
+    for selector, matchers in cases:
+        with kafka_overlay(PROMETHEUS + selector + SPLIT) as overlay:
+            scaled = scaled_objects(render(overlay))
+        query = scaled[0]["spec"]["triggers"][0]["metadata"]["query"]
+        expect(
+            f"selector {selector.strip() or 'default'}",
+            query
+            == "sum(rate(kafka_server_brokertopicmetrics_bytesin_total{"
+            + matchers
+            + "}[5m])) / 1000000",
+            query,
+        )
+
+
+def test_an_autoscaler_over_combined_controllers_is_refused() -> None:
+    """Strimzi can't scale a node pool whose nodes are controllers too."""
+    with kafka_overlay(PROMETHEUS) as overlay:
+        try:
+            render(overlay)
+        except SystemExit as refused:
+            message = str(refused)
+        else:
+            message = ""
+    expect(
+        "the refusal names the value to set",
+        "kafka.controllerPool.enabled=true" in message,
+        message,
     )
 
 
@@ -216,16 +182,10 @@ def _pool_owners(docs: list[dict]) -> dict[str, str | None]:
 def test_only_the_pool_keda_scales_is_marked_as_keda_owned() -> None:
     """layer2-data ignores spec.replicas only on a pool carrying the label, so a pool
     KEDA does not scale (no trigger, or the controller pool) still converges."""
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        fh.write("kafka:\n  controllerPool:\n    enabled: true\n")
-        split = Path(fh.name)
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        fh.write("kafka:\n  landingTopics:\n    sources:\n      - name: okta\n")
-        source = Path(fh.name)
-    idle = _pool_owners(render(split))
-    scaled = _pool_owners(render(split, source))
-    split.unlink()
-    source.unlink()
+    with kafka_overlay(SPLIT) as overlay:
+        idle = _pool_owners(render(overlay))
+    with kafka_overlay(SPLIT + PROMETHEUS) as overlay:
+        scaled = _pool_owners(render(overlay))
     expect(
         "no pool is KEDA-owned while no ScaledObject renders",
         set(idle.values()) == {None},
@@ -262,9 +222,9 @@ def test_the_appset_ignores_replicas_only_on_a_keda_owned_pool() -> None:
 def main() -> int:
     with standalone():
         test_scale_defaults_render_no_autoscaler_and_say_why()
-        test_one_landing_source_renders_one_trigger()
-        test_two_landing_sources_render_two_triggers()
-        test_the_prometheus_trigger_alone_is_enough_to_render()
+        test_the_prometheus_trigger_scales_on_each_brokers_share()
+        test_the_query_reads_one_cluster_at_one_level_of_series()
+        test_an_autoscaler_over_combined_controllers_is_refused()
         test_only_the_pool_keda_scales_is_marked_as_keda_owned()
         test_the_appset_ignores_replicas_only_on_a_keda_owned_pool()
         return summary()

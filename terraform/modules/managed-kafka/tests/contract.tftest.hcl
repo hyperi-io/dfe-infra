@@ -123,7 +123,7 @@ variables {
   autoscaling = {
     max_brokers              = 6
     per_broker_capacity_mb_s = 50
-    headroom                 = 1.3
+    headroom                 = 0.8
     period_seconds           = 300
     evaluation_periods       = 3
   }
@@ -321,6 +321,41 @@ run "msk_configuration_contents" {
 }
 
 // Unset keeps MSK's TLS 1.2 default.
+run "msk_standard_sets_what_keeps_three_copies" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    resolved_shapes    = { msk-broker = { instance_types = ["kafka.m7g.large"], arch = "arm64" } }
+  }
+
+  assert {
+    condition = alltrue([
+      for line in ["default.replication.factor=3", "min.insync.replicas=2", "unclean.leader.election.enable=false"] :
+      contains(split("\n", aws_msk_configuration.this.server_properties), line)
+    ])
+    error_message = "a Standard broker must set its copies, its in-sync minimum and no unclean leader"
+  }
+}
+
+run "msk_express_leaves_out_what_it_fixes" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = length(regexall("replication.factor|min.insync|unclean", aws_msk_configuration.this.server_properties)) == 0
+    error_message = "Express fixes these settings, so the configuration must not name them"
+  }
+}
+
 run "msk_no_tls_policy_renders_none" {
   command = plan
 
@@ -555,12 +590,13 @@ run "msk_standard_takes_provisioned_throughput" {
   }
 
   variables {
-    broker_type                     = "standard"
-    broker_storage_gib              = 1000
-    broker_storage_throughput_mib_s = 500
+    broker_type                         = "standard"
+    broker_storage_gib                  = 1000
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 625
     resolved_shapes = {
       msk-broker = {
-        instance_types = ["kafka.m7g.2xlarge"]
+        instance_types = ["kafka.m7g.4xlarge"]
         arch           = "arm64"
       }
     }
@@ -570,6 +606,52 @@ run "msk_standard_takes_provisioned_throughput" {
     condition     = aws_msk_cluster.this.broker_node_group_info[0].storage_info[0].ebs_storage_info[0].provisioned_throughput[0].volume_throughput == 500
     error_message = "a set broker_storage_throughput_mib_s provisions that throughput"
   }
+}
+
+run "msk_standard_refuses_a_speed_above_its_broker_size" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type                         = "standard"
+    broker_storage_gib                  = 1000
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 312.5
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.2xlarge"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  expect_failures = [var.broker_storage_throughput_mib_s]
+}
+
+run "msk_standard_refuses_a_speed_on_a_tiny_volume" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type                         = "standard"
+    broker_storage_gib                  = 9
+    broker_storage_throughput_mib_s     = 500
+    broker_storage_throughput_max_mib_s = 625
+    resolved_shapes = {
+      msk-broker = {
+        instance_types = ["kafka.m7g.4xlarge"]
+        arch           = "arm64"
+      }
+    }
+  }
+
+  expect_failures = [aws_msk_cluster.this]
 }
 
 run "msk_standard_needs_storage" {
@@ -633,7 +715,7 @@ run "msk_standard_rejects_the_scaler" {
       enabled                  = true
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -658,7 +740,7 @@ run "msk_a_large_cluster_still_autoscales" {
       enabled                  = true
       max_brokers              = 15
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -684,7 +766,7 @@ run "msk_a_large_cluster_plans_cleanly_with_autoscaling_off" {
       enabled                  = false
       max_brokers              = 12
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -696,6 +778,102 @@ run "msk_a_large_cluster_plans_cleanly_with_autoscaling_off" {
   }
 }
 
+// A scaler that is on needs its ceiling and capacity from the resolver or the dial, and a threshold below full.
+run "msk_a_scaler_with_no_ceiling_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      per_broker_capacity_mb_s = 50
+      headroom                 = 0.8
+      period_seconds           = 300
+      evaluation_periods       = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_with_no_capacity_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      max_brokers        = 6
+      headroom           = 0.8
+      period_seconds     = 300
+      evaluation_periods = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_threshold_past_full_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      max_brokers              = 6
+      per_broker_capacity_mb_s = 50
+      headroom                 = 1.3
+      period_seconds           = 300
+      evaluation_periods       = 3
+    }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_that_is_off_needs_neither_figure" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = {
+      enabled            = false
+      headroom           = 0.8
+      period_seconds     = 300
+      evaluation_periods = 3
+    }
+  }
+
+  assert {
+    condition     = output.autoscaler_limits == null
+    error_message = "a scaler that is off has no limits to report"
+  }
+}
+
+run "msk_partitions_and_brokers_with_no_source_are_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    num_partitions = null
+    broker_count   = null
+  }
+
+  expect_failures = [var.num_partitions, var.broker_count]
+}
+
 // The per-broker threshold is per_broker_capacity_mb_s x 1e6 x headroom, the same at every broker count.
 run "msk_autoscaler_threshold_and_schedule" {
   command = plan
@@ -705,7 +883,7 @@ run "msk_autoscaler_threshold_and_schedule" {
   }
 
   assert {
-    condition     = tonumber(aws_lambda_function.broker_scaler[0].environment[0].variables["THRESHOLD_BYTES_PER_SEC_PER_BROKER"]) == 50 * 1000000 * 1.3
+    condition     = tonumber(aws_lambda_function.broker_scaler[0].environment[0].variables["THRESHOLD_BYTES_PER_SEC_PER_BROKER"]) == 50 * 1000000 * 0.8
     error_message = "the per-broker threshold must be per_broker_capacity_mb_s x 1e6 x headroom"
   }
 
@@ -751,7 +929,7 @@ run "msk_autoscaler_takes_the_callers_window" {
     autoscaling = {
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 60
       evaluation_periods       = 5
     }
@@ -779,7 +957,7 @@ run "msk_autoscaler_refuses_a_period_that_is_not_whole_minutes" {
     autoscaling = {
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 90
       evaluation_periods       = 3
     }
@@ -853,7 +1031,7 @@ run "msk_scaler_runtime_is_checked_with_autoscaling_off" {
       enabled                  = false
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -974,7 +1152,7 @@ run "msk_autoscaler_disabled_renders_nothing" {
       enabled                  = false
       max_brokers              = 6
       per_broker_capacity_mb_s = 50
-      headroom                 = 1.3
+      headroom                 = 0.8
       period_seconds           = 300
       evaluation_periods       = 3
     }
@@ -1058,4 +1236,233 @@ run "msk_bootstrap_role_holds_only_the_acl_write_grants" {
     ])
     error_message = "an ACL write needs Connect, DescribeCluster and AlterCluster, and nothing more"
   }
+}
+
+run "msk_express_first_create_takes_the_sized_count" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = length(data.aws_msk_cluster.live) == 0 && aws_msk_cluster.this.number_of_broker_nodes == 3
+    error_message = "with no cluster found, nothing is read by name and the sized count is asked for"
+  }
+}
+
+run "msk_express_keeps_the_brokers_the_scaler_added" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  override_data {
+    target = data.aws_resourcegroupstaggingapi_resources.broker_cluster
+    values = {
+      resource_tag_mapping_list = [{ resource_arn = "arn:aws:kafka:us-west-2:000000000000:cluster/dfe-kafka-contract/00000000-0000-0000-0000-000000000000-3", tags = {}, compliance_details = [] }]
+    }
+  }
+
+  override_data {
+    target = data.aws_msk_cluster.live
+    values = { number_of_broker_nodes = 9 }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.number_of_broker_nodes == 9
+    error_message = "a live cluster larger than the sized count keeps its brokers"
+  }
+}
+
+run "msk_express_grows_a_smaller_live_cluster" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_count = 6
+  }
+
+  override_data {
+    target = data.aws_resourcegroupstaggingapi_resources.broker_cluster
+    values = {
+      resource_tag_mapping_list = [{ resource_arn = "arn:aws:kafka:us-west-2:000000000000:cluster/dfe-kafka-contract/00000000-0000-0000-0000-000000000000-3", tags = {}, compliance_details = [] }]
+    }
+  }
+
+  override_data {
+    target = data.aws_msk_cluster.live
+    values = { number_of_broker_nodes = 3 }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.number_of_broker_nodes == 6
+    error_message = "the sized count wins over a smaller live cluster"
+  }
+}
+
+run "msk_takes_the_capacity_aws_publishes" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling     = { max_brokers = 6, per_broker_capacity_mb_s = 250, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.8xlarge"], arch = "arm64", broker_ingress_mb_s = 249.9 } }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.broker_scaler) == 1
+    error_message = "a whole-number capacity the shape's rate rounds to is accepted"
+  }
+}
+
+run "msk_a_scaler_step_off_the_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = { max_brokers = 6, per_broker_capacity_mb_s = 50, step = 2, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_step_of_nothing_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = { max_brokers = 6, per_broker_capacity_mb_s = 50, step = 0, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_capacity_above_the_resolvers_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.large"], arch = "arm64", broker_ingress_mb_s = 15.5 } }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+// A teardown turns the scaler off and may carry figures from an older record.
+run "msk_a_scaler_that_is_off_has_no_figure_checked" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_count = 9
+    autoscaling = {
+      enabled                  = false
+      max_brokers              = 5
+      step                     = 2
+      per_broker_capacity_mb_s = 0
+      headroom                 = 2
+      period_seconds           = 10
+      evaluation_periods       = 0
+    }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.broker_scaler) == 0
+    error_message = "a scaler that is off renders nothing and checks nothing"
+  }
+}
+
+run "msk_takes_the_resolvers_replica_fetchers" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.large"], arch = "arm64", replica_fetchers = 4 } }
+  }
+
+  assert {
+    condition     = strcontains(aws_msk_configuration.this.server_properties, "num.replica.fetchers=4\n")
+    error_message = "the configuration must carry the resolver's fetcher count"
+  }
+}
+
+run "msk_with_no_fetcher_count_leaves_msks_own" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = !strcontains(aws_msk_configuration.this.server_properties, "num.replica.fetchers")
+    error_message = "with no figure, no line is written"
+  }
+}
+
+run "msk_express_in_two_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    network = {
+      vpc_id             = "vpc-00000000000000000"
+      cidr               = "10.90.0.0/16"
+      azs                = []
+      private_subnet_ids = ["subnet-00000000000000001", "subnet-00000000000000002"]
+      public_subnet_ids  = []
+    }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "msk_in_four_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    broker_count       = 4
+    resolved_shapes    = { msk-broker = { instance_types = ["kafka.m7g.large"], arch = "arm64" } }
+    autoscaling        = { headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+    network = {
+      vpc_id             = "vpc-00000000000000000"
+      cidr               = "10.90.0.0/16"
+      azs                = []
+      private_subnet_ids = ["subnet-00000000000000001", "subnet-00000000000000002", "subnet-00000000000000003", "subnet-00000000000000004"]
+      public_subnet_ids  = []
+    }
+  }
+
+  expect_failures = [var.network]
 }

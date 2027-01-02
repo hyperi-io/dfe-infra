@@ -363,12 +363,56 @@ def test_an_in_cluster_broker_renders_no_msk_block() -> None:
 _AFTER_BOOTSTRAP_JOB = "      service_account: dfe-kafka-bootstrap\n"
 
 
-def test_msk_autoscaling_sends_its_sizing_when_the_dial_sets_nothing() -> None:
-    """The root declares no default for the ceiling, the capacity or the headroom,
-    so the render sends its own documented values; step stays the module's."""
+def test_msk_autoscaling_leaves_the_resolvers_figures_null() -> None:
+    """The root takes the ceiling and the capacity from the resolver when the dial sets neither."""
+    assert render()["kafka"]["msk"]["autoscaling"] == {
+        "max_brokers": None,
+        "per_broker_capacity_mb_s": None,
+        "headroom": 0.8,
+        "period_seconds": 300,
+        "evaluation_periods": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("broker_count", 3), ("num_partitions", 12)]
+)
+def test_an_empty_msk_count_is_left_to_the_resolver(field: str, value: int) -> None:
+    kafka = render(replace=(f"    {field}: {value}\n", f"    {field}:\n"))["kafka"]
+    assert kafka["msk"][field] is None
+
+
+@pytest.mark.parametrize(
+    ("broker_type", "az_count", "count", "filled"),
+    [
+        ("standard", 3, "", (3, 12, 20, None, None)),
+        ("standard", 2, "", (4, 12, 20, None, None)),
+        ("express", 3, "", (3, 12, None, 6, 15.6)),
+        ("express", 3, "9", (9, 18, None, 18, 15.6)),
+    ],
+)
+def test_a_single_msk_dial_takes_the_sizing_floors_for_its_blanks(
+    broker_type: str, az_count: int, count: str, filled: tuple[object, ...]
+) -> None:
+    """The resolver sizes scale alone, and the module rejects a null figure."""
+    text = DIAL
+    for old, new in (
+        ("profile: scale", "profile: single"),
+        ("broker_type: standard", f"broker_type: {broker_type}"),
+        ("broker_count: 3", f"broker_count: {count}"),
+        ("    num_partitions: 12\n", ""),
+        ("  nat: single\n", f"  nat: single\n  az_count: {az_count}\n"),
+    ):
+        text = text.replace(old, new)
+    _, variables = render_dial._tofu_vars(parse_dial(text, source="test-dial"))
+    msk = variables["kafka"]["msk"]
     assert (
-        render()["kafka"]["msk"]["autoscaling"] == render_dial.MSK_AUTOSCALING_DEFAULTS
-    )
+        msk["broker_count"],
+        msk["num_partitions"],
+        msk["broker_storage_gib"],
+        msk["autoscaling"]["max_brokers"],
+        msk["autoscaling"]["per_broker_capacity_mb_s"],
+    ) == filled
 
 
 def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
@@ -381,7 +425,7 @@ def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
             "      max_brokers: 9\n"
             "      step: 3\n"
             "      per_broker_capacity_mb_s: 75\n"
-            "      headroom: 1.5\n"
+            "      headroom: 0.6\n"
             "      period_seconds: 120\n"
             "      evaluation_periods: 5\n",
         )
@@ -391,10 +435,27 @@ def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
         "max_brokers": 9,
         "step": 3,
         "per_broker_capacity_mb_s": 75,
-        "headroom": 1.5,
+        "headroom": 0.6,
         "period_seconds": 120,
         "evaluation_periods": 5,
     }
+
+
+@pytest.mark.parametrize(
+    ("written", "read"), [("15.6", 15.6), ("fast", None), ("nan", None)]
+)
+def test_a_scaler_capacity_takes_a_decimal(written: str, read: float | None) -> None:
+    replace = (
+        _AFTER_BOOTSTRAP_JOB,
+        f"{_AFTER_BOOTSTRAP_JOB}    autoscaling:\n"
+        f"      per_broker_capacity_mb_s: {written}\n",
+    )
+    if read is None:
+        with pytest.raises(render_dial.DialError, match="per_broker_capacity_mb_s"):
+            render(replace=replace)
+        return
+    got = render(replace=replace)["kafka"]["msk"]["autoscaling"]
+    assert got["per_broker_capacity_mb_s"] == read
 
 
 def test_msk_autoscaling_rejects_a_non_numeric_max_brokers() -> None:
