@@ -33,7 +33,7 @@ UNPROVEN fails the stage like FAIL, and `DFE_KEDA_SCALE_TEST=0` skips the proof.
 
 ## `acceptance`
 
-- Wraps: `onboarding` drives the setup wizard and first console session in Chrome (`--console-only` on a deploy that is set up). `flows` is the engine repo's live pytest suite over port-forwards. `source` is covered in [source-suite.md](source-suite.md). A suite needing a source the deployment has goes through the pytest passthrough.
+- Wraps: `onboarding` drives the setup wizard and first console session in Chrome (`--console-only` on a deploy that is set up). `flows` is the engine repo's live pytest suite over port-forwards. `source` is covered in [source-suite.md](source-suite.md), and so is `xdr`, the [detection replay](source-suite.md#the-detection-replay). A suite needing a source the deployment has goes through the pytest passthrough.
 - Gate: `all` runs onboarding FIRST and stops on it, because a deployment nobody could have onboarded has failed whatever the data path then does. The wizard's screens come from the engine's `auth/setup-status`. A screen the deployment no longer asks for fails the stage.
 
 ## `ui`
