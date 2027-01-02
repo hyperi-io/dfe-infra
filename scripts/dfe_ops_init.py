@@ -19,7 +19,7 @@
     dfe-ops init --answers wizard-answers.env [--dry-run]
     dfe-ops init --answers wizard-answers.env --fixtures shapes/fixtures/aws
 
-Walks nine questions -- target, tier/ingest/focus, Kafka provider and quorum, the
+Walks ten questions -- target, tier/ingest/focus, Kafka provider and quorum, the
 ClickHouse storage model, public UIs + OIDC + CIDR allow-list, telemetry sink,
 lifecycle + AZ count, the toolbox, and a deployer sizing override -- in the
 order docs/deployment/wizard.md documents, over deployment.example.yaml's own
@@ -50,6 +50,7 @@ the written dial and prints its report path plus the monthly compute line.
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -195,10 +196,12 @@ def ask(
     *,
     validate: object = None,
     hint: str | None = None,
+    echo: bool = True,
 ) -> str:
     """One question. Interactive: prompt, re-ask on refusal. --answers: look
     the key up, validate once, refuse immediately (no one to re-ask). `hint`
-    replaces the bracketed default in the prompt."""
+    replaces the bracketed default in the prompt, and `echo` False keeps a
+    rejected answer out of the error."""
     if io.answers is not None:
         io.read.add(key)
         raw = io.answers.get(key, default)
@@ -207,7 +210,8 @@ def ask(
         try:
             return validate(raw)
         except ValueError as err:
-            raise InitError(f"--answers {key}={raw!r}: {err}") from err
+            shown = f"={raw!r}" if echo else ""
+            raise InitError(f"--answers {key}{shown}: {err}") from err
     while True:
         raw = io.read_line(f"{question} {hint or f'[{default}]'}: ").strip()
         if not raw:
@@ -327,7 +331,7 @@ class Answers:
 
 
 # ---------------------------------------------------------------------------
-# The nine steps (plus the target preamble every other step depends on)
+# The wizard's steps (plus the target preamble every other step depends on)
 # ---------------------------------------------------------------------------
 
 
@@ -444,13 +448,13 @@ def step_kafka(io: WizardIO, a: Answers) -> None:
         validate=validate_provider,
     )
 
-    if a.kafka_provider not in render_dial.MANAGED_KAFKA_PROVIDERS:
+    if a.kafka_provider == "strimzi":
         io.write(
             "KRaft metadata quorum: brokers can be added later only when the controllers "
             "have their own nodes, which is separate. combined runs them on the brokers. "
             "Moving it later on a live cluster re-forms the quorum."
         )
-        if a.kafka_provider == "strimzi" and a.profile == "scale":
+        if a.profile == "scale":
             a.controller_pool = "separate"
         a.controller_pool = ask_choice(
             io,
@@ -504,7 +508,12 @@ def step_clickhouse_mode(io: WizardIO, a: Answers) -> None:
             raise ValueError(str(err)) from err
 
     a.clickhouse_host = ask(
-        io, "clickhouse_host", "ClickHouse host name", "", validate=validate_host
+        io,
+        "clickhouse_host",
+        "ClickHouse host name",
+        "",
+        validate=validate_host,
+        echo=False,
     )
     io.write(
         "  Its password never goes in the dial. Set TF_VAR_clickhouse_external_password "
@@ -1296,7 +1305,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     print(f"dfe-ops init: wrote {_repo_relative(out_path)}", file=sys.stderr)
 
     if args.fixtures or args.live:
-        sizing_out = Path(args.sizing_out) if args.sizing_out else REPO_ROOT
+        root = render_dial.TOFU_ROOTS / a.target
+        default_out = root if root.is_dir() else REPO_ROOT
+        sizing_out = Path(args.sizing_out) if args.sizing_out else default_out
         rc = run_resolve(
             out_path,
             fixtures=Path(args.fixtures) if args.fixtures else None,
@@ -1305,6 +1316,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         )
         if rc != 0:
             return 1
+        tfvars = sizing_out / "sizing.auto.tfvars.json"
+        # The printed plan reads the tofu root alone.
+        if root.is_dir() and a.profile == resolve_sizing.SCALE_TIER:
+            if sizing_out.resolve() != root.resolve():
+                shutil.copyfile(tfvars, root / tfvars.name)
 
     note = _estate_blanks_note(a)
     if note:
@@ -1322,7 +1338,7 @@ def add_init_subparser(sub: argparse._SubParsersAction) -> None:
     init = sub.add_parser(
         "init",
         help="prompt-driven wizard that writes a deployment.yaml dial",
-        description="Walks the nine deployment.example.yaml decisions (target, tier/ingest/focus, "
+        description="Walks the ten deployment.example.yaml decisions (target, tier/ingest/focus, "
         "Kafka provider and quorum, ClickHouse storage, public UIs + OIDC, telemetry, "
         "lifecycle + AZ count, toolbox, sizing overrides) and writes a dial "
         "render_dial.py accepts. "
@@ -1357,6 +1373,6 @@ def add_init_subparser(sub: argparse._SubParsersAction) -> None:
         "--sizing-out",
         default=None,
         metavar="DIR",
-        help="where resolve_sizing.py writes its artefacts (default: repo root, as a normal resolve does)",
+        help="where resolve_sizing.py writes its artefacts (default: the cloud's tofu root, or the repo root on-prem)",
     )
     init.set_defaults(func=cmd_init)

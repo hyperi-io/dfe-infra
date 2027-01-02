@@ -39,7 +39,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from yaml_subset import YamlSubsetError, parse, split_list
@@ -134,6 +134,7 @@ FOCUS_INVARIANTS = (
 LOCKED_FIELDS = (
     "partition_count",
     "storage_model",
+    "clickhouse_mode",
     "kafka_provider",
     "controller_mode",
     "cloud_token",
@@ -177,6 +178,9 @@ VOLUME_FIELDS = (
     "size_derived_iops_ceiling",
     "size_derived_throughput_mib_s_ceiling",
 )
+SPEED_FIELDS = ("iops", "throughput_mib_s")
+# No chart or tofu variable carries a speed to these, so they run at gp3's free one.
+FREE_SPEED_VOLUMES = ("kraft-controller.volumes.data", "keeper.volumes.data")
 # An optional sibling of `throughput_mib_s`: `instance-baseline` stands in for the
 # number, and `demand` takes it as the floor.
 THROUGHPUT_POLICIES = ("instance-baseline", "demand")
@@ -254,7 +258,7 @@ class Ratio:
         return found
 
     def _date_problems(self, today: date) -> list[str]:
-        """The `read` date has to be a real past date, not a year or a plan."""
+        """The `read` date is a real date, no later than tomorrow on CI's UTC clock."""
         match = ISO_DATE.match(self.read)
         if not match:
             return [f"{self.path}: read {self.read!r} is not an ISO date"]
@@ -262,7 +266,7 @@ class Ratio:
             when = date(int(match[1]), int(match[2]), int(match[3]))
         except ValueError:
             return [f"{self.path}: read {self.read!r} is not a real date"]
-        if when > today:
+        if when > today + timedelta(days=1):
             return [f"{self.path}: read {self.read} is in the future"]
         return []
 
@@ -377,9 +381,9 @@ def validate_sizing(tree: dict[str, object], today: date) -> tuple[list[str], in
 def _volume_problems(path: str, volume: object, populated: bool) -> list[str]:
     """Validate one volume profile, including its silent-cap placeholders."""
     found: list[str] = []
-    if not _require_keys(volume, path, VOLUME_FIELDS, found) or not isinstance(
-        volume, dict
-    ):
+    speedless = path.endswith(FREE_SPEED_VOLUMES)
+    fields = tuple(f for f in VOLUME_FIELDS if not speedless or f not in SPEED_FIELDS)
+    if not _require_keys(volume, path, fields, found) or not isinstance(volume, dict):
         return found
     disk_type = str(volume["type"])
     if populated and not disk_type:
@@ -395,7 +399,13 @@ def _volume_problems(path: str, volume: object, populated: bool) -> list[str]:
         found.append(
             f"{path}.throughput_policy: {policy!r} is not one of {'/'.join(THROUGHPUT_POLICIES)}"
         )
-    if populated and disk_type not in PROVIDER_SIZED_VOLUMES:
+    if speedless:
+        found.extend(
+            f"{path}.{field}: nothing sets it, so take it out"
+            for field in SPEED_FIELDS
+            if populated and field in volume
+        )
+    elif populated and disk_type not in PROVIDER_SIZED_VOLUMES:
         if not _is_number(str(volume["iops"])):
             found.append(f"{path}.iops: provision it, or the cloud default bites")
         if policy != "instance-baseline" and not _is_number(

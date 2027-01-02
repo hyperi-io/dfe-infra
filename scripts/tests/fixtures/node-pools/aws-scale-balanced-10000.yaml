@@ -47,7 +47,7 @@ spec:
         volumeSize: "40Gi"
         volumeType: gp3
         iops: 3000
-        throughput: 625
+        throughput: 596
         encrypted: true
         # The deployment's own key, the same one EKS secrets and Kafka take.
         kmsKeyID: "arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000000"
@@ -201,7 +201,7 @@ spec:
         volumeSize: "40Gi"
         volumeType: gp3
         iops: 3000
-        throughput: 187
+        throughput: 178
         encrypted: true
         # The deployment's own key, the same one EKS secrets and Kafka take.
         kmsKeyID: "arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000000"
@@ -434,6 +434,21 @@ spec:
           operator: Gt
           values:
             - "8"
+        # families + generation alone bound WHICH instance line, not which SIZE
+        # on it -- a workload sized up for its volume's EBS baseline (a bigger
+        # instance sustains more IOPS/throughput at the same family) still fits
+        # a smaller instance's cpu/memory REQUEST, which is all Karpenter's own
+        # bin-packing looks at. Gt (n-1) expresses ">= n", the same requirement as
+        # the Gte n the v1.14.1 CRD also accepts.
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: Gt
+          values:
+            - "31"
+        - key: karpenter.k8s.aws/instance-memory
+          operator: Gt
+          values:
+            # instance-memory is in MiB and the pool states GiB, so 1024x - 1.
+            - "262143"
       taints:
         - effect: NoSchedule
           key: dfe.hyperi.io/workload
@@ -636,6 +651,21 @@ spec:
           operator: Gt
           values:
             - "8"
+        # families + generation alone bound WHICH instance line, not which SIZE
+        # on it -- a workload sized up for its volume's EBS baseline (a bigger
+        # instance sustains more IOPS/throughput at the same family) still fits
+        # a smaller instance's cpu/memory REQUEST, which is all Karpenter's own
+        # bin-packing looks at. Gt (n-1) expresses ">= n", the same requirement as
+        # the Gte n the v1.14.1 CRD also accepts.
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: Gt
+          values:
+            - "3"
+        - key: karpenter.k8s.aws/instance-memory
+          operator: Gt
+          values:
+            # instance-memory is in MiB and the pool states GiB, so 1024x - 1.
+            - "16383"
       taints:
         - effect: NoSchedule
           key: dfe.hyperi.io/workload
@@ -706,6 +736,21 @@ spec:
           operator: Gt
           values:
             - "8"
+        # families + generation alone bound WHICH instance line, not which SIZE
+        # on it -- a workload sized up for its volume's EBS baseline (a bigger
+        # instance sustains more IOPS/throughput at the same family) still fits
+        # a smaller instance's cpu/memory REQUEST, which is all Karpenter's own
+        # bin-packing looks at. Gt (n-1) expresses ">= n", the same requirement as
+        # the Gte n the v1.14.1 CRD also accepts.
+        - key: karpenter.k8s.aws/instance-cpu
+          operator: Gt
+          values:
+            - "1"
+        - key: karpenter.k8s.aws/instance-memory
+          operator: Gt
+          values:
+            # instance-memory is in MiB and the pool states GiB, so 1024x - 1.
+            - "8191"
       taints:
         - effect: NoSchedule
           key: dfe.hyperi.io/workload

@@ -66,7 +66,7 @@ variable "node_pools" {
 }
 
 variable "resolved_shapes" {
-  description = "Auto-selected by the shape resolver under each shape's generation policy in shapes/compute-shapes.yaml: the newest arm64 generation in the region, or the generation the shape pins. scripts/resolve_sizing.py reads the region's live EC2 and Pricing APIs against shapes/compute-shapes.yaml and writes this into sizing.auto.tfvars.json. Every node pool, the MSK broker, the toolbox and the tunnel forwarder take their instance type from here, and every shape with a root disk carries its root_volume type and size. One region's instance-generation availability is never another's. instance_store_policy is RAID0 on a shape whose volume profile asks for its instance store, and a managed node group of that shape assembles its NVMe the way the shape's Karpenter pool does. The rest is set on msk-broker alone, which no node pool counts. count is how many brokers MSK builds. data_volume is a Standard broker's EBS size and its provisioned speed, which is absent where MSK's own default is enough, and Express has no data_volume. num_partitions is the partition count of a topic the brokers create. broker_ingress_mb_s is what one broker of this size takes in, sustained, and max_brokers is the broker scaler's ceiling."
+  description = "Auto-selected by the shape resolver under each shape's generation policy in shapes/compute-shapes.yaml: the newest arm64 generation in the region, or the generation the shape pins. scripts/resolve_sizing.py reads the region's live EC2 and Pricing APIs against shapes/compute-shapes.yaml and writes this into sizing.auto.tfvars.json. Every node pool, the MSK broker, the toolbox and the tunnel forwarder take their instance type from here, and every shape with a root disk carries its root_volume type and size. One region's instance-generation availability is never another's. instance_store_policy is RAID0 on a shape whose volume profile asks for its instance store, and a managed node group of that shape assembles its NVMe the way the shape's Karpenter pool does. The rest is set on msk-broker alone, which no node pool counts. count is how many brokers MSK builds. data_volume is a Standard broker's EBS size and its provisioned speed, which is absent where MSK's own default is enough, and Express has no data_volume. num_partitions is the partition count of a topic the brokers create. broker_ingress_mb_s is what one broker of this size takes in, sustained, max_brokers is the broker scaler's ceiling, and replica_fetchers is num.replica.fetchers where the brokers have provisioned storage throughput."
   type = map(object({
     instance_types = list(string)
     arch           = string
@@ -83,6 +83,7 @@ variable "resolved_shapes" {
     num_partitions      = optional(number)
     broker_ingress_mb_s = optional(number)
     max_brokers         = optional(number)
+    replica_fetchers    = optional(number)
   }))
 }
 

@@ -21,6 +21,7 @@ they cannot drift away from what ships.
 from __future__ import annotations
 
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -131,13 +132,17 @@ def test_a_source_must_be_a_url_or_a_repo_path(
     assert _run(sizing=sizing) == code
 
 
-def test_a_read_date_in_the_future_is_refused(tmp_path: Path) -> None:
-    """A date nobody could have read on is a copied line, not provenance."""
-    broken = tmp_path / "sizing.yaml"
-    broken.write_text(
-        _sizing_with("read: 2099-01-01", "peak_factor:", "read:"), encoding="utf-8"
+@pytest.mark.parametrize(("days_ahead", "status"), [(0, 0), (1, 0), (3, 1)])
+def test_a_read_date_in_the_future_is_refused(
+    tmp_path: Path, days_ahead: int, status: int
+) -> None:
+    """A reader ahead of UTC writes tomorrow's date, and nobody writes one past it."""
+    read = date.today() + timedelta(days=days_ahead)
+    edited = tmp_path / "sizing.yaml"
+    edited.write_text(
+        _sizing_with(f"read: {read}", "peak_factor:", "read:"), encoding="utf-8"
     )
-    assert _run(sizing=broken) == 1
+    assert _run(sizing=edited) == status
 
 
 def test_a_ratio_value_that_is_not_a_number_is_refused(tmp_path: Path) -> None:
@@ -261,18 +266,36 @@ def test_a_throughput_policy_that_is_not_recognised_is_refused(tmp_path: Path) -
     assert _run(shapes=broken) == 1
 
 
+@pytest.mark.parametrize(("throughput", "status"), [("125", 0), ('""', 1)])
 def test_a_volume_with_no_policy_still_needs_a_numeric_throughput(
-    tmp_path: Path,
+    tmp_path: Path, throughput: str, status: int
 ) -> None:
     """The numeric form stays valid, and stays required, with no policy set."""
-    broken = tmp_path / "compute-shapes.yaml"
+    edited = tmp_path / "compute-shapes.yaml"
+    policy = "            throughput_policy: instance-baseline\n"
     body = SHAPES.read_text(encoding="utf-8").replace(
-        "            throughput_mib_s: 125\n            instance_store: none\n",
-        '            throughput_mib_s: ""\n            instance_store: none\n',
+        f"            throughput_mib_s: 125\n{policy}",
+        f"            throughput_mib_s: {throughput}\n",
         1,
     )
-    broken.write_text(body, encoding="utf-8")
-    assert _run(shapes=broken) == 1
+    edited.write_text(body, encoding="utf-8")
+    assert _run(shapes=edited) == status
+
+
+@pytest.mark.parametrize(
+    "formula", ["sizing.kraft_controller.disk_gib_floor", "max(20, max("]
+)
+def test_a_speed_nothing_delivers_is_refused(
+    tmp_path: Path, capsys, formula: str
+) -> None:
+    """Keeper's and the controllers' volumes take gp3's free speed."""
+    lines = SHAPES.read_text(encoding="utf-8").splitlines()
+    at = next(n for n, text in enumerate(lines) if f"size_formula: {formula}" in text)
+    lines.insert(at, "            iops: 6000")
+    edited = tmp_path / "compute-shapes.yaml"
+    edited.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert _run(shapes=edited) == 1
+    assert "volumes.data.iops: nothing sets it" in capsys.readouterr().err
 
 
 def test_the_shape_file_names_no_instance_type() -> None:

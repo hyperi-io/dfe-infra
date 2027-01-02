@@ -112,7 +112,8 @@ pools:
     # size at RunInstances, and families + generation never bound the size, so
     # without this Karpenter can choose one the account refuses. Outside a run no
     # size is bound. A deployment whose boundary allows other sizes overrides the
-    # list, and an empty list turns the bound off.
+    # list, and an empty list turns the bound off. The render fails when no listed
+    # size holds a class's minVcpu and minMemoryGib.
     runInstanceSizes:
       - medium
       - large

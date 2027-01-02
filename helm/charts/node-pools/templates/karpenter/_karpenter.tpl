@@ -89,6 +89,26 @@ class, from the class's shared fields and its `aws` block.
 {{- fail (printf "pools.classes.%s.aws.families is empty -- a pool with no family has nothing to launch" $name) -}}
 {{- end -}}
 
+{{- /* A test run's size list must hold a size the pool's pod fits, judged by size name and the c, m or r family's GiB a vCPU. */ -}}
+{{- if and $p.aws.tags $p.aws.runInstanceSizes (or $class.minVcpu $class.minMemoryGib) -}}
+{{- $gib := get (dict "c" 2 "m" 4 "r" 8) (substr 0 1 (first $class.aws.families)) -}}
+{{- $holds := false -}}
+{{- range $size := $p.aws.runInstanceSizes -}}
+{{- $vcpu := get (dict "medium" 1 "large" 2 "xlarge" 4) $size -}}
+{{- if regexMatch "^[0-9]+xlarge$" $size -}}
+{{- $vcpu = mul 4 (trimSuffix "xlarge" $size | int) -}}
+{{- end -}}
+{{- if not $vcpu -}}
+{{- $holds = true -}}
+{{- else if and (ge (int $vcpu) (int $class.minVcpu)) (or (not $gib) (ge (int (mul $vcpu $gib)) (int $class.minMemoryGib))) -}}
+{{- $holds = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $holds -}}
+{{- fail (printf "pools.classes.%s needs a node of %d vCPU and %d GiB, and no size in pools.aws.runInstanceSizes (%s) is that large -- add one that is" $name (int $class.minVcpu) (int $class.minMemoryGib) (join ", " $p.aws.runInstanceSizes)) -}}
+{{- end -}}
+{{- end -}}
+
 {{- if not $class.arch -}}
 {{- fail (printf "pools.classes.%s.arch is empty -- cloud pools are arm64, and an unset arch lets Karpenter launch an image the DFE manifests have no layer for" $name) -}}
 {{- end -}}

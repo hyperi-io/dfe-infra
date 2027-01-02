@@ -415,6 +415,33 @@ def test_a_deployment_overrides_the_run_sizes_or_turns_them_off() -> None:
     )
 
 
+def test_a_test_run_fails_when_its_sizes_hold_no_node_the_pod_fits() -> None:
+    cases = [
+        ("m9g", {"minVcpu": 4, "minMemoryGib": 16}, RUN_TAGS, None, True),
+        ("m9g", {"minVcpu": 16, "minMemoryGib": 64}, RUN_TAGS, None, False),
+        ("r9gd", {"minVcpu": 8, "minMemoryGib": 64}, RUN_TAGS, None, True),
+        ("c8gd", {"minVcpu": 8, "minMemoryGib": 32}, RUN_TAGS, None, False),
+        ("m9g", {"minMemoryGib": 64}, RUN_TAGS, None, False),
+        ("m9g", {"minVcpu": 16}, RUN_TAGS, ["large", "4xlarge"], True),
+        # A size the chart can't count, a run with no size bound, and no run at all.
+        ("m9g", {"minVcpu": 96}, RUN_TAGS, ["metal"], True),
+        ("m9g", {"minVcpu": 96}, RUN_TAGS, [], True),
+        ("m9g", {"minVcpu": 96}, None, None, True),
+    ]
+    for family, floor, tags, sizes, renders in cases:
+        aws = {"families": [family], "generationGt": "7"}
+        out = nodepool_run({**BASE_POOL, **floor, "aws": aws}, tags=tags, sizes=sizes)
+        case = f"{family} {floor} sizes={sizes} tagged={tags is not None}"
+        expect(
+            f"{case} renders={renders}", (out.returncode == 0) is renders, out.stderr
+        )
+        expect(
+            f"{case} names the setting",
+            renders or "pools.aws.runInstanceSizes" in out.stderr,
+            out.stderr,
+        )
+
+
 # spec.template.spec.terminationGracePeriod's pattern in the karpenter.sh_nodepools CRD
 # at karpenter-provider-aws v1.14.3, the release versions.yaml pins.
 GRACE_PATTERN = re.compile(r"^([0-9]+(s|m|h))+$")
@@ -792,6 +819,7 @@ def main() -> int:
         test_a_test_run_holds_every_pool_to_the_run_sizes()
         test_expected_fail_no_run_tags_bound_no_size()
         test_a_deployment_overrides_the_run_sizes_or_turns_them_off()
+        test_a_test_run_fails_when_its_sizes_hold_no_node_the_pod_fits()
         test_no_classes_render_nothing_whatever_the_renderer()
         test_expected_fail_a_karpenter_cluster_with_no_classes_fails_the_render()
         test_expected_fail_a_cluster_secret_without_the_pool_annotation_fails_the_sync()

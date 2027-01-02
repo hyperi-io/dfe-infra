@@ -307,9 +307,6 @@ resource "aws_eks_node_group" "this" {
   depends_on = [aws_iam_role_policy_attachment.nodes, aws_eks_addon.vpc_cni]
 
   lifecycle {
-    // A new instance type replaces the group, and a stateful pool needs the new nodes up before the old ones drain.
-    create_before_destroy = true
-
     precondition {
       condition     = var.resolved_shapes[each.value.shape_ref].arch == "arm64"
       error_message = "Node pool '${each.key}' resolves to ${var.resolved_shapes[each.value.shape_ref].arch}, but the ${var.node_image.family} image this module launches is arm64 only."

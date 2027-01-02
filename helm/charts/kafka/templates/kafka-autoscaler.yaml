@@ -34,6 +34,7 @@ spec:
       metricType: AverageValue
       metadata:
         serverAddress: {{ $a.metrics.prometheusUrl | quote }}
-        query: sum(rate(kafka_server_brokertopicmetrics_bytesin_total[5m])) / 1000000
+        # topic!="" keeps the per-topic series alone, because the unlabelled all-topics series would count every byte twice.
+        query: {{ printf "sum(rate(kafka_server_brokertopicmetrics_bytesin_total{%s}[5m])) / 1000000" (join "," (compact (list "topic!=\"\"" (tpl $a.metrics.selector .)))) | quote }}
         threshold: {{ $a.bytesInPerBrokerThresholdMBs | quote }}
 {{- end }}

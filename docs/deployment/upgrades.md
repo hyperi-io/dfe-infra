@@ -72,6 +72,8 @@ With `--dial` on a deployment whose `clickhouse.mode` is `external`, the two Cli
 
 `plan`, `preflight` and `apply` print `[WARN]` for each edge TLS minimum the deploy repo or the `--dial` file sets below the gateway chart's default. An older `dfe-ops init` wrote "1.2". The upgrade never changes it.
 
+A Strimzi cluster that KEDA grew on consumer lag takes one step before the upgrade. Set `kafka.replicas` in the deploy repo to the live broker count, which `kubectl get kafkanodepool dfe-kafka-pool -n strimzi -o jsonpath='{.spec.replicas}'` prints, so the upgrade doesn't shrink the cluster.
+
 ## Fetcher cursors and the Redpanda user
 
 An upgrade from 2.2.6 or earlier loses a cursor kept in the pod once, on single, scale and mesh, because it moves to [a claim](values-tiers-apps.md#the-fetchers-cursor). Each source then reads its last `config.cursor.default_window_hours` (1 by default) and skips anything older. For a source further behind than that, raise the value past its lag before `apply` and put it back after. Don't set `config.cursor.on_missing_cursor: refuse` across this upgrade, because every source would stop.
@@ -128,9 +130,9 @@ A failed push leaves its stage's commit behind. A re-run pushes a stage 1 commit
 
 Re-run the sizing resolver with a changed estimate, focus or ratio and diff the result against `sizing/resolved.yaml`. <!-- doc-paths: ignore --> Every changed field is classified:
 
-- LIVE-SAFE: broker count up, ClickHouse replicas up, a PVC growing, an instance type moving under a Karpenter node roll, retention, any dynamically updatable dial.
-- DRAIN-FIRST: broker count down. `remove-brokers` moves data off the broker before its pod goes.
-- LOCKED: the six fields in `sizing.yaml`'s `locked:` section: partition count, storage model, Kafka provider, combined against separate KRaft controllers, the cloud token and the AZ count. The resolver rejects a move in any of them without `--migrate` and the runbook it names.
+- LIVE-SAFE: broker count up, ClickHouse replicas up, a PVC growing, an instance type moving under a Karpenter node roll, retention, any dynamically updatable dial. An instance type that moves on an EKS managed node group replaces the group, so follow [replacing the EKS node groups](upgrade-rollback.md#replacing-the-eks-node-groups) before the apply.
+- DRAIN-FIRST: broker count down. `remove-brokers` moves data off the broker before its pod goes. With `--previous` and the same `kafka_provider`, the resolver never lowers the count and rejects an override below it.
+- LOCKED: the fields in `sizing.yaml`'s `locked:` section: partition count, ClickHouse mode, storage model, Kafka provider, combined against separate KRaft controllers, the cloud token and the AZ count. The resolver rejects a move in any of them without `--migrate`, except partition count, which grows without it.
 
 On EKS the control plane goes first, then Karpenter drift rolls the nodes. On MSK the Kafka version moves in place and Express broker size moves vertically. `plan` and `apply` run `dfe-stack compat-check --strict`, which enforces the operator, datastore and app pairing rules in `constraints/<stack>.yaml`.
 

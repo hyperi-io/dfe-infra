@@ -293,7 +293,7 @@ endpoints:
 
 1. Target. `on-prem` (an existing cluster) or a cloud. `aws` is the one cloud with a tofu root, so `gcp` and `azure` are named and rejected. A cloud target asks the AWS account, region and VPC CIDR.
 2. Profile/tier, ingest, focus. The three Kubernetes tiers are labelled Small/Medium/Large for the prompt. The real dial value is `slim`/`single`/`scale` (see `scripts/profiles.py`). Estimated ingest is in GB/day, and blank means "no estimate" (the tyre-kick floor `resolve_sizing.py` reports rather than targets). Focus is `economy` (default, 40% headroom), `balanced` (60%) or `performance` (100%, high-IOPS storage), straight from `sizing/sizing.yaml`'s `focus:` table. Only Large sizes the ClickHouse and in-cluster Kafka volumes from the estimate, and the wizard says so on the other two.
-3. Kafka provider and quorum. Small runs no broker, so it skips this question and the dial keeps `strimzi`, which builds nothing. Otherwise it's one of `strimzi`, `redpanda`, `msk`, `confluent-cloud`, `redpanda-cloud`, pre-selected by tier: `msk` on AWS Medium, `confluent-cloud` at Large, `strimzi` on-prem. `msk` asks the broker type, `standard` or `express`, and the resolver sets the broker count. An in-cluster broker asks `kafka.controller_pool` as well. `combined` (the chart's default) keeps the KRaft metadata quorum on the brokers. `separate` gives it a sized pool, and is the default for Strimzi at Large. Moving it on a live cluster re-forms the quorum, so `sizing.yaml` locks it as `controller_mode`.
+3. Kafka provider and quorum. Small runs no broker, so it skips this question and the dial keeps `strimzi`, which builds nothing. Otherwise it's one of `strimzi`, `redpanda`, `msk`, `confluent-cloud`, `redpanda-cloud`, pre-selected by tier: `msk` on AWS Medium, `confluent-cloud` at Large, `strimzi` on-prem. `msk` asks the broker type, `standard` or `express`. At Large the resolver sets the broker count. Medium is never resolved, so `render_dial.py` gives each blank MSK figure the floor from `sizing/sizing.yaml`: 3 brokers (4 across two zones), 12 partitions, and for `express` the smallest type's rate. A Medium plan also needs `resolved_shapes` written by hand. `strimzi` asks `kafka.controller_pool` as well. `combined` (the chart's default) keeps the KRaft metadata quorum on the brokers, which fixes the broker count for good. `separate` gives the quorum a sized pool, and is the default at Large. Moving it on a live cluster re-forms the quorum, so `sizing.yaml` locks it as `controller_mode`.
 
 ## Storage, exposure and the rest
 
@@ -320,5 +320,5 @@ Related:
 - [../../deployment.example.yaml](../../deployment.example.yaml) -- the schema this wizard walks, where every field and default traces back
 - [../../scripts/render_dial.py](../../scripts/render_dial.py) -- the validators the wizard calls, and what reads the written dial
 - [README.md](README.md) -- the three layers and the values cascade
-- [toolbox.md](toolbox.md) -- the two troubleshooting surfaces question 8 asks about
-- [gateway-oidc.md](gateway-oidc.md) -- what question 5's OIDC gate is asking you to configure
+- [toolbox.md](toolbox.md) -- the two troubleshooting surfaces question 9 asks about
+- [gateway-oidc.md](gateway-oidc.md) -- what question 6's OIDC gate is asking you to configure

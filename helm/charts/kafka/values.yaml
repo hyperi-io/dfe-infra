@@ -121,7 +121,7 @@ kafka:
     size: 20Gi
     storageClass: ""
     # The broker volumes' speed in cluster mode, as driverName and string parameters. Strimzi gets a VolumeAttributesClass, which needs Kubernetes 1.34 and a CSI driver that modifies volumes.
-    # Redpanda's resource has no field for one, so it gets a StorageClass, and a running volume keeps its speed until it's changed by hand.
+    # Redpanda's resource has no field for one, so it gets a StorageClass, unless storageClass is set, and a running volume keeps its speed until it's changed by hand.
     # scripts/resolve_sizing.py writes it on AWS, where the cluster's own class gives every volume 125 MiB/s. Empty leaves the volumes as their StorageClass made them.
     volumeAttributes: {}
   resources:
@@ -137,6 +137,8 @@ kafka:
   broker:
     # Broker NIC in MB/s, full duplex, for Cruise Control's network goals. 1250 is 10 GbE. Set the real NIC: a figure above it makes the goals non-binding.
     networkMbS: 1250
+  # Set, it is num.partitions and every landing topic's count, and the derivation below is skipped.
+  topicPartitions: ""
   # Partition derivation: one number for num.partitions and every landing topic. Formula and rationale: docs/deployment/kafka/README.md, "Sizing dials". Increase-only, so the resolver never lowers it.
   sizing:
     # Consumer-group parallelism ceiling: a group has at most one consumer per partition.
@@ -282,6 +284,8 @@ kafka:
       # The render fails when this is true with no URL.
       usePrometheus: false
       prometheusUrl: ""
+      # Label matchers that pick this cluster's series out of a shared Prometheus, templated. Change the label name where the scrape writes another.
+      selector: 'namespace="{{ .Release.Namespace }}"'
     # The OFF switch. Once KEDA scales brokers out they stay out until kafka.replicas is raised or this is on, because scale-in evacuates partitions first (the remove-brokers template).
     scaleIn:
       enabled: false

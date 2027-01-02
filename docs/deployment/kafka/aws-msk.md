@@ -21,6 +21,19 @@ Read the baseline in [README.md](README.md) first. This guide covers what MSK le
 
 MSK Provisioned is the slowest backend to create and delete, and you can't pause a cluster, so it bills for every hour it exists. Plan any test environment around that. DFE has run on MSK once and is re-tested on explicit approval alone, for a change that needs a live MSK cluster ([cloud-cycle.md](../../cloud-cycle.md#msk-runs-last-and-rarely)).
 
+## Broker count and size
+
+The resolver's brokers in `us-west-2` on economy focus, with MSK Standard at 72 hours' retention and Strimzi at 24 hours':
+
+| GB a day | MSK Standard | Strimzi |
+|---:|---|---|
+| 1,000 | 3 `kafka.m7g.large` | 3 `m9g.xlarge` |
+| 10,000 | 3 `kafka.m7g.xlarge` | 3 `m9g.xlarge` |
+| 20,000 | 6 `kafka.m7g.xlarge` | 3 `m9g.2xlarge` |
+| 50,000 | 9 `kafka.m7g.xlarge` | 3 `m9g.4xlarge` |
+
+A Standard broker's volume stops at 16,384 GiB, so longer retention adds brokers. Above 50,000 GB a day the resolver rejects in-cluster ClickHouse, and ClickHouse Cloud takes more.
+
 ## What MSK lets you set vs locks down
 
 MSK Provisioned gives you a full `server.properties` through an `aws_msk_configuration` attached to the cluster, so the broker-level DFE defaults apply directly.
@@ -54,7 +67,7 @@ MSK speaks TLS 1.2 unless a TLS security policy (`tls.security.policy`) says oth
 
 - A new cluster takes `MSK-TLSv1.3-Only-2026` directly. An existing one moves one policy at a time, through `MSK-TLSv1.3-2026` first. The root ignores `configuration_info` after create, so you make that move with `aws kafka update-cluster-configuration`.
 - Every policy needs Kafka 3.6 or later. The root rejects a set policy below that.
-- The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. `kafka.msk.broker_storage_throughput_mib_s` provisions throughput on `kafka.m7g.2xlarge` and up.
+- The resolver sizes a Standard broker's EBS volume from retention and ingest (`resolved_shapes.msk-broker.data_volume`). MSK grows a volume and never shrinks one. The aws root provisions throughput at the larger of the resolver's figure and `kafka.msk.broker_storage_throughput_mib_s`. MSK offers it on `kafka.m7g.2xlarge` and up.
 - Standard has no intelligent rebalancing, so a broker added later takes no partition. That's why the scaler is Express only. Scale a Standard cluster by broker size.
 - Changing `broker_type` changes the resolver's provider, which it locks: re-run `scripts/resolve_sizing.py` with `--previous sizing/resolved.yaml --migrate`.
 

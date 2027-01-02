@@ -89,6 +89,7 @@ resource "aws_msk_configuration" "this" {
       "auto.create.topics.enable=false",
       "message.max.bytes=${var.message_max_bytes}",
       "replica.fetch.max.bytes=${var.message_max_bytes}",
+      try("num.replica.fetchers=${var.resolved_shapes[var.broker_shape_ref].replica_fetchers}", null),
       var.tls_security_policy == null ? null : "tls.security.policy=${var.tls_security_policy}",
     ] : "${line}\n" if line != null
   ])
@@ -159,7 +160,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "broker_logs" {
 resource "aws_msk_cluster" "this" {
   cluster_name           = var.name
   kafka_version          = var.kafka_version
-  number_of_broker_nodes = var.broker_count
+  number_of_broker_nodes = local.cluster_broker_count
+
+  // The live-count lookup in autoscaler.tf finds the cluster by this tag.
+  tags = { Name = "${var.name}-msk" }
 
   broker_node_group_info {
     instance_type = local.broker_instance_type

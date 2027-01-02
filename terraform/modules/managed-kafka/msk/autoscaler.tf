@@ -22,6 +22,34 @@ locals {
   autoscaling_schedule       = local.autoscaling_period_minutes == 1 ? "rate(1 minute)" : "rate(${local.autoscaling_period_minutes} minutes)"
 }
 
+// The scaler adds brokers out of band, so an apply asks for no fewer than the live cluster has. A tag lookup returns an empty list on a first create, where reading the cluster by name would fail.
+data "aws_resourcegroupstaggingapi_resources" "broker_cluster" {
+  count = local.autoscaling_enabled ? 1 : 0
+
+  resource_type_filters = ["kafka:cluster"]
+
+  tag_filter {
+    key    = "Name"
+    values = ["${var.name}-msk"]
+  }
+}
+
+locals {
+  // An ARN ends cluster/<name>/<uuid>.
+  live_broker_cluster_names = [
+    for found in try(data.aws_resourcegroupstaggingapi_resources.broker_cluster[0].resource_tag_mapping_list, []) :
+    split("/", found.resource_arn)[1]
+  ]
+
+  cluster_broker_count = try(max(var.broker_count, data.aws_msk_cluster.live[0].number_of_broker_nodes), var.broker_count)
+}
+
+data "aws_msk_cluster" "live" {
+  count = contains(local.live_broker_cluster_names, var.name) ? 1 : 0
+
+  cluster_name = var.name
+}
+
 resource "aws_cloudwatch_event_rule" "broker_scaler" {
   count = local.autoscaling_enabled ? 1 : 0
 

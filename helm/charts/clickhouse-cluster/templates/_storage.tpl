@@ -284,9 +284,11 @@ dfe-clickhouse.objectStoreEnv -- the object-store credential env vars, for the o
 
 {{/* The servers' VolumeAttributesClass, named by its parameters because the API lets none of them change. */}}
 {{- define "dfe-clickhouse.volumeAttributesClass" -}}
-{{- $values := list -}}
-{{- range $key, $value := .Values.clickhouse.storage.volumeAttributes.parameters -}}
-{{- $values = append $values (printf "%s-%v" $key $value) -}}
+{{- $given := .Values.clickhouse.storage.volumeAttributes -}}
+{{- $values := list .Values.clickhouse.name -}}
+{{- range $name, $value := $given.parameters -}}
+{{- $values = append $values (printf "%s-%v" $name $value) -}}
 {{- end -}}
-{{- printf "%s-%s" .Values.clickhouse.name (join "-" $values) | lower | trunc 63 | trimSuffix "-" -}}
+{{- $front := regexReplaceAll "[^a-z0-9.-]+" (join "-" $values | lower) "-" | trunc 54 | trimAll "-." -}}
+{{- printf "%s-%s" $front (printf "%v %s" $given.driverName (toJson $given.parameters) | sha256sum | trunc 8) -}}
 {{- end }}

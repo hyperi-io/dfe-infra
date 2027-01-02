@@ -14,7 +14,7 @@ schema_version: 1
 kafka:
 
   strimzi:
-## Produced bytes at RF3 with TLS. Three 24 vCPU brokers held 1,000 MB/s, which is 13.9, and AWS's m7g EBS bandwidth over three replicas is 13.
+## Produced bytes at RF3 with TLS. Three 24 vCPU brokers held 1,000 MiB/s, which is 14.5 MB/s a vCPU, and the lower figure is m7g's EBS bandwidth over three replicas, 13.
     mb_s_per_vcpu:
       value: 13
       unit: mb-per-second-per-vcpu
@@ -86,7 +86,7 @@ kafka:
       value: 3
       unit: copies
       applies_to: strimzi
-      source: helm/charts/kafka/templates/kafka.yaml:43
+      source: helm/charts/kafka/values.yaml
       read: 2026-09-13
       confidence: vendor-documented
       spot_test: Read on-disk bytes per topic against bytes produced on a 3-broker cluster.
@@ -109,9 +109,9 @@ kafka:
       spot_test: Retain a known rate for a known window and compare volume usage to the formula.
 
   redpanda:
-## Three 24 vCPU brokers with TLS at RF3 held about 850 MB/s from 50 producers. Redpanda's own 100 MB/s a core is without either.
+## Three 24 vCPU brokers with TLS at RF3 held about 850 MiB/s from 50 producers, which is 12.3 MB/s a vCPU rounded down. Redpanda's own 100 MB/s a core is without either.
     mb_s_per_vcpu:
-      value: 11.8
+      value: 12.3
       unit: mb-per-second-per-vcpu
       applies_to: redpanda
       source: https://jack-vanlightly.com/analyses/2023/5/15/kafka-vs-redpanda-performance-part-1-4-vs-50-producers
@@ -203,7 +203,7 @@ kafka:
 
 ## Standard brokers run Apache Kafka on EBS, the hardware the right-sizing blog benchmarked, so throughput and disk take strimzi's figures.
   msk-standard:
-## Produced bytes at RF3 with TLS. Three 24 vCPU brokers held 1,000 MB/s, which is 13.9, and AWS's m7g EBS bandwidth over three replicas is 13.
+## Produced bytes at RF3 with TLS. Three 24 vCPU brokers held 1,000 MiB/s, which is 14.5 MB/s a vCPU, and the lower figure is m7g's EBS bandwidth over three replicas, 13.
     mb_s_per_vcpu:
       value: 13
       unit: mb-per-second-per-vcpu
@@ -270,6 +270,90 @@ kafka:
       read: 2026-12-08
       confidence: rule-of-thumb
       spot_test: Retain a known rate for a known window and compare KafkaDataLogsDiskUsed to the formula.
+## A type with no row takes MSK's fixed 250 MiB/s and no more.
+    provisioned_throughput_max_mib_s:
+      m7g.2xlarge:
+        value: 312.5
+        unit: mib-per-second
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the provisioned throughput table.
+      m7g.4xlarge:
+        value: 625
+        unit: mib-per-second
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the provisioned throughput table.
+      m7g.8xlarge:
+        value: 1000
+        unit: mib-per-second
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the provisioned throughput table.
+      m7g.12xlarge:
+        value: 1000
+        unit: mib-per-second
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the provisioned throughput table.
+      m7g.16xlarge:
+        value: 1000
+        unit: mib-per-second
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the provisioned throughput table.
+    ## AWS lists m5 sizes from 4xlarge up. m7g takes the m5 figure of the same size, and 2xlarge takes 4.
+    replica_fetchers:
+      2xlarge:
+        value: 4
+        unit: threads
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: rule-of-thumb
+        spot_test: Write at the provisioned rate and read each broker's replication lag.
+      4xlarge:
+        value: 4
+        unit: threads
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: Write at the provisioned rate and read each broker's replication lag.
+      8xlarge:
+        value: 8
+        unit: threads
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: Write at the provisioned rate and read each broker's replication lag.
+      12xlarge:
+        value: 14
+        unit: threads
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: Write at the provisioned rate and read each broker's replication lag.
+      16xlarge:
+        value: 16
+        unit: threads
+        applies_to: msk-standard
+        source: https://docs.aws.amazon.com/msk/latest/developerguide/msk-provision-throughput-management.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: Write at the provisioned rate and read each broker's replication lag.
 
   msk-express:
 ## 15.6 MB/s sustained on 2 vCPU (express.m7g.large), and the same rate per vCPU at every size.
@@ -343,22 +427,111 @@ kafka:
       spot_test: Retain a known volume on the proof cluster and read the storage line on the bill.
 
   confluent-cloud:
-    ingress_mb_s_per_ecku:
-      value: 60
-      unit: mb-per-second-per-ecku
-      applies_to: confluent-cloud
-      source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
-      read: 2027-01-02
-      confidence: vendor-documented
-      spot_test: None -- read from the per-eCKU table.
-    ecku_floor:
-      value: 2
-      unit: ecku
-      applies_to: confluent-cloud
-      source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
-      read: 2027-01-02
-      confidence: vendor-documented
-      spot_test: None -- the fewest that carry the 99.99 percent SLA.
+    basic:
+      ingress_mb_s_per_ecku:
+        value: 5
+        unit: mb-per-second-per-ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the per-eCKU table.
+      ecku_floor:
+        value: 1
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the minimum eCKU table, at the SLA our module asks for.
+      ecku_max:
+        value: 50
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the maximum eCKU table.
+## PrivateLink stops at 10 on AWS, and the published 32 needs a Private Network Interface, which our module gives Freight alone.
+    enterprise:
+      ingress_mb_s_per_ecku:
+        value: 60
+        unit: mb-per-second-per-ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the per-eCKU table.
+      ecku_floor:
+        value: 2
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the minimum eCKU table, at the SLA our module asks for.
+      ecku_max:
+        value: 10
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the maximum eCKU table.
+    freight:
+      ingress_mb_s_per_ecku:
+        value: 60
+        unit: mb-per-second-per-ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the per-eCKU table.
+      ecku_floor:
+        value: 2
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the minimum eCKU table, at the SLA our module asks for.
+      ecku_max:
+        value: 152
+        unit: ecku
+        applies_to: confluent-cloud
+        source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the maximum eCKU table.
+
+  redpanda-cloud:
+    serverless:
+      ingress_max_mb_s:
+        value: 100
+        unit: mb-per-second-in
+        applies_to: redpanda-cloud
+        source: https://docs.redpanda.com/redpanda-cloud/get-started/cluster-types/serverless/
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the published limits.
+    dedicated:
+      ingress_max_mb_s:
+        value: 400
+        unit: mb-per-second-in
+        applies_to: redpanda-cloud
+        source: https://docs.redpanda.com/redpanda-cloud/reference/tiers/dedicated-tiers/
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the published limits.
+    byoc:
+      ingress_max_mb_s:
+        value: 2000
+        unit: mb-per-second-in
+        applies_to: redpanda-cloud
+        source: https://docs.redpanda.com/redpanda-cloud/reference/tiers/byoc-tiers/
+        read: 2027-01-02
+        confidence: vendor-documented
+        spot_test: None -- read from the published limits.
 
 ## KRaft controllers: sized by partition count, never throughput, and only when kafka.controller_pool is separate.
 kraft_controller:
@@ -490,10 +663,10 @@ clickhouse:
     read: 2027-01-02
     confidence: vendor-documented
     spot_test: Hold a known rate for a day and read the replica's CPU with no hunts running.
-  ## Query vCPU for each ingest vCPU. The replicas share it.
+  ## Query vCPU for each ingest vCPU, for one query a second. The replicas share it.
   query_to_ingest_vcpu:
-    value: 3
-    unit: multiplier
+    value: 1
+    unit: multiplier-per-query-a-second
     applies_to: clickhouse
     source: https://clickhouse.com/docs/clickstack/managing/estimating-resources
     read: 2027-01-02
@@ -518,13 +691,13 @@ clickhouse:
     confidence: rule-of-thumb
     spot_test: Read the volume's use after a week of hunts on an S3-backed cluster.
   cloud_replica_vcpu_max:
-    value: 30
+    value: 59
     unit: vcpu
     applies_to: clickhouse-cloud
     source: https://clickhouse.com/docs/products/cloud/reference/billing/billing-overview
     read: 2027-01-02
     confidence: vendor-documented
-    spot_test: None -- confirm the largest replica with ClickHouse.
+    spot_test: None -- the 236 GiB Scale tier replica in the warehouse example, which names no cloud.
   ## Adopted below both measured runs (92,010 and 92,203 rows per cpu-second).
   ingest_rows_per_s_per_core_native:
     value: 91000
@@ -810,6 +983,15 @@ apps:
 ## The focus dial: headroom over the sized peak. Economy starts at 40% because 20% sits below every vendor floor.
 focus:
   economy:
+    ## Our assumption of the query load, which nothing measured.
+    queries_per_second:
+      value: 1
+      unit: queries-per-second
+      applies_to: clickhouse
+      source: sizing/sizing.yaml
+      read: 2027-01-02
+      confidence: rule-of-thumb
+      spot_test: Count the SELECTs in system.query_log over a busy hour.
     headroom:
       value: 0.40
       unit: fraction
@@ -835,6 +1017,15 @@ focus:
       confidence: rule-of-thumb
       spot_test: None -- a policy the resolver applies, printed in the sizing report.
   balanced:
+    ## Our assumption of the query load, which nothing measured.
+    queries_per_second:
+      value: 2
+      unit: queries-per-second
+      applies_to: clickhouse
+      source: sizing/sizing.yaml
+      read: 2027-01-02
+      confidence: rule-of-thumb
+      spot_test: Count the SELECTs in system.query_log over a busy hour.
     headroom:
       value: 0.60
       unit: fraction
@@ -861,6 +1052,15 @@ focus:
       confidence: rule-of-thumb
       spot_test: None -- a policy the resolver applies, printed in the sizing report.
   performance:
+    ## Our assumption of the query load, which nothing measured.
+    queries_per_second:
+      value: 3
+      unit: queries-per-second
+      applies_to: clickhouse
+      source: sizing/sizing.yaml
+      read: 2027-01-02
+      confidence: rule-of-thumb
+      spot_test: Count the SELECTs in system.query_log over a busy hour.
     headroom:
       value: 1.00
       unit: fraction
@@ -891,7 +1091,7 @@ focus:
       value: 3
       unit: copies
       applies_to: all-providers
-      source: helm/charts/kafka/templates/kafka.yaml:43
+      source: helm/charts/kafka/values.yaml
       read: 2026-09-13
       confidence: vendor-documented
       spot_test: None -- durability floor, not a sizing choice.
@@ -899,7 +1099,7 @@ focus:
       value: 2
       unit: replicas
       applies_to: all-providers
-      source: helm/charts/kafka/templates/kafka.yaml:44
+      source: helm/charts/kafka/values.yaml
       read: 2026-09-13
       confidence: vendor-documented
       spot_test: None -- durability floor, not a sizing choice.
@@ -918,7 +1118,7 @@ floors:
     value: 3
     unit: nodes
     applies_to: all-providers
-    source: helm/charts/kafka/templates/kafka.yaml:43
+    source: helm/charts/kafka/values.yaml
     read: 2026-09-13
     confidence: rule-of-thumb
     spot_test: None -- RF3 needs three brokers; below that the tier is single, not scale.
@@ -1062,55 +1262,24 @@ ceilings:
     read: 2026-09-13
     confidence: rule-of-thumb
     spot_test: None -- a product boundary, not a measurement.
-  ## What each service takes in, in the producers' compressed batches.
-  confluent-freight:
-    value: 9120
-    unit: mb-per-second-in
-    applies_to: confluent-cloud
-    source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
+  ## DFE runs in-cluster ClickHouse as one shard, and the largest single-shard runs anyone publishes are smaller than this.
+  clickhouse_in_cluster_gb_per_day:
+    value: 50000
+    unit: gb-per-day
+    applies_to: clickhouse
+    source: sizing/sizing.yaml
+    read: 2027-01-02
+    confidence: rule-of-thumb
+    spot_test: Hold 50,000 GB/day on one shard for a day and read insert delay and merge backlog.
+  ## For a KRaft cluster, before a quota increase.
+  msk_brokers_per_cluster:
+    value: 60
+    unit: brokers
+    applies_to: msk-standard
+    source: https://docs.aws.amazon.com/msk/latest/developerguide/limits.html
     read: 2027-01-02
     confidence: vendor-documented
-    spot_test: None -- read from the published limits.
-  confluent-enterprise:
-    value: 1920
-    unit: mb-per-second-in
-    applies_to: confluent-cloud
-    source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
-    read: 2027-01-02
-    confidence: vendor-documented
-    spot_test: None -- read from the published limits.
-  confluent-basic:
-    value: 250
-    unit: mb-per-second-in
-    applies_to: confluent-cloud
-    source: https://docs.confluent.io/cloud/current/clusters/cluster-types.html
-    read: 2027-01-02
-    confidence: vendor-documented
-    spot_test: None -- read from the published limits.
-  redpanda-serverless:
-    value: 100
-    unit: mb-per-second-in
-    applies_to: redpanda-cloud
-    source: https://docs.redpanda.com/redpanda-cloud/get-started/cluster-types/serverless/
-    read: 2027-01-02
-    confidence: vendor-documented
-    spot_test: None -- read from the published limits.
-  redpanda-dedicated:
-    value: 400
-    unit: mb-per-second-in
-    applies_to: redpanda-cloud
-    source: https://docs.redpanda.com/redpanda-cloud/reference/tiers/dedicated-tiers/
-    read: 2027-01-02
-    confidence: vendor-documented
-    spot_test: None -- read from the published limits.
-  redpanda-byoc:
-    value: 1200
-    unit: mb-per-second-in
-    applies_to: redpanda-cloud
-    source: https://docs.redpanda.com/redpanda-cloud/reference/tiers/byoc-tiers/
-    read: 2027-01-02
-    confidence: vendor-documented
-    spot_test: None -- read from the published limits.
+    spot_test: None -- read from the published quotas.
   ## DFE runs ClickHouse as one shard, so the largest machine is the top.
   clickhouse_shard_vcpu:
     value: 192
@@ -1205,6 +1374,7 @@ partitions:
 ## Locked fields: a re-size that changes one is refused without --migrate. Each value is the reason the refusal prints.
 locked:
   partition_count: "Kafka can't take partitions away, so the count only ever grows."
+  clickhouse_mode: "Going external takes away the nodes and volumes the in-cluster ClickHouse keeps its data on."
   storage_model: "local and cached-object put parts in different places; changing it is a data migration, not a setting."
   kafka_provider: "Moving between an in-cluster Kafka and a managed service is a cluster replacement plus a client cutover, not an update."
   controller_mode: "Combined to separate controllers re-forms the metadata quorum."

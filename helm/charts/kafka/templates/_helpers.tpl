@@ -50,10 +50,12 @@
 {{- with $selector }}{{ toYaml . }}{{ end -}}
 {{- end }}
 
-{{/* The one partition count, for num.partitions and every landing topic. Formula: docs/deployment/kafka/README.md, "Sizing dials". At mode=external it is kafka.external.numPartitions when set, because kafka.replicas is not the managed cluster's broker count. */}}
+{{/* The one partition count, for num.partitions and every landing topic: kafka.external.numPartitions at mode=external, else kafka.topicPartitions (what the engine creates topics at), else the formula in docs/deployment/kafka/README.md, "Sizing dials". */}}
 {{- define "dfe-kafka.partitions" -}}
 {{- if and (eq .Values.kafka.mode "external") .Values.kafka.external.numPartitions -}}
 {{- .Values.kafka.external.numPartitions -}}
+{{- else if .Values.kafka.topicPartitions -}}
+{{- int .Values.kafka.topicPartitions -}}
 {{- else -}}
 {{- $brokers := int (include "dfe-kafka.brokerCount" .) -}}
 {{- $s := .Values.kafka.sizing -}}
@@ -190,9 +192,11 @@ jvmOptions:
 
 {{/* The brokers' VolumeAttributesClass, or Redpanda's StorageClass, named by its parameters because the API lets none of them change. */}}
 {{- define "dfe-kafka.volumeAttributesClass" -}}
-{{- $values := list -}}
-{{- range $key, $value := .Values.kafka.storage.volumeAttributes.parameters -}}
-{{- $values = append $values (printf "%s-%v" $key $value) -}}
+{{- $given := .Values.kafka.storage.volumeAttributes -}}
+{{- $values := list .Values.kafka.name -}}
+{{- range $name, $value := $given.parameters -}}
+{{- $values = append $values (printf "%s-%v" $name $value) -}}
 {{- end -}}
-{{- printf "%s-%s" .Values.kafka.name (join "-" $values) | lower | trunc 63 | trimSuffix "-" -}}
+{{- $front := regexReplaceAll "[^a-z0-9.-]+" (join "-" $values | lower) "-" | trunc 54 | trimAll "-." -}}
+{{- printf "%s-%s" $front (printf "%v %s" $given.driverName (toJson $given.parameters) | sha256sum | trunc 8) -}}
 {{- end }}

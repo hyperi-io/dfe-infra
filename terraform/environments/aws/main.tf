@@ -259,9 +259,9 @@ module "kafka" {
   broker_count  = try(coalesce(try(local.msk_shape.count, null), var.kafka.msk.broker_count), null)
   kafka_version = var.kafka.msk.broker_version
 
-  // The resolver's data_volume wins, as its count does. Express has neither, so both are null.
+  // The resolver's size wins, as its count does, and a dial speed above its speed is kept. Express has neither, so both are null.
   broker_storage_gib              = try(coalesce(try(local.msk_shape.data_volume.size_gib, null), var.kafka.msk.broker_storage_gib), null)
-  broker_storage_throughput_mib_s = try(coalesce(try(local.msk_shape.data_volume.throughput_mib_s, null), var.kafka.msk.broker_storage_throughput_mib_s), null)
+  broker_storage_throughput_mib_s = try(max(local.msk_shape.data_volume.throughput_mib_s, var.kafka.msk.broker_storage_throughput_mib_s), local.msk_shape.data_volume.throughput_mib_s, var.kafka.msk.broker_storage_throughput_mib_s, null)
 
   tls_security_policy = var.kafka.msk.tls_security_policy
 

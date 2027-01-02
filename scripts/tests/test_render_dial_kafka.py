@@ -55,11 +55,10 @@ def test_a_value_outside_the_vocabulary_is_refused_by_name() -> None:
         render_dial._controller_pool(dial)
 
 
-def test_the_committed_template_carries_a_declared_value() -> None:
-    """The template is what an operator copies, so its own answer has to pass
-    the validator every copy of it will be read through."""
+def test_the_committed_template_lets_a_large_cluster_add_brokers() -> None:
+    """A combined quorum fixes the broker count, and the template is copied."""
     dial = parse_dial(
         render_dial.DIAL_TEMPLATE.read_text(encoding="utf-8"),
         source=str(render_dial.DIAL_TEMPLATE),
     )
-    assert render_dial._controller_pool(dial) in render_dial.CONTROLLER_POOLS
+    assert render_dial._controller_pool(dial) == "separate"

@@ -85,7 +85,7 @@ spec:
       persistentVolume:
         enabled: true
         size: {{ .Values.kafka.storage.size }}
-        {{- if .Values.kafka.storage.volumeAttributes }}
+        {{- if and .Values.kafka.storage.volumeAttributes (not .Values.kafka.storage.storageClass) }}
         storageClass: {{ include "dfe-kafka.volumeAttributesClass" . | quote }}
         {{- else }}
         {{- with (.Values.kafka.storage.storageClass | default .Values.storageClass) }}

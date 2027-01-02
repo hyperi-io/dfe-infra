@@ -54,8 +54,8 @@ variable "network" {
   })
 
   validation {
-    condition     = length(var.network.private_subnet_ids) >= 2
-    error_message = "MSK needs a client subnet in at least two availability zones."
+    condition     = contains(var.broker_type == "express" ? [3] : [2, 3], length(var.network.private_subnet_ids))
+    error_message = var.broker_type == "express" ? "MSK Express needs a client subnet in each of 3 availability zones. Set network.az_count to 3." : "MSK takes a client subnet in 2 or 3 availability zones. Set network.az_count to 2 or 3."
   }
 }
 
@@ -77,8 +77,10 @@ variable "broker_shape_ref" {
 variable "resolved_shapes" {
   description = "Auto-selected by the shape resolver (scripts/resolve_sizing.py), keyed by shape_ref. instance_types is ordered best-first; MSK takes ONE type for the whole cluster, so this body uses the first and the rest are the resolver's fallbacks."
   type = map(object({
-    instance_types = list(string)
-    arch           = string
+    instance_types      = list(string)
+    arch                = string
+    broker_ingress_mb_s = optional(number)
+    replica_fetchers    = optional(number)
   }))
 
   validation {
@@ -372,18 +374,28 @@ variable "autoscaling" {
   }
 
   validation {
-    condition     = try(var.autoscaling.max_brokers >= var.broker_count, true)
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.max_brokers >= var.broker_count, true)
     error_message = "autoscaling.max_brokers must be at least broker_count -- a ceiling below the starting count forecloses scaling before it starts."
   }
 
   validation {
-    condition     = try(var.autoscaling.max_brokers % length(var.network.private_subnet_ids) == 0, true)
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.max_brokers % length(var.network.private_subnet_ids) == 0, true)
     error_message = "autoscaling.max_brokers must be a multiple of the client subnet count, exactly like broker_count -- MSK requires an even spread across zones at every step."
   }
 
   validation {
-    condition     = try(var.autoscaling.per_broker_capacity_mb_s > 0, true)
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.per_broker_capacity_mb_s > 0, true)
     error_message = "autoscaling.per_broker_capacity_mb_s must be positive -- the per-broker threshold is built from it."
+  }
+
+  validation {
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || try(var.autoscaling.per_broker_capacity_mb_s <= var.resolved_shapes[var.broker_shape_ref].broker_ingress_mb_s, true)
+    error_message = "autoscaling.per_broker_capacity_mb_s is ${coalesce(var.autoscaling.per_broker_capacity_mb_s, 0)} MB/s, above the ${coalesce(try(var.resolved_shapes[var.broker_shape_ref].broker_ingress_mb_s, null), 0)} MB/s one broker of the resolved type takes in (resolved_shapes broker_ingress_mb_s). Lower it, or leave kafka.msk.autoscaling.per_broker_capacity_mb_s empty."
+  }
+
+  validation {
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || var.autoscaling.step == null || try(var.autoscaling.step > 0 && var.autoscaling.step % length(var.network.private_subnet_ids) == 0, false)
+    error_message = "autoscaling.step must be a positive whole multiple of the client subnet count, one subnet a zone, or unset for one broker a zone."
   }
 
   validation {
@@ -393,12 +405,12 @@ variable "autoscaling" {
 
   validation {
     // CloudWatch takes 10, 30 or a multiple of 60, and only the multiples of 60 hold a sample of a once-a-minute metric.
-    condition     = var.autoscaling.period_seconds >= 60 && var.autoscaling.period_seconds % 60 == 0
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || (var.autoscaling.period_seconds >= 60 && var.autoscaling.period_seconds % 60 == 0)
     error_message = "autoscaling.period_seconds must be a whole number of minutes, 60 or more -- MSK publishes BytesInPerSec once a minute."
   }
 
   validation {
-    condition     = var.autoscaling.evaluation_periods >= 1 && floor(var.autoscaling.evaluation_periods) == var.autoscaling.evaluation_periods
+    condition     = !coalesce(var.autoscaling.enabled, var.broker_type == "express") || (var.autoscaling.evaluation_periods >= 1 && floor(var.autoscaling.evaluation_periods) == var.autoscaling.evaluation_periods)
     error_message = "autoscaling.evaluation_periods must be a whole number, 1 or more."
   }
 }

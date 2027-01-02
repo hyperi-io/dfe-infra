@@ -1155,3 +1155,214 @@ run "msk_bootstrap_role_holds_only_the_acl_write_grants" {
     error_message = "an ACL write needs Connect, DescribeCluster and AlterCluster, and nothing more"
   }
 }
+
+run "msk_express_first_create_takes_the_sized_count" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = length(data.aws_msk_cluster.live) == 0 && aws_msk_cluster.this.number_of_broker_nodes == 3
+    error_message = "with no cluster found, nothing is read by name and the sized count is asked for"
+  }
+}
+
+run "msk_express_keeps_the_brokers_the_scaler_added" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  override_data {
+    target = data.aws_resourcegroupstaggingapi_resources.broker_cluster
+    values = {
+      resource_tag_mapping_list = [{ resource_arn = "arn:aws:kafka:us-west-2:000000000000:cluster/dfe-kafka-contract/00000000-0000-0000-0000-000000000000-3", tags = {}, compliance_details = [] }]
+    }
+  }
+
+  override_data {
+    target = data.aws_msk_cluster.live
+    values = { number_of_broker_nodes = 9 }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.number_of_broker_nodes == 9
+    error_message = "a live cluster larger than the sized count keeps its brokers"
+  }
+}
+
+run "msk_express_grows_a_smaller_live_cluster" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_count = 6
+  }
+
+  override_data {
+    target = data.aws_resourcegroupstaggingapi_resources.broker_cluster
+    values = {
+      resource_tag_mapping_list = [{ resource_arn = "arn:aws:kafka:us-west-2:000000000000:cluster/dfe-kafka-contract/00000000-0000-0000-0000-000000000000-3", tags = {}, compliance_details = [] }]
+    }
+  }
+
+  override_data {
+    target = data.aws_msk_cluster.live
+    values = { number_of_broker_nodes = 3 }
+  }
+
+  assert {
+    condition     = aws_msk_cluster.this.number_of_broker_nodes == 6
+    error_message = "the sized count wins over a smaller live cluster"
+  }
+}
+
+run "msk_a_scaler_step_off_the_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = { max_brokers = 6, per_broker_capacity_mb_s = 50, step = 2, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_scaler_step_of_nothing_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    autoscaling = { max_brokers = 6, per_broker_capacity_mb_s = 50, step = 0, headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+run "msk_a_capacity_above_the_resolvers_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.large"], arch = "arm64", broker_ingress_mb_s = 15.5 } }
+  }
+
+  expect_failures = [var.autoscaling]
+}
+
+// A teardown turns the scaler off and may carry figures from an older record.
+run "msk_a_scaler_that_is_off_has_no_figure_checked" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_count = 9
+    autoscaling = {
+      enabled                  = false
+      max_brokers              = 5
+      step                     = 2
+      per_broker_capacity_mb_s = 0
+      headroom                 = 2
+      period_seconds           = 10
+      evaluation_periods       = 0
+    }
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.broker_scaler) == 0
+    error_message = "a scaler that is off renders nothing and checks nothing"
+  }
+}
+
+run "msk_takes_the_resolvers_replica_fetchers" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    resolved_shapes = { msk-broker = { instance_types = ["express.m7g.large"], arch = "arm64", replica_fetchers = 4 } }
+  }
+
+  assert {
+    condition     = strcontains(aws_msk_configuration.this.server_properties, "num.replica.fetchers=4\n")
+    error_message = "the configuration must carry the resolver's fetcher count"
+  }
+}
+
+run "msk_with_no_fetcher_count_leaves_msks_own" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  assert {
+    condition     = !strcontains(aws_msk_configuration.this.server_properties, "num.replica.fetchers")
+    error_message = "with no figure, no line is written"
+  }
+}
+
+run "msk_express_in_two_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    network = {
+      vpc_id             = "vpc-00000000000000000"
+      cidr               = "10.90.0.0/16"
+      azs                = []
+      private_subnet_ids = ["subnet-00000000000000001", "subnet-00000000000000002"]
+      public_subnet_ids  = []
+    }
+  }
+
+  expect_failures = [var.network]
+}
+
+run "msk_in_four_zones_is_refused" {
+  command = plan
+
+  module {
+    source = "./msk"
+  }
+
+  variables {
+    broker_type        = "standard"
+    broker_storage_gib = 100
+    broker_count       = 4
+    resolved_shapes    = { msk-broker = { instance_types = ["kafka.m7g.large"], arch = "arm64" } }
+    autoscaling        = { headroom = 0.8, period_seconds = 300, evaluation_periods = 3 }
+    network = {
+      vpc_id             = "vpc-00000000000000000"
+      cidr               = "10.90.0.0/16"
+      azs                = []
+      private_subnet_ids = ["subnet-00000000000000001", "subnet-00000000000000002", "subnet-00000000000000003", "subnet-00000000000000004"]
+      public_subnet_ids  = []
+    }
+  }
+
+  expect_failures = [var.network]
+}

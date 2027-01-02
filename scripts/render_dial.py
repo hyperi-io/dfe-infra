@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import re
 import sys
 from collections.abc import Sequence
@@ -1355,9 +1356,9 @@ def disruption_summary(disruption: Disruption) -> tuple[str, list[str]]:
     return line, []
 
 
-# When the broker scaler acts, where the dial doesn't say. It runs every
-# period_seconds and adds brokers only when all evaluation_periods were over
-# per_broker_capacity_mb_s x headroom (docs/deployment/kafka/aws-msk-operations.md).
+# Scaler defaults for a dial that is silent: every period_seconds it adds brokers
+# only when all evaluation_periods were over per_broker_capacity_mb_s x headroom
+# (docs/deployment/kafka/aws-msk-operations.md).
 MSK_AUTOSCALING_DEFAULTS: dict[str, int | float] = {
     "headroom": 0.8,
     "period_seconds": 300,
@@ -1365,14 +1366,17 @@ MSK_AUTOSCALING_DEFAULTS: dict[str, int | float] = {
 }
 
 
+MSK_SCALER_FIGURES = ("max_brokers", "per_broker_capacity_mb_s")
+
+
 def _msk_autoscaling(dial: dict[str, object]) -> dict[str, object]:
     """kafka.msk.autoscaling -- MSK's broker-count scaler, `var.autoscaling` for
     the msk module (terraform/modules/managed-kafka/msk/variables.tf).
 
-    The headroom and the evaluation window are always sent, from the dial or
-    MSK_AUTOSCALING_DEFAULTS. `max_brokers` and `per_broker_capacity_mb_s` go as
-    null when the dial leaves them empty, and the root then takes the figures
-    scripts/resolve_sizing.py wrote for the broker shape. `enabled` is sent only when the dial sets it, and `step` too: the
+    The headroom and window are always sent, from the dial or
+    MSK_AUTOSCALING_DEFAULTS, while an empty `max_brokers` or
+    `per_broker_capacity_mb_s` goes as null for the root to fill from the resolve.
+    `enabled` is sent only when the dial sets it, and `step` too: the
     module derives it from the subnet count when unset, so it is never invented
     here.
     """
@@ -1388,21 +1392,19 @@ def _msk_autoscaling(dial: dict[str, object]) -> dict[str, object]:
                 f"kafka.msk.autoscaling.step must be a whole number, got {step!r}"
             )
         out["step"] = int(step)
-    for field_name in ("max_brokers", "per_broker_capacity_mb_s"):
-        out[field_name] = _number_or_none(dial, (*at, field_name))
+    out["max_brokers"] = _number_or_none(dial, (*at, "max_brokers"))
+    # A broker's sustained intake is published to a decimal place.
+    out["per_broker_capacity_mb_s"] = _decimal_or_none(
+        dial, (*at, "per_broker_capacity_mb_s")
+    )
     for field_name in ("period_seconds", "evaluation_periods"):
         out[field_name] = _optional_number(
             dial, (*at, field_name), int(MSK_AUTOSCALING_DEFAULTS[field_name])
         )
-    headroom = _scalar(dial, (*at, "headroom"))
-    out["headroom"] = MSK_AUTOSCALING_DEFAULTS["headroom"]
-    if headroom is not None:
-        try:
-            out["headroom"] = float(headroom)
-        except ValueError as err:
-            raise DialError(
-                f"kafka.msk.autoscaling.headroom must be a number, got {headroom!r}"
-            ) from err
+    headroom = _decimal_or_none(dial, (*at, "headroom"))
+    out["headroom"] = (
+        MSK_AUTOSCALING_DEFAULTS["headroom"] if headroom is None else headroom
+    )
     return out
 
 
@@ -1411,6 +1413,20 @@ def _number_or_none(dial: dict[str, object], path: tuple[str, ...]) -> int | Non
     if _scalar(dial, path) is None:
         return None
     return _number(dial, path)
+
+
+def _decimal_or_none(dial: dict[str, object], path: tuple[str, ...]) -> float | None:
+    """Read a decimal dial field, or None when absent or blank."""
+    raw = _scalar(dial, path)
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise DialError(f"{'.'.join(path)} must be a number, got {raw!r}")
+    return value
 
 
 def _optional_number(
@@ -1724,10 +1740,9 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
     create no topic -- dfe-engine creates every one -- so they take only
     kafka.msk.message_max_bytes and kafka.msk.log_retention_ms, which the engine
     creates the topics with, and the keys _saas_kafka_settings reads. An empty
-    broker_count, broker storage or num_partitions goes as null, and the root
-    takes the figure scripts/resolve_sizing.py wrote. None of
-    the values is defaulted here, because a defaulted value rots into a stale
-    one silently.
+    broker_count, broker storage or num_partitions goes as null for the root to
+    fill from the resolve, or from sizing.yaml's floors on `single`, which is
+    never resolved.
     """
     provider = _required(dial, ("kafka", "provider"))
     if provider not in MANAGED_KAFKA_PROVIDERS:
@@ -1751,7 +1766,7 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
             f"kafka.msk.broker_type must be {' or '.join(MSK_BROKER_TYPES)}, got {broker_type!r}"
         )
 
-    return {
+    body: dict[str, object] = {
         "provider": provider,
         "msk": {
             "broker_type": broker_type,
@@ -1776,6 +1791,23 @@ def _kafka(dial: dict[str, object]) -> dict[str, object]:
             "autoscaling": _msk_autoscaling(dial),
         },
     }
+    if _text(dial, ("profile",)) == "single":
+        _fill_msk_floors(body["msk"], _az_count(dial))
+    return body
+
+
+def _fill_msk_floors(msk: dict[str, object], az_count: int) -> None:
+    """Fill the MSK blanks of a `single` dial, which no resolve ever sizes."""
+    # resolve_sizing imports this module, so it is imported where it is called.
+    import resolve_sizing
+
+    floors = resolve_sizing.msk_floors(
+        str(msk["broker_type"]), az_count, msk["broker_count"]
+    )
+    for name, value in floors.items():
+        block = msk["autoscaling"] if name in MSK_SCALER_FIGURES else msk
+        if block.get(name) is None:
+            block[name] = value
 
 
 # CloudWatch Logs' own retention floor, which a log group AWS forces into

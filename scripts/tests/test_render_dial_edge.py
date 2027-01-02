@@ -541,7 +541,7 @@ REFUSED_DIALS = {
         "      enabled: true\n      port: 4319",
     ),
     "an unknown controller pool": lambda text: text.replace(
-        "  controller_pool: combined", "  controller_pool: nosuchpool"
+        "  controller_pool: separate", "  controller_pool: nosuchpool"
     ),
     "a trusted proxy range of every address": lambda text: text.replace(
         '    trusted_proxy_cidrs: ""',

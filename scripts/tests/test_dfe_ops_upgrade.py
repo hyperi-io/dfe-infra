@@ -850,7 +850,7 @@ def test_check_locked_sizing_reports_locked_change(
         monkeypatch,
         _proc(
             3,
-            stdout="resolve_sizing: LOCKED partition_count: 12 -> 24 (immutable after create)\n",
+            stdout="resolve_sizing: LOCKED az_count: 3 -> 4 (immutable after create)\n",
         ),
     )
     ok, detail, blocked = u.check_locked_sizing(
@@ -902,14 +902,14 @@ def test_check_locked_sizing_resolver_failure(
 # Everything resolve_sizing.py writes under --out on a populated cloud, sizing/
 # and the two root-level artefacts that belong beside the OpenTofu root.
 RESOLVER_OUTPUT = {
-    "sizing/resolved.yaml": "locked:\n  partition_count: 24\n",
+    "sizing/resolved.yaml": "locked:\n  az_count: 4\n",
     "sizing/scale.values.yaml": "kafka: {}\n",
     "sizing/scale.report.md": "# report\n",
     "sizing.auto.tfvars.json": "{}\n",
     "shapes/resolved/aws-us-west-2.json": "{}\n",
 }
 
-PREVIOUS_RESOLVED = "locked:\n  partition_count: 12\n"
+PREVIOUS_RESOLVED = "locked:\n  az_count: 3\n"
 
 
 def _write_resolver_output(cmd: list[str]) -> None:
@@ -932,9 +932,7 @@ def _fake_resolver(monkeypatch: pytest.MonkeyPatch, returncode: int) -> list[lis
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
         calls.append(cmd)
         _write_resolver_output(cmd)
-        return _proc(
-            returncode, stderr="resolve_sizing: MIGRATING partition_count: 12 -> 24\n"
-        )
+        return _proc(returncode, stderr="resolve_sizing: MIGRATING az_count: 3 -> 4\n")
 
     monkeypatch.setattr(u, "_run", fake_run)
     return calls

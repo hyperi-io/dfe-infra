@@ -243,8 +243,8 @@ def test_aws_msk_answers_produce_a_tofu_dial_once_estate_fields_are_filled(
     tfvars = json.loads(tfvars_path.read_text(encoding="utf-8"))
     assert tfvars["kafka"]["provider"] == "msk"
     msk = tfvars["kafka"]["msk"]
-    assert msk["broker_count"] is None
-    assert msk["num_partitions"] is None
+    assert msk["broker_count"] == 3
+    assert msk["num_partitions"] == 12
     assert msk["autoscaling"]["max_brokers"] is None
     assert msk["autoscaling"]["per_broker_capacity_mb_s"] is None
     assert tfvars["network"]["az_count"] == 3
@@ -415,6 +415,7 @@ def test_invalid_kafka_provider_refuses_immediately_through_answers() -> None:
     [
         ({"kafka_provider": "strimzi"}, "separate"),
         ({"kafka_provider": "redpanda"}, "combined"),
+        ({"kafka_provider": "redpanda", "controller_pool": "separate"}, "combined"),
         ({"kafka_provider": "strimzi", "controller_pool": "combined"}, "combined"),
     ],
 )
@@ -812,6 +813,47 @@ def test_run_resolve_prints_the_report_even_on_a_fatal_finding(
     err = capsys.readouterr().err
     assert "total compute" in err
     assert "**M**" in err
+
+
+@pytest.mark.parametrize("sizing_out", [None, "elsewhere"])
+def test_cmd_init_writes_the_sizing_tfvars_where_the_printed_plan_reads_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sizing_out: str | None
+) -> None:
+    root = tmp_path / "environments" / "aws"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(wiz.render_dial, "TOFU_ROOTS", root.parent)
+    answers_file = tmp_path / "answers.env"
+    answers_file.write_text(
+        _answers_as_file({**AWS_MSK_ANSWERS, "profile": "scale"}), encoding="utf-8"
+    )
+
+    rc = wiz.cmd_init(
+        _args(
+            out=str(tmp_path / "deployment.yaml"),
+            answers=str(answers_file),
+            fixtures=str(FIXTURES),
+            sizing_out=sizing_out and str(tmp_path / sizing_out),
+        )
+    )
+
+    assert rc == 0
+    assert (root / "sizing.auto.tfvars.json").is_file()
+
+
+def test_a_rejected_clickhouse_host_is_never_printed_back(tmp_path: Path) -> None:
+    url = "https://user:hunter2@ch.example.org"
+    io = wiz.WizardIO(
+        answers={
+            **AWS_MSK_ANSWERS,
+            "clickhouse_mode": "external",
+            "clickhouse_host": url,
+        }
+    )
+
+    with pytest.raises(wiz.InitError, match="bare host name") as raised:
+        wiz.run_wizard(io)
+
+    assert "hunter2" not in str(raised.value)
 
 
 # ---------------------------------------------------------------------------

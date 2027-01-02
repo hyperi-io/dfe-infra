@@ -248,8 +248,6 @@ clouds:
             type: gp3
             size_gib: 20
             size_formula: sizing.kraft_controller.disk_gib_floor
-            iops: 3000
-            throughput_mib_s: 125
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""
@@ -348,8 +346,6 @@ clouds:
             type: gp3
             size_gib: ""
             size_formula: max(20, max(sizing.floors.keeper_idle_iops, parts_created_per_second * sizing.keeper.raft_appends_per_part) / 500)
-            iops: 3000
-            throughput_mib_s: 125
             instance_store: none
             size_derived_iops_ceiling: ""
             size_derived_throughput_mib_s_ceiling: ""

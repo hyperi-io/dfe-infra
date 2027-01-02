@@ -6,7 +6,13 @@ metadata:
   name: {{ include "dfe-clickhouse.volumeAttributesClass" . }}
   labels:
     {{- include "dfe-common.labels" . | nindent 4 }}
+  annotations:
+    # A live volume still names the class a re-size leaves behind.
+    argocd.argoproj.io/sync-options: Prune=false
 driverName: {{ required "clickhouse.storage.volumeAttributes.driverName" .Values.clickhouse.storage.volumeAttributes.driverName }}
-parameters:
-  {{- toYaml .Values.clickhouse.storage.volumeAttributes.parameters | nindent 2 }}
+{{- $parameters := dict }}
+{{- range $name, $value := .Values.clickhouse.storage.volumeAttributes.parameters }}
+{{- $_ := set $parameters $name (ternary $value (toJson $value) (kindIs "string" $value)) }}
+{{- end }}
+parameters: {{- if $parameters }}{{ toYaml $parameters | nindent 2 }}{{ else }} {}{{ end }}
 {{- end }}

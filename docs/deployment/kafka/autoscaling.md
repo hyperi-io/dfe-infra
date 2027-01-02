@@ -6,7 +6,11 @@
 
 KEDA's `ScaledObject` schema rejects an empty `triggers` list, so the `ScaledObject` renders only when `kafka.autoscaling.enabled` and `kafka.autoscaling.metrics.usePrometheus` are both true. Otherwise nothing renders, and the chart's `NOTES.txt` says why. Consumer lag is no trigger, because more brokers don't cure it.
 
-The trigger divides the cluster's bytes-in by its brokers and compares each broker's share against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. `scripts/resolve_sizing.py` writes it as what one broker takes at the sized peak. It needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `usePrometheus: true` once both exist. The chart fails the render when the URL is empty.
+The trigger divides the cluster's bytes-in by its brokers and compares each broker's share against `kafka.autoscaling.bytesInPerBrokerThresholdMBs`. `scripts/resolve_sizing.py` writes it as what a broker takes with the headroom kept free, never under its share of the sized peak. The trigger needs two things this stack doesn't ship. One is a queryable PromQL endpoint (`kafka.autoscaling.metrics.prometheusUrl`), because the otel-collector's `prometheus` block feeds ClickHouse and isn't a server KEDA can query. The other is Strimzi's Kafka JMX metrics on the Kafka CR. Set `usePrometheus: true` once both exist. The chart fails the render when the URL is empty.
+
+The query sums `kafka_server_brokertopicmetrics_bytesin_total` and needs two labels on it. `topic` separates the per-topic series, as Strimzi's example JMX rules write them, from the all-topics series that would count every byte twice. `namespace` holds the broker pods' namespace, as a scrape of those pods normally adds it. `kafka.autoscaling.metrics.selector` holds the namespace matcher. Change it where your Prometheus names the label otherwise, or to add a matcher when the namespace holds more than one cluster.
+
+The metric name and the `topic!=""` match are fixed in `templates/kafka-autoscaler.yaml`, so the selector is the one part you can set. Other JMX rules or relabelling must give the per-topic series a `topic` label and the all-topics series none. With no `topic` label anywhere the query returns nothing.
 
 The brokers can't be scaled while they hold the KRaft controllers, so the chart also fails the render unless `kafka.controllerPool.enabled` is true.
 

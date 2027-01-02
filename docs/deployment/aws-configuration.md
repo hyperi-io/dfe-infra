@@ -116,11 +116,11 @@ The four keys:
 - `sizing.ingest_gb_per_day` takes GB/day, or blank. Blank gives the tyre-kick floor, the smallest size that runs the profile without an out-of-memory kill. It reports whatever throughput it handles and doesn't target one.
 - `sizing.focus` takes `economy` (40%), `balanced` (60%) or `performance` (100%) headroom over the sized peak. None of the three trades away RF3 or `min.insync.replicas=2`.
 - `kafka.controller_pool` takes `combined` (what an empty dial means) or `separate` (what `dfe-ops init` picks for Strimzi on the Large tier). It sets where the KRaft metadata quorum runs, and `separate` adds three controllers.
-- `sizing.overrides` is per workload and applied last, over whatever the ratios derived. Storage-cap assertions check overridden values too.
+- `sizing.overrides` is per workload, and the resolver does its sums with the overridden values. Storage-cap assertions check them too.
 
 On AWS economy focus the floor is S, the smallest size the resolver accepts. With `kafka.provider: msk` the managed brokers are its largest single line. With Kafka in the cluster (`strimzi`) that line goes and the floor stays S. Instance types resolve to the newest arm64 generation in the region, priced from on-demand Linux rates in the AWS Pricing API, and the report names them.
 
-At the floor the resolver's A4 check WARNS and doesn't fail. The smallest ClickHouse and Keeper types sustain a low EBS baseline and burst above it for 30 minutes a day, and both write continuously. Set `sizing.ingest_gb_per_day` once you know it, and the resolver sizes for the workload instead of the minimum. Above 100,000 GB/day it stops outright and points you at a professional-services engagement.
+Set `sizing.ingest_gb_per_day` once you know it, and the resolver sizes for the workload instead of the minimum. Above 50,000 GB/day it rejects in-cluster ClickHouse, and `clickhouse.mode: external` (ClickHouse Cloud) takes more. Above 100,000 GB/day it rejects every dial and points you at a professional-services engagement. For Kafka brokers at a few rates, see [Broker count and size](kafka/aws-msk.md#broker-count-and-size).
 
 ## Resolving sizing artefacts
 
@@ -186,7 +186,7 @@ Copy `<out>/sizing/` into the deploy repo's `sizing/` and commit it, so a re-siz
 
 ## Sizing dials and locks
 
-Six fields in `sizing.yaml` lock once resolved. The resolver records each in `sizing/resolved.yaml`, `az_count` when it resolved against a cloud catalogue. Give a re-resolve `--previous <deploy>/sizing/resolved.yaml` and it exits 3 if any of them moved. Pass `--migrate` as well if you mean it. <!-- doc-paths: ignore -->
+The fields under `locked:` in `sizing.yaml` lock once resolved. The resolver records each in `sizing/resolved.yaml`, `az_count` when it resolved against a cloud catalogue. Give a re-resolve `--previous <deploy>/sizing/resolved.yaml` and it exits 3 if one moved, unless you pass `--migrate` as well. `partition_count` is the exception: it grows without `--migrate` and never shrinks. <!-- doc-paths: ignore -->
 
 Each locked field, what sets it, and the chart key and policy file that guard it:
 
@@ -195,6 +195,7 @@ Each locked field, what sets it, and the chart key and policy file that guard it
 | `partition_count` | derived: ingest, brokers, `kafka.sizing.*` | `kafka.sizing.*` | `sizing-locks.yaml` |
 | `storage_model` | `sizing.storage_model` | `clickhouse.storageModel`, `kafka.storageModel` | `storage-layout.yaml` |
 | `kafka_provider` | `kafka.provider` | - | - |
+| `clickhouse_mode` | `clickhouse.mode` | - | - |
 | `controller_mode` | `kafka.controller_pool` | `kafka.controllerPool.enabled` | `sizing-locks.yaml` |
 | `cloud_token` | the dial's cloud | `cloud` | `sizing-locks.yaml` |
 | `az_count` | `network.az_count` | - | - |
@@ -263,7 +264,7 @@ All five `kafka.provider` tokens validate on both the resolver and the OpenTofu 
 
 The five `kafka.provider` tokens:
 
-- `strimzi`, the default, runs brokers in the cluster and `tofu` needs no credential for it. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, on consumer lag by default, with scale-in off. DFE authenticates with SCRAM-SHA-512 on 9093, over TLS. The brokers add a plaintext 9092 only where a deployment clears `kafka.tls.bootstrapServers`.
+- `strimzi`, the default, runs brokers in the cluster and `tofu` needs no credential for it. Broker autoscaling is a KEDA `ScaledObject` on the `KafkaNodePool` `/scale` subresource, triggered by bytes in per broker, with scale-in off. It renders only with a Prometheus endpoint and `kafka.controllerPool.enabled` ([kafka/autoscaling.md](kafka/autoscaling.md)). DFE authenticates with SCRAM-SHA-512 on 9093, over TLS. The brokers add a plaintext 9092 only where a deployment clears `kafka.tls.bootstrapServers`.
 - `redpanda` runs brokers in the cluster, opt-in, under the BSL. DFE authenticates with SCRAM-SHA-512 on 9093, over TLS once `kafka.tls` names it. `tofu` needs no credential.
 - `msk` is MSK Standard by default (TLS 1.3), or Express on `kafka.msk.broker_type: express` (TLS 1.2). Every DFE app authenticates with SASL/SCRAM, and the in-cluster bootstrap Job alone uses SASL/IAM. `tofu` needs no credential.
 - `confluent-cloud` is Confluent's AWS instance. Its default tier, Freight, is a Private Network Interface, not PrivateLink. DFE authenticates with SASL/PLAIN, using the key and secret Confluent mints. `tofu` needs `CONFLUENT_CLOUD_API_KEY` and `CONFLUENT_CLOUD_API_SECRET`. The message size is checked against the tier: Freight and Enterprise cap a topic's `max.message.bytes` at 20 MiB and take the chain's 16 MiB, and Basic caps it at 8,388,608.
@@ -277,7 +278,7 @@ The deployment has one Kafka password, generated in the root and not in the secr
 
 `redpanda-cloud` is seeded at `<project>/<env>/kafka/redpanda-cloud` from the same root password, and takes the ephemeral-lifecycle `allow_deletion` flag. The password is never regenerated, because brokers keep the one they were created with and a fresh one locks every DFE service out. Rotation is a separate operation.
 
-Topic retention starts from a 24-hour assumed consumer downtime on the sized (`scale`) tier, plus any `archiver_lag_hours`. `single` isn't sized and keeps the chart's 24-hour default (`kafka.retention.assumedConsumerDowntimeH`), and `slim` runs no broker. DLQ topics hold 7 days (168 hours) whatever the tier.
+On the sized (`scale`) tier, topic retention in the cluster is a 24-hour assumed consumer downtime plus any `sizing.archiver_lag_hours`. `single` isn't sized and keeps the chart's 24-hour default (`kafka.retention.assumedConsumerDowntimeH`), and `slim` runs no broker. `msk`, `confluent-cloud` and `redpanda-cloud` keep `kafka.msk.log_retention_ms`, which `dfe-ops init` and `deployment.example.yaml` set to 72 hours, and add no archiver lag. DLQ topics hold 7 days (168 hours) whatever the tier.
 
 MSK's broker-count scaler, its telemetry sink and its rebalancing behaviour are operational detail, in [Kafka telemetry and autoscaling](aws-operations.md#kafka-telemetry-and-autoscaling). Hand-written OpenTofu for the two cloud services is in [kafka/confluent-cloud.md](kafka/confluent-cloud.md) and [kafka/redpanda-cloud.md](kafka/redpanda-cloud.md), for a deployment that stands the service up some other way.
 

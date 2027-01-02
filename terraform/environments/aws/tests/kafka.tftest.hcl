@@ -766,7 +766,7 @@ run "msk_scaler_figures_set_in_the_dial_win" {
         bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
         autoscaling = {
           max_brokers              = 9
-          per_broker_capacity_mb_s = 20
+          per_broker_capacity_mb_s = 12
           headroom                 = 0.5
           period_seconds           = 300
           evaluation_periods       = 3
@@ -780,7 +780,7 @@ run "msk_scaler_figures_set_in_the_dial_win" {
   }
 
   assert {
-    condition     = module.kafka[0].autoscaler_limits.max_brokers == 9 && module.kafka[0].autoscaler_limits.threshold_bytes_per_sec_per_broker == 10000000
+    condition     = module.kafka[0].autoscaler_limits.max_brokers == 9 && module.kafka[0].autoscaler_limits.threshold_bytes_per_sec_per_broker == 6000000
     error_message = "the dial's own ceiling and capacity win over the resolver's"
   }
 }
@@ -850,6 +850,63 @@ run "msk_standard_takes_the_resolvers_storage" {
   assert {
     condition     = module.kafka[0].broker_count == 6 && module.kafka[0].num_partitions == 36
     error_message = "a dial that names no broker count or partition count takes the resolver's"
+  }
+}
+
+run "msk_standard_keeps_a_dial_speed_above_the_resolvers" {
+  command = plan
+
+  variables {
+    resolved_shapes = {
+      eks-system = {
+        instance_types = ["m7g.large"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 40 }
+      }
+      toolbox = {
+        instance_types = ["t4g.small"]
+        arch           = "arm64"
+        root_volume    = { type = "gp3", size_gib = 20 }
+      }
+      msk-broker = {
+        instance_types = ["kafka.m7g.large"]
+        arch           = "arm64"
+        count          = 6
+        num_partitions = 36
+        data_volume    = { size_gib = 120, throughput_mib_s = 400 }
+      }
+    }
+
+    kafka = {
+      provider = "msk"
+      msk = {
+        broker_type        = "standard"
+        broker_storage_gib = 50
+
+        broker_storage_throughput_mib_s = 750
+
+        shape_ref         = "msk-broker"
+        broker_version    = "4.2.x.kraft"
+        log_retention_ms  = 259200000
+        message_max_bytes = 16777216
+        scram_username    = "dfe-kafka-user"
+        bootstrap_job     = { namespace = "strimzi", service_account = "dfe-kafka-bootstrap" }
+        autoscaling = {
+          headroom           = 0.8
+          period_seconds     = 300
+          evaluation_periods = 3
+        }
+      }
+    }
+
+    seeds = {
+      "ui/nextauth" = { secret = "" }
+    }
+  }
+
+  assert {
+    condition     = module.kafka[0].broker_storage_throughput_mib_s == 750
+    error_message = "a speed set above the resolver's is kept"
   }
 }
 

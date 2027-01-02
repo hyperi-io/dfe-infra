@@ -128,6 +128,28 @@ def test_the_prometheus_trigger_scales_on_each_brokers_share() -> None:
     )
 
 
+def test_the_query_reads_one_cluster_at_one_level_of_series() -> None:
+    """An unfiltered sum adds the all-topics series to the per-topic ones."""
+    # the selector set, the matchers the query carries
+    cases = (
+        ("", 'topic!="",namespace="default"'),
+        ("      selector: 'kube_ns=\"x\"'\n", 'topic!="",kube_ns="x"'),
+        ('      selector: ""\n', 'topic!=""'),
+    )
+    for selector, matchers in cases:
+        with kafka_overlay(PROMETHEUS + selector + SPLIT) as overlay:
+            scaled = scaled_objects(render(overlay))
+        query = scaled[0]["spec"]["triggers"][0]["metadata"]["query"]
+        expect(
+            f"selector {selector.strip() or 'default'}",
+            query
+            == "sum(rate(kafka_server_brokertopicmetrics_bytesin_total{"
+            + matchers
+            + "}[5m])) / 1000000",
+            query,
+        )
+
+
 def test_an_autoscaler_over_combined_controllers_is_refused() -> None:
     """Strimzi can't scale a node pool whose nodes are controllers too."""
     with kafka_overlay(PROMETHEUS) as overlay:
@@ -201,6 +223,7 @@ def main() -> int:
     with standalone():
         test_scale_defaults_render_no_autoscaler_and_say_why()
         test_the_prometheus_trigger_scales_on_each_brokers_share()
+        test_the_query_reads_one_cluster_at_one_level_of_series()
         test_an_autoscaler_over_combined_controllers_is_refused()
         test_only_the_pool_keda_scales_is_marked_as_keda_owned()
         test_the_appset_ignores_replicas_only_on_a_keda_owned_pool()

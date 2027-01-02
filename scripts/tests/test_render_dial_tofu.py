@@ -382,6 +382,39 @@ def test_an_empty_msk_count_is_left_to_the_resolver(field: str, value: int) -> N
     assert kafka["msk"][field] is None
 
 
+@pytest.mark.parametrize(
+    ("broker_type", "az_count", "count", "filled"),
+    [
+        ("standard", 3, "", (3, 12, 20, None, None)),
+        ("standard", 2, "", (4, 12, 20, None, None)),
+        ("express", 3, "", (3, 12, None, 6, 15.6)),
+        ("express", 3, "9", (9, 18, None, 18, 15.6)),
+    ],
+)
+def test_a_single_msk_dial_takes_the_sizing_floors_for_its_blanks(
+    broker_type: str, az_count: int, count: str, filled: tuple[object, ...]
+) -> None:
+    """The resolver sizes scale alone, and the module rejects a null figure."""
+    text = DIAL
+    for old, new in (
+        ("profile: scale", "profile: single"),
+        ("broker_type: standard", f"broker_type: {broker_type}"),
+        ("broker_count: 3", f"broker_count: {count}"),
+        ("    num_partitions: 12\n", ""),
+        ("  nat: single\n", f"  nat: single\n  az_count: {az_count}\n"),
+    ):
+        text = text.replace(old, new)
+    _, variables = render_dial._tofu_vars(parse_dial(text, source="test-dial"))
+    msk = variables["kafka"]["msk"]
+    assert (
+        msk["broker_count"],
+        msk["num_partitions"],
+        msk["broker_storage_gib"],
+        msk["autoscaling"]["max_brokers"],
+        msk["autoscaling"]["per_broker_capacity_mb_s"],
+    ) == filled
+
+
 def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
     autoscaling = render(
         replace=(
@@ -406,6 +439,23 @@ def test_msk_autoscaling_fields_reach_the_msk_block() -> None:
         "period_seconds": 120,
         "evaluation_periods": 5,
     }
+
+
+@pytest.mark.parametrize(
+    ("written", "read"), [("15.6", 15.6), ("fast", None), ("nan", None)]
+)
+def test_a_scaler_capacity_takes_a_decimal(written: str, read: float | None) -> None:
+    replace = (
+        _AFTER_BOOTSTRAP_JOB,
+        f"{_AFTER_BOOTSTRAP_JOB}    autoscaling:\n"
+        f"      per_broker_capacity_mb_s: {written}\n",
+    )
+    if read is None:
+        with pytest.raises(render_dial.DialError, match="per_broker_capacity_mb_s"):
+            render(replace=replace)
+        return
+    got = render(replace=replace)["kafka"]["msk"]["autoscaling"]
+    assert got["per_broker_capacity_mb_s"] == read
 
 
 def test_msk_autoscaling_rejects_a_non_numeric_max_brokers() -> None:

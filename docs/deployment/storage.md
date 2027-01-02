@@ -104,6 +104,8 @@ The key is `kafka.storageModel` in `helm/charts/kafka`. `tiered-object` is KIP-4
 
 The opt-in cell has two more guards. `kafka.tieredObject.className` is required, because Strimzi supports `type: custom` alone and ships no RemoteStorageManager, so the broker image must have a plugin. And the chart rejects a `kafka.operatorVersion` older than the Strimzi release that added `spec.kafka.tieredStorage` (the check is in `helm/charts/kafka/templates/_storage.tpl`). Strimzi drops unknown CR fields silently, so an older operator would deploy a broker that looks configured and tiers nothing.
 
+A change to a volume's sized speed renders a new VolumeAttributesClass, or a StorageClass for Redpanda, and Argo CD leaves the old one in place. Delete the old class once no volume names it.
+
 ## Dimension 4: cache, object store and requests
 
 **Dimension 4: cache placement** (`cached-object`, ClickHouse), set by `clickhouse.objectStore.cache.volume`:
