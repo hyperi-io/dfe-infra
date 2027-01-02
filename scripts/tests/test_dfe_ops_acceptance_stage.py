@@ -347,6 +347,7 @@ def test_the_cycle_refuses_a_wrong_engine_checkout_before_it_deploys(
 ) -> None:
     monkeypatch.setattr(dfeops, "_engine_checkout_gate", lambda *_args: 2)
     assert _cycle(monkeypatch, "--acceptance-suite", "source") == []
+    assert _cycle(monkeypatch, "--acceptance-suite", "xdr")
 
 
 def test_the_cycle_hands_the_acceptance_stage_its_stack_and_the_dev_flag(

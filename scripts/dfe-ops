@@ -2047,8 +2047,14 @@ BROWSER_SUITES = (ONBOARDING_SUITE, SOURCE_SUITE, EDGE_SUITE)
 # An EdgeStream Hub's records over the VPN, the internet and both. Not part of `all`: it opens the
 # receiver's doors for the run and needs docker and /dev/net/tun where it runs.
 EDGESTREAM_SUITE = "edgestream"
+# Recorded endpoint events replayed against the xdr pack. Not part of `all`: it needs a
+# sample-data checkout and a listener the hunt runner reaches.
+XDR_SUITE = "xdr"
+XDR_RUNNER = SCRIPTS / "acceptance" / "xdr" / "run.py"
+# This repo's own suites, which read nothing of the engine's checkout.
+OWN_SUITES = (EDGESTREAM_SUITE, XDR_SUITE)
 NO_ENGINE_CHECKOUT = (
-    f"every acceptance suite but {EDGESTREAM_SUITE} runs from a dfe-engine checkout: "
+    f"every acceptance suite but {EDGESTREAM_SUITE} and {XDR_SUITE} runs from a dfe-engine checkout: "
     "set DFE_ENGINE_REPO, or check one out beside this repo"
 )
 EDGESTREAM_RUNNER = SCRIPTS / "acceptance" / "edgestream" / "run.py"
@@ -2067,6 +2073,7 @@ SUITES = (
     SOURCE_SUITE,
     EDGE_SUITE,
     EDGESTREAM_SUITE,
+    XDR_SUITE,
     "all",
 )
 # The receiver's ingest port, which the acceptance forward and the alert sink both dial.
@@ -2367,6 +2374,14 @@ def diagnostics_runner_args(diagnostics_dir: str | None, kube: list[str]) -> lis
     ]
 
 
+def xdr_runner(args: argparse.Namespace, sender: Sequence[str] = ()) -> list[str]:
+    """The xdr suite's command, which ends with the flags given after `--`."""
+    runner = [sys.executable, str(XDR_RUNNER), "--shots-dir", args.shots_dir]
+    runner += ["--syslog-exec", shlex.join(sender)] if sender else []
+    runner += [f"--{flag}" for flag in ("keep", "insecure") if getattr(args, flag)]
+    return runner + [flag for flag in args.pytest_args if flag != "--"]
+
+
 def cmd_acceptance(args: argparse.Namespace) -> int:
     """Run the live acceptance suite against a deployed stack.
 
@@ -2436,11 +2451,12 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
         settings.update(loaded)
         print(f"  loaded {len(loaded)} var(s) from {env_file}", file=sys.stderr)
 
+    if args.suite == XDR_SUITE and "--dry-run" in args.pytest_args:
+        return subprocess.run(xdr_runner(args), env=settings).returncode
     if problem := tunnel_pods_problem(args.suite, args.tunnel_pods):
         print(f"acceptance: --tunnel-pods {problem}", file=sys.stderr)
         return 2
-    # The edgestream suite is this repo's own and reads nothing of the engine's.
-    if args.suite != EDGESTREAM_SUITE:
+    if args.suite not in OWN_SUITES:
         if args.repo is None:
             print(f"acceptance: {NO_ENGINE_CHECKOUT}", file=sys.stderr)
             return 2
@@ -2893,6 +2909,12 @@ def _acceptance(args: argparse.Namespace, followers: list[pod_logs.Owned]) -> in
                 runner += ["--allow", cidr]
             if args.keep:
                 runner.append("--keep")
+            rc = subprocess.run(runner, env=env).returncode
+        elif step == XDR_SUITE:
+            # A port-forward of the syslog port isn't made, so an app pod sends.
+            pods = _pods_of(kube, namespace, args.archive_selector)[:1]
+            sender = [*kube, "-n", namespace, "exec", "-i", *pods, "--"]
+            runner = xdr_runner(args, sender if pods else ())
             rc = subprocess.run(runner, env=env).returncode
         else:
             # Serial (-n 0, since the repo's addopts pin -n): every source the
@@ -6069,7 +6091,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         return 2
     # Refused before anything deploys, since `acceptance` refuses without one at the end.
     engine_repo = _sibling_repo("dfe-engine", "DFE_ENGINE_REPO")
-    needs_engine = args.acceptance_suite not in (None, "", EDGESTREAM_SUITE)
+    needs_engine = args.acceptance_suite not in (None, "", *OWN_SUITES)
     if needs_engine and engine_repo is None:
         print(f"ERROR: {NO_ENGINE_CHECKOUT}", file=sys.stderr)
         return 2
@@ -7198,7 +7220,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="onboarding drives the wizard and the console in a browser; flows creates every source shape and removes it again; "
         f"edge admits {INGEST_ALLOW_VAR} on the receiver's public door, sends from one of them, finds the row in main, the console "
         f"and HyperDX, and proves a send from the cluster's own egress ({EGRESS_CIDRS_VAR}) refused; edgestream sends as an "
-        "EdgeStream Hub does, over the VPN and over the internet; all runs onboarding then flows",
+        "EdgeStream Hub does, over the VPN and over the internet; xdr replays recorded endpoint events "
+        "and checks their detections, with its own flags after --; all runs onboarding then flows",
     )
     ac.add_argument(
         "--appliance-network",

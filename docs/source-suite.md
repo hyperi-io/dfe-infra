@@ -30,6 +30,25 @@ Every step lands a screenshot under `--shots-dir`, and the run removes the sourc
 
 The limit is the DFE-wide record cap, 8,000,000 bytes, which the dfe-extras chart sets on every receiver whatever the broker. So the step sends a 7,998,976-byte record that must land and an 8,001,024-byte record that must be refused. `--receiver-door-bytes` names another limit, and `--receiver-door-bytes 0` records the step `skipped`.
 
+## <a name="the-detection-replay"></a>The detection replay (`--suite xdr`)
+
+`scripts/acceptance/xdr/` proves that recorded endpoint events become the right detections and alerts. It installs the `xdr` pack, switches the receiver's syslog listener on, sends the events as hyperi-agent and syslog do, and checks each expected rule fires once for each stored row and no other judged rule fires.
+
+```bash
+python3 scripts/dfe-ops acceptance --suite xdr -- --samples DIR --listener-url http://this-host:9099 --restart-cmd '<command>'
+```
+
+- `--samples` is a sample-data checkout with `slices/xdr-replay.v1.expect.json`.
+- `--listener-url` is this machine as the hunt runner reaches it.
+- `--restart-cmd` has to return only once the restart is finished, such as `kubectl rollout status` after the restart.
+- `--restart-exec` is needed on Compose, where the syslog switch takes a receiver restart.
+- `--dry-run` prints each event and its expected rules.
+- `--keep` leaves the pack installed.
+
+Exit 0 means every row passed, 1 that one failed and 3 that one was skipped. Without `--restart-cmd` the restart is skipped. The pack and alert destinations are removed and the syslog listener goes back to what it was. The rows, detections, tables and Kafka topics stay.
+
+Run one replay at a time, on a stack no live endpoint reports to. An alert names a rule and not its host, so a live endpoint that sets off the same rule would count as the replay's alert.
+
 ## A deployment that holds writes for review
 
 In production with `gitops.mode` team and auto-merge off, the engine answers a governed write with a review on the deploy repo's forgejo and leaves main alone. It says so in the `X-DFE-Review-Required` and `X-DFE-PR-Url` headers, or in `review_required` and `pr_url` in the body. The onboarding, source and edge suites all finish such a write with `acceptance/review.py`.
