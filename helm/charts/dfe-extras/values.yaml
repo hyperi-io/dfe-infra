@@ -399,6 +399,8 @@ extras:
         jwtExpireMinutes: ""
         maxSessionMinutes: ""
         docsEnabled: ""
+        mcpEnabled: false
+        directSqlEnabled: false
       # The Secret the engine writes dfe-receiver's bearer tokens into off a Secrets Manager store (common.yaml's
       # ingestBearer).
       ingestBearer:

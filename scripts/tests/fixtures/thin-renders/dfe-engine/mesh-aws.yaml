@@ -632,8 +632,10 @@ data:
   DFE_ENGINE_HYPERDX_ENABLED: 'true'
   DFE_ENGINE_INGEST_BEARER_SECRET: dfe-ingest-bearer-tokens
   DFE_ENGINE_LIBRARY_SEED_DIR: /etc/dfe-engine/content/library
+  DFE_ENGINE_MCP_ENABLED: 'false'
   DFE_ENGINE_MESH_ENABLED: 'true'
   DFE_ENGINE_MESH_NAMESPACE: envoy-gateway-system
+  DFE_ENGINE_QUERY_VIEWS_DIRECT_SQL_ENABLED: 'false'
   DFE_ENGINE_SCHEMAS_DIR: /config/schemas
   DFE_ENGINE_SECRETS_PATH: /config/.secrets
   DFE_ENGINE_SERVICES_CONFIG_YAML_DIR: /config/services

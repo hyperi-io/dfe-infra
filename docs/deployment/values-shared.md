@@ -15,6 +15,8 @@
 - `waitForEngine.image` is the busybox every `wait-for-engine` init container runs on. A cluster that pulls through its own registry changes `repository` here, once, for every app.
 - `ingestBearer` and `alertDestinations` name Secrets that dfe-engine writes into, while it keeps what it mints on a volume no receiver or hunt-runner pod can mount. dfe-extras renders each empty beside the engine with a Role granting the engine get and update on it alone.
 - `api.docsEnabled` is `"true"`, `"false"` or empty. Empty serves Swagger UI and ReDoc in development environments (dev, development, local, test, ci). Both pages load scripts from a public CDN into the engine's origin.
+- `api.mcpEnabled` is `false` by default. `true` turns on dfe-engine's read-only MCP server and routes `/mcp` to the `api` exposure group, never on the public hostname. With `jwtAuthn.enabled` the edge takes only tokens from your identity provider, so an API key can't reach it there.
+- `api.directSqlEnabled` is `false` by default. `true` lets a role with `query:direct` send its own SQL, run read only as that role's group in ClickHouse.
 
 ## Telemetry
 

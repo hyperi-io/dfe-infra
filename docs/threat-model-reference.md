@@ -216,6 +216,18 @@ Only a user the engine authenticates and authorises can write a source, and ever
 
 Revisit if `source:write` goes to a role that should not hold platform credentials, or if one fetcher serves orgs that do not trust each other.
 
+### Design: direct SQL under a group's ClickHouse user
+
+Package: `POST /api/v1/queries/sql`. Component: dfe-engine and ClickHouse. Decision: accepted, narrowed.
+
+A holder of `query:direct` (the dfe-engine role `admin`, and any custom role that names it) writes the statement ClickHouse parses and runs. It's off until `api.directSqlEnabled` is set.
+
+The statement runs as the ClickHouse user of the caller's group, never the engine's. The tier role grants `SELECT` on the data database and sets `readonly=2`. A group held to one org also holds the tenant role and a pinned tenant setting, and a group with an unscoped role reads every org. Before each statement the engine checks the user's session for those roles, `readonly` and the pin.
+
+The tier sets the memory, time and quota limits, and the engine stops reading at its own row and byte limits. An account of a customer org can't hold `query:direct`.
+
+Revisit if a tier grants more than `SELECT`, if a customer org's account can hold `query:direct`, or on a ClickHouse advisory a `SELECT` reaches.
+
 ### Design: no rate limit inside the dfe-hyperdx API
 
 Package: the dfe-hyperdx API routes. Component: dfe-hyperdx. Decision: accepted.
